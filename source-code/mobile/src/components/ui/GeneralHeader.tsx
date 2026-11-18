@@ -27,7 +27,7 @@ export default function GeneralHeader({
         <>
         <View style={[styles.container, { height }]}>
             <View style={styles.subContainer}>
-                <View>
+                <View style =  {styles.titleContainer}>
                     {eyebrow ? (
                         <>
                             <AppText variant="bodySmall" style={styles.eyebrow}>{eyebrow}</AppText>
@@ -80,6 +80,9 @@ const styles = StyleSheet.create({
     subContainer: {
         flexDirection: "row",
         justifyContent: "space-between",
+    },
+    titleContainer: {
+        width: "80%",
     },
     title: {
         color: colors.black,

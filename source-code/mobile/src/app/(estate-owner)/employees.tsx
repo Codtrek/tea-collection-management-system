@@ -1,21 +1,25 @@
-import { useCallback, useState } from "react";
-import { ActivityIndicator, View } from "react-native";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
-import { AppButton, AppInput, AppText, Dropdown, PasswordInput, Screen } from "@/components/ui";
-import { colors } from "@/theme/colors";
+import { useCallback, useMemo, useState } from "react";
+import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { AppButton, AppInput, AppText, Dropdown, GeneralHeader, PasswordInput, Screen } from "@/components/ui";
+import { getEstateWorkers, useSavedEstateWorkers } from "@/data/estateWorkers";
+import { colors, spacing } from "@/theme";
 import { changeManagerAssignment, getOwnerEmployees, registerEstateManager, type EmployeeDirectory, type OwnerEmployee } from "../services/api/estate-owner.api";
 import { getErrorMessages } from "../services/api/client";
 
 const emptyForm = { name: "", phone: "", nic: "", dateOfBirth: "", password: "", confirmPassword: "" };
+type Tab = "Managers" | "Workers";
 
 export default function Employees() {
+  const router = useRouter();
   const { estateId: requestedEstate } = useLocalSearchParams<{ estateId?: string }>();
   const [directory, setDirectory] = useState<EmployeeDirectory>({ employees: [], availableEstates: [] });
+  const [estateId, setEstateId] = useState("");
+  const [tab, setTab] = useState<Tab>("Managers");
   const [registering, setRegistering] = useState(Boolean(requestedEstate));
   const [selectedEmployee, setSelectedEmployee] = useState<number | null>(null);
   const [destination, setDestination] = useState("");
-  const estates = directory.availableEstates;
-  const [estateId, setEstateId] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -23,21 +27,22 @@ export default function Employees() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const estates = directory.availableEstates;
+  const activeEstate = estates.find(estate => String(estate.id) === estateId);
+  const workers = useSavedEstateWorkers(estateId);
 
   useFocusEffect(useCallback(() => {
     let active = true;
     setLoading(true);
     setLoadError("");
-    getOwnerEmployees().then((result) => {
+    getOwnerEmployees().then(result => {
       if (!active) return;
       setDirectory(result);
-      setSelectedEmployee(null);
       const items = result.availableEstates;
-      if (requestedEstate && items.some(item => String(item.id) === requestedEstate)) {
-        setEstateId(requestedEstate);
-        setRegistering(true);
-      } else setEstateId(items.length === 1 ? String(items[0].id) : "");
-    }).catch((cause) => {
+      setEstateId(current => requestedEstate && items.some(item => String(item.id) === requestedEstate)
+        ? requestedEstate
+        : items.some(item => String(item.id) === current) ? current : items.length ? String(items[0].id) : "");
+    }).catch(cause => {
       if (active) setLoadError(getErrorMessages(cause, "Could not load employees.").join("\n"));
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -47,115 +52,152 @@ export default function Employees() {
     const assign = employee.estateId === null;
     const target = employee.estateId ?? Number(destination);
     if (!target || saving) return;
-    setSaving(true);
-    setError("");
-    setSuccess("");
+    setSaving(true); setError(""); setSuccess("");
     try {
       await changeManagerAssignment(employee.id, target, assign);
       setSuccess(assign ? `Assigned ${employee.name} to ${estates.find(item => item.id === target)?.name}.` : `Ended ${employee.name}'s assignment to ${employee.estateName}.`);
-    } catch (cause) {
-      setError(getErrorMessages(cause, "Could not change this assignment.").join("\n"));
-    } finally {
-      setSaving(false);
-      setAttempt(value => value + 1);
-    }
+      setSelectedEmployee(null);
+    } catch (cause) { setError(getErrorMessages(cause, "Could not change this assignment.").join("\n")); }
+    finally { setSaving(false); setAttempt(value => value + 1); }
   }
 
   function field(key: keyof typeof form) {
-    return {
-      value: form[key],
-      editable: !saving,
-      onChangeText: (value: string) => {
-        setSuccess("");
-        setError("");
-        setForm(previous => ({ ...previous, [key]: value }));
-      },
-    };
+    return { value: form[key], editable: !saving, onChangeText: (value: string) => {
+      setSuccess(""); setError(""); setForm(previous => ({ ...previous, [key]: value }));
+    } };
   }
 
   async function submit() {
     if (saving) return;
-    setSuccess("");
-    setError("");
-    if (!estateId || Object.values(form).some(value => !value.trim())) {
-      setError("Select an estate and complete all fields.");
-      return;
-    }
-    if (form.password !== form.confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
+    setSuccess(""); setError("");
+    if (!estateId || Object.values(form).some(value => !value.trim())) { setError("Select an estate and complete all fields."); return; }
+    if (form.password !== form.confirmPassword) { setError("Passwords do not match."); return; }
     setSaving(true);
     try {
-      const manager = await registerEstateManager({
-        ...form, estateId: Number(estateId), name: form.name.trim(),
-        phone: form.phone.trim(), nic: form.nic.trim().toUpperCase(), dateOfBirth: form.dateOfBirth.trim(),
-      });
-      setForm(emptyForm);
-      setRegistering(false);
-      setAttempt(value => value + 1);
-      setSuccess(`${manager.name} is now registered as manager of ${manager.estateName}.`);
-    } catch (cause) {
-      setError(getErrorMessages(cause, "Could not register the manager.").join("\n"));
-    } finally {
-      setSaving(false);
-    }
+      const manager = await registerEstateManager({ ...form, estateId: Number(estateId), name: form.name.trim(), phone: form.phone.trim(), nic: form.nic.trim().toUpperCase(), dateOfBirth: form.dateOfBirth.trim() });
+      setForm(emptyForm); setRegistering(false); setAttempt(value => value + 1); setSuccess(`${manager.name} is now registered as manager of ${manager.estateName}.`);
+    } catch (cause) { setError(getErrorMessages(cause, "Could not register the manager.").join("\n")); }
+    finally { setSaving(false); }
   }
 
+  const estateManagers = useMemo(() => directory.employees.filter(employee => employee.estateId === Number(estateId)), [directory.employees, estateId]);
+  const visibleWorkers = workers ?? getEstateWorkers(estateId);
+
   return (
-    <Screen pageTitle="Employees" scroll keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets style={{ paddingBottom: 24 }}>
-      {error ? <AppText accessibilityLiveRegion="polite" style={{ color: colors.error }}>{error}</AppText> : null}
-      {success ? <AppText accessibilityLiveRegion="polite" style={{ color: colors.brandDark }}>{success}</AppText> : null}
-      {loading ? <ActivityIndicator color={colors.brandDark} /> : loadError ? (
-        <>
-          <AppText>{loadError}</AppText>
-          <AppButton title="Retry" onPress={() => setAttempt(value => value + 1)} />
-        </>
-      ) : (
-        <>
-          <AppText variant="subHeading">Estate managers</AppText>
-          {directory.employees.length === 0 && <AppText>No estate managers registered yet.</AppText>}
-          {directory.employees.map(employee => (
-            <View key={employee.id} style={{ gap: 8, paddingVertical: 16, borderBottomWidth: 1, borderColor: colors.border.light }}>
-              <AppText variant="sectionHeading">{employee.name}</AppText>
-              <AppText>{employee.estateName ?? "Unassigned"}</AppText>
-              {selectedEmployee === employee.id ? (
-                <>
-                  {employee.estateId === null ? (
-                    <Dropdown accessibilityLabel="Assign to estate" value={destination} onChange={setDestination}
-                      options={estates.map(estate => ({ value: String(estate.id), label: estate.name }))} />
-                  ) : <AppText>End this manager’s assignment to {employee.estateName}?</AppText>}
-                  <AppButton title={employee.estateId === null ? "Confirm assignment" : "Confirm end of assignment"}
-                    loading={saving} disabled={employee.estateId === null && !destination} onPress={() => updateAssignment(employee)} />
-                  <AppButton title="Cancel" variant="secondary" disabled={saving} onPress={() => setSelectedEmployee(null)} />
-                </>
-              ) : <AppButton title={employee.estateId === null ? "Assign to estate" : "End assignment"} variant="secondary"
-                disabled={saving || (employee.estateId === null && !estates.length)} onPress={() => {
-                  setSelectedEmployee(employee.id);
-                  setDestination(estates.length === 1 ? String(estates[0].id) : "");
-                  setError("");
-                  setSuccess("");
-                  setRegistering(false);
-                }} />}
-            </View>
-          ))}
-          {!estates.length ? <AppText style={{ marginVertical: 12 }}>No estates are available for a manager assignment.</AppText> :
-            <AppButton title={registering ? "Close registration" : "Register an estate manager"} disabled={saving}
-              onPress={() => { setRegistering(!registering); setSelectedEmployee(null); setError(""); }} />}
-          {registering && estates.length > 0 && <>
-          <AppText>Estate</AppText>
-          <Dropdown accessibilityLabel="Estate" value={estateId} onChange={setEstateId} placeholder="Select an estate"
-            options={estates.map(estate => ({ value: String(estate.id), label: estate.name }))} />
-          <AppInput label="Manager name" maxLength={32} containerStyle={{ marginTop: 18 }} {...field("name")} />
+    <Screen
+      scroll
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
+      style={styles.screen}
+      header={
+        <GeneralHeader
+          title="Employee Management"
+          description="Manage the managers and workers across your estates."
+          height={180}
+        >
+          <View style={styles.headerTabs}>
+            {(["Managers", "Workers"] as const).map(value => <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} onPress={() => { setTab(value); setSelectedEmployee(null); setRegistering(false); }} style={[styles.tab, tab === value && styles.activeTab]}>
+              <AppText style={[styles.tabText, tab === value && styles.activeTabText]}>{value}</AppText>
+            </Pressable>)}
+          </View>
+        </GeneralHeader>
+      }
+    >
+
+      {activeEstate && <EstatePicker name={activeEstate.name} estateId={estateId} estates={estates} onChange={value => { setEstateId(value); setSelectedEmployee(null); setRegistering(false); }} />}
+
+      {error ? <AppText accessibilityLiveRegion="polite" style={styles.error}>{error}</AppText> : null}
+      {success ? <AppText accessibilityLiveRegion="polite" style={styles.success}>{success}</AppText> : null}
+      {loading ? <ActivityIndicator color={colors.brandDark} style={styles.loader} /> : loadError ? <View style={styles.errorBlock}><AppText style={styles.error}>{loadError}</AppText><AppButton title="Retry" onPress={() => setAttempt(value => value + 1)} /></View> : tab === "Managers" ? <>
+        <View style={styles.sectionHeading}><View><AppText style={styles.sectionTitle}>Estate Managers</AppText><AppText style={styles.count}>{estateManagers.length} {estateManagers.length === 1 ? "manager" : "managers"}</AppText></View>
+          {estates.length > 0 && <Pressable style={styles.addButton} onPress={() => { setRegistering(value => !value); setSelectedEmployee(null); setError(""); }}><Ionicons name={registering ? "close" : "add"} size={20} color={colors.white} /><AppText style={styles.addText}>{registering ? "Close" : "Add Manager"}</AppText></Pressable>}
+        </View>
+        {estateManagers.length === 0 && <AppText style={styles.emptyText}>No estate managers registered for this estate yet.</AppText>}
+        {estateManagers.map(employee => <ManagerCard key={employee.id} employee={employee} selected={selectedEmployee === employee.id} destination={destination} estates={estates} saving={saving} onMenu={() => { setSelectedEmployee(selectedEmployee === employee.id ? null : employee.id); setDestination(estates.length === 1 ? String(estates[0].id) : ""); setError(""); setRegistering(false); }} onDestination={setDestination} onUpdate={() => updateAssignment(employee)} />)}
+        {registering && estates.length > 0 && <View style={styles.formCard}><AppText style={styles.formTitle}>Add Estate Manager</AppText>
+          <Dropdown accessibilityLabel="Estate" value={estateId} onChange={setEstateId} placeholder="Select an estate" options={estates.map(estate => ({ value: String(estate.id), label: estate.name }))} />
+          <AppInput label="Manager name" maxLength={32} containerStyle={styles.fieldSpace} {...field("name")} />
           <AppInput label="Phone number" keyboardType="phone-pad" {...field("phone")} />
           <AppInput label="NIC" autoCapitalize="characters" maxLength={12} {...field("nic")} />
           <AppInput label="Date of birth" placeholder="YYYY-MM-DD" maxLength={10} {...field("dateOfBirth")} />
           <PasswordInput label="Password" helperText="Use at least 8 characters." {...field("password")} />
           <PasswordInput label="Confirm password" {...field("confirmPassword")} />
-          <AppButton title="Register manager" loading={saving} onPress={submit} />
-          </>}
-        </>
-      )}
+          <AppButton title="Add Manager" loading={saving} onPress={submit} />
+        </View>}
+      </> : <>
+        <View style={styles.sectionHeading}><View><AppText style={styles.sectionTitle}>Estate Workers</AppText><AppText style={styles.count}>{visibleWorkers.length} {visibleWorkers.length === 1 ? "worker" : "workers"}</AppText></View></View>
+        {!visibleWorkers.length ? <AppText style={styles.emptyText}>No workers have been added for this estate yet.</AppText> : visibleWorkers.map(worker => <View key={worker.id} style={styles.workerCard}><View style={[styles.avatar, styles.workerAvatar]}><AppText style={[styles.initials, { color: colors.brandDark }]}>{initials(worker.name)}</AppText></View><View style={styles.personCopy}><AppText style={styles.personName}>{worker.name}</AppText><AppText style={styles.phoneLine}><Ionicons name="call-outline" size={14} color={colors.text.secondary} />  {worker.contactNumber}</AppText></View></View>)}
+      </>}
+      <View style={{ height: 30 }} />
     </Screen>
   );
 }
+
+function ManagerCard({ employee, selected, destination, estates, saving, onMenu, onDestination, onUpdate }: {
+  employee: OwnerEmployee; selected: boolean; destination: string; estates: EmployeeDirectory["availableEstates"]; saving: boolean;
+  onMenu: () => void; onDestination: (value: string) => void; onUpdate: () => void;
+}) {
+  return <View style={styles.managerWrap}><View style={styles.managerCard}>
+    <View style={[styles.avatar, styles.managerAvatar]}><AppText style={styles.initials}>{initials(employee.name)}</AppText></View>
+    <View style={styles.personCopy}><AppText style={styles.personName}>{employee.name}</AppText>
+      {employee.phone ? <AppText style={styles.phoneLine}><Ionicons name="call-outline" size={14} color={colors.text.secondary} />  {employee.phone}</AppText> : null}
+    </View>
+    <Pressable accessibilityRole="button" accessibilityLabel={`Options for ${employee.name}`} onPress={onMenu} hitSlop={10} style={styles.menuButton}><Ionicons name="ellipsis-vertical" size={20} color="#52635A" /></Pressable>
+  </View>{selected && <View style={styles.managerActions}>{employee.estateId === null ? <>
+      <AppText style={styles.actionHint}>Assign this manager to an estate</AppText><Dropdown accessibilityLabel="Assign to estate" value={destination} onChange={onDestination} placeholder="Select estate" options={estates.map(estate => ({ value: String(estate.id), label: estate.name }))} />
+      <AppButton title="Assign Manager" loading={saving} disabled={!destination} onPress={onUpdate} />
+    </> : <><AppText style={styles.actionHint}>End {employee.name}’s assignment to {employee.estateName}?</AppText><AppButton title="End Assignment" loading={saving} onPress={onUpdate} /></>}</View>}</View>;
+}
+
+function EstatePicker({ name, estateId, estates, onChange }: { name: string; estateId: string; estates: EmployeeDirectory["availableEstates"]; onChange: (value: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel="Select estate" accessibilityState={{ expanded: open }} onPress={() => setOpen(true)} style={styles.estatePicker}>
+      <View style={styles.pinBox}><Ionicons name="location-outline" size={22} color={colors.brandDark} /></View>
+      <View style={styles.estateCopy}><AppText style={styles.eyebrow}>ESTATE</AppText><AppText style={styles.estateName} numberOfLines={1}>{name}</AppText></View>
+      <Ionicons name="chevron-down" size={20} color={colors.text.tertiary} />
+    </Pressable>
+    <Modal transparent animationType="fade" visible={open} onRequestClose={() => setOpen(false)}>
+      <View style={styles.modalRoot}><Pressable accessibilityLabel="Close estate selector" onPress={() => setOpen(false)} style={styles.modalBackdrop} />
+        <View style={styles.modalMenu}>{estates.map(estate => <Pressable key={estate.id} accessibilityRole="button" accessibilityState={{ selected: String(estate.id) === estateId }} onPress={() => { onChange(String(estate.id)); setOpen(false); }} style={styles.estateOption}>
+          <AppText style={[styles.estateOptionText, String(estate.id) === estateId && styles.estateOptionSelected]}>{estate.name}</AppText>{String(estate.id) === estateId && <Ionicons name="checkmark" size={18} color={colors.brandDark} />}
+        </Pressable>)}</View>
+      </View>
+    </Modal>
+  </>;
+}
+
+function initials(name: string) { return name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase(); }
+
+const styles = StyleSheet.create({
+  screen: { paddingBottom: 10 },
+  headerTabs: { flexDirection: "row", alignItems: "center", minHeight: 45},
+  headerBackButton: { width: 34, height: 44, alignItems: "flex-start", justifyContent: "center" },
+  estatePicker: { minHeight: 72, marginBottom: 16, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", gap: 11, borderWidth: 1, borderColor: "#E1EAE4", borderRadius: 16, backgroundColor: colors.white, shadowColor: "#173B26", shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  pinBox: { width: 42, height: 42, borderRadius: 12, backgroundColor: "#E4F2E9", alignItems: "center", justifyContent: "center" },
+  estateCopy: { flex: 1 }, eyebrow: { color: colors.text.tertiary, fontSize: 10, lineHeight: 13, fontWeight: "700", letterSpacing: 0.6 },
+  estateName: { color: colors.text.primary, fontSize: 15, lineHeight: 19, fontWeight: "700" },
+  modalRoot: { flex: 1, justifyContent: "center", paddingHorizontal: 24 }, modalBackdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "rgba(0,0,0,0.25)" },
+  modalMenu: { overflow: "hidden", borderRadius: 16, borderWidth: 1, borderColor: colors.border.light, backgroundColor: colors.white, elevation: 4 },
+  estateOption: { minHeight: 50, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border.light },
+  estateOptionText: { color: colors.text.primary, fontSize: 14 }, estateOptionSelected: { color: colors.brandDark, fontWeight: "700" },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center", height: 45, borderBottomWidth: 2, borderBottomColor: "transparent" }, activeTab: { borderBottomColor: colors.brandSurface },
+  tabText: { color: colors.brandDark, fontSize: 14, fontWeight: "600" }, activeTabText: { color: colors.black },
+  sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
+  sectionTitle: { color: colors.text.primary, fontSize: 16, lineHeight: 21, fontWeight: "700" }, count: { color: colors.text.secondary, fontSize: 12, lineHeight: 16, marginTop: 1 },
+  addButton: { height: 42, borderRadius: 13, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.brandDark },
+  addText: { color: colors.white, fontSize: 13, fontWeight: "700" },
+  managerWrap: { marginBottom: 10, borderRadius: 17, backgroundColor: colors.white, borderWidth: 1, borderColor: "#E1EAE4", overflow: "hidden", shadowColor: "#173B26", shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  managerCard: { minHeight: 72, paddingHorizontal: 13, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 12 },
+  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
+  managerAvatar: { backgroundColor: "#DDEFE3" }, workerAvatar: { backgroundColor: "#E2EAF9" },
+  initials: { color: colors.brandDark, fontSize: 15, fontWeight: "700" }, personCopy: { flex: 1, gap: 2 }, personName: { color: colors.text.primary, fontSize: 14, lineHeight: 19, fontWeight: "700" },
+  phoneLine: { color: colors.text.secondary, fontSize: 12, lineHeight: 16 },
+  menuButton: { width: 24, height: 36, alignItems: "center", justifyContent: "center" },
+  managerActions: { paddingHorizontal: 14, paddingTop: 4, paddingBottom: 14, gap: 10 }, actionHint: { color: colors.text.secondary, fontSize: 13 },
+  emptyText: { color: colors.text.secondary, fontSize: 14, lineHeight: 20, paddingVertical: 10 },
+  formCard: { marginTop: 4, padding: 14, gap: 10, borderWidth: 1, borderColor: colors.brandBorder, borderRadius: 16 },
+  formTitle: { color: colors.text.primary, fontSize: 16, fontWeight: "700" }, fieldSpace: { marginTop: 4 },
+  workerCard: { minHeight: 72, marginBottom: 10, paddingHorizontal: 13, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 17, backgroundColor: colors.white, borderWidth: 1, borderColor: "#E1EAE4" },
+  error: { color: colors.error, marginBottom: 8 }, success: { color: colors.brandDark, marginBottom: 8 }, loader: { marginVertical: 24 }, errorBlock: { gap: 8 },
+});

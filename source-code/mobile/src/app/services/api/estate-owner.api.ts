@@ -52,6 +52,7 @@ export interface ManagerRegistration {
 export interface OwnerEmployee {
   id: number;
   name: string;
+  phone?: string;
   estateId: number | null;
   estateName: string | null;
 }
