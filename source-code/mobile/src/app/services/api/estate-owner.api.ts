@@ -7,6 +7,7 @@ export interface OwnedEstate {
   name: string;
   location: string;
   ytdDeliveriesKg: string;
+  managerName: string | null;
 }
 
 export async function getOwnedEstates() {

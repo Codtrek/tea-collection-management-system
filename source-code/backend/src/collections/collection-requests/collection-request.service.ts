@@ -26,16 +26,25 @@ export class CollectionRequestService {
     if (role !== 'Estate Owner') {
       throw new ForbiddenException('Only estate owners can view this list.');
     }
-    const estates = await this.estates.createQueryBuilder('estate')
+    const { entities: estates, raw } = await this.estates.createQueryBuilder('estate')
       .select(['estate.id', 'estate.name', 'estate.location', 'estate.ytdDeliveriesKg'])
       .innerJoin(EstateOwnerEntity, 'owner', 'owner.id = estate.ownerId')
+      .leftJoin(EstateManager, 'assignedManager', 'assignedManager.id = estate.managerId')
+      .leftJoin(EstateEmployee, 'managerEmployee', 'managerEmployee.id = assignedManager.employee_id')
+      .addSelect('estate.id', 'owner_estate_id')
+      .addSelect("NULLIF(TRIM(managerEmployee.name), '')", 'manager_name')
       .where('owner.userId = :userId', { userId })
       .orderBy('estate.name', 'ASC')
       .addOrderBy('estate.id', 'ASC')
-      .getMany();
+      .getRawAndEntities<{ owner_estate_id: number; manager_name: string | null }>();
+    const managerNames = new Map(raw.map((row) => [Number(row.owner_estate_id), row.manager_name]));
     const linked = await this.approvedEstateIds(estates.map((e) => e.id));
     // `linked`: a factory has taken the estate on, so it can request collection
-    return estates.map((e) => ({ ...e, linked: linked.has(e.id) }));
+    return estates.map((e) => ({
+      ...e,
+      managerName: managerNames.get(e.id) ?? null,
+      linked: linked.has(e.id),
+    }));
   }
 
   private async approvedEstateIds(ids: number[]): Promise<Set<number>> {

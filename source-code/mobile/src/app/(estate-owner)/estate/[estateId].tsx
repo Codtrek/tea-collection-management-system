@@ -49,6 +49,7 @@ export default function EstateDetails() {
       workersTotal: 0, workers: [], weeklyPluckedWeightsKg: [], recentActivities: [],
     }),
     id: String(ownedEstate.id), name: ownedEstate.name, location: ownedEstate.location,
+    managerName: ownedEstate.managerName || "No manager assigned",
   } : null;
   const records = useEstateStore((state) => state.pluckingByEstate[estateId]);
   const updateEstate = useEstateStore((state) => state.updateEstate);
