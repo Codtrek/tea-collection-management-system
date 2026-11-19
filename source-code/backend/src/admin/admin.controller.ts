@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { UsersService } from '../users/users.service';
 import { type Actor, AdminService } from './admin.service';
 import type {
@@ -44,6 +44,11 @@ import {
 } from './dto/system-user.dto';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import {
+  type FactoryIntake,
+  FactoryIntakeService,
+} from './factory-intake.service';
+import { SetAcceptingDto } from './dto/set-accepting.dto';
+import {
   type EligibleEmployee,
   type IssuedPassword,
   type LinkSuggestion,
@@ -56,7 +61,7 @@ import {
   ServiceChecked,
 } from '../auth/permissions';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard)
@@ -67,6 +72,7 @@ export class AdminController {
     private readonly transportRates: TransportRatesService,
     private readonly systemUsers: SystemUsersService,
     private readonly access: DispatchAccessService,
+    private readonly intake: FactoryIntakeService,
   ) {}
 
   // ── ADM-01 grade rates ──
@@ -158,6 +164,22 @@ export class AdminController {
       dto,
       await this.resolveActor(req),
     );
+  }
+
+  /** Factory Setup's "Accepting new suppliers" switch (Multi-Factory-Addendum §3). */
+  @RequirePermission('administration')
+  @Get('factory-profile/accepting')
+  async getAccepting(@Req() req: AuthedRequest): Promise<FactoryIntake> {
+    return this.intake.get(await this.resolveActor(req));
+  }
+
+  @RequirePermissionLevel('edit', 'administration')
+  @Put('factory-profile/accepting')
+  async setAccepting(
+    @Body() dto: SetAcceptingDto,
+    @Req() req: AuthedRequest,
+  ): Promise<FactoryIntake> {
+    return this.intake.set(await this.resolveActor(req), dto.accepting);
   }
 
   // ── ADM-02 permission matrix ──
@@ -362,6 +384,11 @@ export class AdminController {
   private async resolveActor(req: AuthedRequest): Promise<Actor> {
     const sub = Number(req.user.sub);
     const profile = await this.usersService.getProfile(sub);
-    return { name: profile?.name ?? 'Unknown', role: req.user.role, sub };
+    return {
+      name: profile?.name ?? 'Unknown',
+      role: req.user.role,
+      sub,
+      factoryId: req.user.factoryId,
+    };
   }
 }

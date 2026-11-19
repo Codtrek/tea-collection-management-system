@@ -1,12 +1,21 @@
 import type { AppRole } from './role-map';
 
-/** Portal (factory staff) token. */
+/** Factory portal and Estate Owner/Manager token. */
 export interface JwtPayload {
   /** users.id, as a string (JWT `sub` convention). */
   sub: string;
   role: AppRole;
-  /** `users.token_version` when the token was issued; a mismatch ends the session (portal only). */
+  /** `users.token_version` when the token was issued; a mismatch ends the session. */
   tv?: number;
+}
+
+/**
+ * What a portal request carries as `req.user` after the session check: the token's claims as
+ * re-read from the database, plus the user's factory. Never read from the token itself.
+ */
+export interface PortalPrincipal extends JwtPayload {
+  /** `factory_employees.factory_id` of the signed-in user. */
+  factoryId: number;
 }
 
 /**

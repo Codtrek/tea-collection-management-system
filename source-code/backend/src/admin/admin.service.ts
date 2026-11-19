@@ -47,6 +47,8 @@ export interface Actor {
   name: string;
   role: AppRole;
   sub: number;
+  /** the portal user's factory, from the session check (never from the token) */
+  factoryId?: number;
 }
 
 @Injectable()

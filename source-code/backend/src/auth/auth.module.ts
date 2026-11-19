@@ -10,6 +10,7 @@ import { AuditModule } from '../audit/audit.module';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { EmployeeEntity } from '../employees/employee.entity';
+import { FactoryEmployee } from '../users/factory-employee.entity';
 import { User } from '../users/user.entity';
 import { UsersModule } from '../users/users.module';
 import { AgentJwtStrategy } from './agent-jwt.strategy';
@@ -17,6 +18,7 @@ import { AgentSessionInterceptor } from './agent-session.interceptor';
 import { AuthController } from './auth.controller';
 import { AuthMobileController } from './auth.mobile.controller';
 import { AuthService } from './auth.service';
+import { PasswordResetService } from './password-reset.service';
 import { JwtStrategy } from './jwt.strategy';
 
 @Module({
@@ -31,6 +33,7 @@ import { JwtStrategy } from './jwt.strategy';
       CollectionAgentEntity,
       EmployeeEntity,
       User,
+      FactoryEmployee,
     ]),
     PassportModule,
     JwtModule.registerAsync({
@@ -50,6 +53,7 @@ import { JwtStrategy } from './jwt.strategy';
   controllers: [AuthController, AuthMobileController],
   providers: [
     AuthService,
+    PasswordResetService,
     JwtStrategy,
     AgentJwtStrategy,
     AgentDirectoryService,

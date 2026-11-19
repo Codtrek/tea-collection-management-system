@@ -30,6 +30,8 @@ describe('permission catalog', () => {
     expect(cellLock('Administrator', 'collection')).toBe('pinned')
     expect(cellLock('Administrator', 'gradingApproval')).toBe('capped')
     expect(allowedLevels('Administrator', 'expenses')).toEqual(['none', 'view'])
+    // estate join requests: the Officer or Manager decides, the Administrator audits
+    expect(allowedLevels('Administrator', 'estateMemberships')).toEqual(['none', 'view'])
     expect(cellLock('Manager', 'collection')).toBeNull()
     expect(allowedLevels('Officer', 'collection')).toEqual(['none', 'view', 'edit', 'approve'])
   })

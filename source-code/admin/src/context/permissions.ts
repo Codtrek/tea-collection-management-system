@@ -30,6 +30,9 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     fertilizer: 'approve',
     estateOwners: 'approve',
     estateAdvances: 'approve',
+    // Estate join requests (Multi-Factory-Addendum §4): a separated duty — the Officer or
+    // Manager decides, the Administrator audits (view).
+    estateMemberships: 'view',
     // Holidays (Attendance-Leave-Addendum §4): the Administrator approves holiday changes and owns
     // Poya / public holidays, type settings and the Google import (`holidayStatutory`).
     holidayCalendar: 'approve',
@@ -65,6 +68,7 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     fertilizer: 'edit',
     estateOwners: 'edit',
     estateAdvances: 'edit',
+    estateMemberships: 'approve',
     holidayCalendar: 'view',
     holidayStatutory: 'view',
     payroll: 'edit',
@@ -92,6 +96,7 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     fertilizer: 'view',
     estateOwners: 'view',
     estateAdvances: 'view',
+    estateMemberships: 'approve',
     // edit = category holidays, rest days, emergency closures; weekly holiday + factory-wide closure as requests
     holidayCalendar: 'edit',
     holidayStatutory: 'view',

@@ -10,6 +10,7 @@ import {
   HandCoins,
   Coins,
   Users,
+  UserPlus,
   Mountain,
   CalendarCheck,
   CalendarDays,
@@ -70,6 +71,8 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'People',
     items: [
       { label: 'Estate Owners', to: '/estates', icon: Mountain, module: 'estateOwners' },
+      // Multi-Factory-Addendum §4: estates asking to supply this factory
+      { label: 'Estate Requests', to: '/estates/memberships', icon: UserPlus, module: 'estateMemberships' },
       { label: 'Employees', to: '/employees', icon: Users, module: 'employees' },
       { label: 'Pay Rates', to: '/employees/pay-rates', icon: BadgeDollarSign, module: 'payRates' },
       { label: 'Attendance', to: '/employees/attendance', icon: CalendarCheck, module: 'attendance' },

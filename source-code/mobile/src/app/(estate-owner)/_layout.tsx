@@ -43,6 +43,7 @@ export default function EstateOwnerLayout() {
         <View style={styles.container}>
             <View style={styles.content}>
                 <Stack
+                    initialRouteName="home"
                     screenOptions={{
                         headerShown: false,
                         animation: "none",

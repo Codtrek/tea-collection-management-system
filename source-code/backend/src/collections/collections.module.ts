@@ -23,6 +23,7 @@ import { GradingService } from './grading.service';
 import { CollectionRequestController } from './collection-requests/collection-request.controller';
 import { CollectionRequestService } from './collection-requests/collection-request.service';
 import { CollectionRequestEntity } from './collection-requests/tea-collection-request.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { CollectionRequestAssignmentEntity } from './collection-requests/tea-collection-request-assignment.entity';
 import { TeaCollectionVerificationEntity } from './collection-requests/tea-collection-verification.entity';
 import { TeaCollectionEvidenceEntity } from './collection-requests/tea-collection-evidence.entity';
@@ -42,6 +43,7 @@ import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collec
       EstateOwnerEntity,
       SystemSettingEntity,
       CollectionRequestEntity,
+      EstateMembershipEntity,
       CollectionRequestAssignmentEntity,
       TeaCollectionVerificationEntity,
       TeaCollectionDiscrepancyEntity,

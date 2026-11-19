@@ -20,6 +20,7 @@ import {
 import {
   clearCollectorSession,
   clearCompletedCollectorSession,
+  clearEstateSession,
   completeCollectorSession,
   getActiveMobileRole,
   getCollectorSession,
@@ -37,8 +38,12 @@ type CollectorAuthStatus =
   | "unauthenticated"
   | "unavailable";
 
+export type EstateAuthRole = "Estate Owner" | "Estate Manager" | null;
+
 interface CollectorAuthContextValue {
   status: CollectorAuthStatus;
+  estateRole: EstateAuthRole;
+  loggedOut: boolean;
   profile?: CollectorProfile;
   authenticate: (session: CollectorSessionInput) => Promise<void>;
   beginPasswordChange: (session: CollectorSessionInput) => Promise<void>;
@@ -64,12 +69,17 @@ export function CollectorAuthProvider({
   children: ReactNode;
 }) {
   const [status, setStatus] = useState<CollectorAuthStatus>("checking");
+  const [estateRole, setEstateRole] = useState<EstateAuthRole>(null);
+  const [loggedOut, setLoggedOut] = useState(false);
   const [profile, setProfile] = useState<CollectorProfile>();
   const invalidationStarted = useRef(false);
 
   const logout = useCallback(async () => {
     invalidationStarted.current = true;
     await clearCollectorSession();
+    await clearEstateSession();
+    setEstateRole(null);
+    setLoggedOut(true);
     setProfile(undefined);
     setStatus("unauthenticated");
   }, []);
@@ -137,6 +147,8 @@ export function CollectorAuthProvider({
     async (session: CollectorSessionInput) => {
       await completeCollectorSession(session);
       invalidationStarted.current = false;
+      setEstateRole(null);
+      setLoggedOut(false);
       setProfile(toProfile(session.agent));
       setStatus("authenticated");
     },
@@ -146,6 +158,8 @@ export function CollectorAuthProvider({
   const beginPasswordChange = useCallback(
     async (session: CollectorSessionInput) => {
       await storePendingCollectorSession(session);
+      setEstateRole(null);
+      setLoggedOut(false);
       setProfile(undefined);
       setStatus("password-change");
     },
@@ -157,6 +171,8 @@ export function CollectorAuthProvider({
       await setActiveMobileRole(role);
       setProfile(undefined);
       setStatus("unauthenticated");
+      setLoggedOut(false);
+      setEstateRole(role);
     },
     [],
   );
@@ -194,6 +210,8 @@ export function CollectorAuthProvider({
   const value = useMemo(
     () => ({
       status,
+      estateRole,
+      loggedOut,
       profile,
       authenticate,
       beginPasswordChange,
@@ -203,6 +221,8 @@ export function CollectorAuthProvider({
     }),
     [
       status,
+      estateRole,
+      loggedOut,
       profile,
       authenticate,
       beginPasswordChange,
