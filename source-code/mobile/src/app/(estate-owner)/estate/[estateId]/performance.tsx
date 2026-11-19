@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { differenceInCalendarDays, format, subDays, subMonths } from "date-fns";
 import Svg, { Circle, Line, Polygon, Polyline, Text as SvgText } from "react-native-svg";
 
@@ -9,15 +9,42 @@ import { AppText } from "@/components/ui";
 import { colors } from "@/theme";
 import { useSavedEstateWorkers } from "@/data/estateWorkers";
 import { useEstateStore } from "@/store/estateStore";
+import { getOwnedEstates, type OwnedEstate } from "@/app/services/api/estate-owner.api";
 
 export default function EstatePerformance() {
   const { estateId } = useLocalSearchParams<{ estateId: string }>();
-  const estate = useEstateStore((state) => state.estates.find((profile) => profile.id === estateId));
+  const localEstate = useEstateStore((state) => state.estates.find((profile) => profile.id === estateId));
+  const [backendEstate, setBackendEstate] = useState<OwnedEstate | null>(null);
+  const [estateLoading, setEstateLoading] = useState(true);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setEstateLoading(true);
+    setBackendEstate(null);
+    void getOwnedEstates().then((estates) => {
+      if (active) setBackendEstate(estates.find((item) => String(item.id) === estateId) ?? null);
+    }).catch(() => {
+      if (active) setBackendEstate(null);
+    }).finally(() => {
+      if (active) setEstateLoading(false);
+    });
+    return () => { active = false; };
+  }, [estateId]));
+  const estate = localEstate ?? (backendEstate ? {
+    id: String(backendEstate.id), name: backendEstate.name, location: backendEstate.location,
+    areaAcres: 0, grade: "Not graded" as const, imageSrc: "",
+    managerName: backendEstate.managerName ?? "Estate manager", managerPhone: backendEstate.managerPhone ?? "",
+    factories: [], workersActive: 0, workersTotal: 0, workers: [],
+    weeklyPluckedWeightsKg: [], recentActivities: [],
+  } : null);
   const records = useEstateStore((state) => state.pluckingByEstate[estateId]);
   const workers = useSavedEstateWorkers(estate?.id);
   const [period, setPeriod] = useState<"week" | "month">("month");
   const [allWorkers, setAllWorkers] = useState(false);
   const [allActivities, setAllActivities] = useState(false);
+
+  if (!estate && estateLoading) {
+    return <EstatePage title="Estate performance"><AppText>Loading estate…</AppText></EstatePage>;
+  }
 
   if (!estate) {
     return <EstatePage title="Estate performance"><AppText>Estate not found.</AppText></EstatePage>;
@@ -70,7 +97,7 @@ export default function EstatePerformance() {
 
   return (
     <EstatePage title="Estate performance">
-      <AppText variant="heading" style={ui.bold}>{estate.name}</AppText>
+      <AppText variant="subHeading" style={ui.bold}>{estate.name}</AppText>
       <View style={styles.period}>
         {(["week", "month"] as const).map((option) => (
           <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected: period === option }}
