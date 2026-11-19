@@ -8,6 +8,8 @@ export interface OwnedEstate {
   location: string;
   ytdDeliveriesKg: string;
   managerName: string | null;
+  managerPhone: string | null;
+  managerNic: string | null;
 }
 
 export async function getOwnedEstates() {
