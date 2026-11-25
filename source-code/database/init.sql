@@ -22,6 +22,26 @@ CREATE TABLE users (
     created_at    TIMESTAMP DEFAULT NOW()
 );
 
+-- Password-reset OTP requests; only an HMAC hash is stored. The partial unique
+-- index permits one active code per account and purpose.
+CREATE TABLE otp_verifications (
+    id             SERIAL PRIMARY KEY,
+    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    otp_hash       VARCHAR(255) NOT NULL,
+    purpose        VARCHAR(40) NOT NULL,
+    expires_at     TIMESTAMPTZ NOT NULL,
+    attempt_count  INTEGER NOT NULL DEFAULT 0
+        CHECK (attempt_count >= 0),
+    is_used        BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active      BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX uq_otp_verifications_active_user_purpose
+    ON otp_verifications (user_id, purpose)
+    WHERE is_active = TRUE;
+
 -- ─── ESTATE SIDE ─────────────────────────────────────────────────
 
 CREATE TABLE tea_estate_owners (

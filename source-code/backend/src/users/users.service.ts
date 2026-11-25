@@ -216,4 +216,18 @@ export class UsersService {
       estate: estateManager.estate?.name,
     };
   }
+
+  async hasEstateOwnerProfile(userId: number): Promise<boolean> {
+    return this.estateOwnersRepository.exists({ where: { userId } });
+  }
+
+  async hasActiveEstateManagerProfile(userId: number): Promise<boolean> {
+    const manager = await this.estateManagersRepository
+      .createQueryBuilder('estateManager')
+      .innerJoin('estateManager.employee', 'employee')
+      .where('employee.user_id = :userId', { userId })
+      .andWhere('(employee.is_active IS NULL OR employee.is_active = TRUE)')
+      .getOne();
+    return manager !== null;
+  }
 }

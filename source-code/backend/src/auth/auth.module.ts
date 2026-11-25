@@ -12,11 +12,14 @@ import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { EmployeeEntity } from '../employees/employee.entity';
 import { User } from '../users/user.entity';
 import { UsersModule } from '../users/users.module';
+import { OtpVerification } from './otp-verification.entity';
 import { AgentJwtStrategy } from './agent-jwt.strategy';
 import { AgentSessionInterceptor } from './agent-session.interceptor';
 import { AuthController } from './auth.controller';
 import { AuthMobileController } from './auth.mobile.controller';
 import { AuthService } from './auth.service';
+import { OtpDeliveryService } from './otp-delivery.service';
+import { OtpRequestService } from './otp-request.service';
 import { JwtStrategy } from './jwt.strategy';
 
 @Module({
@@ -30,6 +33,7 @@ import { JwtStrategy } from './jwt.strategy';
       RolePermissionEntity,
       CollectionAgentEntity,
       EmployeeEntity,
+      OtpVerification,
       User,
     ]),
     PassportModule,
@@ -50,6 +54,8 @@ import { JwtStrategy } from './jwt.strategy';
   controllers: [AuthController, AuthMobileController],
   providers: [
     AuthService,
+    OtpDeliveryService,
+    OtpRequestService,
     JwtStrategy,
     AgentJwtStrategy,
     AgentDirectoryService,
