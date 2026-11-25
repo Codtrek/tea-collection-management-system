@@ -20,6 +20,7 @@ import {
   officer,
   TODAY,
 } from './testing/fertilizer-harness';
+import { atTheSameMoment } from '../testing/tx-fakes';
 
 // TODAY (2026-10-09) is a Friday. Every route runs daily in the harness, so markReady lands on
 // the next day; agent 1 permanently holds Route 1 (Green Valley's route) unless a spec says not.
@@ -222,8 +223,18 @@ describe('1. approval commits stock FEFO', () => {
 });
 
 describe('decisions at the same moment, and a failed audit write', () => {
-  const officer2 = { name: 'N. Perera', role: 'Officer', sub: 110 };
-  const manager2 = { name: 'T. Silva', role: 'Manager', sub: 111 };
+  const officer2 = {
+    name: 'N. Perera',
+    role: 'Officer',
+    sub: 110,
+    factoryId: 1,
+  };
+  const manager2 = {
+    name: 'T. Silva',
+    role: 'Manager',
+    sub: 111,
+    factoryId: 1,
+  };
   const decisions = (h: ReturnType<typeof scenario>) =>
     (h.audit.write.mock.calls as Array<[unknown, { action: string }]>).filter(
       ([, input]) => /approved|rejected/i.test(input.action),
@@ -1143,5 +1154,84 @@ describe("the agent app and another factory's fertilizer (F3)", () => {
       NotFoundException,
     );
     expect((await h.openAttempt(id)).agentConfirmQtyKg).toBeNull();
+  });
+});
+
+describe('fertilizer money is separated by factory (F4)', () => {
+  const officerB = { ...officer, sub: 200, factoryId: 2 };
+  const managerB = { ...manager, sub: 201, factoryId: 2 };
+
+  /** A delivered bank-paid request owing Rs. 9,000. */
+  async function owing() {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.ready(100, { method: 'bank' });
+    await h.delivery.handover(id, 100, officer, at(D1));
+    await h.delivered(1, (await h.openAttempt(id)).id, 100, at(D1));
+    return { h, id };
+  }
+
+  it("another factory's payment is 404, and no payment row is written", async () => {
+    const { h, id } = await owing();
+    await expect(
+      h.requestService.recordPayment(
+        id,
+        { amount: 1000, paidOn: D1, method: 'cash' },
+        officerB,
+        at(D1),
+      ),
+    ).rejects.toThrow(new NotFoundException(`No fertilizer request "${id}".`));
+    expect(h.payments.rows).toEqual([]);
+  });
+
+  it('two payments at the same moment can’t together pay more than is owed', async () => {
+    const { h, id } = await owing();
+    const pay = (amount: number) => () =>
+      h.requestService.recordPayment(
+        id,
+        { amount, paidOn: D1, method: 'cash' },
+        officer,
+        at(D1),
+      );
+    const { won, refused } = await atTheSameMoment(pay(6000), pay(6000));
+    expect(won).toHaveLength(1);
+    expect(refused).toEqual([
+      expect.objectContaining({ message: 'Only Rs. 3000 is outstanding.' }),
+    ]);
+    expect(h.payments.rows).toHaveLength(1);
+    expect(h.payments.rows[0].factoryId).toBe(1);
+  });
+
+  it("another factory's payment-method change is 404, and the method stays", async () => {
+    const h = scenario();
+    const id = await h.request(50);
+    await expect(
+      h.requestService.setPaymentMethod(id, 'cash', officerB, NOW),
+    ).rejects.toThrow(new NotFoundException(`No fertilizer request "${id}".`));
+    expect(h.requests.rows[0].paymentMethod).toBe('deduct');
+  });
+
+  it("another factory's Manager gets 404 on the sign-off: still waiting, the stock still committed", async () => {
+    const h = scenario();
+    h.batch({ qty: 1000, expiry: '2027-01-01' });
+    const id = await h.request(600);
+    await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
+    for (const decision of ['approve', 'reject'] as const) {
+      await expect(
+        h.requestService.managerDecide(
+          id,
+          { decision, reason: 'not ours' },
+          managerB,
+          NOW,
+        ),
+      ).rejects.toThrow(
+        new NotFoundException(`No fertilizer request "${id}".`),
+      );
+    }
+    const detail = await h.view.detail(h.requests.rows[0].id);
+    expect(detail).toMatchObject({
+      status: 'Awaiting manager approval',
+      committedKg: 600,
+    });
   });
 });

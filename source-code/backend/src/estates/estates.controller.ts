@@ -136,6 +136,7 @@ export class EstatesController {
   @Scope('factory', 'money')
   @Get('advances')
   listAdvances(
+    @Req() req: AuthedRequest,
     @Query('search') search?: string,
     @Query('routeId') routeId?: string,
     @Query('status') status?: string,
@@ -147,28 +148,34 @@ export class EstatesController {
   ): Promise<EstateAdvanceListResult> {
     const day = (d?: string) =>
       d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : undefined;
-    return this.advanceView.list({
-      search,
-      routeId: routeId ? Number(routeId) : undefined,
-      status: ESTATE_ADVANCE_STATUSES.includes(
-        status as EstateAdvanceRecoveryStatus,
-      )
-        ? (status as EstateAdvanceRecoveryStatus)
-        : undefined,
-      issuedBy: issuedBy || undefined,
-      from: day(from),
-      to: day(to),
-      page: page ? Number(page) : undefined,
-      pageSize: limit !== undefined ? Number(limit) : undefined,
-    });
+    return this.advanceView.list(
+      {
+        search,
+        routeId: routeId ? Number(routeId) : undefined,
+        status: ESTATE_ADVANCE_STATUSES.includes(
+          status as EstateAdvanceRecoveryStatus,
+        )
+          ? (status as EstateAdvanceRecoveryStatus)
+          : undefined,
+        issuedBy: issuedBy || undefined,
+        from: day(from),
+        to: day(to),
+        page: page ? Number(page) : undefined,
+        pageSize: limit !== undefined ? Number(limit) : undefined,
+      },
+      actorFactoryId(req.user),
+    );
   }
 
   /** One advance: its deduction schedule and which settlement recovered each part. */
   @RequirePermission('estateAdvances')
   @Scope('factory', 'money')
   @Get('advances/:aid')
-  advanceDetail(@Param('aid') aid: string): Promise<EstateAdvanceDetail> {
-    return this.advanceView.detail(aid);
+  advanceDetail(
+    @Param('aid') aid: string,
+    @Req() req: AuthedRequest,
+  ): Promise<EstateAdvanceDetail> {
+    return this.advanceView.detail(aid, actorFactoryId(req.user));
   }
 
   /** §4 — ask to change the plan; someone else approves. Processed periods never change. */
@@ -239,6 +246,7 @@ export class EstatesController {
   @Scope('factory', 'money')
   @Get('settlements')
   listSettlements(
+    @Req() req: AuthedRequest,
     @Query('month') month?: string,
     @Query('search') search?: string,
     @Query('routeId') routeId?: string,
@@ -251,33 +259,39 @@ export class EstatesController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<SettlementListResult> {
-    return this.settlementView.list({
-      month:
-        month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : ALL_PERIODS,
-      search,
-      routeId: routeId ? Number(routeId) : undefined,
-      status:
-        status === 'Pending' || status === 'Processed' || status === 'Legacy'
-          ? status
+    return this.settlementView.list(
+      {
+        month:
+          month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : ALL_PERIODS,
+        search,
+        routeId: routeId ? Number(routeId) : undefined,
+        status:
+          status === 'Pending' || status === 'Processed' || status === 'Legacy'
+            ? status
+            : undefined,
+        method: method === 'bank' || method === 'cash' ? method : undefined,
+        nonPositive: nonPositive === 'true' || nonPositive === '1',
+        noBank: noBank === 'true' || noBank === '1',
+        sort: SETTLEMENT_SORTS.includes(sort as SettlementSort)
+          ? (sort as SettlementSort)
           : undefined,
-      method: method === 'bank' || method === 'cash' ? method : undefined,
-      nonPositive: nonPositive === 'true' || nonPositive === '1',
-      noBank: noBank === 'true' || noBank === '1',
-      sort: SETTLEMENT_SORTS.includes(sort as SettlementSort)
-        ? (sort as SettlementSort)
-        : undefined,
-      dir: dir === 'asc' || dir === 'desc' ? dir : undefined,
-      page: page ? Number(page) : undefined,
-      limit: limit !== undefined ? Number(limit) : undefined,
-    });
+        dir: dir === 'asc' || dir === 'desc' ? dir : undefined,
+        page: page ? Number(page) : undefined,
+        limit: limit !== undefined ? Number(limit) : undefined,
+      },
+      actorFactoryId(req.user),
+    );
   }
 
   /** "Owners not yet settled" — active owners who delivered in `month` with no settlement row. */
   @RequirePermission('estateOwners')
   @Scope('factory', 'money')
   @Get('settlements/unsettled')
-  unsettledOwners(@Query('month') month: string): Promise<UnsettledOwner[]> {
-    return this.settlementView.unsettled(month);
+  unsettledOwners(
+    @Query('month') month: string,
+    @Req() req: AuthedRequest,
+  ): Promise<UnsettledOwner[]> {
+    return this.settlementView.unsettled(month, actorFactoryId(req.user));
   }
 
   /** Whether transport can be charged for a settlement period (Administration-Addendum §4). */
@@ -298,8 +312,11 @@ export class EstatesController {
   @RequirePermission('estateOwners')
   @Scope('factory', 'money')
   @Get('settlements/run')
-  settlementRun(@Query('month') month: string): Promise<SettlementRun> {
-    return this.generator.run(month);
+  settlementRun(
+    @Query('month') month: string,
+    @Req() req: AuthedRequest,
+  ): Promise<SettlementRun> {
+    return this.generator.run(month, actorFactoryId(req.user));
   }
 
   /** "Prepare settlements for <month>": create or recalculate the drafts. */
@@ -334,8 +351,11 @@ export class EstatesController {
   @RequirePermission('estateOwners')
   @Scope('factory', 'money')
   @Get('settlements/:sid')
-  settlementDetail(@Param('sid') sid: string): Promise<SettlementDetail> {
-    return this.settlementView.detail(sid);
+  settlementDetail(
+    @Param('sid') sid: string,
+    @Req() req: AuthedRequest,
+  ): Promise<SettlementDetail> {
+    return this.settlementView.detail(sid, actorFactoryId(req.user));
   }
 
   /**

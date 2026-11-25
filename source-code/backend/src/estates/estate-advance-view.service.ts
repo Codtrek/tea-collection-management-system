@@ -83,9 +83,13 @@ export class EstateAdvanceViewService {
     private readonly settlementRepo: Repository<SettlementEntity>,
   ) {}
 
-  async list(q: EstateAdvanceQuery): Promise<EstateAdvanceListResult> {
+  /** The caller's factory's estate advances only. */
+  async list(
+    q: EstateAdvanceQuery,
+    factoryId: number,
+  ): Promise<EstateAdvanceListResult> {
     const [advances, recoveries, facts] = await Promise.all([
-      this.advanceRepo.find(),
+      this.advanceRepo.find({ where: { factoryId } }),
       this.recoveryRepo.find(),
       this.settlementView.estateFacts(),
     ]);
@@ -100,13 +104,19 @@ export class EstateAdvanceViewService {
     return buildAdvanceList(rows, recoveries, q);
   }
 
-  async detail(id: string): Promise<EstateAdvanceDetail> {
-    const advance = await this.advanceRepo.findOne({ where: { id } });
+  /** One of the caller's factory's advances; another factory's is 404, like a missing one. */
+  async detail(id: string, factoryId: number): Promise<EstateAdvanceDetail> {
+    const advance = await this.advanceRepo.findOne({
+      where: { id, factoryId },
+    });
     if (!advance) throw new NotFoundException(`No estate advance "${id}".`);
     const [facts, recoveries, settlements, reschedules] = await Promise.all([
       this.settlementView.estateFacts(),
       this.recoveryRepo.find({ where: { advanceId: id } }),
-      this.settlementRepo.find({ where: { estateId: advance.estateId } }),
+      // only this factory's settlements of the estate (an estate can have worked with another)
+      this.settlementRepo.find({
+        where: { estateId: advance.estateId, factoryId },
+      }),
       this.plans.reschedules(id),
     ]);
     const own = recoveries.filter((r) => r.advanceId === id);

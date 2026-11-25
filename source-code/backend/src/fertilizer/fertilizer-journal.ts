@@ -9,6 +9,8 @@ export interface FlowActor {
   name: string;
   role: string;
   sub?: number | null;
+  /** the portal user's factory, from the session check (never from the token) */
+  factoryId?: number;
 }
 
 export const SYSTEM: FlowActor = { name: 'System', role: 'System' };

@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
+import { actorFactoryId } from '../auth/session-check';
+import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
 import { AuditService } from '../audit/audit.service';
 import { toRequester } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
@@ -126,7 +128,7 @@ export class PayAdjustmentService {
       'prepare pay changes',
       'payRates',
     );
-    return (await this.compute(dto, now)).view;
+    return (await this.compute(dto, actorFactoryId(actor), now)).view;
   }
 
   async prepare(
@@ -144,11 +146,13 @@ export class PayAdjustmentService {
     if (reason.length < 3) {
       throw new BadRequestException('Say why pay is changing.');
     }
-    const { view, preview: p } = await this.compute(dto, now);
+    const factoryId = actorFactoryId(actor);
+    const { view, preview: p } = await this.compute(dto, factoryId, now);
     const why = blockers(p, !!dto.decreaseAgreement);
     if (why.length) throw new BadRequestException(why.join(' '));
     const saved = await this.adjustments.save(
       this.adjustments.create({
+        factoryId,
         status: 'pending',
         scope: dto.scope,
         role: dto.scope === 'role' ? (dto.role ?? null) : null,
@@ -195,9 +199,10 @@ export class PayAdjustmentService {
       recordHref: HREF,
       details: `${describeChange(this.spec(saved))} for ${view.lines.length} employee${view.lines.length === 1 ? '' : 's'} from ${dto.effectiveDate}; monthly cost ${signed(p.totalMonthlyChange)} — ${reason}`,
     });
-    return this.toPublic(await this.find(saved.id), actor);
+    return this.toPublic(await this.find(saved.id, factoryId), actor);
   }
 
+  /** The caller's factory's pay changes only. */
   async list(actor: Actor): Promise<PublicPayAdjustment[]> {
     await this.access.require(
       actor.role,
@@ -206,6 +211,7 @@ export class PayAdjustmentService {
       'payRates',
     );
     const rows = await this.adjustments.find({
+      where: { factoryId: actorFactoryId(actor) },
       relations: { lines: true },
       order: { requestedAt: 'DESC' },
     });
@@ -229,16 +235,20 @@ export class PayAdjustmentService {
     // written together or not at all. The audit entry is the last write and is fail-closed (a
     // money decision): if it fails, the whole decision rolls back. The row lock makes a second
     // decision on the same change (another approval, or a rejection) wait for this one, then find
-    // it is no longer pending.
+    // it is no longer pending. The factory check is the locked read itself: another factory's
+    // change is 404 inside the transaction, before anything is written.
+    const factoryId = actorFactoryId(actor);
     const changed = await this.adjustments.manager.transaction(async (m) => {
       const repo = m.getRepository(PayAdjustmentEntity);
       // FOR UPDATE can't lock through the lines join, so lock the row first, then load it
-      const locked = await repo.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!locked) throw new NotFoundException(`Pay change #${id} not found.`);
-      const adj = await this.find(id, repo);
+      await loadOwnedForUpdate(
+        m,
+        PayAdjustmentEntity,
+        id,
+        factoryId,
+        `Pay change #${id} not found.`,
+      );
+      const adj = await this.find(id, factoryId, repo);
       if (adj.status !== 'pending') {
         throw new ConflictException(
           `Pay change #${id} has already been ${adj.status}.`,
@@ -288,6 +298,7 @@ export class PayAdjustmentService {
           rounding: adj.rounding,
           effectiveDate: adj.effectiveDate,
         },
+        factoryId,
         now,
       );
       const why = blockers(p, adj.decreaseAgreement);
@@ -328,7 +339,7 @@ export class PayAdjustmentService {
     // decision is committed (its reads can't see uncommitted rows). If it fails, the decision
     // stands and the next refresh repairs it.
     if (changed) await this.payRates.refreshCache(changed, now);
-    return this.toPublic(await this.find(id), actor);
+    return this.toPublic(await this.find(id, factoryId), actor);
   }
 
   /* ── helpers ── */
@@ -443,15 +454,17 @@ export class PayAdjustmentService {
       : null;
   }
 
+  /** Only the factory's own employees can be in a change (an id from elsewhere is left out). */
   private async compute(
     dto: PayAdjustmentDto,
+    factoryId: number,
     now: Date,
   ): Promise<{ preview: Preview; view: PublicPreview }> {
     const today = localDate(now);
     const [people, versions, runs, settings] = await Promise.all([
-      this.employees.find(),
+      this.employees.find({ where: { factoryId } }),
       this.payRates.versions(),
-      this.payroll.find({ where: { status: 'Processed' } }),
+      this.payroll.find({ where: { status: 'Processed', factoryId } }),
       this.settings.get(),
     ]);
     const active = people.filter((e) => e.status === 'Active');
@@ -517,10 +530,11 @@ export class PayAdjustmentService {
 
   private async find(
     id: number,
+    factoryId: number,
     repo: Repository<PayAdjustmentEntity> = this.adjustments,
   ): Promise<PayAdjustmentEntity> {
     const adj = await repo.findOne({
-      where: { id },
+      where: { id, factoryId },
       relations: { lines: true },
     });
     if (!adj) throw new NotFoundException(`Pay change #${id} not found.`);
