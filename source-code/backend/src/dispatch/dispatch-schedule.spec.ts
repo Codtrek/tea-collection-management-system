@@ -34,7 +34,7 @@ describe('dispatch board with route schedules', () => {
   it('shows an unscheduled route as not scheduled, with no agent and no stops', async () => {
     const h = scenario();
     h.record({ routeId: 1, kg: 50, status: 'approved' }); // a stray record on a non-run day
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     expect(board.routes.find((r) => r.routeId === 1)).toMatchObject({
       scheduled: false,
       nextCollectionDay: '2026-10-12',
@@ -50,7 +50,7 @@ describe('dispatch board with route schedules', () => {
 
   it('lists each agent’s scheduled route for the date, and all routes he holds', async () => {
     const h = scenario();
-    const today = await h.dispatch.board(NOW);
+    const today = await h.dispatch.board(1, NOW);
     expect(today.agents.find((a) => a.agentId === 1)).toMatchObject({
       routeId: 2,
       routeName: 'Route 2',
@@ -62,7 +62,7 @@ describe('dispatch board with route schedules', () => {
     });
 
     // Monday: agent 1 runs Route 1, and agent 3 (Friday-only) has nothing to run
-    const monday = await h.dispatch.board(NOW, '2026-10-12');
+    const monday = await h.dispatch.board(1, NOW, '2026-10-12');
     expect(monday.date).toBe('2026-10-12');
     expect(monday.agents.find((a) => a.agentId === 1)).toMatchObject({
       routeId: 1,
@@ -84,7 +84,7 @@ describe('dispatch board with route schedules', () => {
   it('only raises missed check-ins for agents with a route scheduled today', async () => {
     const h = scenario();
     h.pattern(4, [MON]); // agent 4's route doesn't run today
-    const board = await h.dispatch.board(NOW); // 09:30 > 06:00 cutoff
+    const board = await h.dispatch.board(1, NOW); // 09:30 > 06:00 cutoff
     expect(board.missedCheckins.map((m) => m.agentId).sort()).toEqual([1, 3]);
   });
 });
@@ -93,7 +93,7 @@ describe('covers and reassignment on scheduled dates', () => {
   it('refuses cover candidates, a cover request and a today-only reassignment for a route not scheduled today', async () => {
     const h = scenario();
     await h.dispatch.markAbsent(1, 'Fever', officer, NOW);
-    await expect(h.dispatch.candidates(1, NOW)).rejects.toThrow(
+    await expect(h.dispatch.candidates(1, 1, NOW)).rejects.toThrow(
       /Route 1 isn't scheduled today \(next collection day: 2026-10-12\)/,
     );
     await expect(
@@ -107,7 +107,7 @@ describe('covers and reassignment on scheduled dates', () => {
   it('allows a cover for the absent agent’s route that does run today, ranking the free agent first', async () => {
     const h = scenario();
     await h.dispatch.markAbsent(1, 'Fever', officer, NOW);
-    const ranked = await h.dispatch.candidates(2, NOW);
+    const ranked = await h.dispatch.candidates(2, 1, NOW);
     // agents 2 and 5 hold no route that runs today; agent 3 runs Route 3 (a neighbour of nothing here)
     expect(ranked.map((c) => [c.agentId, c.free])).toEqual([
       [2, true],
@@ -129,7 +129,7 @@ describe('covers and reassignment on scheduled dates', () => {
     await h.dispatch.reassign(2, { agentId: 3, scope: 'today' }, officer, NOW);
     // agent 3 runs Route 3 and now covers Route 2 — he can't take a second cover today
     await h.dispatch.markAbsent(4, undefined, officer, minutesAfter(NOW, 1));
-    const ids = (await h.dispatch.candidates(4, minutesAfter(NOW, 2))).map(
+    const ids = (await h.dispatch.candidates(4, 1, minutesAfter(NOW, 2))).map(
       (c) => c.agentId,
     );
     expect(ids).not.toContain(3);
@@ -138,7 +138,7 @@ describe('covers and reassignment on scheduled dates', () => {
 });
 
 describe('exception entry and the agent’s stops', () => {
-  const seedEstate = (h: ReturnType<typeof buildHarness>) =>
+  const seedEstate = (h: ReturnType<typeof buildHarness>) => {
     h.estates.seed({
       id: 7,
       name: 'Hilltop Estate',
@@ -146,24 +146,31 @@ describe('exception entry and the agent’s stops', () => {
       routeName: 'Route 1',
       selfDelivery: false,
     } as never);
+    // factory 1 works with the estate (an approved link)
+    h.estateLinks.seed({
+      estateId: 7,
+      factoryId: 1,
+      status: 'approved',
+    } as never);
+  };
 
   it('shows the next scheduled date and its agent when the route doesn’t run that day', async () => {
     const h = scenario();
     seedEstate(h);
-    expect(await h.dispatch.routeAgentForEstate(7, TODAY)).toMatchObject({
+    expect(await h.dispatch.routeAgentForEstate(7, TODAY, 1)).toMatchObject({
       routeId: 1,
       scheduled: false,
       nextScheduledDate: '2026-10-12',
       nextAgent: { agentId: 1, name: 'R. Senanayake', covering: false },
       agent: null,
     });
-    expect(await h.dispatch.routeAgentForEstate(7, '2026-10-12')).toMatchObject(
-      {
-        scheduled: true,
-        nextScheduledDate: null,
-        agent: { agentId: 1 },
-      },
-    );
+    expect(
+      await h.dispatch.routeAgentForEstate(7, '2026-10-12', 1),
+    ).toMatchObject({
+      scheduled: true,
+      nextScheduledDate: null,
+      agent: { agentId: 1 },
+    });
   });
 
   it('lists only the agent’s routes that run today', async () => {
