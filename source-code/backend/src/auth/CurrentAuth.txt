@@ -1321,3 +1321,267 @@ For robust recovery, use one database update/transaction that replaces the hash,
 6. Address Estate Owner/Manager token version enforcement so recovery truly revokes their existing tokens, and resolve the duplicate `/auth/mobile/login` declaration. Keep the existing Agent and factory JWT strategies role-separated.
 7. Add focused tests for exact/canonical phone lookup, account eligibility, enumeration-safe behavior, OTP expiry/guessing/replay, one-time grant use, lockout clearing, token invalidation by role, and login with the new password.
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Focused authentication findings (2026-11-26)
+
+This is an investigation-only follow-up for the duplicate mobile login route, Estate Owner/Manager
+session invalidation, and phone canonicalization. No implementation behavior is changed here.
+
+### 1. Duplicate `POST /auth/mobile/login`
+
+- `AuthController` in `auth.controller.ts` declares `@Controller('auth')` and
+  `@Post('mobile/login')`. Its `mobileLogin()` calls `AuthService.mobileLogin()`, which explicitly
+  allows `estate_owner`, `estate_manager`, and `collection_agent`; agents are sent through
+  `agentLoginWithUser()`.
+- `AuthMobileController` in `auth.mobile.controller.ts` declares `@Controller('auth/mobile')` and
+  `@Post('login')`. Its `login()` currently calls `AuthService.login()`, not `mobileLogin()`.
+- Both therefore resolve to the same `POST /auth/mobile/login`. `AuthModule` registers
+  `controllers: [AuthController, AuthMobileController]` in that order. The app uses Nest's default
+  Express adapter (`main.ts` calls `NestFactory.create(AppModule)`). Nest registers both routes;
+  Express does not reject the duplicate, and dispatches the first matching route that completes
+  the response. Given the current controller registration order, `AuthController.mobileLogin()`
+  is the effective handler; the later `AuthMobileController.login()` is shadowed.
+- The distinction matters: the effective handler supports all three mobile roles. The shadowed
+  handler's `AuthService.login()` does not have the mobile-role allowlist or Agent-specific login
+  path; Collection Agent authentication would not be preserved by simply making it the sole
+  handler.
+- **Safest consolidation:** keep one route under the mobile-auth controller (the natural owner of
+  mobile registration and manager-registration routes), have that handler delegate to
+  `AuthService.mobileLogin()`, and remove the duplicate declaration from `AuthController`.
+  Preserve the response union and the existing role-specific dispatch. Add a route-level test that
+  proves Owner, Manager, and Agent accounts all still use this one endpoint.
+
+Relevant files/methods: `auth/auth.module.ts` (`AuthModule` controller order),
+`auth/auth.controller.ts` (`AuthController.mobileLogin`),
+`auth/auth.mobile.controller.ts` (`AuthMobileController.login`),
+`auth/auth.service.ts` (`mobileLogin`, `login`, `agentLoginWithUser`), and `main.ts`
+(`NestFactory.create`).
+
+### 2. Estate Owner/Manager session invalidation
+
+- `AuthService.loginWithUser()` issues Estate Owner and Estate Manager JWTs with `sub` and `role`
+  only. The factory-role branch includes `tv: user.token_version`; the two estate-role branches do
+  not. `AuthService.register()` also directly issues the newly registered Owner's token without
+  `tv`. The Estate Manager's account is created in `UsersService.createEstateManager()`; the
+  manager obtains a token through the mobile login branch.
+- The normal `JwtStrategy` calls `checkPortalSession()`, which checks `tv`, but it explicitly
+  rejects non-factory roles before that check. Estate tokens therefore cannot use this session
+  validation path.
+- The Owner-specific `AuthService.requireEstateOwner()` verifies token signature, Owner claim,
+  active DB account, and DB role, but never compares the JWT claim's `tv` with `users.token_version`.
+  `OwnedEstatesController` uses this helper.
+- `CollectionRequestController.authenticate()` verifies signature/expiry and parses `sub`, but
+  does not reload the User, check status/current DB role, or compare token version. Its collection
+  request operations accept both Owner and Manager roles, so this is the shared path through which
+  stale Owner and Manager tokens continue to work. A database version bump alone therefore does
+  not invalidate these tokens on that path.
+- Agent sessions are separate: `agentLoginWithUser()` calls `signAgentToken()` with the current
+  version, and `AgentJwtStrategy`/`checkAgentSession()` check it per request. Do not replace or
+  weaken that flow.
+- **Smallest safe correction:** include `tv: user.token_version ?? 0` in both estate-role branches
+  of `loginWithUser()` and in the Owner token created by `register()`. Add/reuse one mobile-session
+  validation helper that re-reads the user and enforces active status, current DB role matching the
+  allowed mobile role/claim, and `(payload.tv ?? 0) === (user.token_version ?? 0)`. Call it from
+  `requireEstateOwner()` and `CollectionRequestController.authenticate()` (or have those endpoints
+  use a shared guarded strategy implementing the same checks). Keep the Owner-only authorization
+  restriction in `requireEstateOwner()`.
+- No schema change is needed: `users.token_version` already exists and is incremented by password
+  change/reset and other invalidation flows. Legacy estate tokens without `tv` can be treated as
+  version 0; those accounts whose DB version has already advanced will need to sign in again, which
+  is the intended effect of invalidation. Agent login/session behavior remains unchanged.
+
+Relevant files/methods: `auth/auth.service.ts` (`loginWithUser`, `register`,
+`requireEstateOwner`), `auth/jwt-payload.interface.ts` (`JwtPayload.tv`), `auth/jwt.strategy.ts`
+and `auth/session-check.ts` (factory-only check), `estates/owned-estates.controller.ts`
+(`ownerId`), `collections/collection-requests/collection-request.controller.ts` (`authenticate`),
+`auth/agent-session.ts` (`checkAgentSession`/`signAgentToken`), and
+`auth/agent-jwt.strategy.ts`.
+
+### 3. Phone-number formats and canonicalization
+
+- `RegisterDto.phone` uses `@IsPhoneNumber('LK')`, but neither the DTO nor `AuthService.register()`
+  transforms the value. Registration passes the submitted string through `createEstateOwner()` to
+  `users.phone` unchanged. `RegisterEstateManagerDto` inherits the same phone field; the
+  `UsersService.createEstateManager()` transaction stores `dto.phone` unchanged.
+- Agent provisioning takes the HR `employee.contact` value and writes it unchanged to
+  `users.phone`. `CreateEmployeeDto.contact` currently accepts either `0` followed by nine digits
+  or `+94` followed by nine digits; `AgentProvisioningService.syncContact()` also copies it
+  verbatim. The agent contact is thus a second source that must be normalized together with the
+  login row.
+- `LoginDto.phone` is only checked as a string. `AuthService.login()`, `mobileLogin()`, and
+  `agentLogin()` pass it to `UsersService.findByPhone()`, whose repository query is exact equality
+  (`where: { phone }`). There is no normalization on login or in `findByPhone()`.
+- `users.phone` is `VARCHAR(15) UNIQUE NOT NULL`; the database has no phone-format check constraint.
+  The checked-in seeds and test fixtures use national-format 10-digit numbers such as
+  `0771234567`. Registration can also preserve an accepted international-format input, and Agent
+  provisioning accepts the two formats allowed by the employee contact regex. The code therefore
+  does not guarantee one format in stored rows. I did not query a live database, so the exact
+  distribution of non-seed production rows cannot be established from the repository alone.
+- **Recommended canonical form:** E.164 for Sri Lanka, `+94` followed by the national number with
+  its leading `0` removed; for example, `0771234567` becomes `+94771234567`. Normalize validated
+  national and international inputs to this form on every account-creation/update path, and
+  normalize login input before lookup. Keep phone values as strings (never numeric), preserving
+  the leading digits and `+`.
+- **Safe rollout:** first inventory existing `users.phone` values and compute their canonical
+  equivalents; identify and resolve collisions before any update because `users.phone` is unique.
+  Deploy lookup compatibility that can resolve both canonical and existing local forms (and fails
+  explicitly if a candidate is ambiguous), while new/updated values are canonicalized. Migrate
+  `users.phone` and linked contact fields (`employees.contact` and `tea_estate_owners.contact`)
+  consistently, respecting the existing uniqueness rules; then verify every provisioned Agent's
+  employee contact matches its user phone. Once migration and account-login checks pass, remove
+  legacy lookup fallback. Do not merge colliding accounts automatically.
+
+Relevant files/methods: `auth/dto/register.dto.ts` (`RegisterDto.phone`),
+`auth/dto/register-estate-manager.dto.ts` (`RegisterEstateManagerDto`),
+`auth/dto/login.dto.ts` (`LoginDto`), `auth/auth.service.ts` (`register`, `mobileLogin`, `login`,
+`agentLogin`), `users/users.service.ts` (`findByPhone`, `createEstateOwner`, `createEstateManager`,
+`createUser`), `users/user.entity.ts` (`User.phone`), `employees/dto/create-employee.dto.ts`
+(`contact` validation), and `dispatch/agent-provisioning.service.ts` (`provision`,
+`assertContactFree`, `syncContact`).
+
+### Recommended implementation order
+
+1. Inventory all stored `users.phone` and linked contact formats; identify canonicalization
+   collisions and decide how to resolve any before changing data.
+2. Consolidate `/auth/mobile/login` into one handler, preserving `AuthService.mobileLogin()` and
+   testing Estate Owner, Estate Manager, and Agent flows.
+3. Implement centralized phone normalization plus compatibility lookup, normalize every write and
+   login path, then migrate existing rows and remove the compatibility fallback only after
+   verification.
+4. Add Estate Owner/Manager `tv` claims at every token issuance site and enforce the DB-version
+   check on every estate-mobile request path; test legacy version-0 tokens and revocation after a
+   version bump while confirming Agent sessions remain intact.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Mobile login endpoint usage follow-up (2026-11-26)
+
+This follow-up checks the separate Collection Agent login endpoint against the shared mobile-login
+design. Investigation only; no implementation behavior is changed.
+
+### Findings
+
+1. **`POST /auth/agent/login` is still registered.**
+   `AuthController.agentLogin()` in `source-code/backend/src/auth/auth.controller.ts` maps this
+   route to `AuthService.agentLogin()`. It returns an Agent-specific result. It is separate from
+   the duplicate `POST /auth/mobile/login` declarations documented above.
+
+2. **The main shared login form uses `POST /auth/mobile/login` and handles all three roles.**
+   `source-code/mobile/src/app/auth/login.tsx` calls `login()` from
+   `source-code/mobile/src/app/services/api/auth.api.ts`. That API function posts to
+   `/auth/mobile/login`; the screen handles an Agent result (`"agent" in result`) as well as
+   Estate Owner and Estate Manager results. The endpoint's `AuthService.mobileLogin()` identifies
+   the DB role and delegates Collection Agents to `agentLoginWithUser()`.
+
+3. **The frontend also retains a separate Agent sign-in path that uses the old endpoint.**
+   `source-code/mobile/src/app/auth/collector-login.tsx` calls `loginAgent()` from `auth.api.ts`,
+   which posts to `/auth/agent/login`. This route is not just a dead file: the Stack registers
+   `auth/collector-login`; `source-code/mobile/src/data/userRoles.ts` routes the Collection Agent
+   role to it; and `source-code/mobile/src/utils/passwordRecovery.ts` routes Collection Agent
+   password-recovery return navigation to it. Thus the app has a shared login path capable of all
+   three roles, but its role-selection/recovery paths still send Agents through the dedicated
+   screen.
+
+4. **Backend service logic is shared; backend tests still exercise the dedicated service method.**
+   `AuthService.agentLogin()` calls `agentLoginWithUser()`, and `AuthService.mobileLogin()` also
+   calls that same private method when the DB role is `collection_agent`. The shared Agent logic
+   verifies the password and account status, checks `AgentDirectoryService.byUserId()` and
+   `roleByUserId()`, and issues the versioned Agent token via `signAgentToken()`. Agent API
+   requests continue to be checked by `AgentJwtStrategy` and `checkAgentSession()`, including the
+   database `token_version` comparison.
+   `auth/auth.service.spec.ts` directly tests `AuthService.agentLogin()` and its Agent-specific
+   validation outcomes. The repository search found no other backend service calling the public
+   `agentLogin()` method. The dispatch addendum and Users-Roles addendum still document
+   `/auth/agent/login`, including its first-sign-in/temporary-password behavior and throttle
+   coverage.
+
+5. **The dedicated login endpoint is redundant for new shared-form clients, but not safe to remove
+   immediately.**
+   Removing it now would break the current `/auth/collector-login` flow, and legacy clients may
+   also still call it. Agent session validation, password-change, and logout endpoints are separate
+   Agent API requirements and are not made obsolete by consolidating login.
+
+### Safest consolidation recommendation
+
+- Make `/auth/mobile/login` the one canonical login endpoint in the frontend and backend. Keep one
+  route declaration for it, with its handler calling `AuthService.mobileLogin()`; do not add a
+  third route or alter the role dispatch. This resolves the duplicate route described above while
+  preserving the shared endpoint's Agent-specific checks.
+- Do **not** remove `/auth/agent/login` as part of that consolidation. Retain it temporarily as a
+  compatibility endpoint calling the Agent-only `AuthService.agentLogin()` behavior, so old
+  clients continue receiving the Agent result and non-Agent accounts are not silently accepted
+  through the old URL.
+- Before eventual deprecation, migrate the Collection Agent role-selection route and
+  password-recovery return path to the shared login flow, remove the separate `loginAgent()` client
+  call and collector-specific login form only if its remaining UX is intentionally retired, and
+  update the endpoint documentation. Keep `/auth/agent/session`,
+  `/auth/agent/change-password`, `/auth/agent/logout`, `AgentJwtStrategy`, and
+  `checkAgentSession()`; they provide Agent session behavior, not an alternative login route.
+- After all supported clients no longer call `/auth/agent/login`, deprecate/remove that route in a
+  separately communicated compatibility change. Preserve `agentLoginWithUser()` and its
+  AgentDirectory and token-version checks regardless of whether the dedicated route remains.
+
+Relevant files/methods: `source-code/backend/src/auth/auth.controller.ts`
+(`agentLogin`, `mobileLogin`, Agent session endpoints),
+`source-code/backend/src/auth/auth.service.ts` (`agentLogin`, `mobileLogin`,
+`agentLoginWithUser`), `source-code/backend/src/auth/agent-session.ts`
+(`checkAgentSession`, `signAgentToken`),
+`source-code/backend/src/auth/agent-jwt.strategy.ts` (`validate`),
+`source-code/backend/src/auth/auth.service.spec.ts` (Agent login tests),
+`source-code/mobile/src/app/auth/login.tsx` (shared response dispatch),
+`source-code/mobile/src/app/auth/collector-login.tsx`,
+`source-code/mobile/src/app/services/api/auth.api.ts` (`login`, `loginAgent`),
+`source-code/mobile/src/data/userRoles.ts`,
+`source-code/mobile/src/utils/passwordRecovery.ts`,
+`source-code/mobile/src/app/_layout.tsx`, and
+`docs/specs/Collection-Agent-Dispatch-Addendum.md`.
+
+### Recommended order for the login-route work
+
+1. Consolidate the duplicate `/auth/mobile/login` route so exactly one handler calls
+   `AuthService.mobileLogin()`.
+2. Keep `/auth/agent/login` as a compatibility route while migrating the Collection Agent
+   role-selection and password-recovery paths to the shared login screen.
+3. Verify all three roles through the shared endpoint, including AgentDirectory eligibility,
+   temporary-password handling, Agent token version issuance, and token-version enforcement on
+   Agent requests; retain the dedicated Agent session/change-password/logout endpoints.
+4. Only after frontend and supported clients no longer use `/auth/agent/login`, deprecate or remove
+   that endpoint in a separate compatibility change.
+
+
+
+
