@@ -35,12 +35,6 @@
 An ssh tunnel on 5432/5433 makes the hosted database answer on `localhost`, where it can be mistaken for the local one. To pin the local database, use `?host=::1`, as in `DATABASE_URL=postgresql://tea@localhost:5433/tea_dev?host=::1`.
 
 **`.env`** (backend): `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `REDIS_URL`, `PORT`.
-For password-reset OTPs, set `OTP_EXPIRY_SECONDS` (default `300`) and preferably a dedicated
-`OTP_HASH_SECRET` (falls back to `JWT_SECRET`). In development, set
-`OTP_LOG_TO_CONSOLE=true` to print the generated OTP to the backend terminal; this is ignored in
-production. Production SMS delivery uses `OTP_SMS_ENDPOINT` and `OTP_SMS_API_KEY`, with optional
-`OTP_SMS_SENDER_ID`. The configured endpoint receives an authenticated JSON POST with `to`,
-`message`, and optional `senderId`; production endpoints must use HTTPS.
 
 **A fresh database**
 
@@ -54,23 +48,6 @@ npm run seed:demo       # optional: a few months of realistic demo data
 Both seeds refuse any database that isn't on this machine: they check the URL and the server's own address (`src/local-db-guard.ts`). Never run migrations or seeds against the hosted database; the team's pipeline does that.
 
 **Schema changes** go in a new migration class in `src/migrations/`. The entities must mirror the database exactly: `npm run migration:generate -- src/migrations/Check --dryrun` against a freshly migrated database must report no changes. The PR pipeline checks for schema drift.
-
-### Request a password-reset OTP
-
-After running migrations, start the backend with the development settings above and call:
-Replace the sample phone with one belonging to an active estate owner, estate manager, or
-collection agent; factory-side accounts are not eligible.
-
-```bash
-curl -X POST http://localhost:3000/auth/forgot-password/request-otp \
-  -H "Content-Type: application/json" \
-  -d "{\"phone\":\"0771234567\"}"
-```
-
-Eligible active estate-owner, estate-manager, and collection-agent accounts receive a
-`PASSWORD_RESET` code. The API response never includes the OTP; in local development it appears
-only in the backend terminal when `OTP_LOG_TO_CONSOLE=true`. The request is limited by the auth
-throttle. OTP verification and password resetting are not implemented by this endpoint.
 
 **Linting:** don't run `npm run lint` here. It runs `eslint --fix` over every file. Lint the files you changed with `npx eslint <files>`.
 

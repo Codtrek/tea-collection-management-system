@@ -14,22 +14,10 @@ import { JwtAuthGuard } from './jwt-auth.guard';
 import type { AgentJwtPayload, JwtPayload } from './jwt-payload.interface';
 import { SkipThrottle } from '@nestjs/throttler';
 import { PortalOnly } from './permissions';
-import { RequestPasswordResetOtpDto } from './dto/request-password-reset-otp.dto';
-import { OtpRequestService } from './otp-request.service';
 
 @Controller('auth')
 export class AuthController {
-  constructor(
-    private readonly authService: AuthService,
-    private readonly otpRequestService: OtpRequestService,
-  ) {}
-
-  @Post('forgot-password/request-otp')
-  requestPasswordResetOtp(
-    @Body() dto: RequestPasswordResetOtpDto,
-  ): Promise<{ message: string }> {
-    return this.otpRequestService.requestPasswordResetOtp(dto.phone);
-  }
+  constructor(private readonly authService: AuthService) {}
 
   @SkipThrottle({ short: true, medium: true, long:true })
   @Post('login')
