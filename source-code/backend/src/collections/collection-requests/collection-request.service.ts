@@ -28,7 +28,7 @@ export class CollectionRequestService {
       throw new ForbiddenException('Only estate owners can view this list.');
     }
     const { entities: estates, raw } = await this.estates.createQueryBuilder('estate')
-      .select(['estate.id', 'estate.name', 'estate.location', 'estate.ytdDeliveriesKg'])
+      .select(['estate.id', 'estate.name', 'estate.location', 'estate.areaAcres', 'estate.ytdDeliveriesKg'])
       .innerJoin(EstateOwnerEntity, 'owner', 'owner.id = estate.ownerId')
       .leftJoin(EstateManager, 'assignedManager', 'assignedManager.id = estate.managerId')
       .leftJoin(EstateEmployee, 'managerEmployee', 'managerEmployee.id = assignedManager.employee_id')
@@ -81,6 +81,8 @@ export class CollectionRequestService {
       .createQueryBuilder('request')
       .innerJoin('request.estate', 'estate')
       .addSelect(['estate.id', 'estate.name'])
+      .leftJoin('request.factory', 'factory')
+      .addSelect(['factory.id', 'factory.name'])
       .leftJoin('request.requestedBy', 'requester')
       .leftJoin(EstateOwnerEntity, 'requestOwner', "requestOwner.userId = requester.id AND requester.role = 'estate_owner'")
       .leftJoin(EstateEmployee, 'requestEmployee', "requestEmployee.user_id = requester.id AND requester.role = 'estate_manager'")
@@ -101,6 +103,8 @@ export class CollectionRequestService {
     const query = this.requests
       .createQueryBuilder('request')
       .innerJoin('request.estate', 'estate')
+      .leftJoin('request.factory', 'factory')
+      .addSelect(['factory.id', 'factory.name'])
       .where('request.id = :id', { id });
 
     if (role === 'Estate Owner') {
@@ -138,10 +142,27 @@ export class CollectionRequestService {
       throw new BadRequestException('Provide estateId, notes or teaWeightKg.');
     }
 
-    const changes: Partial<Pick<CollectionRequestEntity, 'estateId' | 'notes' | 'teaWeightKg'>> = {};
+    const changes: Partial<
+      Pick<
+        CollectionRequestEntity,
+        'estateId' | 'factoryId' | 'notes' | 'teaWeightKg'
+      >
+    > = {};
     if (dto.teaWeightKg !== undefined) changes.teaWeightKg = dto.teaWeightKg.toFixed(2);
-    if (dto.estateId !== undefined) changes.estateId = dto.estateId;
     if (dto.notes !== undefined) changes.notes = dto.notes?.trim() || null;
+    if (dto.estateId !== undefined) {
+      // moving the request to another estate moves it to that estate's factory
+      const owned = await this.ownedEstateIds(userId)
+        .andWhere('estate.id = :destination', { destination: dto.estateId })
+        .getExists();
+      if (!owned) {
+        throw new NotFoundException(
+          'The pending request or selected estate is unavailable.',
+        );
+      }
+      changes.estateId = dto.estateId;
+      changes.factoryId = await this.collectingFactory(dto.estateId);
+    }
 
     const estates = this.ownedEstateIds(userId);
     const update = this.requests.createQueryBuilder().update().set(changes)
@@ -207,18 +228,44 @@ export class CollectionRequestService {
         'You cannot request collection for this estate.',
       );
     }
-    // Multi-Factory-Addendum §4: only an approved link gives a factory to collect for
-    if (!(await this.approvedEstateIds([dto.estateId])).has(dto.estateId)) {
+    const factoryId = await this.collectingFactory(dto.estateId, dto.factoryId);
+
+    return this.requests.save({
+      estateId: dto.estateId,
+      factoryId,
+      requestedByUserId: userId,
+      teaWeightKg:
+        dto.teaWeightKg === undefined ? null : dto.teaWeightKg.toFixed(2),
+      notes: dto.notes?.trim() || null,
+      status: 'open',
+    });
+  }
+
+  /**
+   * Multi-Factory-Addendum §4: only an approved link gives a factory to collect for. With one
+   * approved factory it is that one; with several, the caller must choose one of them.
+   */
+  private async collectingFactory(
+    estateId: number,
+    requested?: number,
+  ): Promise<number> {
+    const links = await this.memberships.find({
+      where: { estateId, status: 'approved' },
+    });
+    if (links.length === 0) {
       throw new ConflictException(
         "This estate isn't linked to a factory yet. Ask a factory to take it first.",
       );
     }
-
-    return this.requests.save({
-      estateId: dto.estateId,
-      requestedByUserId: userId,
-      notes: dto.notes?.trim() || null,
-      status: 'open',
-    });
+    if (requested !== undefined) {
+      if (!links.some((l) => l.factoryId === requested)) {
+        throw new ConflictException("This estate doesn't supply that factory.");
+      }
+      return requested;
+    }
+    if (links.length > 1) {
+      throw new BadRequestException('Choose which factory should collect.');
+    }
+    return links[0].factoryId;
   }
 }

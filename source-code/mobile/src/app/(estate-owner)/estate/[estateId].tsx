@@ -1,51 +1,45 @@
-﻿import { useCallback, useState } from "react";
+﻿import { useState } from "react";
 import { Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Image } from "expo-image";
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { isToday } from "date-fns";
 
 import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-owner/EstatePage";
-import { RequestListItem } from "@/components/estate-owner";
-import { AppButton, AppInput, AppText, Avatar } from "@/components/ui";
+import { StatusPill } from "@/components/estate-owner";
+import { AppButton, AppInput, AppText, Avatar, OfflineBanner } from "@/components/ui";
 import { colors } from "@/theme";
 import { getAttendanceSavedAt, useSavedEstateWorkers } from "@/data/estateWorkers";
 import { useEstateStore } from "@/store/estateStore";
-import { getOwnedEstates, type OwnedEstate } from "@/app/services/api/estate-owner.api";
-import { getOwnerCollectionRequests, type OwnerCollectionRequest } from "@/app/services/api/collection-request.api";
+import { useOwnerOverview } from "@/hooks/useOwnerOverview";
+import type { OwnerCollectionRequest } from "@/app/services/api/collection-request.api";
+import { MEMBERSHIP_PILLS, approvedFactories, latestLinks, membershipLines } from "@/utils/membershipStatus";
 
 const formatTime = (time: number) => new Date(time).toLocaleTimeString("en-LK", { hour: "numeric", minute: "2-digit" });
 
+const REQUEST_PILLS: Record<OwnerCollectionRequest["status"], { label: string; tone: "warning" | "success" | "neutral" | "primary" }> = {
+  open: { label: "Waiting", tone: "warning" },
+  accepted: { label: "Accepted", tone: "primary" },
+  collected: { label: "Collected", tone: "success" },
+  delivered: { label: "Delivered", tone: "success" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
+};
+
 export default function EstateDetails() {
-  const { estateId, collectionFactory, collectionWeightKg, collectionRequestedAt } = useLocalSearchParams<{
-    estateId: string;
-    collectionFactory?: string;
-    collectionWeightKg?: string;
-    collectionRequestedAt?: string;
-  }>();
+  const { estateId } = useLocalSearchParams<{ estateId: string }>();
   const localEstate = useEstateStore((state) => state.estates.find((profile) => profile.id === estateId));
-  const [ownedEstate, setOwnedEstate] = useState<OwnedEstate | null>(null);
-  const [estateLoading, setEstateLoading] = useState(true);
-  const [estateLoadError, setEstateLoadError] = useState("");
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    setEstateLoading(true);
-    setEstateLoadError("");
-    void getOwnedEstates().then((estates) => {
-      if (!active) return;
-      const selected = estates.find((item) => String(item.id) === estateId);
-      setOwnedEstate(selected ?? null);
-      if (!selected) setEstateLoadError("This estate is unavailable.");
-    }).catch((cause: unknown) => {
-      if (active) setEstateLoadError(cause instanceof Error ? cause.message : "Could not load the estate.");
-    }).finally(() => { if (active) setEstateLoading(false); });
-    return () => { active = false; };
-  }, [estateId]));
+  const overview = useOwnerOverview();
+  const ownedEstate = overview.data?.estates.find((item) => String(item.id) === estateId) ?? null;
+  const estateLoading = overview.loading;
+  const estateLoadError = overview.error || (overview.data && !ownedEstate ? "This estate is unavailable." : "");
+  const links = overview.data ? latestLinks(overview.data.memberships, Number(estateId)) : [];
+  const collectors = overview.data ? approvedFactories(overview.data.memberships, Number(estateId)) : [];
+  const requests = (overview.data?.requests ?? []).filter((request) => String(request.estateId) === estateId).slice(0, 3);
   // Use database-backed name/location; the local store supplies extra fields not returned by this API yet.
   const estate = ownedEstate ? {
     ...(localEstate ?? {
-      id: String(ownedEstate.id), imageSrc: "", areaAcres: 0, grade: "Not graded" as const,
-      managerName: "Estate manager", managerPhone: "", factories: [], workersActive: 0,
+      id: String(ownedEstate.id), imageSrc: "", areaAcres: Number(ownedEstate.areaAcres ?? 0), grade: "Not graded" as const,
+      managerName: "Estate manager", managerPhone: "", workersActive: 0,
       workersTotal: 0, workers: [], weeklyPluckedWeightsKg: [], recentActivities: [],
     }),
     id: String(ownedEstate.id), name: ownedEstate.name, location: ownedEstate.location,
@@ -54,18 +48,22 @@ export default function EstateDetails() {
   const records = useEstateStore((state) => state.pluckingByEstate[estateId]);
   const updateEstate = useEstateStore((state) => state.updateEstate);
   const workers = useSavedEstateWorkers(estate?.id);
-  const [form, setForm] = useState<"edit" | "factory" | null>(null);
+  const [form, setForm] = useState<"edit" | null>(null);
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
 
+  const offlineBanner = overview.offline && (
+    <OfflineBanner savedAt={overview.data ? overview.savedAt : undefined} retrying={overview.loading} onRetry={overview.refresh} />
+  );
+
   if (!estate && estateLoading) {
-    return <EstatePage title="Estate details"><AppText>Loading estate…</AppText></EstatePage>;
+    return <EstatePage title="Estate details">{offlineBanner}<AppText>Loading estate…</AppText></EstatePage>;
   }
 
   if (!estate) {
-    return <EstatePage title="Estate details"><AppText accessibilityRole="alert">{estateLoadError || "Estate not found."}</AppText></EstatePage>;
+    return <EstatePage title="Estate details">{offlineBanner}<AppText accessibilityRole="alert">{estateLoadError || "Estate not found."}</AppText></EstatePage>;
   }
 
   const presentCount = workers?.filter((worker) => worker.present).length ?? 0;
@@ -73,11 +71,6 @@ export default function EstateDetails() {
   const latestRecord = records?.[0];
   const todayRecords = records?.filter((record) => isToday(record.recordedAt)) ?? [];
   const awaiting = records?.reduce((total, record) => total + record.weightKg, 0) ?? 0;
-  const requestedAt = collectionRequestedAt ? new Date(collectionRequestedAt) : undefined;
-  const requestWeight = Number(collectionWeightKg);
-  const pending = collectionFactory && requestedAt && Number.isFinite(requestedAt.getTime()) && Number.isFinite(requestWeight) && requestWeight > 0
-    ? { id: requestedAt.toISOString(), estateName: estate.name, factory: collectionFactory, estimatedWeightKg: requestWeight, requestedAt: requestedAt.toLocaleDateString("en-GB"), status: "pending" as const }
-    : undefined;
   const activities = todayRecords.map((record) => ({
     title: "Plucking recorded",
     detail: `${record.weightKg.toLocaleString()} kg · ${record.workerName}`,
@@ -94,11 +87,11 @@ export default function EstateDetails() {
     }] : []),
   ].sort((a, b) => b.time - a.time);
 
-  function openForm(next: "edit" | "factory") {
+  function openForm(next: "edit") {
     if (!estate) return;
-    setName(next === "edit" ? estate.name : "");
-    setLocation(next === "edit" ? estate.location : "");
-    setAmount(next === "edit" ? String(estate.areaAcres) : "");
+    setName(estate.name);
+    setLocation(estate.location);
+    setAmount(String(estate.areaAcres));
     setError("");
     setForm(next);
   }
@@ -111,25 +104,18 @@ export default function EstateDetails() {
       setError("Enter a name and address.");
       return;
     }
-    if (form === "factory") {
-      if (estate.factories.some((factory) => factory.name.toLowerCase() === trimmedName.toLowerCase())) {
-        setError("This factory is already assigned.");
-        return;
-      }
-      updateEstate(estate.id, { factories: [...estate.factories, { name: trimmedName, address }] });
-    } else {
-      const value = Number(amount.replace(",", "."));
-      if (!Number.isFinite(value) || value <= 0) {
-        setError("Enter an area greater than zero.");
-        return;
-      }
-      updateEstate(estate.id, { name: trimmedName, location: address, areaAcres: value });
+    const value = Number(amount.replace(",", "."));
+    if (!Number.isFinite(value) || value <= 0) {
+      setError("Enter an area greater than zero.");
+      return;
     }
+    updateEstate(estate.id, { name: trimmedName, location: address, areaAcres: value });
     setForm(null);
   }
 
   return (
     <EstatePage title="Estate details" onEdit={() => openForm("edit")}>
+      {offlineBanner}
       <View style={styles.identity}>
         <Image
           source={estate.imageSrc || require("@/assets/images/estate1.jpg")}
@@ -152,16 +138,28 @@ export default function EstateDetails() {
         </View>
       </View>
 
-      <View style={styles.identity}>
-        <AppText variant="bodySmall" style={ui.muted}>Assigned factories</AppText>
-        <View style={styles.factories}>
-          {estate.factories.map((factory) => (
-            <AppText key={factory.name} variant="caption" style={styles.chip}>{factory.name}</AppText>
-          ))}
-          <Pressable accessibilityRole="button" accessibilityLabel="Assign factory" hitSlop={7} style={styles.addFactory} onPress={() => openForm("factory")}>
-            <EstateIcon name="add" size={19} />
-          </Pressable>
-        </View>
+      <View style={ui.section} accessibilityLabel="Factories">
+        <AppText variant="subHeading" style={ui.bold}>Factories</AppText>
+        {links.length === 0 && (
+          <AppText variant="bodySmall" style={ui.muted}>Not linked yet. Ask a factory to take this estate before requesting collection.</AppText>
+        )}
+        {links.map((link) => (
+          <View key={link.id} style={[ui.card, styles.link]}>
+            <View style={ui.row}>
+              <AppText variant="bodySmall" style={[ui.bold, ui.grow]}>{link.factoryName}</AppText>
+              <StatusPill label={MEMBERSHIP_PILLS[link.status].label} tone={MEMBERSHIP_PILLS[link.status].tone} />
+            </View>
+            {membershipLines(link).map((line) => (
+              <AppText key={line} variant="caption" style={ui.muted}>{line}</AppText>
+            ))}
+          </View>
+        ))}
+        <Pressable accessibilityRole="button" style={[ui.action, ui.outline]} onPress={() => router.push({
+          pathname: "/(estate-owner)/factories", params: { estateId: estate.id },
+        })}>
+          <EstateIcon name="business-outline" size={19} />
+          <AppText variant="bodySmall">Request to join a factory</AppText>
+        </Pressable>
       </View>
 
       <View style={ui.section}>
@@ -224,12 +222,20 @@ export default function EstateDetails() {
           <Ionicons name="add" size={20} color={colors.white} />
           <AppText variant="bodySmall" style={ui.white}>Add plucking record</AppText>
         </Pressable>
-        <Pressable accessibilityRole="button" style={[ui.action, ui.outline]} onPress={() => router.push({
-          pathname: "/(shared)/collectionRequest", params: { estateId: estate.id },
-        })}>
-          <EstateIcon name="car-outline" size={19} />
-          <AppText variant="bodySmall">Request collection</AppText>
-        </Pressable>
+        {collectors.length > 0 ? (
+          <>
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: overview.offline }} disabled={overview.offline}
+              style={[ui.action, ui.outline, overview.offline && styles.disabled]} onPress={() => router.push({
+                pathname: "/(shared)/collectionRequest", params: { estateId: estate.id },
+              })}>
+              <EstateIcon name="car-outline" size={19} />
+              <AppText variant="bodySmall">Request collection</AppText>
+            </Pressable>
+            {overview.offline && <AppText variant="caption" style={ui.muted}>Requesting collection needs a connection.</AppText>}
+          </>
+        ) : (
+          <AppText variant="caption" style={ui.muted}>You can request collection once a factory approves this estate.</AppText>
+        )}
         <View style={ui.row}>
           <EstateIcon name="time-outline" size={15} />
           <AppText variant="caption" style={ui.muted}>
@@ -238,7 +244,23 @@ export default function EstateDetails() {
         </View>
       </View>
 
-      {pending && <RequestListItem request={pending} title={pending.factory} showFactory={false} highlight />}
+      {requests.length > 0 && (
+        <View style={ui.section} accessibilityLabel="Collection requests">
+          <AppText variant="subHeading" style={ui.bold}>Collection requests</AppText>
+          {requests.map((request) => (
+            <View key={request.id} style={[ui.card, ui.row]}>
+              <EstateIcon name="car-outline" size={22} />
+              <View style={ui.grow}>
+                <AppText variant="bodySmall" style={ui.bold}>{request.factory?.name ?? "Factory"}</AppText>
+                <AppText variant="caption" style={ui.muted}>
+                  {[request.teaWeightKg && `${Number(request.teaWeightKg).toLocaleString()} kg`, new Date(request.createdAt).toLocaleDateString("en-GB")].filter(Boolean).join(" · ")}
+                </AppText>
+              </View>
+              <StatusPill label={REQUEST_PILLS[request.status].label} tone={REQUEST_PILLS[request.status].tone} />
+            </View>
+          ))}
+        </View>
+      )}
 
       <Pressable accessibilityRole="button" style={[ui.card, ui.row]} onPress={() => router.push({
         pathname: "/(estate-owner)/estate/[estateId]/performance", params: { estateId: String(estate.id) },
@@ -270,10 +292,10 @@ export default function EstateDetails() {
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.modal}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalContent}>
             <View style={[ui.card, styles.form]}>
-              <AppText variant="subHeading" style={ui.bold}>{form === "edit" ? "Edit estate" : "Assign factory"}</AppText>
-              <AppInput label={form === "edit" ? "Estate name" : "Factory name"} value={name} onChangeText={setName} />
+              <AppText variant="subHeading" style={ui.bold}>Edit estate</AppText>
+              <AppInput label="Estate name" value={name} onChangeText={setName} />
               <AppInput label="Address" value={location} onChangeText={setLocation} />
-              {form === "edit" && <AppInput label="Area (acres)" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />}
+              <AppInput label="Area (acres)" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
               {!!error && <AppText accessibilityRole="alert" variant="bodySmall" style={styles.error}>{error}</AppText>}
               <AppButton title="Save" onPress={saveForm} />
               <AppButton title="Cancel" onPress={() => setForm(null)} variant="secondary" />
@@ -289,9 +311,8 @@ const styles = StyleSheet.create({
   identity: { gap: 5 },
   hero: { width: "100%", height: 128, borderRadius: 8, backgroundColor: colors.brandSurface },
   divider: { width: 1, height: 16, backgroundColor: colors.border.light, marginHorizontal: 6 },
-  factories: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
-  chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: colors.brandSurface, borderWidth: 1, borderColor: colors.brandBorder, color: colors.text.primary },
-  addFactory: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.brandDark, alignItems: "center", justifyContent: "center" },
+  link: { gap: 4 },
+  disabled: { opacity: 0.5 },
   call: { backgroundColor: colors.brandSurface, width: 44, height: 44, borderRadius: 8, alignItems: "center", justifyContent: "center" },
   awaiting: { backgroundColor: colors.brandSurface, borderRadius: 9, padding: 13 },
   pressed: { opacity: 0.75 },

@@ -1,32 +1,23 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect } from "expo-router";
+import { router } from "expo-router";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { EstateCard } from "@/components/estate-owner";
 import { teaGardenImage } from "@/data/estateOwnerEstates";
 import { useEstateStore } from "@/store/estateStore";
-import { AppText, GeneralHeader, Screen, SearchBar } from "@/components/ui";
-import { getOwnedEstates, type OwnedEstate } from "../services/api/estate-owner.api";
+import { AppText, GeneralHeader, OfflineBanner, Screen, SearchBar } from "@/components/ui";
+import { useOwnerOverview } from "@/hooks/useOwnerOverview";
+import { estateLinkSummary } from "@/utils/membershipStatus";
 import { colors, spacing } from "@/theme";
 
 export default function Estates() {
   const localEstates = useEstateStore((state) => state.estates);
-  const [estateProfiles, setEstates] = useState<OwnedEstate[] | null>(null);
-  const [error, setError] = useState("");
+  const overview = useOwnerOverview();
+  const estateProfiles = overview.data?.estates ?? null;
+  const memberships = overview.data?.memberships ?? [];
+  const error = overview.error;
   const [search, setSearch] = useState("");
-
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    setEstates(null);
-    setError("");
-    void getOwnedEstates()
-      .then((estates) => { if (active) setEstates(estates); })
-      .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Could not load estates.");
-      });
-    return () => { active = false; };
-  }, []));
 
   const query = search.trim().toLowerCase();
   const filteredEstates = query
@@ -63,8 +54,11 @@ export default function Estates() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {overview.offline && (
+          <OfflineBanner savedAt={overview.data ? overview.savedAt : undefined} retrying={overview.loading} onRetry={overview.refresh} />
+        )}
         {error ? <AppText accessibilityRole="alert">{error}</AppText> : !filteredEstates ? (
-          <AppText>Loading estates...</AppText>
+          overview.offline ? null : <AppText>Loading estates...</AppText>
         ) : filteredEstates.length > 0 ? (
           filteredEstates.map((estate) => (
             <EstateCard
@@ -72,6 +66,7 @@ export default function Estates() {
               imageSrc={localEstates.find((item) => item.id === String(estate.id))?.imageSrc ?? teaGardenImage}
               name={estate.name}
               location={estate.location}
+              status={estateLinkSummary(memberships, estate.id)}
               onPress={() => router.push({
                 pathname: "./estate/[estateId]",
                 params: { estateId: String(estate.id) },

@@ -3,11 +3,13 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
-import { AppText, GeneralHeader, Screen } from "@/components/ui";
+import { AppText, GeneralHeader, OfflineBanner, Screen } from "@/components/ui";
 import { MonthSummaryCard } from "@/components/estate-owner";
 import { getSignedInOwnerName } from "../services/api/estate-owner.api";
-import { monthlySummary, ownerName, registeredEstates } from "@/data/estateOwnerHome";
-import { estateProfiles } from "@/data/estateOwnerEstates";
+import { monthlySummary, ownerName } from "@/data/estateOwnerHome";
+import { useOwnerOverview } from "@/hooks/useOwnerOverview";
+import { useOwnerData } from "@/hooks/useOwnerData";
+import { getNotifications } from "../services/api/memberships.api";
 import { colors, spacing } from "@/theme";
 
 const quickActions = [
@@ -19,7 +21,14 @@ const quickActions = [
 export default function EstateOwnerHome() {
   const router = useRouter();
   const [signedInOwnerName, setSignedInOwnerName] = useState("");
-  const factoryCount = new Set(estateProfiles.flatMap((estate) => estate.factories.map((factory) => factory.name))).size;
+  const overview = useOwnerOverview();
+  const updates = useOwnerData("notifications", getNotifications);
+  const estateCount = overview.data?.estates.length;
+  // factories that have approved at least one of the owner's estates
+  const factoryCount = overview.data
+    ? new Set(overview.data.memberships.filter((link) => link.status === "approved").map((link) => link.factoryId)).size
+    : undefined;
+  const unread = updates.data?.filter((item) => !item.read).length ?? 0;
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -40,10 +49,15 @@ export default function EstateOwnerHome() {
         <GeneralHeader
           eyebrow="Welcome back,"
           title={signedInOwnerName || ownerName}
-          notificationCount={3}
-          onNotificationPress={() => {}}
+          notificationCount={unread}
+          onNotificationPress={() => router.push("/(estate-owner)/notifications")}
         />
       </View>
+      {overview.offline && (
+        <View style={styles.banner}>
+          <OfflineBanner savedAt={overview.data ? overview.savedAt : undefined} retrying={overview.loading} onRetry={() => { overview.refresh(); updates.refresh(); }} />
+        </View>
+      )}
       <MonthSummaryCard summary={monthlySummary} />
 
       <View style={styles.sectionHeading}>
@@ -72,9 +86,9 @@ export default function EstateOwnerHome() {
         <AppText variant="subHeading" style={styles.sectionTitle}>Estate overview</AppText>
       </View>
       <View style={styles.overviewCard}>
-        <OverviewRow label="Total estates" value={String(registeredEstates.length)} onPress={() => router.push("/(estate-owner)/estates")} />
+        <OverviewRow label="Total estates" value={estateCount === undefined ? "–" : String(estateCount)} onPress={() => router.push("/(estate-owner)/estates")} />
         <View style={styles.rowDivider} />
-        <OverviewRow label="Total factories" value={String(factoryCount)} onPress={() => router.push("/(estate-owner)/estates")} />
+        <OverviewRow label="Total factories" value={factoryCount === undefined ? "–" : String(factoryCount)} onPress={() => router.push("/(estate-owner)/factories")} />
       </View>
       <View style={{ height: spacing.lg }} />
     </Screen>
@@ -100,6 +114,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.lg,
   },
   headerBleed: { marginHorizontal: -20, zIndex: 1 },
+  banner: { marginTop: spacing.md },
   sectionHeading: {
     flexDirection: "row",
     alignItems: "center",

@@ -548,17 +548,34 @@ export class EstateMembershipService {
     actor: { name: string; sub?: number },
     now = new Date(),
   ): Promise<boolean> {
-    const repo = this.db.getRepository(EstateMembershipEntity);
-    const link = await repo.findOne({
-      where: { estateId, factoryId, status: 'approved' },
+    return this.write(async (m) => {
+      const repo = m.getRepository(EstateMembershipEntity);
+      const link = await repo.findOne({
+        where: { estateId, factoryId, status: 'approved' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!link) return false;
+      link.status = 'suspended';
+      link.decidedBy = actor.sub ?? null;
+      link.decidedByName = actor.name;
+      link.decidedAt = now;
+      await repo.save(link);
+      const estate = await m
+        .getRepository(EstateEntity)
+        .findOne({ where: { id: estateId } });
+      const factory = await m
+        .getRepository(Factory)
+        .findOne({ where: { id: factoryId } });
+      if (estate && factory) {
+        // the owner hears about every decision on a link, this one included
+        await this.notifyOwner(m, estate, link, {
+          title: `${factory.name} paused ${estate.name}`,
+          body: `${factory.name} has paused this estate's link, so it can't request collection. Contact the factory.`,
+          at: now,
+        });
+      }
+      return true;
     });
-    if (!link) return false;
-    link.status = 'suspended';
-    link.decidedBy = actor.sub ?? null;
-    link.decidedByName = actor.name;
-    link.decidedAt = now;
-    await repo.save(link);
-    return true;
   }
 
   // ── internals ────────────────────────────────────────────────────────

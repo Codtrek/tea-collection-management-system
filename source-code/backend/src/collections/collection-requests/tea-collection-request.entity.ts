@@ -12,6 +12,7 @@ import {
 } from 'typeorm';
 
 import { EstateEntity } from '../../estates/estate.entity';
+import { Factory } from '../../users/factory.entity';
 import { User } from '../../users/user.entity';
 import { CollectionRequestAssignmentEntity } from './tea-collection-request-assignment.entity';
 
@@ -35,6 +36,7 @@ export type CollectionRequestStatus =
   'idx_collection_requests_requested_by',
   ['requestedByUserId'],
 )
+@Index('idx_collection_requests_factory_created', ['factoryId', 'createdAt'])
 
 @Check(
   'chk_collection_requests_tea_weight_kg',
@@ -86,6 +88,18 @@ export class CollectionRequestEntity {
       'fk_collection_requests_estate',
   })
   estate!: EstateEntity;
+
+  // The factory that collects (Multi-Factory-Addendum §4): one of the estate's approved links
+  @Column({ name: 'factory_id', type: 'integer', nullable: true })
+  factoryId!: number | null;
+
+  @ManyToOne(() => Factory, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({
+    name: 'factory_id',
+    referencedColumnName: 'id',
+    foreignKeyConstraintName: 'fk_collection_requests_factory',
+  })
+  factory!: Factory | null;
 
   // Request creator: estate owner or manager
   @Column({

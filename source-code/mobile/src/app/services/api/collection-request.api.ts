@@ -4,6 +4,8 @@ import { readSessionValue } from "./estate-owner.api";
 export interface CollectionRequest {
   id: number;
   estateId: number;
+  /** The factory that collects (one of the estate's approved factories). */
+  factoryId: number | null;
   requestedByUserId: number;
   teaWeightKg: string | null;
   notes: string | null;
@@ -22,12 +24,32 @@ export function getCollectionRequest(id: number, accessToken: string) {
 
 export interface OwnerCollectionRequest extends CollectionRequest {
   estate: { id: number; name: string };
+  factory: { id: number; name: string } | null;
   requestedBy: { name: string } | null;
 }
 
 interface CollectionRequestInput {
   estateId: number;
   notes?: string | null;
+}
+
+export interface NewCollectionRequest {
+  estateId: number;
+  /** Needed when the estate supplies more than one factory. */
+  factoryId?: number;
+  /** The owner's estimate of the leaf waiting, in kg. */
+  teaWeightKg?: number;
+  notes?: string | null;
+}
+
+export async function createCollectionRequest(fields: NewCollectionRequest) {
+  const token = await readSessionValue("accessToken");
+  if (!token) throw new Error("Sign in to request collection.");
+  return apiRequest<CollectionRequest>("/collection-request/create", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(fields),
+  });
 }
 
 type CollectionRequestPatch = CollectionRequestInput | { notes: string | null } | { teaWeightKg: number };

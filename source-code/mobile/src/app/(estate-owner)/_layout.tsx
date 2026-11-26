@@ -15,7 +15,8 @@ export default function EstateOwnerLayout() {
             : pathname.endsWith("/profile") ? "profile"
             : "home";
 
-    const showBottomTab = !pathname.includes("/estate/") && !pathname.includes("/workers/");
+    const showBottomTab = !pathname.includes("/estate/") && !pathname.includes("/workers/")
+        && !pathname.endsWith("/factories") && !pathname.endsWith("/notifications");
 
     useEffect(() => {
         router.prefetch("/(estate-owner)/home");
