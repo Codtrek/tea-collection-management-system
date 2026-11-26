@@ -4,6 +4,7 @@ import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
   app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
   // Production: pin to CORS_ORIGIN. Dev: allow any localhost port, since Vite drifts
   // to 5174/5175… whenever 5173 is taken (JWT is header-based, so no cookie exposure).

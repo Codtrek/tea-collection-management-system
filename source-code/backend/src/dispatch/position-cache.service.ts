@@ -1,6 +1,6 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
+import { RedisService } from '../redis/redis.service';
 
 export interface CachedPosition {
   lat: number;
@@ -20,24 +20,17 @@ const TTL_SECONDS = 12 * 60 * 60;
  * Postgres (`agent_location_pings`) remains the durable history either way.
  */
 @Injectable()
-export class PositionCacheService implements OnModuleDestroy {
+export class PositionCacheService {
   private readonly logger = new Logger(PositionCacheService.name);
   private readonly memory = new Map<number, CachedPosition>();
-  private redis: Redis | null = null;
   private warned = false;
+  private readonly redisClient: RedisService['client'] | null;
 
-  constructor(config: ConfigService) {
-    const url = config.get<string>('REDIS_URL');
-    if (url) {
-      this.redis = new Redis(url, {
-        lazyConnect: true,
-        maxRetriesPerRequest: 1,
-        enableOfflineQueue: false,
-        retryStrategy: (times) => Math.min(times * 2000, 30_000),
-      });
-      this.redis.on('error', (err: Error) => this.warnOnce(err.message));
-      this.redis.connect().catch((err: Error) => this.warnOnce(err.message));
-    }
+  constructor(
+    @Inject(RedisService)
+    redisService: RedisService | Pick<ConfigService, 'get'>,
+  ) {
+    this.redisClient = 'client' in redisService ? redisService.client : null;
   }
 
   /** Stores the fix only if it is newer than what is cached (batches arrive out of order). */
@@ -45,9 +38,9 @@ export class PositionCacheService implements OnModuleDestroy {
     const current = await this.getLatest(agentId);
     if (current && current.recordedAt >= pos.recordedAt) return;
     this.memory.set(agentId, pos);
-    if (!this.redis) return;
+    if (!this.redisClient) return;
     try {
-      await this.redis.set(
+      await this.redisClient.set(
         KEY(agentId),
         JSON.stringify(pos),
         'EX',
@@ -59,19 +52,15 @@ export class PositionCacheService implements OnModuleDestroy {
   }
 
   async getLatest(agentId: number): Promise<CachedPosition | null> {
-    if (this.redis) {
+    if (this.redisClient) {
       try {
-        const raw = await this.redis.get(KEY(agentId));
+        const raw = await this.redisClient.get(KEY(agentId));
         if (raw) return JSON.parse(raw) as CachedPosition;
       } catch (err) {
         this.warnOnce((err as Error).message);
       }
     }
     return this.memory.get(agentId) ?? null;
-  }
-
-  onModuleDestroy(): void {
-    this.redis?.disconnect();
   }
 
   private warnOnce(message: string): void {
