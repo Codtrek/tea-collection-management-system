@@ -12,13 +12,31 @@ export class ApiError extends Error {
   status: number
   /** machine-readable reason, when the server sends one (e.g. PASSWORD_CHANGE_REQUIRED) */
   code?: string
+  /** 429 only: seconds the server asks us to wait (its Retry-After* headers) */
+  retryAfter?: number
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, retryAfter?: number) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.retryAfter = retryAfter
   }
+}
+
+/**
+ * Seconds to wait before retrying, from the throttler's headers. It names the header after the
+ * limit that fired (`Retry-After-medium: 60`); several can come at once, so the longest wins.
+ * Undefined when there is none, or none is a number.
+ */
+export function retryAfterSeconds(headers: Headers): number | undefined {
+  let longest: number | undefined
+  headers.forEach((value, name) => {
+    if (!name.toLowerCase().startsWith('retry-after')) return
+    const seconds = Number(value)
+    if (Number.isFinite(seconds) && seconds >= 0) longest = Math.max(longest ?? 0, seconds)
+  })
+  return longest
 }
 
 /** The server refuses everything but /auth/me and change-password while a temporary password is in use. */
@@ -79,7 +97,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     const code =
       body && typeof body === 'object' && 'code' in body && typeof body.code === 'string' ? body.code : undefined
     if (res.status === 403 && path !== '/auth/me') onForbidden?.(code)
-    throw new ApiError(res.status, message, code)
+    throw new ApiError(res.status, message, code, res.status === 429 ? retryAfterSeconds(res.headers) : undefined)
   }
 
   // A void endpoint (e.g. markAttendance) returns 201/200 with an empty body;
