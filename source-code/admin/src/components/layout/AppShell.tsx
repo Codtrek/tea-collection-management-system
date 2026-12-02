@@ -10,7 +10,7 @@ import { NARROW_QUERY, readSidebarPref, sidebarCollapsed, sidebarKey, writeSideb
 /* Authenticated layout: persistent sidebar + header + routed content.
    Redirects to /login when unauthenticated (auth guard). */
 export function AppShell() {
-  const { user, loading } = useAuth()
+  const { user, loading, busyUntil } = useAuth()
   // A new page starts at the top. Without this, a page rendered from the query cache opened at the
   // previous page's scroll position, with its title hidden under the sticky top bar.
   const { pathname } = useLocation()
@@ -31,6 +31,8 @@ export function AppShell() {
   // Session hydration (token → /auth/me) is async; wait for it before deciding
   // to redirect, so a page reload on an authenticated route doesn't flash to /login.
   if (loading) {
+    // the server answered 429: say so and wait, never fall through to /login (issue #101)
+    if (busyUntil) return <ServerBusy until={busyUntil} />
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <Loader2 className="size-6 animate-spin text-text-muted" aria-hidden />
@@ -50,6 +52,27 @@ export function AppShell() {
         <main className="mx-auto w-full min-w-0 max-w-[var(--content-max)] flex-1 px-4 py-6 sm:px-6 lg:px-8 print:max-w-none print:p-0">
           <Outlet />
         </main>
+      </div>
+    </div>
+  )
+}
+
+/** Shown while session restore waits out a 429; counts down to the next try. */
+function ServerBusy({ until }: { until: Date }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const seconds = Math.max(0, Math.ceil((until.getTime() - now) / 1000))
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      <div role="status" aria-live="polite" className="flex max-w-sm flex-col items-center gap-3 rounded-[var(--radius-lg)] border border-border bg-surface px-6 py-8 text-center">
+        <Loader2 className="size-6 animate-spin text-text-muted" aria-hidden />
+        <p className="text-base font-semibold text-text-heading">The server is busy, retrying…</p>
+        <p className="text-[13px] text-text-muted tabular-nums">
+          {seconds > 0 ? `Trying again in ${seconds} s.` : 'Trying again now.'} You're still signed in.
+        </p>
       </div>
     </div>
   )

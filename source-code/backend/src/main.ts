@@ -11,8 +11,16 @@ async function bootstrap() {
     origin: process.env.CORS_ORIGIN
       ? process.env.CORS_ORIGIN
       : [/^http:\/\/localhost:\d+$/, /^http:\/\/127\.0\.0\.1:\d+$/],
-    // the agent app's renewed session token (auth/agent-session.ts), readable from Expo web too
-    exposedHeaders: ['X-Session-Token'],
+    // the agent app's renewed session token (auth/agent-session.ts), readable from Expo web too;
+    // the throttler's Retry-After-<limit> headers, so the portal waits as long as asked on a 429
+    exposedHeaders: [
+      'X-Session-Token',
+      'Retry-After',
+      'Retry-After-short',
+      'Retry-After-medium',
+      'Retry-After-long',
+      'Retry-After-auth',
+    ],
   });
   await app.listen(process.env.PORT ?? 3000);
 }
