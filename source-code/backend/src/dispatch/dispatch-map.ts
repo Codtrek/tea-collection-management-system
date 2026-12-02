@@ -3,6 +3,7 @@
  * Kept free of Nest/TypeORM so the rules (dates, freshness, status, stop ordering)
  * are unit-testable on their own.
  */
+import type { DayStop } from './day-stops';
 
 /** The factory runs on Sri Lanka time; "today" for dispatch is the factory's local date. */
 export const FACTORY_TZ = 'Asia/Colombo';
@@ -165,7 +166,8 @@ export interface PublicBoardAgent {
   lastSeen: string | null;
   freshness: FreshnessLevel;
   ageMin: number | null;
-  position: { lat: number; lng: number } | null;
+  /** the latest fix ON THE BOARD'S DATE (never an older day's); null = no location that day */
+  position: { lat: number; lng: number; accuracyM: number | null } | null;
 }
 
 export interface PublicBoardRoute {
@@ -182,7 +184,8 @@ export interface PublicBoardRoute {
   /** today's stops (records) on this route: how many are done / due */
   stopsDone: number;
   stopsTotal: number;
-  stops: { estateId: number; name: string; lat: number; lng: number }[];
+  /** the date's stops in visiting order (day-stops.ts): tea pickups + fertilizer deliveries */
+  stops: DayStop[];
 }
 
 /** A cover request raised today, with how it stands — drives "waiting…" and "ask the next candidate". */
@@ -228,6 +231,29 @@ export interface PublicBoard {
   routes: PublicBoardRoute[];
   coverRequests: PublicBoardCoverRequest[];
   missedCheckins: PublicMissedCheckin[];
+  /**
+   * Where the map centres when it has nothing to show: the factory (Factory Setup), else the
+   * middle of the active estates; null when neither is known.
+   */
+  mapCentre: { lat: number; lng: number; source: 'factory' | 'estates' } | null;
+}
+
+/** The middle of a set of points (plain average — fine at district scale). */
+export function centreOf(
+  pts: { lat: number; lng: number }[],
+): { lat: number; lng: number } | null {
+  if (pts.length === 0) return null;
+  const sum = pts.reduce(
+    (a, p) => ({ lat: a.lat + p.lat, lng: a.lng + p.lng }),
+    {
+      lat: 0,
+      lng: 0,
+    },
+  );
+  return {
+    lat: Math.round((sum.lat / pts.length) * 1e6) / 1e6,
+    lng: Math.round((sum.lng / pts.length) * 1e6) / 1e6,
+  };
 }
 
 export interface PublicCandidate {

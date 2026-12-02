@@ -28,6 +28,7 @@ import {
   mulberry32,
 } from './demo-plan';
 import { loadFacts, loadRows } from './demo-db';
+import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
 
 const START = '2026-05-01';
@@ -279,8 +280,9 @@ async function seed(db: Client): Promise<void> {
         registered_on: '2026-04-15',
         last_updated_by: DEMO_ACTOR,
         payment_method: 'bank',
-        lat: 6.95 + rng() * 0.1,
-        lng: 80.75 + rng() * 0.1,
+        // along the route's road (demo-estate-points.ts); a route without a corridor: near town
+        lat: demoEstatePoint(r.name, i)?.[0] ?? 6.95 + rng() * 0.1,
+        lng: demoEstatePoint(r.name, i)?.[1] ?? 80.75 + rng() * 0.1,
       });
       estates.push({
         id: row.id as number,

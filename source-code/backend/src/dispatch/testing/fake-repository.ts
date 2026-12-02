@@ -1,8 +1,30 @@
+import { FindOperator } from 'typeorm';
+
 /**
  * In-memory stand-in for the slice of TypeORM's Repository the dispatch services use:
  * equality `where`, simple `order`, create/save/delete. Auto-assigns numeric ids.
  * (Same lightweight approach as the other modules' specs — no database in unit tests.)
  */
+/** The few TypeORM operators the dispatch services use: In, IsNull, Between. */
+function matchesOperator(value: unknown, op: FindOperator<unknown>): boolean {
+  switch (op.type) {
+    case 'in':
+      return (op.value as unknown[]).includes(value);
+    case 'isNull':
+      return value === null || value === undefined;
+    case 'between': {
+      const [lo, hi] = op.value as [
+        Date | number | string,
+        Date | number | string,
+      ];
+      const v = value as Date | number | string;
+      return v >= lo && v <= hi;
+    }
+    default:
+      throw new Error(`FakeRepository: unsupported operator ${op.type}`);
+  }
+}
+
 export class FakeRepository<T extends object> {
   readonly rows: T[] = [];
   private seq = 1;
@@ -16,8 +38,10 @@ export class FakeRepository<T extends object> {
 
   private matches(row: T, where?: Partial<T>): boolean {
     if (!where) return true;
-    return (Object.entries(where) as [keyof T, unknown][]).every(
-      ([k, v]) => row[k] === v,
+    return (Object.entries(where) as [keyof T, unknown][]).every(([k, v]) =>
+      v instanceof FindOperator
+        ? matchesOperator(row[k], v as FindOperator<unknown>)
+        : row[k] === v,
     );
   }
 

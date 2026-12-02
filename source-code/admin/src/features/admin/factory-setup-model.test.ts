@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, addMonths, dateTaken, latestLive, monthName, sameDraft, transportMonthOptions, versionBefore } from './factory-setup-model'
+import { addDays, addMonths, dateTaken, latestLive, monthName, parseFactoryLocation, sameDraft, transportMonthOptions, versionBefore } from './factory-setup-model'
 import type { VersionStatus } from './types'
 
 const v = (effectiveDate: string, status: VersionStatus, rate = 1) => ({ effectiveDate, status, rate })
@@ -39,5 +39,17 @@ describe('transport month options (Administration-Addendum §4)', () => {
     const later = transportMonthOptions('2026-12', null)
     expect(later[0]).toBe('2026-12')
     expect(later).toHaveLength(24)
+  })
+})
+
+describe('factory location (General Info)', () => {
+  it('both empty is fine (not set); both inside Sri Lanka parse', () => {
+    expect(parseFactoryLocation('', ' ')).toEqual({ ok: true, point: null })
+    expect(parseFactoryLocation(' 6.9697', '80.7891 ')).toEqual({ ok: true, point: { lat: 6.9697, lng: 80.7891 } })
+  })
+  it('one without the other, non-numbers and points outside Sri Lanka are refused', () => {
+    expect(parseFactoryLocation('6.97', '')).toMatchObject({ ok: false, error: expect.stringMatching(/both/) })
+    expect(parseFactoryLocation('six', '80.7')).toMatchObject({ ok: false, error: expect.stringMatching(/decimal degrees/) })
+    expect(parseFactoryLocation('51.5', '-0.12')).toMatchObject({ ok: false, error: expect.stringMatching(/outside Sri Lanka/) })
   })
 })
