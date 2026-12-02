@@ -286,3 +286,29 @@ stays readable.
 - No "Off Route" status, detection or alert: GPS is foreground-only and agents choose their own paths, so a false alert would be an unfair accusation. This is tracked in issue #101.
 - No road-following routing.
 - No change to how the mobile app collects GPS.
+
+### 12.1 Overlays over the map (2026-12-02)
+
+Leaflet's panes carry z-index 400–1000. The map's container made no stacking context, so the map drew over the modals (z 50); Route schedule also had no height limit and ran off the top of the screen.
+- **The map section is `isolate`**: Leaflet's numbers only order things inside the map.
+- **One z-scale** for the whole portal, as CSS variables in `:root` (`admin/src/index.css`): sticky 10 · header 30 · dropdown 40 · overlay 45 (the details panel) · drawer 50 · modal 60 · dropdown inside a modal 65 · toast 70 · tooltip 80. Components use `z-[var(--z-…)]`. Sticky table parts keep small local values (1–30) that only order them within their table.
+- **Portals:** Modal, Drawer, Toast and Tooltip already used one. Popover and the Combobox list now do too (`components/ui/anchored.ts` positions them `fixed` from the trigger, flips them above when there's no room, and follows scroll and resize). `Select` is a native `<select>`, which the browser draws above everything.
+- **Modals fit the screen:** at most `100dvh − 2rem` tall; the title row and the buttons stay put and the body scrolls.
+- **The details panel on a phone** is a bottom sheet of at most half the screen, and the page is padded by the same amount while it's open, so the page controls stay reachable above it.
+- `e2e/overlays.spec.ts`: over the map view at 1280, 1366, 1440 px and on a phone, each modal (Route schedules, Reassign Route, Mark absent / find cover) and the details panel is the top element at its centre (`elementFromPoint`) and fully inside the viewport; the same for Role Permissions' review modal over its sticky header and save bar.
+
+### 12.2 Where the map centres (2026-12-02)
+
+- Factory Setup → General Info has optional **latitude / longitude** (`factoryProfile.lat` / `lng`), both or neither, inside Sri Lanka (lat 5.85–9.9, lng 79.5–81.95), checked on the server and part of the audited before/after. A small map with a pin next to the fields shows the spot.
+- `GET /dispatch/board` returns `mapCentre`: the factory's location, else the middle of the active estates with coordinates, else null (Nuwara Eliya).
+- The map fits today's stops and positions. **With nothing to show** it centres on `mapCentre` at district zoom (11), never the whole country.
+
+### 12.3 Demo data for today: `npm run seed:demo:today` (2026-12-02)
+
+Local database only (local-db-guard), after `npm run seed:demo`. It rebuilds **today**:
+- **Route A, on route:** 6 stops (5 tea requests + 1 fertilizer-only), 3 done; GPS fixes every 2 minutes, the latest 2 minutes old.
+- **Route B, covered:** its owner is absent (attendance + the board's status), and an agent with no route today covers it; 1 of 5 stops done; the latest fix 15 minutes old (a faded marker).
+- **Route C, not started:** 4 stops, no shift and no fix, so after the shift start time the board shows "hasn't started a shift".
+- 1–2 fertilizer deliveries per route; a one-day ADD override for a chosen route that doesn't run today.
+- Every row is recorded in `demo_seed_rows` with `batch = 'today'`. A rerun deletes exactly those rows and builds a fresh today (one transaction), so it's safe to run every morning; `npm run seed:demo:reset` removes them with the rest. Agents who already have a status or fixes today from the app are left alone.
+- **The demo estates sit along real roads** out of Nuwara Eliya, six per route with one stretch of road each (`backend/src/demo/demo-estate-points.ts`; sampled once from OpenStreetMap data with OSRM and hard-coded). `seed:demo` places them there and `seed:demo:today` moves existing ones. Other estates are only reported (no coordinates / far away), never changed.

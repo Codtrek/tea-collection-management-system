@@ -1327,7 +1327,10 @@ Settlements are calculated from the deliveries now, not typed into the seed.
 - Positions are only fixes from the board's date (`positionOn`), never older.
 - Portal state (date, view, filters, layers) lives in the URL (`dispatch-view.ts`).
 - **Script-only CSS tokens go in `:root`, not `@theme`**: Tailwind v4 drops unused @theme vars, which made the Leaflet markers colourless.
-- The mobile app sends no GPS yet; `npm run seed:today-pings` fakes today's fixes locally.
+- The mobile app sends no GPS yet; `npm run seed:today-pings` fakes today's fixes locally. Better: **`npm run seed:demo:today`** (after `seed:demo`) builds a whole day: one route on route, one covered, one not started, with stops, deliveries and 2-minute GPS trails; rerunnable (registry `batch = 'today'`); demo estates sit on real roads (`demo/demo-estate-points.ts`). Addendum §12.3.
+- **Overlays:** one z-scale in `:root` (`--z-sticky 10 … --z-header 30 · dropdown 40 · overlay 45 · drawer 50 · modal 60 · modal-dropdown 65 · toast 70 · tooltip 80`); use `z-[var(--z-…)]`, never a raw z number. A Leaflet map must sit in an `isolate` box. Popover/Combobox render through a portal (`components/ui/anchored.ts`). Modals cap at `100dvh − 2rem` with a scrolling body. `e2e/overlays.spec.ts` checks it. §12.1.
+- **Factory location** (Factory Setup → General Info lat/lng, Sri Lanka bounds, audited) → board `mapCentre`; the map centres there at zoom 11 when it has nothing to show, else on the estates' middle. §12.2.
+- `seed:demo` used to crash when the DB had an agent outside its five stories (e.g. one made in the app); those agents now get no demo attendance.
 
 **Read permissions, rate limits, agent sessions (2026-11-25, `feat/read-permissions`; addendum §4a).**
 - Every portal GET carries `@RequirePermission(...keys)` (any of) or `@PortalOnly()` (`src/auth/permissions.ts`). `JwtAuthGuard` checks `role_permissions` live after authentication. `permissions.coverage.spec.ts` fails on an unlabelled GET, so **label every new portal GET**.
