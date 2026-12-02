@@ -1,10 +1,12 @@
-import { useRef, useState } from "react";
-import { FlatList, View, Dimensions, StyleSheet, Platform } from "react-native";
-import { AppText, Screen, AppButton } from "@/components/ui";
-import { typography, colors, spacing } from "@/theme";
+import { useCallback, useRef, useState } from "react";
+import { FlatList, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type ViewToken } from "react-native";
 import { useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 
-const { width } = Dimensions.get("window");
+import AppButton from "@/components/ui/AppButton";
+import AppText from "@/components/ui/AppText";
+import { useTheme } from "@/hooks/use-theme";
+import { colors, spacing } from "@/theme";
 
 const slides = [
   {
@@ -24,144 +26,123 @@ const slides = [
   },
 ];
 
-
+const viewabilityConfig = { viewAreaCoveragePercentThreshold: 50 };
 
 export default function OnboardingScreen() {
   const router = useRouter();
-
+  const { colors: theme } = useTheme();
+  const { width } = useWindowDimensions();
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [containerWidth, setContainerWidth] = useState(width);
-  const slideWidth = containerWidth || width;
+  const [containerWidth, setContainerWidth] = useState(0);
+  const slideWidth = containerWidth || Math.max(1, width - spacing.lg * 2);
+  const flatListRef = useRef<FlatList<(typeof slides)[number]>>(null);
+  const isLastSlide = currentIndex === slides.length - 1;
 
-  const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
-    if (viewableItems.length > 0) {
-      setCurrentIndex(viewableItems[0].index ?? 0);
-    }
-  }).current;
-
-  const viewabilityConfig = useRef({
-    viewAreaCoveragePercentThreshold: 50,
-  }).current;
-
-  const flatListRef = useRef<FlatList<typeof slides[0]>>(null);
+  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    const index = viewableItems[0]?.index;
+    if (index != null) setCurrentIndex(index);
+  }, []);
 
   return (
-    <>
-    <Screen style={styles.container}>
-      <View style={styles.app}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
+      <View
+        style={styles.content}
+        onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)}
+      >
+        <FlatList
+          ref={flatListRef}
+          data={slides}
+          horizontal
+          pagingEnabled
+          style={styles.carousel}
+          showsHorizontalScrollIndicator={false}
+          keyExtractor={(item) => item.id}
+          getItemLayout={(_, index) => ({
+            length: slideWidth,
+            offset: slideWidth * index,
+            index,
+          })}
+          renderItem={({ item }) => (
+            <ScrollView style={{ width: slideWidth }} contentContainerStyle={styles.slide}>
+              <AppText variant="heading" accessibilityRole="header" style={{ color: theme.textPrimary }}>
+                {item.title}
+              </AppText>
+              <AppText style={{ color: theme.textSecondary }}>{item.description}</AppText>
+            </ScrollView>
+          )}
+          onViewableItemsChanged={onViewableItemsChanged}
+          viewabilityConfig={viewabilityConfig}
+        />
 
-        <View style={{ flex: 1, width: "100%"}} onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}> 
-
-          <FlatList
-            ref={flatListRef}
-            data={slides}
-            horizontal
-            pagingEnabled
-            style={styles.carousel}
-            contentContainerStyle={{ justifyContent: "center", alignItems: "center" }}
-            showsHorizontalScrollIndicator={false}
-            keyExtractor={(item) => item.id}
-            getItemLayout={(_, index) => ({
-              length: slideWidth,
-              offset: slideWidth * index,
-              index,
-            })}
-            renderItem={({ item }) => (
-              <View style={[styles.slide, { width: slideWidth }]}>
-                <AppText style={styles.title}>{item.title}</AppText>
-                <AppText style={styles.caption}>{item.description}</AppText>
-              </View>
-            )}
-            onViewableItemsChanged={onViewableItemsChanged}
-            viewabilityConfig={viewabilityConfig}
-          />
-
-          <AppButton
-            title={currentIndex === slides.length - 1 ? "Get Started" : "Next"}
-            onPress={() => {
-              if (currentIndex === slides.length - 1) {
-                router.push("/auth/login");
-              } else {
-                flatListRef.current?.scrollToOffset({
-                  offset: slideWidth * (currentIndex + 1),
-                  animated: true,
-                });
-              }
-            }}
-            style={styles.button}
-          />
-
-          <View style={styles.pagination}>
-            {slides.map((_, index) => (
-              <View
-                key={index}
-                style={[
-                  styles.dot,
-                  currentIndex === index && styles.activeDot,
-                ]}
-              />
-            ))}
-          </View>
+        <View
+          accessible
+          accessibilityLabel={`Page ${currentIndex + 1} of ${slides.length}`}
+          style={styles.pagination}
+        >
+          {slides.map((slide, index) => (
+            <View
+              key={slide.id}
+              style={[
+                styles.dot,
+                { backgroundColor: currentIndex === index ? theme.primary : theme.textMuted },
+              ]}
+            />
+          ))}
         </View>
+
+        <AppButton
+          title={isLastSlide ? "Get Started" : "Next"}
+          labelStyle={styles.buttonLabel}
+          onPress={() => {
+            if (isLastSlide) {
+              router.push("/auth/login");
+            } else {
+              flatListRef.current?.scrollToOffset({
+                offset: slideWidth * (currentIndex + 1),
+                animated: true,
+              });
+            }
+          }}
+        />
       </View>
-
-    </Screen>
-    </>
-
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    width: "100%",
-    alignItems: "center",
+    paddingHorizontal: spacing.lg,
   },
-  app: {
+  content: {
     flex: 1,
     width: "100%",
-    maxWidth: Platform.OS === "web" ? 393 : "100%",
+    maxWidth: Platform.OS === "web" ? 393 - spacing.lg * 2 : undefined,
+    alignSelf: "center",
+    paddingVertical: spacing.lg,
+    gap: spacing.md,
   },
   carousel: {
     flex: 1,
-    width: "100%",
-    
   },
   slide: {
+    flexGrow: 1,
+    gap: spacing.lg,
     justifyContent: "center",
-    alignItems: "center",
-  },
-  title: {
-    ...typography.heading,
-    alignSelf: "stretch",
-    textAlign: "left",
-    color: colors.black,
-    marginBottom: spacing.xl,
-
-  },
-  caption: {
-    ...typography.body,
-    color: colors.text.secondary,
-  },
-  button: {
-    position: "absolute",
-    bottom: 50,
-    alignSelf: "center",
+    paddingVertical: spacing.md,
   },
   pagination: {
-    // position: "absolute",
-    // bottom: 100,
-    alignSelf: "center",
     flexDirection: "row",
+    justifyContent: "center",
+    gap: spacing.sm,
   },
   dot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: colors.disabled,
-    marginHorizontal: 4,
   },
-  activeDot: {
-    backgroundColor: colors.primary,
+  buttonLabel: {
+    color: colors.text.primary,
+    fontWeight: "600",
   },
-})
+});
