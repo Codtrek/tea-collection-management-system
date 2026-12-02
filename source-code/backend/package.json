@@ -22,6 +22,7 @@
     "seed:demo": "ts-node -r tsconfig-paths/register src/demo/seed-demo.ts",
     "seed:today-pings": "ts-node -r tsconfig-paths/register src/demo/today-pings.ts",
     "admin:recover": "node dist/scripts/admin-recover.js",
+    "seed:demo:today": "ts-node -r tsconfig-paths/register src/demo/demo-today.ts",
     "seed:demo:reset": "ts-node -r tsconfig-paths/register src/demo/seed-demo.ts --reset",
     "migration:generate": "typeorm-ts-node-commonjs migration:generate -d src/data-source.ts",
     "migration:run": "typeorm-ts-node-commonjs migration:run -d src/data-source.ts",

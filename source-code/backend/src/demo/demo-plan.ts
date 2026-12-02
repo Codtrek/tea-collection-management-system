@@ -284,10 +284,9 @@ const HOURS: Record<Mark, number> = {
 export function buildPlan(ctx: DemoContext): DemoPlan {
   const rng = mulberry32(DEMO_SEED);
   const keyOf = (k: AgentKey) => ctx.agentId[k];
+  /** undefined for an agent outside the demo stories (e.g. one added later in the app) */
   const agentKeyOf = (id: number) =>
-    (Object.keys(ctx.agentId) as AgentKey[]).find(
-      (k) => ctx.agentId[k] === id,
-    )!;
+    (Object.keys(ctx.agentId) as AgentKey[]).find((k) => ctx.agentId[k] === id);
   const agentById = new Map(ctx.agents.map((a) => [a.id, a]));
   const category = 'factory' as const;
 
@@ -343,7 +342,9 @@ export function buildPlan(ctx: DemoContext): DemoPlan {
   };
   const off = (agentId: number, date: string) => {
     if (date < ctx.attendanceStart) return false; // history months: everyone worked their routes
-    const m = markOf(agentKeyOf(agentId), date);
+    const k = agentKeyOf(agentId);
+    if (!k) return false;
+    const m = markOf(k, date);
     return !m || m.status === 'Absent' || m.status === 'Leave';
   };
   const isHoliday = (date: string) => {
@@ -445,6 +446,7 @@ export function buildPlan(ctx: DemoContext): DemoPlan {
   for (const [k, list] of groups) {
     const [agentId, month] = [Number(k.split(':')[0]), k.split(':')[1]];
     const agent = agentKeyOf(agentId);
+    if (!agent) continue; // only the story agents hold demo routes
     const missed = Math.round(
       list.length * (1 - completionTarget(agent, month)),
     );
@@ -490,6 +492,7 @@ export function buildPlan(ctx: DemoContext): DemoPlan {
   };
   for (const a of ctx.agents) {
     const k = agentKeyOf(a.id);
+    if (!k) continue; // not in the demo stories: no demo attendance for him
     for (const date of datesBetween(ctx.attendanceStart, ctx.end)) {
       const m = markOf(k, date);
       if (!m) continue;
