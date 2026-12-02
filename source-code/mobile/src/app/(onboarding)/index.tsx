@@ -19,8 +19,8 @@ const slides = [
   },
   {
     id: "3",
-    title: "Slide 3",
-    description: "Description 3",
+    title: "Empowering Every Step, Enabling Growth",
+    description: "Simplify daily operations and build a more productive tea industry.",
   },
 ];
 
