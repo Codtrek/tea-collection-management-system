@@ -2,13 +2,14 @@ import { StatusBadge } from '@/components/ui/StatusBadge'
 import type { Column } from '@/components/data/DataTable'
 import { formatWeight } from '@/lib/format'
 import { FreshnessCell } from './FreshnessCell'
+import { StopProgress } from './StopProgress'
 import { BOARD_STATUS_TONE, otherRoutesNote } from './status'
 import type { BoardAgent } from './types'
 
 /*
-  Agent list columns for COL-05. Progress leads with "kg collected so far" — estate-level
-  weighing exists by design (the agent weighs at the estate), so kg is the honest measure;
-  stops done/total sits beneath it.
+  Agent list columns for COL-05 (Dispatch-Map addendum): agent, the day's route (and any cover),
+  status, stops done / total (tea pickups and fertilizer deliveries), kg collected so far (estate
+  weight), and how old the last GPS fix is. The small-screen cards reuse these renderers.
 */
 export function agentColumns(): Column<BoardAgent>[] {
   return [
@@ -18,11 +19,16 @@ export function agentColumns(): Column<BoardAgent>[] {
       sortable: true,
       sortValue: (a) => a.name,
       minWidth: 160,
-      render: (a) => <span className="font-medium text-text">{a.name}</span>,
+      render: (a) => (
+        <div>
+          <p className="font-medium text-text">{a.name}</p>
+          <p className="text-xs text-text-muted">{a.employeeId}</p>
+        </div>
+      ),
     },
     {
       key: 'route',
-      header: 'Route',
+      header: 'Today’s route',
       minWidth: 190,
       // Line 1: what the agent runs on the board's date. Line 2: the routes he holds that don't
       // run that day (Route-Schedule-Addendum §5). "Not scheduled" itself lives only in Status.
@@ -58,23 +64,24 @@ export function agentColumns(): Column<BoardAgent>[] {
     },
     {
       key: 'progress',
+      header: 'Progress',
+      sortable: true,
+      sortValue: (a) => (a.stopsTotal > 0 ? a.stopsDone / a.stopsTotal : -1),
+      minWidth: 130,
+      render: (a) => <StopProgress done={a.stopsDone} total={a.stopsTotal} />,
+    },
+    {
+      key: 'kg',
       header: 'Collected so far',
       align: 'right',
       sortable: true,
       sortValue: (a) => a.kgCollected,
-      minWidth: 120,
-      render: (a) => (
-        <div className="whitespace-nowrap">
-          <p className="tabular">{formatWeight(a.kgCollected)}</p>
-          <p className="tabular text-xs text-text-muted">
-            {a.stopsDone}/{a.stopsTotal} stops
-          </p>
-        </div>
-      ),
+      minWidth: 110,
+      render: (a) => <span className="tabular whitespace-nowrap">{formatWeight(a.kgCollected)}</span>,
     },
     {
       key: 'lastSeen',
-      header: 'Last seen',
+      header: 'Last GPS',
       minWidth: 130,
       render: (a) => <FreshnessCell agent={a} />,
     },

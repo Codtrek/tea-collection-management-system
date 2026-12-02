@@ -52,7 +52,7 @@ export function DispatchMap({ board, selectedAgentId, onSelectAgent }: DispatchM
     const pts: LatLngTuple[] = []
     for (const r of board.routes) {
       if (selected && !selectedRouteIds.has(r.routeId)) continue
-      r.stops.forEach((s) => pts.push([s.lat, s.lng]))
+      r.stops.forEach((s) => s.lat !== null && s.lng !== null && pts.push([s.lat, s.lng]))
     }
     if (selected?.position) pts.push([selected.position.lat, selected.position.lng])
     if (pts.length === 0 && !selected) {
@@ -82,7 +82,8 @@ export function DispatchMap({ board, selectedAgentId, onSelectAgent }: DispatchM
 
       {board.routes.map((r) => {
         const active = selectedRouteIds.has(r.routeId)
-        const line = r.stops.map((s): LatLngTuple => [s.lat, s.lng])
+        const mapped = r.stops.filter((s): s is typeof s & { lat: number; lng: number } => s.lat !== null && s.lng !== null)
+        const line = mapped.map((s): LatLngTuple => [s.lat, s.lng])
         return (
           <div key={r.routeId}>
             {line.length > 1 && (
@@ -91,9 +92,9 @@ export function DispatchMap({ board, selectedAgentId, onSelectAgent }: DispatchM
                 pathOptions={{ color: active ? primary : muted, weight: active ? 5 : 3, opacity: active ? 0.95 : 0.7 }}
               />
             )}
-            {r.stops.map((s) => (
+            {mapped.map((s) => (
               <CircleMarker
-                key={s.estateId}
+                key={`${s.estateId ?? s.name}`}
                 center={[s.lat, s.lng]}
                 radius={active ? 6 : 4}
                 pathOptions={{ color: active ? primary : muted, fillColor: surface, fillOpacity: 1, weight: 2 }}

@@ -35,7 +35,8 @@ export interface BoardAgent {
   lastSeen: string | null
   freshness: FreshnessLevel
   ageMin: number | null
-  position: { lat: number; lng: number } | null
+  /** the latest fix ON THE BOARD'S DATE; null = no location that day (never an older day's) */
+  position: { lat: number; lng: number; accuracyM: number | null } | null
 }
 
 export interface BoardRoute {
@@ -52,7 +53,29 @@ export interface BoardRoute {
   /** today's stops on this route: done / due (used to warn before a mid-route reassignment) */
   stopsDone: number
   stopsTotal: number
-  stops: Array<{ estateId: number; name: string; lat: number; lng: number }>
+  /** the date's stops in visiting order (tea pickups + fertilizer deliveries) */
+  stops: DayStop[]
+}
+
+/** One estate visit on a date (backend day-stops.ts). */
+export interface DayStop {
+  /** 1-based position in visiting order */
+  order: number
+  /** null for an old record with no estate link */
+  estateId: number | null
+  name: string
+  /** null when the estate has no coordinates — listed, never mapped */
+  lat: number | null
+  lng: number | null
+  status: 'done' | 'pending'
+  /** the first pending stop in order */
+  next: boolean
+  /** done stops: when it was visited (as recorded) */
+  visitedAt: string | null
+  /** kg collected here (estate weight) */
+  kg: number
+  tea: Array<{ recordId: string; status: string; weightKg: number; collectedAt: string | null }>
+  fertilizer: Array<{ deliveryId: number; item: string; qtyKg: number; outcome: string | null; recordedAt: string | null }>
 }
 
 /** A cover request raised today and how it stands. */
