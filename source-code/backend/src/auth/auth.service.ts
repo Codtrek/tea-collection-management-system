@@ -61,6 +61,10 @@ export const LOCKOUT_MINUTES = 15;
  */
 export const SIGN_IN_FAILED = 'Incorrect phone number or password.';
 
+/** The one answer when a phone or NIC is already registered (POST /auth/mobile/register). */
+export const REGISTER_FAILED =
+  "We couldn't complete registration. If you already have an account, sign in or contact the factory.";
+
 /**
  * Compared against when the phone has no account, so an unknown number costs the same bcrypt work
  * as a wrong password (cost 10, like every stored hash) and answers in the same time.
@@ -227,13 +231,10 @@ export class AuthService {
       this.usersService.findByPhone(phone),
       this.usersService.findByNic(nic),
     ]);
-    if (existingPhone) {
-      throw new ConflictException(
-        'An account already exists for this phone number.',
-      );
-    }
-    if (existingNic) {
-      throw new ConflictException('An account already exists for this NIC.');
+    // one answer for a phone and a NIC already registered, so the form can't be used to find
+    // out which numbers have accounts (an open, public endpoint)
+    if (existingPhone || existingNic) {
+      throw new ConflictException(REGISTER_FAILED);
     }
 
     const passwordHash = await bcrypt.hash(password, 10);

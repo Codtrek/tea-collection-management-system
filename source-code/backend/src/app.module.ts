@@ -7,6 +7,7 @@ import { AdminModule } from './admin/admin.module';
 import { AuditModule } from './audit/audit.module';
 import { ThrottlerModule, seconds } from '@nestjs/throttler';
 import { IdentityThrottlerGuard } from './auth/identity-throttler.guard';
+import { registerThrottler } from './auth/register-throttle';
 
 import { AuthModule } from './auth/auth.module';
 import { CollectionsModule } from './collections/collections.module';
@@ -62,7 +63,9 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
             path,
           );
           },
-        }
+        },
+        // per client IP: 5 estate-owner sign-ups an hour (auth/register-throttle.ts)
+        registerThrottler,
       ],
       errorMessage : "Try again in shortly",
       storage: new ThrottlerStorageRedisService(

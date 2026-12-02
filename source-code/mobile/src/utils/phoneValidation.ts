@@ -18,10 +18,6 @@ export function getPhoneNumberResponseError(
 ): string {
   const normalizedMessage = message.toLowerCase();
 
-  if (context === "register" && /already exists|account exists/.test(normalizedMessage)) {
-    return "An account already exists for this phone number.";
-  }
-
   if (/valid phone|phone number/.test(normalizedMessage)) {
     return "Enter a valid 10-digit mobile number (e.g. 0712345678).";
   }

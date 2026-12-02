@@ -10,7 +10,7 @@ import type { RolePermissionEntity } from '../admin/role-permission.entity';
 import type { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import type { User } from '../users/user.entity';
 import type { UsersService } from '../users/users.service';
-import { AuthService, SIGN_IN_FAILED } from './auth.service';
+import { AuthService, REGISTER_FAILED, SIGN_IN_FAILED } from './auth.service';
 
 /** Agent auth: the temporary-password flow for newly registered Tea Collecting Agents. */
 async function setup(userPatch: Partial<User> = {}) {
@@ -333,5 +333,50 @@ describe('AuthService — one neutral sign-in failure (no account enumeration)',
     expect(await failure(svc.mobileLogin('0771111111', 'Right-pass-1'))).toBe(
       'This account does not have a mobile dashboard.',
     );
+  });
+});
+
+describe('AuthService — estate-owner registration never reveals what is registered', () => {
+  function make(existing: { phone?: boolean; nic?: boolean }) {
+    const usersService = {
+      findByPhone: jest
+        .fn()
+        .mockResolvedValue(existing.phone ? ({ id: 1 } as User) : null),
+      findByNic: jest
+        .fn()
+        .mockResolvedValue(existing.nic ? ({ id: 2 } as User) : null),
+      createEstateOwner: jest.fn(),
+    };
+    const svc = new AuthService(
+      usersService as unknown as UsersService,
+      { signAsync: jest.fn() } as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+    return { svc, usersService };
+  }
+  const attempt = async (existing: { phone?: boolean; nic?: boolean }) => {
+    const { svc, usersService } = make(existing);
+    const err = await svc
+      .register('A. Owner', '0771111111', '199012345678', 'Pass-word-1')
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(usersService.createEstateOwner).not.toHaveBeenCalled();
+    return err as ConflictException;
+  };
+
+  it('a registered phone, a registered NIC, or both: the same 409 and message', async () => {
+    const answers = await Promise.all([
+      attempt({ phone: true }),
+      attempt({ nic: true }),
+      attempt({ phone: true, nic: true }),
+    ]);
+    for (const err of answers) {
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.message).toBe(REGISTER_FAILED);
+      expect(err.message).not.toMatch(/phone|nic/i);
+    }
   });
 });
