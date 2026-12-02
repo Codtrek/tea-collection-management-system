@@ -31,7 +31,16 @@ import { type AgentAction, AgentCardList } from './AgentCardList'
 import { agentColumns } from './board-columns'
 import { CoverModal } from './CoverModal'
 import { DispatchSummary } from './DispatchSummary'
-import { readFilters, summaryCounts, visibleAgents, visibleRoutes, writeFilters, type DispatchFilters } from './dispatch-view'
+import {
+  readFilters,
+  routeColourIndex,
+  summaryCounts,
+  visibleAgents,
+  visibleRoutes,
+  writeFilters,
+  type DispatchFilters,
+} from './dispatch-view'
+import { MapLegend } from './MapLegend'
 import { ReassignRouteModal } from './ReassignRouteModal'
 import { RouteScheduleModal } from './RouteScheduleModal'
 import { factoryToday } from './status'
@@ -115,6 +124,9 @@ export function DispatchBoardPage() {
   const counts = useMemo(() => (data ? summaryCounts(data) : null), [data])
   const shownAgents = useMemo(() => (data ? visibleAgents(data, filters) : []), [data, filters])
   // the board, narrowed to what the filters show — the map draws exactly this
+  const colourOf = useMemo(() => (routeId: number) => (data ? routeColourIndex(data, routeId) : 1), [data])
+  // agents with a route that day but no fix that day: listed, never placed on the map
+  const noLocation = shownAgents.filter((a) => !a.position && a.scheduledRoutes.length > 0 && !a.absent)
   const shownBoard = useMemo(
     () => (data ? { ...data, agents: shownAgents, routes: visibleRoutes(data, filters) } : null),
     [data, shownAgents, filters],
@@ -362,9 +374,30 @@ export function DispatchBoardPage() {
                   </div>
                 }
               >
-                {shownBoard && <DispatchMap board={shownBoard} selectedAgentId={selectedId} onSelectAgent={setSelectedId} />}
+                {shownBoard && (
+                  <DispatchMap
+                    board={shownBoard}
+                    colourOf={colourOf}
+                    layers={{ stops: true, paths: true, positions: true }}
+                    selectedAgentId={selectedId}
+                    selectedRouteId={filters.route}
+                    onSelectAgent={setSelectedId}
+                  />
+                )}
               </Suspense>
             </section>
+          )}
+          {filters.view === 'map' && shownBoard && (
+            <div className="mt-3 flex flex-col gap-3">
+              <MapLegend routes={shownBoard.routes} colourOf={colourOf} />
+              {noLocation.length > 0 && (
+                <p className="text-sm text-text-muted">
+                  <span className="font-medium text-text">No location {isToday ? 'today' : 'that day'}:</span>{' '}
+                  {noLocation.map((a) => a.name).join(', ')}. They get a marker once their phone sends a location during a
+                  shift; no position is ever estimated.
+                </p>
+              )}
+            </div>
           )}
 
           {dialog?.kind === 'reassign' && (

@@ -111,6 +111,8 @@
   --shadow-2: 0 4px 8px -2px rgba(27, 139, 78, 0.06), 0 2px 4px -2px rgba(27, 139, 78, 0.04);
   --shadow-3: 0 12px 24px -6px rgba(27, 139, 78, 0.1), 0 4px 8px -4px rgba(27, 139, 78, 0.06);
   --shadow-4: 0 24px 48px -12px rgba(27, 139, 78, 0.18);
+  /* Map markers sit on busy map tiles: a neutral, firmer shadow keeps them readable. */
+  --shadow-map-marker: 0 1px 3px rgba(0, 0, 0, 0.35);
 
   /* ---- Type (foundations §1) --------------------------------------------- */
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
