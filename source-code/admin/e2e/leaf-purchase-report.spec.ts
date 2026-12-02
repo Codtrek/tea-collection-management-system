@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
+import { openOnCompleteMonth } from './report-period'
 
 /* RPT-02 Leaf Purchase in the browser (Reports addendum §9): redirect, partial month, print, export. */
 
@@ -28,20 +29,20 @@ test('the month in progress is labelled as partial', async ({ page }) => {
 })
 
 test('print hides the app chrome and the controls, and says what it shows', async ({ page }) => {
-  await page.goto('/reports/leaf-purchases')
+  const { label } = await openOnCompleteMonth(page, '/reports/leaf-purchases')
   await ready(page)
   await page.emulateMedia({ media: 'print' })
   await expect(page.locator('aside').first()).toBeHidden()
   await expect(page.getByRole('button', { name: 'Export Excel' })).toBeHidden()
-  await expect(page.getByText(/October 2026 · .* · printed/)).toBeVisible()
+  await expect(page.getByText(new RegExp(`${label} · .* · printed`))).toBeVisible()
 })
 
 test('Export Excel downloads the table as computed, rows then totals equal to the card', async ({ page }) => {
-  await page.goto('/reports/leaf-purchases')
+  const { month } = await openOnCompleteMonth(page, '/reports/leaf-purchases')
   await ready(page)
   const records = Number((await page.getByText(/^\d+ records$/).first().textContent())!.split(' ')[0])
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export Excel' }).click()])
-  expect(download.suggestedFilename()).toBe('leaf-purchases-2026-10-estate.csv')
+  expect(download.suggestedFilename()).toBe(`leaf-purchases-${month}-estate.csv`)
   const lines = readFileSync((await download.path())!, 'utf8').replace(/^\uFEFF/, '').split('\r\n')
   const table = lines.slice(5)
   expect(table).toHaveLength(records + 2) // header + rows + totals
