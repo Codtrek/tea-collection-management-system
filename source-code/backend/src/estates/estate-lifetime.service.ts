@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { revenueTrendOf } from './estate-revenue-trend';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditLogEntity } from '../audit/audit-log.entity';
@@ -446,13 +447,8 @@ export class EstateLifetimeService {
       const gross = settlementGross(s);
       revenueByPeriod.set(s.period, (revenueByPeriod.get(s.period) ?? 0) + gross);
     }
-    const revenueTrend = [...revenueByPeriod.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-6)
-      .map(([period, revenue]) => ({
-        month: period.split(' ')[0]?.slice(0, 3) ?? period,
-        revenue: Math.round(revenue),
-      }));
+    // in date order, labelled with the year (the labels used to be sorted as text)
+    const revenueTrend = revenueTrendOf(revenueByPeriod);
 
     const superKg = confirmed.reduce((s, c) => s + gradeKg(c, 'super'), 0);
     const totalKg = confirmed.reduce((s, c) => s + weightSummary(c).weightKg, 0);
