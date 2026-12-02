@@ -19,7 +19,7 @@ export function Popover({ trigger, children, align = 'right', panelClassName }: 
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  const style = useAnchoredStyle(ref, open, { align, estimatedHeight: 320 })
+  const { style, container } = useAnchoredStyle(ref, open, { align, estimatedHeight: 320 })
 
   useEffect(() => {
     if (!open) return
@@ -43,6 +43,7 @@ export function Popover({ trigger, children, align = 'right', panelClassName }: 
         {trigger(open)}
       </button>
       {open &&
+        container &&
         createPortal(
           <div
             ref={panelRef}
@@ -54,7 +55,7 @@ export function Popover({ trigger, children, align = 'right', panelClassName }: 
           >
             {children(() => setOpen(false))}
           </div>,
-          document.body,
+          container,
         )}
     </div>
   )

@@ -233,7 +233,9 @@ body {
   }
 }
 .animate-fade-up {
-  animation: fade-up var(--duration-slow) var(--ease-entrance) both;
+  /* backwards, not both: once it has played nothing stays on the element — a leftover transform
+     would make it the containing block for `position: fixed` children (dropdowns in a dialog) */
+  animation: fade-up var(--duration-slow) var(--ease-entrance) backwards;
 }
 
 /* EST-10's Tenure Ribbon (§6.4/§6.5) — draws once on first mount, bottom to

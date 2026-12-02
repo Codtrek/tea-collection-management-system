@@ -64,7 +64,11 @@ export function Combobox<T>({
   const listId = `${id}-list`
   const [open, setOpen] = useState(false)
   const boxRef = useRef<HTMLDivElement>(null)
-  const listStyle = useAnchoredStyle(boxRef, open, { matchWidth: true, gap: 4, estimatedHeight: 288 })
+  const { style: listStyle, container: listContainer } = useAnchoredStyle(boxRef, open, {
+    matchWidth: true,
+    gap: 4,
+    estimatedHeight: 288,
+  })
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(-1)
   const [shown, setShown] = useState(pageSize)
@@ -156,12 +160,13 @@ export function Combobox<T>({
         </span>
 
         {open &&
+          listContainer &&
           createPortal(
           <ul
             id={listId}
             role="listbox"
             aria-label={label}
-            // through a portal (anchored.ts): never clipped by a dialog's scrolling body
+            // through a portal (anchored.ts): never clipped by a dialog's scrolling body, still inside the dialog
             style={{ ...listStyle, maxHeight: Math.min(288, Number(listStyle.maxHeight ?? 288)) }}
             className="overflow-y-auto rounded-[var(--radius-md)] border border-border bg-surface py-1 shadow-[var(--shadow-2)]"
           >
@@ -222,7 +227,7 @@ export function Combobox<T>({
               </li>
             )}
           </ul>,
-          document.body,
+          listContainer,
         )}
       </div>
       {error ? (

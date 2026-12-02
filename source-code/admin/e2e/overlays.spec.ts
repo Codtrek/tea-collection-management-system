@@ -88,3 +88,17 @@ test('Role Permissions: the review modal sits above the sticky header and save b
   await page.getByRole('button', { name: 'Discard' }).click()
   await expect(cell).toHaveValue(was)
 })
+
+test('a searchable list opened in a dialog renders inside that dialog, on top and on screen', async ({ page }) => {
+  // inside: an aria-modal dialog limits screen readers to its own tree, so a list portalled to the
+  // page body would be unreachable for them
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/admin/users')
+  await page.getByRole('button', { name: 'Add user' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add user' })
+  await dialog.getByRole('combobox', { name: 'Employee', exact: true }).click()
+  const list = dialog.getByRole('listbox')
+  await expectOnTopAndInView(page, list, 'employee list')
+  await expectOnTopAndInView(page, list.getByRole('option').first(), 'first employee')
+  await page.keyboard.press('Escape')
+})
