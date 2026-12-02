@@ -280,6 +280,7 @@ export class AgentSelfService {
         lng: newest.lng,
         recordedAt: newest.at.toISOString(),
         source: newest.source ?? 'ping',
+        accuracyM: newest.accuracyM ?? null,
       });
     }
     return {

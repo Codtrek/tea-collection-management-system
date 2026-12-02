@@ -23,6 +23,7 @@ import {
   rowsToMatrix,
   type PermissionMatrix,
   type PublicGradeRate,
+  factoryLocationRefusal,
 } from './admin-map';
 import {
   CreateGradeRateDto,
@@ -195,12 +196,18 @@ export class AdminService {
         'The account number should be 6 to 20 digits.',
       );
     }
+    const lat = dto.lat === undefined ? before.lat : dto.lat;
+    const lng = dto.lng === undefined ? before.lng : dto.lng;
+    const where = factoryLocationRefusal(lat, lng);
+    if (where) throw new BadRequestException(where);
     const after: FactoryProfile = {
       name: dto.name.trim(),
       registrationNo: dto.registrationNo.trim(),
       address: dto.address.trim(),
       contact: dto.contact.trim(),
       email: dto.email.trim(),
+      lat,
+      lng,
       bank: {
         bank: dto.bank.trim(),
         branch: dto.branch.trim(),
@@ -214,6 +221,7 @@ export class AdminService {
       address: p.address,
       contact: p.contact,
       email: p.email,
+      location: p.lat !== null && p.lng !== null ? `${p.lat}, ${p.lng}` : '',
       bank: p.bank.bank,
       branch: p.bank.branch,
       accountName: p.bank.accountName,
@@ -261,6 +269,8 @@ export class AdminService {
       address: s(v.address),
       contact: s(v.contact),
       email: s(v.email),
+      lat: typeof v.lat === 'number' ? v.lat : null,
+      lng: typeof v.lng === 'number' ? v.lng : null,
       bank: {
         bank: s(v.bank?.bank),
         branch: s(v.bank?.branch),
@@ -462,6 +472,8 @@ function toPublicProfile(p: FactoryProfile): PublicFactoryProfile {
     address: p.address,
     contact: p.contact,
     email: p.email,
+    lat: p.lat,
+    lng: p.lng,
     bank: {
       bank: p.bank.bank,
       branch: p.bank.branch,

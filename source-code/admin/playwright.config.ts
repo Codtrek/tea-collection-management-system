@@ -18,6 +18,11 @@ export default defineConfig({
   outputDir: './e2e/.results',
   globalSetup: './e2e/global-setup.ts',
   fullyParallel: true,
+  // One worker by default. Every test signs in as the same Administrator, and the API's rate
+  // limits count per user (medium: 120 requests a minute). Two workers went over it, the user was
+  // blocked for 60 s, and pages ended on the sign-in screen (issue #101). Pass --workers=N only
+  // with one account per worker.
+  workers: 1,
   reporter: [['list']],
   use: {
     baseURL: `http://localhost:${PORT}`,

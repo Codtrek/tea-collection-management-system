@@ -73,6 +73,9 @@ export interface FactoryProfile {
   address: string
   contact: string
   email: string
+  /** where the factory is (decimal degrees) — the dispatch map centres here; null until entered */
+  lat: number | null
+  lng: number | null
   bank: { bank: string; branch: string; accountName: string; accountNumberMasked: string }
 }
 

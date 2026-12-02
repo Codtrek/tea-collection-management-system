@@ -87,6 +87,9 @@ export interface UpdateFactoryProfileInput {
   accountName: string
   /** omit to keep the number on record */
   accountNumber?: string
+  /** both numbers, or both null to clear */
+  lat?: number | null
+  lng?: number | null
 }
 
 export function getFactoryProfile(): Promise<FactoryProfile> {

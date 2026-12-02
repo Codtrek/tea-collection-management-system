@@ -8,6 +8,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 /** ADM-01 — publish a new effective-dated grade-rate version (reason required). */
@@ -96,4 +97,15 @@ export class UpdateFactoryProfileDto {
   @IsString()
   @MaxLength(34)
   accountNumber?: string;
+
+  /** decimal degrees; null clears it; omit to keep (Sri Lanka bounds checked in the service) */
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 7 })
+  lat?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 7 })
+  lng?: number | null;
 }
