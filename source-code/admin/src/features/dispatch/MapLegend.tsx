@@ -35,6 +35,7 @@ export function MapLegend({ routes, colourOf }: { routes: BoardRoute[]; colourOf
         Approximate path
       </span>
       <span>Agents: solid &lt; 5 min · faded 5–30 min · grey = older (“Last seen”)</span>
+      <span>A filled circle with a number = several markers close together; zoom in to separate them</span>
     </div>
   )
 }

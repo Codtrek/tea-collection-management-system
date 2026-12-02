@@ -87,16 +87,6 @@
      comparison uses the muted text colour: the lighter #8f9c94 is 2.8:1 on white, below the
      3:1 chart marks need. */
   --color-chart-track: #e8f4ed;
-  /* Dispatch map route colours (Dispatch-Map addendum): the Okabe–Ito colour-blind-safe set,
-     each distinct under deuteranopia/protanopia; always drawn with a route label, never alone. */
-  --color-route-1: #0072b2;
-  --color-route-2: #d55e00;
-  --color-route-3: #009e73;
-  --color-route-4: #cc79a7;
-  --color-route-5: #e69f00;
-  --color-route-6: #56b4e9;
-  --color-route-7: #7a5a00;
-  --color-route-8: #000000;
   --color-chart-compare: #566a5d;
 
   /* ---- Radius (foundations §3) ------------------------------------------- */
@@ -111,8 +101,6 @@
   --shadow-2: 0 4px 8px -2px rgba(27, 139, 78, 0.06), 0 2px 4px -2px rgba(27, 139, 78, 0.04);
   --shadow-3: 0 12px 24px -6px rgba(27, 139, 78, 0.1), 0 4px 8px -4px rgba(27, 139, 78, 0.06);
   --shadow-4: 0 24px 48px -12px rgba(27, 139, 78, 0.18);
-  /* Map markers sit on busy map tiles: a neutral, firmer shadow keeps them readable. */
-  --shadow-map-marker: 0 1px 3px rgba(0, 0, 0, 0.35);
 
   /* ---- Type (foundations §1) --------------------------------------------- */
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -125,6 +113,20 @@
 
 /* Layout vars + motion durations (plain CSS custom props). */
 :root {
+  /* Read only from script (Leaflet draws markers and lines itself), so they live outside
+     @theme, which Tailwind v4 emits only for tokens some class uses. */
+  /* Dispatch map route colours (Dispatch-Map addendum): the Okabe–Ito colour-blind-safe set,
+     each distinct under deuteranopia/protanopia; always drawn with a route label, never alone. */
+  --color-route-1: #0072b2;
+  --color-route-2: #d55e00;
+  --color-route-3: #009e73;
+  --color-route-4: #cc79a7;
+  --color-route-5: #e69f00;
+  --color-route-6: #56b4e9;
+  --color-route-7: #7a5a00;
+  --color-route-8: #000000;
+  /* Map markers sit on busy map tiles: a neutral, firmer shadow keeps them readable. */
+  --shadow-map-marker: 0 1px 3px rgba(0, 0, 0, 0.35);
   --sidebar-w: 248px;
   --sidebar-w-collapsed: 72px;
   --content-max: 1440px;
@@ -274,3 +276,19 @@ body {
     break-inside: avoid;
   }
 }
+
+/* Dispatch map clusters (leaflet.markercluster): the portal's tokens instead of the plugin's
+   green / yellow / orange, so a cluster never reads as a status colour. */
+.marker-cluster-small,
+.marker-cluster-medium,
+.marker-cluster-large {
+  background-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
+}
+.marker-cluster-small div,
+.marker-cluster-medium div,
+.marker-cluster-large div {
+  background-color: var(--color-primary);
+  color: var(--color-surface);
+  font-weight: 600;
+}
+

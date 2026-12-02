@@ -72,7 +72,7 @@ const board: DispatchBoard = {
   missedCheckins: [],
 }
 
-const none: DispatchFilters = { view: 'table', card: null, route: null, agent: null, status: null }
+const none: DispatchFilters = { view: 'table', hidden: [], card: null, route: null, agent: null, status: null }
 
 describe('summary cards (real board data only)', () => {
   it('counts each card from the board', () => {
@@ -105,12 +105,18 @@ describe('URL state', () => {
   it('reads and writes view + filters, keeping other parameters (the date) and dropping defaults', () => {
     const p = writeFilters(new URLSearchParams('date=2026-12-01'), { view: 'map', card: 'onRoute', route: 3 })
     expect(p.toString()).toBe('date=2026-12-01&view=map&card=onRoute&route=3')
-    expect(readFilters(p)).toEqual({ view: 'map', card: 'onRoute', route: 3, agent: null, status: null })
+    expect(readFilters(p)).toEqual({ view: 'map', hidden: [], card: 'onRoute', route: 3, agent: null, status: null })
     // switching view keeps the filters
     expect(readFilters(writeFilters(p, { view: 'table' }))).toMatchObject({ view: 'table', card: 'onRoute', route: 3 })
   })
+  it('map layers: only the switched-off ones are written, in a fixed order', () => {
+    const p = writeFilters(new URLSearchParams(), { hidden: ['positions', 'paths'] })
+    expect(p.toString()).toBe('hide=paths%2Cpositions')
+    expect(readFilters(p).hidden).toEqual(['paths', 'positions'])
+    expect(writeFilters(p, { hidden: [] }).toString()).toBe('')
+  })
   it('ignores junk', () => {
-    expect(readFilters(new URLSearchParams('view=globe&card=bogus&route=x&status=Lost'))).toEqual(none)
+    expect(readFilters(new URLSearchParams('view=globe&card=bogus&route=x&status=Lost&hide=roads'))).toEqual(none)
   })
 })
 

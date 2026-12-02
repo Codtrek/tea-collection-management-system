@@ -56,7 +56,8 @@ function StopRow({ s }: { s: DayStop }) {
   Everything comes from the board: route(s) and cover, status, last GPS fix of that day (time,
   accuracy, freshness), progress, and the stops in order. "Last seen near" is information only —
   the nearest of the agent's stops to the last fix; it never says anyone is off route.
-  On a phone it is a bottom sheet over the map; from 1024px a column beside the table / map.
+  On a phone it is a bottom sheet; on laptop/desktop widths a panel over the right edge; from
+  1536px a column beside the table / map.
 */
 export function AgentDetailsPanel({
   board,
@@ -77,12 +78,14 @@ export function AgentDetailsPanel({
     <aside
       aria-label={`${agent.name} — today`}
       className={cn(
-        // phone: a bottom sheet; lg+: a panel in the page's side column
+        // phone: a bottom sheet · 768–1535px: a panel over the right edge (the table keeps its width)
+        // · 1536px+: a column beside the table / map
         'fixed inset-x-0 bottom-0 z-[1100] max-h-[65vh] overflow-y-auto rounded-t-[var(--radius-lg)] border border-border bg-surface p-4 shadow-[var(--shadow-4)]',
-        'lg:static lg:z-auto lg:max-h-none lg:rounded-[var(--radius-lg)] lg:shadow-none',
+        'md:inset-x-auto md:bottom-4 md:right-4 md:top-20 md:max-h-none md:w-[360px] md:rounded-[var(--radius-lg)]',
+        '2xl:static 2xl:z-auto 2xl:w-auto 2xl:shadow-none',
       )}
     >
-      <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border lg:hidden" aria-hidden />
+      <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border md:hidden" aria-hidden />
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="truncate text-base font-semibold text-text-heading">{agent.name}</h2>

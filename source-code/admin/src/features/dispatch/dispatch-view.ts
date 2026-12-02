@@ -22,8 +22,18 @@ export const CARD_LABELS: Record<CardKey, string> = {
 
 export const CARD_ORDER: CardKey[] = ['scheduled', 'onRoute', 'notStarted', 'completed', 'absent', 'noAgent']
 
+export type MapLayer = 'stops' | 'paths' | 'positions'
+export const MAP_LAYERS: MapLayer[] = ['stops', 'paths', 'positions']
+export const LAYER_LABELS: Record<MapLayer, string> = {
+  stops: 'Stops',
+  paths: 'Approximate paths',
+  positions: 'Agent positions',
+}
+
 export interface DispatchFilters {
   view: DispatchView
+  /** map layers switched off (all on by default) */
+  hidden: MapLayer[]
   card: CardKey | null
   route: number | null
   agent: number | null
@@ -38,8 +48,10 @@ const num = (v: string | null) => (v && /^\d+$/.test(v) ? Number(v) : null)
 export function readFilters(params: URLSearchParams): DispatchFilters {
   const card = params.get('card')
   const status = params.get('status')
+  const hidden = (params.get('hide') ?? '').split(',').filter((l): l is MapLayer => (MAP_LAYERS as string[]).includes(l))
   return {
     view: params.get('view') === 'map' ? 'map' : 'table',
+    hidden: MAP_LAYERS.filter((l) => hidden.includes(l)),
     card: card && card in CARD_LABELS ? (card as CardKey) : null,
     route: num(params.get('route')),
     agent: num(params.get('agent')),
@@ -55,6 +67,7 @@ export function writeFilters(params: URLSearchParams, f: Partial<DispatchFilters
     else next.set(k, String(v))
   }
   if ('view' in f) set('view', f.view === 'map' ? 'map' : null)
+  if ('hidden' in f) set('hide', MAP_LAYERS.filter((l) => f.hidden?.includes(l)).join(','))
   if ('card' in f) set('card', f.card)
   if ('route' in f) set('route', f.route)
   if ('agent' in f) set('agent', f.agent)

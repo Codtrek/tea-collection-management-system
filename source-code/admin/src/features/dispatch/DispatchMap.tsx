@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { MapContainer, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet'
-import L, { type LatLngBoundsExpression, type LatLngTuple } from 'leaflet'
+import L, { type LatLngTuple } from 'leaflet'
 // the plugin attaches itself to the global L that Leaflet sets — import it after Leaflet
 import 'leaflet.markercluster'
 import 'leaflet/dist/leaflet.css'
@@ -35,12 +35,18 @@ const timeOfDay = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { h
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const mapped = (s: DayStop): s is DayStop & { lat: number; lng: number } => s.lat !== null && s.lng !== null
 
-/** Re-frames the map when the selection changes. */
-function FitTo({ bounds }: { bounds: LatLngBoundsExpression | null }) {
+/**
+ * Re-frames the map when what it should show changes (a selection, a filter) — not on every
+ * 30 s refresh, so the map doesn't jump while someone is looking around.
+ */
+function FitTo({ bounds }: { bounds: LatLngTuple[] | null }) {
   const map = useMap()
+  const key = bounds ? bounds.map(([la, ln]) => `${la.toFixed(5)},${ln.toFixed(5)}`).join(';') : ''
   useEffect(() => {
     if (bounds) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 })
-  }, [map, bounds])
+    // `key` stands for `bounds`: same points, no refit
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, key])
   return null
 }
 
@@ -181,7 +187,7 @@ export function DispatchMap({ board, colourOf, layers, selectedAgentId, selected
     return m
   }, [board.routes])
 
-  const bounds = useMemo<LatLngBoundsExpression | null>(() => {
+  const bounds = useMemo<LatLngTuple[] | null>(() => {
     const pts: LatLngTuple[] = []
     for (const r of board.routes) {
       if (focusRoutes && !focusRoutes.has(r.routeId)) continue

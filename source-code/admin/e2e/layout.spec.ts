@@ -77,28 +77,23 @@ for (const p of PAGES) {
 test.describe('dispatch board layout by width', () => {
   const box = (page: Page, id: string) => page.getByTestId(id).boundingBox()
 
-  test.describe('1440px: table and map side by side', () => {
-    test.use(zoomed(1440, 1))
-    test('map beside the table', async ({ page }) => {
-      await open(page, '/collections/dispatch')
-      const [table, map] = [await box(page, 'dispatch-table'), await box(page, 'dispatch-map')]
-      expect(map!.x).toBeGreaterThan(table!.x + table!.width - 1)
+  // Dispatch-Map addendum: one view at a time — the Table / Map toggle in the header
+  for (const width of [1280, 1366, 1440]) {
+    test.describe(`${width}px: table or map, full width`, () => {
+      test.use(zoomed(width, 1))
+      test('the toggle swaps the views; the map uses the full width', async ({ page }) => {
+        await open(page, '/collections/dispatch')
+        const table = await box(page, 'dispatch-table')
+        await expect(page.getByTestId('dispatch-map')).toHaveCount(0)
+        await page.getByRole('button', { name: 'Map', exact: true }).click()
+        await expect(page.getByTestId('dispatch-map')).toBeVisible()
+        await expect(page.getByTestId('dispatch-table')).toHaveCount(0)
+        const map = await box(page, 'dispatch-map')
+        expect(Math.abs(map!.width - table!.width)).toBeLessThan(2)
+        await expectNoSidewaysScroll(page)
+      })
     })
-  })
-
-  test.describe('1280px: map below, full width, can be hidden', () => {
-    test.use(zoomed(1280, 1))
-    test('map stacks under the table', async ({ page }) => {
-      await open(page, '/collections/dispatch')
-      const [table, map] = [await box(page, 'dispatch-table'), await box(page, 'dispatch-map')]
-      expect(map!.y).toBeGreaterThanOrEqual(table!.y + table!.height - 1)
-      expect(Math.abs(map!.width - table!.width)).toBeLessThan(2)
-      await page.getByRole('button', { name: 'Hide map' }).click()
-      await expect(page.getByTestId('dispatch-map')).toBeHidden()
-      await page.getByRole('button', { name: 'Show map' }).click()
-      await expect(page.getByTestId('dispatch-map')).toBeVisible()
-    })
-  })
+  }
 
   test.describe('below 768px: agents as cards', () => {
     test.use(zoomed(700, 1))

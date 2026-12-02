@@ -30,6 +30,7 @@ import { type AgentAction, AgentCardList } from './AgentCardList'
 import { agentColumns } from './board-columns'
 import { CoverModal } from './CoverModal'
 import { DispatchSummary } from './DispatchSummary'
+import { FilterBar } from './FilterBar'
 import {
   readFilters,
   routeColourIndex,
@@ -82,7 +83,8 @@ export function DispatchBoardPage() {
   const [dialog, setDialog] = useState<Dialog>(null)
   // the date, the Table/Map view and every filter live in the URL (shareable, kept across views)
   const [params, setParams] = useSearchParams()
-  const filters = readFilters(params)
+  // react-router keeps `params` stable until the URL changes, so this is too
+  const filters = useMemo(() => readFilters(params), [params])
   const setFilters = (f: Partial<DispatchFilters>) => setParams(writeFilters(params, f), { replace: true })
   const today = factoryToday()
   const date = /^\d{4}-\d{2}-\d{2}$/.test(params.get('date') ?? '') ? (params.get('date') as string) : today
@@ -116,6 +118,15 @@ export function DispatchBoardPage() {
   const counts = useMemo(() => (data ? summaryCounts(data) : null), [data])
   const shownAgents = useMemo(() => (data ? visibleAgents(data, filters) : []), [data, filters])
   // the board, narrowed to what the filters show — the map draws exactly this
+  const hiddenKey = filters.hidden.join(',')
+  const layers = useMemo(
+    () => ({
+      stops: !hiddenKey.includes('stops'),
+      paths: !hiddenKey.includes('paths'),
+      positions: !hiddenKey.includes('positions'),
+    }),
+    [hiddenKey],
+  )
   const colourOf = useMemo(() => (routeId: number) => (data ? routeColourIndex(data, routeId) : 1), [data])
   // agents with a route that day but no fix that day: listed, never placed on the map
   const noLocation = shownAgents.filter((a) => !a.position && a.scheduledRoutes.length > 0 && !a.absent)
@@ -319,10 +330,11 @@ export function DispatchBoardPage() {
           )}
 
           {counts && <DispatchSummary counts={counts} active={filters.card} onSelect={(card) => setFilters({ card })} />}
+          <FilterBar board={data} filters={filters} onChange={setFilters} />
 
           {/* Dispatch-Map addendum: one view at a time (Table / Map), chosen in the header and kept in
               the URL with the filters. Below 768px the table becomes cards. */}
-          <div className={cn('grid gap-4', selectedAgent && 'lg:grid-cols-[minmax(0,1fr)_360px]')}>
+          <div className={cn('grid gap-4', selectedAgent && '2xl:grid-cols-[minmax(0,1fr)_360px]')}>
             <div className="min-w-0">
             {filters.view === 'table' ? (
               <div className="min-w-0">
@@ -358,7 +370,7 @@ export function DispatchBoardPage() {
               <section
                 data-testid="dispatch-map"
                 aria-label="Map of the day’s stops and agent locations"
-                className="relative h-[560px] overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface"
+                className="relative h-[420px] overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface md:h-[560px]"
               >
                 <Suspense
                   fallback={
@@ -371,8 +383,9 @@ export function DispatchBoardPage() {
                     <DispatchMap
                       board={shownBoard}
                       colourOf={colourOf}
-                      layers={{ stops: true, paths: true, positions: true }}
-                      selectedAgentId={selectedId}
+                      layers={layers}
+                      // an agent picked in the filters is highlighted and zoomed to, like a click
+                      selectedAgentId={selectedId ?? filters.agent}
                       selectedRouteId={filters.route}
                       onSelectAgent={setSelectedId}
                     />
