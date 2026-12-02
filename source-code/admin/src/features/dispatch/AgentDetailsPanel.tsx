@@ -1,5 +1,8 @@
+import { useEffect, useRef } from 'react'
 import { MapPinOff, X } from 'lucide-react'
+import { Button } from '@/components/ui/Button'
 import { StatusBadge } from '@/components/ui/StatusBadge'
+import type { AgentAction } from './AgentCardList'
 import { cn } from '@/lib/cn'
 import { formatWeight } from '@/lib/format'
 import { nearestStop, stopsForAgent } from './dispatch-view'
@@ -63,26 +66,35 @@ export function AgentDetailsPanel({
   board,
   agent,
   isToday,
+  actions = [],
   onClose,
 }: {
   board: DispatchBoard
   agent: BoardAgent
   isToday: boolean
+  /** the same actions as the table row (reassign, absence / cover, history) — usable from the map */
+  actions?: AgentAction[]
   onClose: () => void
 }) {
+  const ref = useRef<HTMLElement>(null)
+  // opening it brings it into view (in the page flow from 768px, it can start below the fold)
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [])
   const routes = stopsForAgent(board, agent)
   const allStops = routes.flatMap((r) => r.stops)
   const near = nearestStop(agent.position, allStops)
   const anySuggested = allStops.some((s) => s.status === 'pending')
   return (
     <aside
+      ref={ref}
       aria-label={`${agent.name} — today`}
       className={cn(
-        // phone: a bottom sheet · 768–1535px: a panel over the right edge (the table keeps its width)
-        // · 1536px+: a column beside the table / map
-        'fixed inset-x-0 bottom-0 z-[1100] max-h-[65vh] overflow-y-auto rounded-t-[var(--radius-lg)] border border-border bg-surface p-4 shadow-[var(--shadow-4)]',
-        'md:inset-x-auto md:bottom-4 md:right-4 md:top-20 md:max-h-none md:w-[360px] md:rounded-[var(--radius-lg)]',
-        '2xl:static 2xl:z-auto 2xl:w-auto 2xl:shadow-none',
+        // phone: a bottom sheet · 768–1535px: over the top-right of the table / map area only, so
+        // the page header and filters stay usable · 1536px+: a column beside the table / map
+        'fixed inset-x-0 bottom-0 z-[var(--z-overlay)] max-h-[65vh] overflow-y-auto rounded-t-[var(--radius-lg)] border border-border bg-surface p-4 shadow-[var(--shadow-4)]',
+        'md:absolute md:inset-x-auto md:bottom-auto md:right-3 md:top-3 md:max-h-[min(536px,calc(100dvh_-_6rem))] md:w-[360px] md:rounded-[var(--radius-lg)]',
+        '2xl:static 2xl:z-auto 2xl:max-h-none 2xl:w-auto 2xl:shadow-none',
       )}
     >
       <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border md:hidden" aria-hidden />
@@ -110,6 +122,19 @@ export function AgentDetailsPanel({
         ))}
         {agent.scheduledRoutes.length === 0 && <span className="text-xs text-text-muted">No route {isToday ? 'today' : 'that day'}</span>}
       </div>
+
+      {actions.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {actions.map((a) => (
+            <Button key={a.key} size="sm" variant={a.tone === 'danger' ? 'secondary' : 'ghost'} onClick={a.onClick}>
+              <span className="[&>svg]:size-4" aria-hidden>
+                {a.icon}
+              </span>
+              {a.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
         <div>

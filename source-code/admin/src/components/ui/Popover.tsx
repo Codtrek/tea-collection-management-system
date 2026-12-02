@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { cn } from '@/lib/cn'
+import { useAnchoredStyle } from './anchored'
 
 interface PopoverProps {
   trigger: (open: boolean) => ReactNode
@@ -8,15 +10,23 @@ interface PopoverProps {
   panelClassName?: string
 }
 
-/** Click-outside + Esc dismissable dropdown used by the header menus. */
+/**
+ * Click-outside + Esc dismissable dropdown (header menus, row menus, info popovers). The panel
+ * renders through a portal at the body (anchored.ts), so no overflow, sticky header or map can
+ * clip or cover it.
+ */
 export function Popover({ trigger, children, align = 'right', panelClassName }: PopoverProps) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const style = useAnchoredStyle(ref, open, { align, estimatedHeight: 320 })
 
   useEffect(() => {
     if (!open) return
     const onClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+      const t = e.target as Node
+      if (ref.current?.contains(t) || panelRef.current?.contains(t)) return
+      setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     document.addEventListener('mousedown', onClick)
@@ -29,20 +39,23 @@ export function Popover({ trigger, children, align = 'right', panelClassName }: 
 
   return (
     <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center" aria-expanded={open}>
         {trigger(open)}
       </button>
-      {open && (
-        <div
-          className={cn(
-            'animate-fade-up absolute z-40 mt-2 rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-3)]',
-            align === 'right' ? 'right-0' : 'left-0',
-            panelClassName,
-          )}
-        >
-          {children(() => setOpen(false))}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={panelRef}
+            style={style}
+            className={cn(
+              'animate-fade-up overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-3)]',
+              panelClassName,
+            )}
+          >
+            {children(() => setOpen(false))}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

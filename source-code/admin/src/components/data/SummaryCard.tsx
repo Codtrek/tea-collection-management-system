@@ -104,7 +104,7 @@ export function SummaryCard({
       </div>
       {preview && previewOpen && (
         // padding, not margin, above the panel: the pointer can cross into it without leaving the card
-        <div className="absolute inset-x-0 top-full z-30 pt-1">
+        <div className="absolute inset-x-0 top-full z-[var(--z-dropdown)] pt-1">
           <div
             id={previewId}
             role="region"

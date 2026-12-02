@@ -113,6 +113,20 @@
 
 /* Layout vars + motion durations (plain CSS custom props). */
 :root {
+  /* One z-index scale for everything that floats (sticky table parts keep small local values
+     that only order them inside their own table). A map gets its own stacking context
+     (`isolate`), so Leaflet's 400–1000 stay inside it. Lowest → highest: */
+  --z-sticky: 10;
+  --z-header: 30;
+  --z-dropdown: 40;
+  /* a non-modal side panel over the page (the dispatch agent details) */
+  --z-overlay: 45;
+  --z-drawer: 50;
+  --z-modal: 60;
+  /* a dropdown opened inside a dialog must sit above the dialog */
+  --z-modal-dropdown: 65;
+  --z-toast: 70;
+  --z-tooltip: 80;
   /* Read only from script (Leaflet draws markers and lines itself), so they live outside
      @theme, which Tailwind v4 emits only for tokens some class uses. */
   /* Dispatch map route colours (Dispatch-Map addendum): the Okabe–Ito colour-blind-safe set,

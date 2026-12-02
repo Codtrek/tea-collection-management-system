@@ -334,7 +334,8 @@ export function DispatchBoardPage() {
 
           {/* Dispatch-Map addendum: one view at a time (Table / Map), chosen in the header and kept in
               the URL with the filters. Below 768px the table becomes cards. */}
-          <div className={cn('grid gap-4', selectedAgent && '2xl:grid-cols-[minmax(0,1fr)_360px]')}>
+          {/* `relative`: below 1536px the details panel sits over the top-right of this area */}
+          <div className={cn('relative grid gap-4', selectedAgent && '2xl:grid-cols-[minmax(0,1fr)_360px]')}>
             <div className="min-w-0">
             {filters.view === 'table' ? (
               <div className="min-w-0">
@@ -370,7 +371,8 @@ export function DispatchBoardPage() {
               <section
                 data-testid="dispatch-map"
                 aria-label="Map of the day’s stops and agent locations"
-                className="relative h-[420px] overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface md:h-[560px]"
+                // `isolate`: Leaflet's panes (z 400–1000) stay inside the map, under every overlay
+                className="relative isolate h-[420px] overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface md:h-[560px]"
               >
                 <Suspense
                   fallback={
@@ -412,6 +414,7 @@ export function DispatchBoardPage() {
                 board={data}
                 agent={selectedAgent}
                 isToday={isToday}
+                actions={actionsFor(selectedAgent).filter((act) => act.key !== 'stops')}
                 onClose={() => setSelectedId(null)}
               />
             )}

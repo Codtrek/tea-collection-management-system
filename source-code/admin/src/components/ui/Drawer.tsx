@@ -42,7 +42,7 @@ export function Drawer({ open, onClose, title, subtitle, children, footer, class
   if (!open) return null
 
   return createPortal(
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <div className="fixed inset-0 z-[var(--z-drawer)] flex justify-end">
       <div className="absolute inset-0 bg-[#08120b]/30" onClick={onClose} aria-hidden />
       <div
         ref={panelRef}
