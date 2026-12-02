@@ -92,7 +92,7 @@ export function AgentDetailsPanel({
       className={cn(
         // phone: a bottom sheet · 768–1535px: over the top-right of the table / map area only, so
         // the page header and filters stay usable · 1536px+: a column beside the table / map
-        'fixed inset-x-0 bottom-0 z-[var(--z-overlay)] max-h-[65vh] overflow-y-auto rounded-t-[var(--radius-lg)] border border-border bg-surface p-4 shadow-[var(--shadow-4)]',
+        'fixed inset-x-0 bottom-0 z-[var(--z-overlay)] max-h-[50dvh] overflow-y-auto rounded-t-[var(--radius-lg)] border border-border bg-surface p-4 shadow-[var(--shadow-4)]',
         'md:absolute md:inset-x-auto md:bottom-auto md:right-3 md:top-3 md:max-h-[min(536px,calc(100dvh_-_6rem))] md:w-[360px] md:rounded-[var(--radius-lg)]',
         '2xl:static 2xl:z-auto 2xl:max-h-none 2xl:w-auto 2xl:shadow-none',
       )}

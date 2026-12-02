@@ -335,7 +335,8 @@ export function DispatchBoardPage() {
           {/* Dispatch-Map addendum: one view at a time (Table / Map), chosen in the header and kept in
               the URL with the filters. Below 768px the table becomes cards. */}
           {/* `relative`: below 1536px the details panel sits over the top-right of this area */}
-          <div className={cn('relative grid gap-4', selectedAgent && '2xl:grid-cols-[minmax(0,1fr)_360px]')}>
+          {/* on a phone the panel is a bottom sheet (half the screen): pad the page so its end can scroll clear of it */}
+          <div className={cn('relative grid gap-4', selectedAgent && 'max-md:pb-[50dvh] 2xl:grid-cols-[minmax(0,1fr)_360px]')}>
             <div className="min-w-0">
             {filters.view === 'table' ? (
               <div className="min-w-0">

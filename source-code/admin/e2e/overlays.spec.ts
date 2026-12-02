@@ -44,7 +44,9 @@ for (const size of SIZES) {
     await ready(page)
     if (size.width >= 768) await page.getByTestId('dispatch-table').locator('tbody tr').first().click()
     else await page.getByTestId('agent-cards').locator('li button').first().click()
-    await page.getByRole('button', { name: 'Map', exact: true }).click()
+    const mapButton = page.getByRole('button', { name: 'Map', exact: true })
+    await mapButton.evaluate((n) => window.scrollBy(0, n.getBoundingClientRect().top - 160))
+    await mapButton.click()
     await expect(page.locator('.leaflet-container')).toBeVisible()
 
     const panel = page.getByRole('complementary', { name: /— today$/ })
@@ -53,7 +55,12 @@ for (const size of SIZES) {
     await expectOnTopAndInView(page, panel, 'agent details panel')
 
     const dialog = page.getByRole('dialog')
-    const open = async (button: Locator, what: string) => {
+    // on a phone the details sheet covers the lower half: scroll a page button into the strip
+    // above it, as a person would (Playwright's own scrolling parks it at the bottom edge)
+    const reach = (button: Locator) =>
+      button.evaluate((n) => window.scrollBy(0, n.getBoundingClientRect().top - 160))
+    const open = async (button: Locator, what: string, onPage = true) => {
+      if (onPage) await reach(button)
       await button.click()
       await expectOnTopAndInView(page, dialog, what)
       // the title and the buttons are inside the visible dialog
@@ -64,7 +71,7 @@ for (const size of SIZES) {
 
     await open(page.getByRole('button', { name: 'Route schedules' }), 'Route schedule modal')
     await open(page.getByRole('button', { name: 'Reassign Route' }).first(), 'Reassign route modal')
-    await open(panel.getByRole('button', { name: /Mark absent|Find cover/ }).first(), 'Mark absent / find cover modal')
+    await open(panel.getByRole('button', { name: /Mark absent|Find cover/ }).first(), 'Mark absent / find cover modal', false)
   })
 }
 
