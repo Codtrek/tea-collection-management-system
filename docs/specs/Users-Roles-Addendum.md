@@ -275,3 +275,28 @@ The password is never in the audit row, a log or a file. It is printed once, aft
 **Handling the password.** Give it to the person face to face or by phone. Never put it in chat, email or a ticket. They must change it at sign-in (§6).
 
 **Tests:** `admin-recover.spec.ts` covers every refusal, rollback when the audit row fails, the audit id retry, and that the password appears only in the output. A manual run on a scratch PostgreSQL checked the real SQL end to end, finishing with a sign-in that returned `mustChangePassword: true`.
+
+## 11. Honesty and security (2026-12-03, `feat/honesty-security`)
+
+**Sign-in failures are neutral.**
+- An unknown phone and a wrong password both answer **"Incorrect phone number or password."** (401) on portal, mobile and agent sign-in.
+- An unknown phone is compared against a dummy cost-10 bcrypt hash, so it costs the same work and answers in the same time.
+- Mobile sign-in checks the password **before** saying "This account does not have a mobile dashboard."
+- Still specific, by decision: the §7 lockout message ("Too many wrong passwords. Try again in N minutes.").
+  - It reveals that a number has an account, but only after 5 wrong passwords; the `auth` throttle (5/min per IP + account) slows probing.
+  - Messages shown only after a correct password (suspended, no profile, not an agent) are unchanged.
+- The unreachable duplicate `POST /auth/mobile/login` handler in `AuthMobileController` (it called the portal login, skipping the role check) was removed.
+
+**Global search (`GET /search?q=`, `@PortalOnly`).**
+- **Groups:** Employees (`employees`), Estates & owners (`estateOwners`), Collection records (`collection`), Fertilizer requests (`fertilizer`).
+- **Who sees what:** a group is searched only when the caller's role has at least view on its module (read from `role_permissions` per request). Other groups are listed as hidden, without counts.
+- **What is matched:** names, EMP / EST ids and collection / FR references only. **NIC, phone and bank numbers are never matched or returned** (each group's SQL lists its columns).
+- **Limits:** 2–60 characters; `%` and `_` match literally; at most 5 per group with the true total. "View all" opens the module's list filtered (`?q=`).
+
+**Open (reported, not changed):**
+- **`POST /auth/mobile/register`** (the mobile estate-owner sign-up):
+  - it is public, unthrottled except the per-account `auth` limit, and returns an active Estate Owner token at once;
+  - with that token an owner can register active estates (auto-routed), create collection requests and add estate managers;
+  - its conflict messages reveal registered phone numbers and NICs.
+  - A "pending until an Officer verifies" flow needs a migration (`users_status_check`) and its own PR.
+- **`GET /auth/mobile/me`** is `@PortalOnly`, so estate tokens are refused. The mobile app never calls it.
