@@ -242,3 +242,47 @@ stays readable.
 - Mobile: the temporary-password screen is not built in this repo (the teammate's app on `origin/dev` has a
   change-password page to wire to `/auth/agent/change-password`).
 
+
+## 12. Table / Map: the day's stops, positions and progress (2026-12-02, `feat/dispatch-map`)
+
+**Stops of a date** (`backend/src/dispatch/day-stops.ts` + `DayStopsService`):
+- A route's stops on a date are that date's **collection records** on the route, plus its **fertilizer deliveries** scheduled that day, with cancelled ones left out. They form **one stop per estate**, with tea and fertilizer merged, which is the same rule the agent app uses (`AgentSelfService.myStops`).
+- Covers are included: an agent's stops are those of every route they run that day.
+- **Done** means the tea is collected (`collected` / `confirmed`) **and** every delivery has an outcome (delivered, partial or failed).
+- **Visit time** comes from the record timeline's "Collected" entry, or the delivery's recorded time. It is never invented; with no recorded time, a done stop shows no time.
+- **Order:**
+  - done stops by visit time;
+  - pending stops by nearest-neighbour from the last done stop, or from the westernmost pending stop when none is done. This is labelled the **suggested order**, because no stop order is saved; the estates table has only a route;
+  - stops with no coordinates come last and are never placed on the map.
+  - **Next** is the first pending stop.
+- **Progress** (`stopsDone` / `stopsTotal`, for agents and routes) counts these stops, so **a fertilizer-only visit counts** toward progress and toward "Completed".
+
+**Positions:**
+- A position is only ever the latest fix **recorded on the board's date**: the latest-position cache when its fix is from that date, otherwise the ping history.
+- No fix that date means no marker; the agent is listed as "No location today". Nothing is interpolated.
+- Accuracy (metres) is shown when the phone sent it.
+- Freshness thresholds are unchanged: < 5 min solid, 5–30 min faded, older grey with "Last seen HH:MM".
+- **The mobile app does not send GPS yet** (no `shift/start`, no pings); see the PR's "Mobile changes needed". `npm run seed:today-pings` (local DB only) gives two seeded agents a shift and fixes for today.
+
+**Portal** (`/collections/dispatch`):
+- **Summary cards** (agents scheduled · on route · not started · completed · absent / covered · routes with no agent) are counted from the board and each one filters the view.
+- **A Table / Map toggle.** The date, view, card, route, agent, status and switched-off layers all live in the URL.
+- **The table:** agent and employee id, today's route (+ "Covering Route X"), status, progress (done / total with a bar), kg collected so far, and last GPS.
+- **The map** (Leaflet + OpenStreetMap, no API key):
+  - numbered stops (done ✓ filled / pending outlined / next thick ring);
+  - straight dashed lines labelled **"Approximate path"**, never a road route;
+  - Okabe–Ito route colours (`--color-route-1..8`), always with a legend label;
+  - agent markers by freshness;
+  - clustering (`leaflet.markercluster` 1.5.3).
+  - It refits only when its contents change, not on the 30 s poll.
+- **Details panel** (opened from a row, a card, a marker or "View stops"):
+  - route(s) and cover, status, last GPS (time, ±accuracy, freshness), progress, and kg;
+  - the stops in order, with time, kg and fertilizer;
+  - "Last seen near: <estate>, ~N m (for information only)".
+  - It is a bottom sheet on a phone, an overlay at 768–1535 px, and a column from 1536 px.
+- Reassign, absence/cover, statuses, permissions (`dispatch`) and the audit of reassignments are unchanged. `GET /dispatch/board` (already labelled `dispatch`) now carries the stops and dated positions, so there is no new endpoint.
+
+**Not in this release:**
+- No "Off Route" status, detection or alert: GPS is foreground-only and agents choose their own paths, so a false alert would be an unfair accusation. This is tracked in issue #101.
+- No road-following routing.
+- No change to how the mobile app collects GPS.

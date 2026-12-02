@@ -1322,6 +1322,13 @@ Settlements are calculated from the deliveries now, not typed into the seed.
 
 **PR #100 merged 2026-11-25** (`0d8ac99`; Azure dev at 33 migrations). After-merge list: issue #101. **Break-glass** `npm run admin:recover -- --phone … [--promote]` (`src/scripts/admin-recover.ts`, addendum §10) on `feat/admin-recover`: server-only, compiled (`dist/`), `BREAK_GLASS=1` + TTY + re-typed phone, one transaction incl. the audit row (not the best-effort `AuditService.record`). Next: read-endpoint permission checks + the 5 row-less keys + rate limits (short 60/10s per user, medium/long per user when signed in, auth 5/min).
 
+**Dispatch Table / Map (2026-12-02, `feat/dispatch-map`; Collection-Agent-Dispatch-Addendum §12).**
+- Board stops = the date's records + fertilizer deliveries per route (`day-stops.ts`, `DayStopsService`), one per estate, ordered done-by-time then "suggested" nearest-neighbour. Progress counts fertilizer-only visits.
+- Positions are only fixes from the board's date (`positionOn`), never older.
+- Portal state (date, view, filters, layers) lives in the URL (`dispatch-view.ts`).
+- **Script-only CSS tokens go in `:root`, not `@theme`**: Tailwind v4 drops unused @theme vars, which made the Leaflet markers colourless.
+- The mobile app sends no GPS yet; `npm run seed:today-pings` fakes today's fixes locally.
+
 **Read permissions, rate limits, agent sessions (2026-11-25, `feat/read-permissions`; addendum §4a).**
 - Every portal GET carries `@RequirePermission(...keys)` (any of) or `@PortalOnly()` (`src/auth/permissions.ts`). `JwtAuthGuard` checks `role_permissions` live after authentication. `permissions.coverage.spec.ts` fails on an unlabelled GET, so **label every new portal GET**.
 - The portal's `AccessGuard` wraps every route with the same keys.
