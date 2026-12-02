@@ -293,10 +293,13 @@ The password is never in the audit row, a log or a file. It is printed once, aft
 - **What is matched:** names, EMP / EST ids and collection / FR references only. **NIC, phone and bank numbers are never matched or returned** (each group's SQL lists its columns).
 - **Limits:** 2–60 characters; `%` and `_` match literally; at most 5 per group with the true total. "View all" opens the module's list filtered (`?q=`).
 
-**Open (reported, not changed):**
-- **`POST /auth/mobile/register`** (the mobile estate-owner sign-up):
-  - it is public, unthrottled except the per-account `auth` limit, and returns an active Estate Owner token at once;
-  - with that token an owner can register active estates (auto-routed), create collection requests and add estate managers;
-  - its conflict messages reveal registered phone numbers and NICs.
-  - A "pending until an Officer verifies" flow needs a migration (`users_status_check`) and its own PR.
+**Registration (`POST /auth/mobile/register`, the mobile estate-owner sign-up):**
+- At most **5 per hour per client IP** (`register` throttler, keyed by IP only), on top of the `auth` limit.
+- A registered phone or NIC gives one neutral 409: "We couldn't complete registration. If you already have an account, sign in or contact the factory."
+- **Still open:** a new owner is **active immediately**. They get an Estate Owner token and can register active, auto-routed estates, create collection requests and add estate managers. Next PR: "pending until an Officer verifies" (migration on `users_status_check`).
+
+**The client IP:**
+- Express trusts `X-Forwarded-For` only from loopback and private-network proxies (`backend/src/http/trust-proxy.ts`, i.e. our nginx).
+- Before this, every per-IP limit was shared by all clients in deployment.
+- A load balancer or gateway in front of nginx would also need to be trusted.
 - **`GET /auth/mobile/me`** is `@PortalOnly`, so estate tokens are refused. The mobile app never calls it.

@@ -1341,7 +1341,10 @@ Settlements are calculated from the deliveries now, not typed into the seed.
   - Employees and Estates keep their search box in `?q=` (`hooks/useUrlSearch.ts`).
 - **Estate Analytics** Export downloads a real CSV (`features/estates/analytics-csv.ts`).
   - The revenue trend is now in date order with years (`estates/estate-revenue-trend.ts`); it used to sort "Month YYYY" labels as text.
-- **Reported, not changed:** `/auth/mobile/register` (public sign-up with immediate access) and `/auth/mobile/me` (unused by the app). They wait on the "pending + Officer verifies" decision.
+- **Register:** `/auth/mobile/register` is limited to 5 per hour per client IP (`auth/register-throttle.ts`), and a registered phone or NIC gets one neutral 409.
+  - New owners are still **active immediately**; the next PR adds "pending + Officer verifies".
+  - `/auth/mobile/me` is unused by the app.
+- **Client IP:** `http/trust-proxy.ts` trusts `X-Forwarded-For` from loopback and private proxies only. Before, `req.ip` was nginx for everyone, so per-IP limits were shared.
 
 **Read permissions, rate limits, agent sessions (2026-11-25, `feat/read-permissions`; addendum §4a).**
 - Every portal GET carries `@RequirePermission(...keys)` (any of) or `@PortalOnly()` (`src/auth/permissions.ts`). `JwtAuthGuard` checks `role_permissions` live after authentication. `permissions.coverage.spec.ts` fails on an unlabelled GET, so **label every new portal GET**.
