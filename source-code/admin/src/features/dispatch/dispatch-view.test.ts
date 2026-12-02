@@ -70,6 +70,7 @@ const board: DispatchBoard = {
   routes: [route(1), route(2, { agentId: 3, covered: true }), route(3), route(4), route(5, { scheduled: false }), route(6, { agentId: null, agentName: null })],
   coverRequests: [],
   missedCheckins: [],
+  mapCentre: null,
 }
 
 const none: DispatchFilters = { view: 'table', hidden: [], card: null, route: null, agent: null, status: null }

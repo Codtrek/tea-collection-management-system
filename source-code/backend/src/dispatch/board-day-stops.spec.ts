@@ -156,3 +156,31 @@ describe('dispatch board: positions are only from the selected date', () => {
     expect(a.lastSeen).toBe(yesterdayEvening.toISOString());
   });
 });
+
+describe('dispatch board: where the map centres when it has nothing to show', () => {
+  it('the factory location from Factory Setup wins', async () => {
+    const h = scenario();
+    h.settings.factoryLocation.mockResolvedValue({
+      lat: 6.97,
+      lng: 80.78,
+    });
+    expect((await h.dispatch.board(NOW)).mapCentre).toEqual({
+      lat: 6.97,
+      lng: 80.78,
+      source: 'factory',
+    });
+  });
+
+  it('without it, the middle of the active estates; with neither, null', async () => {
+    const h = scenario();
+    for (const e of h.estates.rows)
+      (e as unknown as { status: string }).status = 'active';
+    expect((await h.dispatch.board(NOW)).mapCentre).toEqual({
+      lat: 6.925,
+      lng: 80.745,
+      source: 'estates',
+    });
+    h.estates.rows.length = 0;
+    expect((await h.dispatch.board(NOW)).mapCentre).toBeNull();
+  });
+});

@@ -41,6 +41,7 @@ import {
 import { PositionCacheService } from './position-cache.service';
 import { DayStopsService } from './day-stops.service';
 import { stopCountsOf } from './day-stops';
+import { centreOf } from './dispatch-map';
 import { RouteAssignmentEntity } from './route-assignment.entity';
 import { RouteLoadService } from './route-load.service';
 import {
@@ -282,6 +283,7 @@ export class DispatchService {
       agents: boardAgents,
       routes: boardRoutes,
       coverRequests,
+      mapCentre: await this.mapCentre(),
       missedCheckins: isToday
         ? await this.missedCheckins(now, {
             agents,
@@ -363,6 +365,20 @@ export class DispatchService {
   }
 
   /** Latest fix: cache first (Redis / in-process), else the newest ping in Postgres. */
+  /** The factory's coordinates if Factory Setup has them, else the middle of the active estates. */
+  private async mapCentre(): Promise<PublicBoard['mapCentre']> {
+    const factory = await this.settings.factoryLocation();
+    if (factory) return { ...factory, source: 'factory' };
+    const centre = centreOf(
+      (await this.estates.find())
+        .filter(
+          (e) => e.status === 'active' && e.lat !== null && e.lng !== null,
+        )
+        .map((e) => ({ lat: Number(e.lat), lng: Number(e.lng) })),
+    );
+    return centre ? { ...centre, source: 'estates' } : null;
+  }
+
   /**
    * The latest fix recorded ON `date` (factory time) — never an earlier day's, so an agent last
    * seen yesterday has no position today ("No location today"). Positions are never invented.

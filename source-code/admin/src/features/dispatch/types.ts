@@ -104,6 +104,8 @@ export interface DispatchBoard {
   routes: BoardRoute[]
   coverRequests: BoardCoverRequest[]
   missedCheckins: MissedCheckin[]
+  /** where the map centres when it has nothing to show: the factory (Factory Setup), else the estates' middle */
+  mapCentre: { lat: number; lng: number; source: 'factory' | 'estates' } | null
 }
 
 export interface CoverCandidate {

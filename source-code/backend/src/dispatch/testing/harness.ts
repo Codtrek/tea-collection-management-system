@@ -152,6 +152,7 @@ export function buildHarness() {
     get: () => undefined,
   } as unknown as ConfigService);
   const settings = {
+    factoryLocation: jest.fn().mockResolvedValue(null),
     get: jest.fn().mockResolvedValue({
       coverRequestTimeoutMin: 15,
       shiftStartTime: '06:00',

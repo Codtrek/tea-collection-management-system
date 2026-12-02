@@ -1,6 +1,6 @@
-import type { ChangeEvent } from 'react'
+import { lazy, Suspense, type ChangeEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Landmark, Loader2, Upload } from 'lucide-react'
+import { Landmark, Loader2, MapPin, Upload } from 'lucide-react'
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -8,7 +8,12 @@ import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
 import { ApiError } from '@/lib/api'
 import * as adminService from '@/services/admin'
-import { sameDraft } from './factory-setup-model'
+import { parseFactoryLocation, sameDraft } from './factory-setup-model'
+
+// Leaflet is heavy — loaded only once both coordinates are entered
+const FactoryLocationPreview = lazy(() =>
+  import('./FactoryLocationPreview').then((m) => ({ default: m.FactoryLocationPreview })),
+)
 import type { FactoryProfile } from './types'
 
 /*
@@ -29,6 +34,9 @@ export interface ProfileDraft {
   accountName: string
   /** '' keeps the number on record */
   accountNumber: string
+  /** decimal degrees as typed; both empty = not set */
+  lat: string
+  lng: string
 }
 
 const fromProfile = (p: FactoryProfile): ProfileDraft => ({
@@ -41,6 +49,8 @@ const fromProfile = (p: FactoryProfile): ProfileDraft => ({
   branch: p.bank.branch,
   accountName: p.bank.accountName,
   accountNumber: '',
+  lat: p.lat === null ? '' : String(p.lat),
+  lng: p.lng === null ? '' : String(p.lng),
 })
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -52,8 +62,15 @@ export function GeneralInfoTab({ draft, onDraft }: { draft: ProfileDraft | null;
 
   const save = useMutation({
     mutationFn: (d: ProfileDraft) => {
-      const { accountNumber, ...rest } = d
-      return adminService.updateFactoryProfile({ ...rest, ...(accountNumber.trim() ? { accountNumber: accountNumber.trim() } : {}) })
+      const { accountNumber, lat, lng, ...rest } = d
+      const where = parseFactoryLocation(lat, lng)
+      const point = where.ok ? where.point : null
+      return adminService.updateFactoryProfile({
+        ...rest,
+        ...(accountNumber.trim() ? { accountNumber: accountNumber.trim() } : {}),
+        lat: point ? point.lat : null,
+        lng: point ? point.lng : null,
+      })
     },
     onSuccess: (saved) => {
       queryClient.setQueryData(['admin', 'factory-profile'], saved)
@@ -78,7 +95,13 @@ export function GeneralInfoTab({ draft, onDraft }: { draft: ProfileDraft | null;
     name: d.name.trim().length < 2 ? 'Enter the factory name' : undefined,
     email: d.email.trim() && !EMAIL.test(d.email.trim()) ? 'Enter a valid email address' : undefined,
     accountNumber: accountDigits && !/^\d{6,20}$/.test(accountDigits) ? 'The account number should be 6 to 20 digits' : undefined,
+    location: (() => {
+      const r = parseFactoryLocation(d.lat, d.lng)
+      return r.ok ? undefined : r.error
+    })(),
   }
+  const located = parseFactoryLocation(d.lat, d.lng)
+  const point = located.ok ? located.point : null
   const invalid = Object.values(errors).some(Boolean)
 
   return (
@@ -95,6 +118,30 @@ export function GeneralInfoTab({ draft, onDraft }: { draft: ProfileDraft | null;
           </div>
           <Input label="Contact number" {...field('contact')} />
           <Input label="Email" type="email" error={errors.email} {...field('email')} />
+          <div className="sm:col-span-2 grid gap-4 sm:grid-cols-[1fr_1fr_minmax(0,1.4fr)]">
+            <Input label="Latitude" inputMode="decimal" placeholder="e.g. 6.9697" error={errors.location} {...field('lat')} />
+            <Input
+              label="Longitude"
+              inputMode="decimal"
+              placeholder="e.g. 80.7891"
+              hint="Optional. The dispatch map centres here when it has nothing to show."
+              {...field('lng')}
+            />
+            <div className="min-h-48 overflow-hidden rounded-[var(--radius-md)] border border-border bg-surface-sunken sm:row-span-1">
+              {point ? (
+                <Suspense fallback={<div className="flex h-48 items-center justify-center"><Loader2 className="size-5 animate-spin text-text-muted" aria-hidden /></div>}>
+                  <FactoryLocationPreview point={point} />
+                </Suspense>
+              ) : (
+                <div className="flex h-48 flex-col items-center justify-center gap-1 px-4 text-center">
+                  <MapPin className="size-5 text-text-muted" strokeWidth={1.5} aria-hidden />
+                  <span className="text-xs text-text-muted">
+                    {errors.location ? 'Check the coordinates to see the spot' : 'Enter both to see the spot on a map'}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
           <div className="sm:col-span-2">
             <div
               aria-disabled

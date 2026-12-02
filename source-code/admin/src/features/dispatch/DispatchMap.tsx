@@ -28,8 +28,10 @@ interface DispatchMapProps {
   onSelectAgent: (agentId: number) => void
 }
 
-/** Nuwara Eliya — only used when nothing on the board has coordinates. */
+/** Nuwara Eliya — only when neither the factory nor any estate has coordinates. */
 const FALLBACK_CENTER: LatLngTuple = [6.95, 80.79]
+/** District level: the whole collection area around the factory. */
+const DISTRICT_ZOOM = 11
 
 const timeOfDay = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -39,12 +41,14 @@ const mapped = (s: DayStop): s is DayStop & { lat: number; lng: number } => s.la
  * Re-frames the map when what it should show changes (a selection, a filter) — not on every
  * 30 s refresh, so the map doesn't jump while someone is looking around.
  */
-function FitTo({ bounds }: { bounds: LatLngTuple[] | null }) {
+function FitTo({ bounds, centre }: { bounds: LatLngTuple[] | null; centre: LatLngTuple }) {
   const map = useMap()
-  const key = bounds ? bounds.map(([la, ln]) => `${la.toFixed(5)},${ln.toFixed(5)}`).join(';') : ''
+  const key = bounds ? bounds.map(([la, ln]) => `${la.toFixed(5)},${ln.toFixed(5)}`).join(';') : `c:${centre.join(',')}`
   useEffect(() => {
+    // today's stops and positions, with padding; nothing to show → the factory at district zoom
     if (bounds) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 })
-    // `key` stands for `bounds`: same points, no refit
+    else map.setView(centre, DISTRICT_ZOOM)
+    // `key` stands for `bounds` / `centre`: same points, no refit
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, key])
   return null
@@ -268,10 +272,11 @@ export function DispatchMap({ board, colourOf, layers, selectedAgentId, selected
         .filter((p) => p.line.length > 1)
     : []
 
+  const centre: LatLngTuple = board.mapCentre ? [board.mapCentre.lat, board.mapCentre.lng] : FALLBACK_CENTER
   return (
     <MapContainer
-      center={FALLBACK_CENTER}
-      zoom={11}
+      center={centre}
+      zoom={DISTRICT_ZOOM}
       scrollWheelZoom={false}
       className="h-full w-full"
       aria-label="Map of the day’s stops and agent locations"
@@ -280,7 +285,7 @@ export function DispatchMap({ board, colourOf, layers, selectedAgentId, selected
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
-      <FitTo bounds={bounds} />
+      <FitTo bounds={bounds} centre={centre} />
       <KeepSized />
       {paths.map(({ r, line }) => (
         <Polyline

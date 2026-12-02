@@ -231,6 +231,29 @@ export interface PublicBoard {
   routes: PublicBoardRoute[];
   coverRequests: PublicBoardCoverRequest[];
   missedCheckins: PublicMissedCheckin[];
+  /**
+   * Where the map centres when it has nothing to show: the factory (Factory Setup), else the
+   * middle of the active estates; null when neither is known.
+   */
+  mapCentre: { lat: number; lng: number; source: 'factory' | 'estates' } | null;
+}
+
+/** The middle of a set of points (plain average — fine at district scale). */
+export function centreOf(
+  pts: { lat: number; lng: number }[],
+): { lat: number; lng: number } | null {
+  if (pts.length === 0) return null;
+  const sum = pts.reduce(
+    (a, p) => ({ lat: a.lat + p.lat, lng: a.lng + p.lng }),
+    {
+      lat: 0,
+      lng: 0,
+    },
+  );
+  return {
+    lat: Math.round((sum.lat / pts.length) * 1e6) / 1e6,
+    lng: Math.round((sum.lng / pts.length) * 1e6) / 1e6,
+  };
 }
 
 export interface PublicCandidate {
