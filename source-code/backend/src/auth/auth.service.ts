@@ -54,6 +54,19 @@ export interface LoginResult {
 export const LOCKOUT_THRESHOLD = 5;
 export const LOCKOUT_MINUTES = 15;
 
+/**
+ * The one answer for an unknown phone AND a wrong password, on every sign-in (portal, mobile,
+ * agent), so the response never tells whether a number has an account. Messages given only after
+ * a correct password (suspended, no profile, wrong app) are unchanged; so is the lockout.
+ */
+export const SIGN_IN_FAILED = 'Incorrect phone number or password.';
+
+/**
+ * Compared against when the phone has no account, so an unknown number costs the same bcrypt work
+ * as a wrong password (cost 10, like every stored hash) and answers in the same time.
+ */
+const DUMMY_HASH = bcrypt.hashSync(`no-account-${Math.random()}`, 10);
+
 export function lockedMinutesLeft(
   user: Pick<User, 'locked_until'>,
   now: Date,
@@ -121,7 +134,7 @@ export class AuthService {
         );
       }
       await this.usersService.setLoginFailures(user.id, failures, null);
-      throw new UnauthorizedException('The password is incorrect.');
+      throw new UnauthorizedException(SIGN_IN_FAILED);
     }
     if ((user.failed_login_count ?? 0) > 0 || user.locked_until) {
       await this.usersService.setLoginFailures(user.id, 0, null);
@@ -132,9 +145,9 @@ export class AuthService {
     const user = await this.usersService.findByPhone(phone);
 
     if (!user) {
-      throw new UnauthorizedException(
-        'No account found with this phone number.',
-      );
+      // the same bcrypt work and the same answer as a wrong password
+      await bcrypt.compare(password, DUMMY_HASH);
+      throw new UnauthorizedException(SIGN_IN_FAILED);
     }
 
     return this.loginWithUser(user, password);
@@ -153,17 +166,19 @@ export class AuthService {
     const user = await this.usersService.findByPhone(phone);
 
     if (!user) {
-      throw new UnauthorizedException(
-        'No account found with this phone number.',
-      );
+      // the same bcrypt work and the same answer as a wrong password
+      await bcrypt.compare(password, DUMMY_HASH);
+      throw new UnauthorizedException(SIGN_IN_FAILED);
     }
 
-    // Allow only the three roles supported by the mobile app.
+    // Allow only the three roles supported by the mobile app — told only to someone with the
+    // right password, so the answer never reveals which kind of account a number has.
     if (
       user.role !== 'estate_owner' &&
       user.role !== 'estate_manager' &&
       user.role !== 'collection_agent'
     ) {
+      await this.verifyPassword(user, password);
       throw new UnauthorizedException(
         'This account does not have a mobile dashboard.',
       );
@@ -266,9 +281,9 @@ export class AuthService {
     const user = await this.usersService.findByPhone(phone);
 
     if (!user) {
-      throw new UnauthorizedException(
-        'No account found with this phone number.',
-      );
+      // the same bcrypt work and the same answer as a wrong password
+      await bcrypt.compare(password, DUMMY_HASH);
+      throw new UnauthorizedException(SIGN_IN_FAILED);
     }
 
     return this.agentLoginWithUser(user, password);
