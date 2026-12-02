@@ -1,14 +1,16 @@
-import { useState } from "react";
-import { Link } from "expo-router";
-import { Pressable, StyleSheet, View } from "react-native";
+import { useRef, useState } from "react";
+import { StyleSheet, type TextInput, View } from "react-native";
 
 import {
-  AppButton,
-  AppInput,
-  AppText,
-  PasswordInput,
-} from "@/components/ui";
-import { colors } from "@/theme/colors";
+  MobileAuthError,
+  MobileAuthField,
+  MobileAuthLink,
+  MobileAuthPasswordField,
+  MobileAuthSubmit,
+} from "@/components/auth/MobileAuthControls";
+import AppText from "@/components/ui/AppText";
+import { useTheme } from "@/hooks/use-theme";
+import { spacing } from "@/theme";
 import {
   getPhoneNumberError,
   getPhoneNumberResponseError,
@@ -36,6 +38,8 @@ export default function MobileLoginForm({
   showRegistration = true,
   forgotPasswordUserType,
 }: MobileLoginFormProps) {
+  const { colors: theme } = useTheme();
+  const passwordRef = useRef<TextInput>(null);
   const [phoneNumber, setPhoneNumber] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -43,6 +47,8 @@ export default function MobileLoginForm({
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
 
   async function handleSubmit() {
+    if (loading) return;
+
     setFormError("");
     setFieldErrors({});
 
@@ -93,31 +99,42 @@ export default function MobileLoginForm({
 
   return (
     <View style={styles.form}>
-      <AppInput
-        label="Phone number"
-        placeholder="Enter your phone number"
-        keyboardType="phone-pad"
-        value={phoneNumber}
-        error={fieldErrors.phoneNumber}
-        onChangeText={(value) => {
-          setPhoneNumber(value);
-          setFieldErrors((current) => ({ ...current, phoneNumber: undefined }));
-        }}
-      />
+      <View style={styles.fields}>
+        <MobileAuthField
+          label="Phone number"
+          icon="phone-outline"
+          placeholder="Enter phone number"
+          keyboardType="phone-pad"
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => passwordRef.current?.focus()}
+          value={phoneNumber}
+          error={fieldErrors.phoneNumber}
+          onChangeText={(value) => {
+            setPhoneNumber(value);
+            setFieldErrors((current) => ({ ...current, phoneNumber: undefined }));
+          }}
+        />
 
-      <PasswordInput
-        label="Password"
-        placeholder="Enter your password"
-        value={password}
-        error={fieldErrors.password}
-        onChangeText={(value) => {
-          setPassword(value);
-          setFieldErrors((current) => ({ ...current, password: undefined }));
-        }}
-      />
+        <MobileAuthPasswordField
+          ref={passwordRef}
+          label="Password"
+          icon="lock-outline"
+          placeholder="Enter password"
+          returnKeyType="done"
+          submitBehavior="submit"
+          onSubmitEditing={handleSubmit}
+          value={password}
+          error={fieldErrors.password}
+          onChangeText={(value) => {
+            setPassword(value);
+            setFieldErrors((current) => ({ ...current, password: undefined }));
+          }}
+        />
+      </View>
 
       {showForgotPassword ? (
-        <Link
+        <MobileAuthLink
           href={
             forgotPasswordUserType
               ? {
@@ -126,42 +143,21 @@ export default function MobileLoginForm({
                 }
               : "/auth/forgot-password"
           }
-          asChild
+          alignRight
         >
-          <Pressable style={styles.forgotPassword}>
-            <AppText variant="bodySmall" style={styles.link}>
-              Forgot password?
-            </AppText>
-          </Pressable>
-        </Link>
+          Forgot password?
+        </MobileAuthLink>
       ) : null}
 
-      {formError ? (
-        <View style={styles.errorBox}>
-          <AppText variant="bodySmall" style={styles.error}>
-            {formError}
-          </AppText>
-        </View>
-      ) : null}
-
-      <AppButton
-        title={submitTitle}
-        onPress={handleSubmit}
-        loading={loading}
-      />
+      <MobileAuthError message={formError} />
+      <MobileAuthSubmit title={submitTitle} loading={loading} onPress={handleSubmit} />
 
       {showRegistration ? (
         <View style={styles.registerContainer}>
-          <AppText variant="bodySmall" style={styles.mutedText}>
+          <AppText variant="bodySmall" style={[styles.registrationText, { color: theme.textSecondary }]}>
             Estate Owner Registration?
           </AppText>
-          <Link href="/auth/register" asChild>
-            <Pressable>
-              <AppText variant="bodySmall" style={styles.link}>
-                Create an account
-              </AppText>
-            </Pressable>
-          </Link>
+          <MobileAuthLink href="/auth/register">Create an account</MobileAuthLink>
         </View>
       ) : null}
     </View>
@@ -172,40 +168,9 @@ const styles = StyleSheet.create({
   form: {
     width: "100%",
   },
-
-  forgotPassword: {
-    alignSelf: "flex-end",
-    marginTop: -4,
-    marginBottom: 20,
-  },
-
-  errorBox: {
-    backgroundColor: colors.errorBackground,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-
-  error: {
-    color: colors.error,
-  },
-
+  fields: { gap: spacing.md },
   registerContainer: {
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 4,
-    marginTop: 22,
+    marginTop: spacing.sm,
   },
-
-  link: {
-    color: colors.primary,
-    fontWeight: "700",
-  },
-
-  mutedText: {
-    color: colors.text.secondary,
-  },
+  registrationText: { textAlign: "center" },
 });
