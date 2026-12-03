@@ -1332,6 +1332,20 @@ Settlements are calculated from the deliveries now, not typed into the seed.
 - **Factory location** (Factory Setup → General Info lat/lng, Sri Lanka bounds, audited) → board `mapCentre`; the map centres there at zoom 11 when it has nothing to show, else on the estates' middle. §12.2.
 - `seed:demo` used to crash when the DB had an agent outside its five stories (e.g. one made in the app); those agents now get no demo attendance.
 
+**Honesty and security (2026-12-03, `feat/honesty-security`; Users-Roles-Addendum §11).**
+- **Sign-in:** one neutral failure, "Incorrect phone number or password.", for an unknown phone and a wrong password (portal, mobile, agent; `SIGN_IN_FAILED` in `auth.service.ts`).
+  - The unknown-phone path runs a dummy bcrypt compare, so the timing matches. **Never add an early return before the compare.**
+  - The lockout message stays.
+- **Global search** = `GET /search` (`backend/src/search/`): per-group permission filter; names / ids / references only, **never NIC, phone or bank**.
+  - Portal: `components/layout/GlobalSearch.tsx` (debounced type-ahead) and `features/search/`.
+  - Employees and Estates keep their search box in `?q=` (`hooks/useUrlSearch.ts`).
+- **Estate Analytics** Export downloads a real CSV (`features/estates/analytics-csv.ts`).
+  - The revenue trend is now in date order with years (`estates/estate-revenue-trend.ts`); it used to sort "Month YYYY" labels as text.
+- **Register:** `/auth/mobile/register` is limited to 5 per hour per client IP (`auth/register-throttle.ts`), and a registered phone or NIC gets one neutral 409.
+  - New owners are still **active immediately**; the next PR adds "pending + Officer verifies".
+  - `/auth/mobile/me` is unused by the app.
+- **Client IP:** `http/trust-proxy.ts` trusts `X-Forwarded-For` from loopback and private proxies only. Before, `req.ip` was nginx for everyone, so per-IP limits were shared.
+
 **Read permissions, rate limits, agent sessions (2026-11-25, `feat/read-permissions`; addendum §4a).**
 - Every portal GET carries `@RequirePermission(...keys)` (any of) or `@PortalOnly()` (`src/auth/permissions.ts`). `JwtAuthGuard` checks `role_permissions` live after authentication. `permissions.coverage.spec.ts` fails on an unlabelled GET, so **label every new portal GET**.
 - The portal's `AccessGuard` wraps every route with the same keys.

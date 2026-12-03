@@ -16,7 +16,7 @@ import {
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
 import { register } from "../services/api/auth.api";
-import { getErrorMessages } from "../services/api/client";
+import { ApiError, getErrorMessages } from "../services/api/client";
 import BrandLogo from "@/assets/brand/logo&wordmark/png/FullLogoWhite.png";
 import {
   getPhoneNumberError,
@@ -107,6 +107,12 @@ export default function SignUpScreen() {
       // TODO:
       // Navigate to login or show success message
     } catch (error) {
+      // too many sign-ups from this network (the server allows 5 an hour per address)
+      if (error instanceof ApiError && error.status === 429) {
+        setFieldErrors({});
+        setFormError("Too many sign-up attempts from this network. Please try again later.");
+        return;
+      }
       const messages = getErrorMessages(error, "Unable to register.");
       const nextFieldErrors: RegisterFieldErrors = {};
       const formMessages: string[] = [];
@@ -114,6 +120,13 @@ export default function SignUpScreen() {
       messages.forEach((message) => {
         const normalizedMessage = message.toLowerCase();
         let field: keyof RegisterFieldErrors | undefined;
+
+        // the server's one answer when a phone or NIC is already registered (it never says
+        // which): show it for the form, not on either field
+        if (/couldn.t complete registration/.test(normalizedMessage)) {
+          formMessages.push(message);
+          return;
+        }
 
         if (/phone/.test(normalizedMessage)) {
           field = "phoneNumber";
