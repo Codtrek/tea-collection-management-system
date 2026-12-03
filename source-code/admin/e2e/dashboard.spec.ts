@@ -86,6 +86,8 @@ async function listCount(token: string, href: string, today: string): Promise<nu
     return rows.filter((a) => a.status === 'pending' && a.approval.canDecide).length
   }
   if (pathPart === '/holidays') return (await get<{ pending: unknown[] }>(token, `/holidays?year=${today.slice(0, 4)}`)).pending.length
+  // estate owners who signed up in the app, waiting for an Officer (the queue's Waiting tab)
+  if (pathPart === '/estates/registrations') return (await get<unknown[]>(token, '/estate-registrations?status=pending')).length
   throw new Error(`no list check for ${href}`)
 }
 
