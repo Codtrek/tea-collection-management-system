@@ -147,7 +147,7 @@ export default function SignUpScreen() {
   }
 
   return (
-    <MobileLoginScreen title="Create an estate owner account" compact>
+    <MobileLoginScreen title="" headerAlignment="left">
       <View style={styles.fields}>
         <MobileAuthField
           label="Full name"
@@ -247,7 +247,7 @@ export default function SignUpScreen() {
 }
 
 const styles = StyleSheet.create({
-  fields: { gap: spacing.md },
+  fields: { gap: spacing.md, marginBottom: spacing.sm },
   signinContainer: { marginTop: spacing.sm },
   signinPrompt: { textAlign: "center" },
 });
