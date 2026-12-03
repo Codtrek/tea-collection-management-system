@@ -10,6 +10,7 @@ import {
   type GroupBy,
   type ReportFilters,
 } from './collection-report-rules';
+import { localDate } from '../dispatch/dispatch-map';
 
 /** RPT-01 rules (docs/specs/Reports-Collection-Addendum.md). */
 
@@ -418,6 +419,56 @@ describe('trend', () => {
       key: '2026-11',
       superKg: 50,
       normalKg: 48,
+    });
+  });
+});
+
+/*
+  The reports' default period, as the three services compute it: resolvePeriod(q, localDate(now))
+  (collection-report.service, leaf-purchase.service, finance.service). The clock is injected here
+  only — the services take `now` as a parameter and default to the real time.
+*/
+describe('the default is the last complete month, in the factory time zone', () => {
+  const defaultAt = (instant: string) =>
+    resolvePeriod({}, localDate(new Date(instant)));
+
+  it.each([
+    ['1 Dec 2026', '2026-12-01T06:00:00Z', '2026-11', 'November 2026'],
+    [
+      '1 Jan 2027 (year boundary)',
+      '2027-01-01T06:00:00Z',
+      '2026-12',
+      'December 2026',
+    ],
+    ['31 Jan 2027', '2027-01-31T06:00:00Z', '2026-12', 'December 2026'],
+  ])('%s → %s', (_name, instant, month, label) => {
+    expect(defaultAt(instant)).toMatchObject({
+      kind: 'month',
+      month,
+      label,
+      partial: false,
+    });
+  });
+
+  it('turns over at midnight in Colombo (UTC+5:30), not at UTC midnight', () => {
+    // 23:59:59 on 30 Nov in Colombo: November is still in progress
+    expect(defaultAt('2026-11-30T18:29:59Z').month).toBe('2026-10');
+    // 00:00 on 1 Dec in Colombo (still 30 Nov in UTC): November is complete
+    expect(defaultAt('2026-11-30T18:30:00Z').month).toBe('2026-11');
+    // 00:00 on 1 Jan 2027 in Colombo (still 2026 in UTC)
+    expect(defaultAt('2026-12-31T18:30:00Z').month).toBe('2026-12');
+  });
+
+  it('covers the whole month, never as if in progress', () => {
+    expect(defaultAt('2026-12-01T06:00:00Z')).toMatchObject({
+      from: '2026-11-01',
+      to: '2026-11-30',
+      partial: false,
+    });
+    expect(defaultAt('2027-03-01T06:00:00Z')).toMatchObject({
+      month: '2027-02',
+      from: '2027-02-01',
+      to: '2027-02-28',
     });
   });
 });
