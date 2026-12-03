@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useUrlSearch } from '@/hooks/useUrlSearch'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Eye, Pencil, CircleSlash, HandCoins, Wallet, Loader2, Mountain } from 'lucide-react'
+import { Plus, Eye, Pencil, CircleSlash, HandCoins, Wallet, Loader2, Mountain, UserCheck } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable, RowAction, type Column } from '@/components/data/DataTable'
 import { EmptyState } from '@/components/data/EmptyState'
@@ -13,6 +13,7 @@ import { Select } from '@/components/ui/Select'
 import { LightConfirmModal } from '@/components/patterns/LightConfirmModal'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
+import * as registrations from '@/services/ownerRegistrations'
 import * as estatesService from '@/services/estates'
 import { columnsForView, DIRECTORY_VIEWS, hiddenByDefault, type DirectoryView } from './directory-columns'
 import type { EstateDirectoryRow } from './types'
@@ -36,6 +37,12 @@ export function EstateListPage() {
   const { toast } = useToast()
   const { level, can } = useAuth()
   const canIssueAdvance = can('estateAdvances', 'edit')
+  const canVerify = can('estateOwners', 'edit')
+  const { data: waiting } = useQuery({
+    queryKey: ['estate-registrations', 'pending', 'count'],
+    queryFn: async () => (await registrations.list('pending')).length,
+    enabled: canVerify,
+  })
   const queryClient = useQueryClient()
   const view = viewFor(level('estateOwners'))
   const config = DIRECTORY_VIEWS[view]
@@ -121,12 +128,27 @@ export function EstateListPage() {
       </Button>
     ) : undefined
 
+  // sign-ups from the app wait for an Officer (Users-Roles-Addendum §12)
+  const registrationsLink =
+    canVerify && (waiting ?? 0) > 0 ? (
+      <Button variant="secondary" onClick={() => navigate('/estates/registrations')}>
+        <UserCheck className="size-4" /> Registrations waiting ({waiting})
+      </Button>
+    ) : null
+
   return (
     <div>
       <PageHeader
         title="Estate Owners"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Estate Owners' }]}
-        actions={primaryAction}
+        actions={
+          registrationsLink || primaryAction ? (
+            <>
+              {registrationsLink}
+              {primaryAction}
+            </>
+          ) : undefined
+        }
       />
 
       <div

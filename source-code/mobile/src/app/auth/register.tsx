@@ -44,6 +44,8 @@ export default function SignUpScreen() {
   const [formError, setFormError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
   const [loading, setLoading] = useState(false);
+  // the factory verifies a new owner before they can sign in (no session is stored here)
+  const [received, setReceived] = useState<string | null>(null);
   const passwordsMismatch = confirmPassword !== "" && confirmPassword !== password;
 
   //this function won't be necessary when running on mobile
@@ -94,7 +96,7 @@ export default function SignUpScreen() {
     try {
       setLoading(true);
 
-      await register(
+      const result = await register(
         name,
         normalizedPhoneNumber,
         normalizedNIC,
@@ -102,10 +104,8 @@ export default function SignUpScreen() {
         confirmPassword
       );
 
-      router.replace("/(estate-owner)/home");
-
-      // TODO:
-      // Navigate to login or show success message
+      // no token until an Officer verifies the account: say so, then send them to sign in
+      setReceived(result.message);
     } catch (error) {
       // too many sign-ups from this network (the server allows 5 an hour per address)
       if (error instanceof ApiError && error.status === 429) {
@@ -170,6 +170,23 @@ export default function SignUpScreen() {
       <View style={styles.page}>
         <Image source={BrandLogo} accessibilityLabel="Harboost" style={styles.logo} resizeMode="contain" />
         <View style={styles.card}>
+          {received ? (
+            <View style={styles.received}>
+              <AppText variant="subHeading" style={styles.receivedTitle}>
+                Registration received
+              </AppText>
+              <AppText variant="body" style={styles.mutedText}>
+                {received}
+              </AppText>
+              <AppButton
+                title="Go to sign in"
+                onPress={() => router.replace("/auth/login")}
+                style={styles.submitButton}
+                labelStyle={styles.submitLabel}
+              />
+            </View>
+          ) : (
+          <>
 
 
           <AppInput
@@ -292,6 +309,8 @@ export default function SignUpScreen() {
               </Pressable>
             </Link>
           </View>
+          </>
+          )}
         </View>
       </View>
     </Screen>
@@ -299,6 +318,12 @@ export default function SignUpScreen() {
 }
 
 const styles = StyleSheet.create({
+  received: {
+    gap: spacing.md,
+  },
+  receivedTitle: {
+    color: colors.text.primary,
+  },
   screen: {
     flexGrow: 1,
     width: "100%",

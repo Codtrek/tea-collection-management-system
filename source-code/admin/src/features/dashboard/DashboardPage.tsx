@@ -21,6 +21,7 @@ import {
   Users,
   Wallet,
   type LucideIcon,
+  UserCheck,
 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { ErrorState } from '@/components/data/ErrorState'
@@ -326,6 +327,7 @@ const ITEM_ICON: Record<string, LucideIcon> = {
   ungradedOld: Scale,
   payChanges: Tag,
   holidayRequests: CalendarDays,
+  ownerRegistrations: UserCheck,
 }
 
 function NeedsAction({ items }: { items: ActionItem[] }) {

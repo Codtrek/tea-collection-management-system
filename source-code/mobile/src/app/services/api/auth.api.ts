@@ -11,6 +11,12 @@ export interface PublicUser {
   estate?: string;
 }
 
+/** POST /auth/mobile/register: the owner waits for the factory to verify them. */
+export interface RegisterResult {
+  status: "pending";
+  message: string;
+}
+
 export interface LoginResult {
   accessToken: string;
   user: PublicUser;
@@ -89,7 +95,8 @@ export async function register(
   confirmPassword: string
 ) {
 
-  return apiRequest<LoginResult>("/auth/mobile/register", {
+  // pending until the factory verifies the owner: no token comes back
+  return apiRequest<RegisterResult>("/auth/mobile/register", {
     method: "POST",
     body: JSON.stringify({
       name,

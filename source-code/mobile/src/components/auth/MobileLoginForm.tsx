@@ -13,7 +13,7 @@ import {
   getPhoneNumberError,
   getPhoneNumberResponseError,
 } from "@/utils/phoneValidation";
-import { getErrorMessages } from "@/app/services/api/client";
+import { ApiError, getErrorMessages } from "@/app/services/api/client";
 import type { PasswordRecoveryUserType } from "@/utils/passwordRecovery";
 
 type LoginFieldErrors = {
@@ -64,6 +64,16 @@ export default function MobileLoginForm({
       setLoading(true);
       await onSubmit(normalizedPhoneNumber, password);
     } catch (error) {
+      // a new estate owner the factory hasn't verified yet, or turned down: say so on the form
+      // (the server only tells this to someone who typed the right password)
+      if (
+        error instanceof ApiError &&
+        (error.code === "REGISTRATION_PENDING" || error.code === "REGISTRATION_REJECTED")
+      ) {
+        setFieldErrors({});
+        setFormError(error.message);
+        return;
+      }
       const messages = getErrorMessages(error, "Unable to log in.");
       const nextFieldErrors: LoginFieldErrors = {};
       const formMessages: string[] = [];

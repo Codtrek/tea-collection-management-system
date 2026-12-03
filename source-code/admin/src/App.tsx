@@ -40,6 +40,7 @@ import { RequestDetailPage } from './features/fertilizer/RequestDetailPage'
 import { LogRequestPage } from './features/fertilizer/LogRequestPage'
 import { EstateListPage } from './features/estates/EstateListPage'
 import { EstateRegistrationPage } from './features/estates/EstateRegistrationPage'
+import { OwnerRegistrationsPage } from '@/features/estates/OwnerRegistrationsPage'
 import { EstateDetailPage } from './features/estates/EstateDetailPage'
 import { EstateEditPage } from './features/estates/EstateEditPage'
 import { EstateAdvanceListPage } from './features/estates/EstateAdvanceListPage'
@@ -97,6 +98,7 @@ export const router = createBrowserRouter([
       // Finance — Tea Estate Owner (EST-01..09)
       { path: 'estates', element: <AccessGuard module={'estateOwners'}><EstateListPage /></AccessGuard> },
       { path: 'estates/new', element: <AccessGuard module={'estateOwners'}><EstateRegistrationPage /></AccessGuard> },
+      { path: 'estates/registrations', element: <AccessGuard module={'estateOwners'}><OwnerRegistrationsPage /></AccessGuard> },
       { path: 'estates/advances', element: <AccessGuard module={'estateAdvances'}><EstateAdvanceListPage /></AccessGuard> },
       { path: 'estates/advances/new', element: <AccessGuard module={'estateAdvances'}><IssueAdvancePage /></AccessGuard> },
       { path: 'estates/advances/:id', element: <AccessGuard module={'estateAdvances'}><EstateAdvanceDetailPage /></AccessGuard> },
