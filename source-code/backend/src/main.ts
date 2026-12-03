@@ -6,8 +6,8 @@ import { trustPrivateProxies } from './http/trust-proxy';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  // the real client IP behind our nginx, for every per-IP limit (http/trust-proxy.ts)
   trustPrivateProxies(app.getHttpAdapter().getInstance());
+  app.enableShutdownHooks();
   app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
   // Production: pin to CORS_ORIGIN. Dev: allow any localhost port, since Vite drifts
   // to 5174/5175… whenever 5173 is taken (JWT is header-based, so no cookie exposure).

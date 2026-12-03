@@ -46,13 +46,14 @@ async function setup(userPatch: Partial<User> = {}) {
     byUserId: jest.fn().mockResolvedValue({ agentId: 6, name: 'P. Fernando' }),
     roleByUserId: jest.fn().mockResolvedValue('Tea Collecting Agent'),
   };
+  const sign = jest.fn().mockReturnValue('jwt');
   const svc = new AuthService(
     usersService as unknown as UsersService,
-    { sign: jest.fn().mockReturnValue('jwt') } as unknown as JwtService,
+    { sign } as unknown as JwtService,
     {} as Repository<RolePermissionEntity>,
     directory as unknown as AgentDirectoryService,
   );
-  return { svc, usersService, directory, user };
+  return { svc, usersService, directory, user, sign };
 }
 
 describe('AuthService — agent sign-in & first password change', () => {
@@ -68,6 +69,28 @@ describe('AuthService — agent sign-in & first password change', () => {
         role: 'Tea Collecting Agent',
       },
     });
+  });
+
+  it('authenticates Collection Agents through the shared mobile login and preserves their Agent session', async () => {
+    const { svc, directory, sign } = await setup({ token_version: 7 });
+
+    const result = await svc.mobileLogin('0777000016', 'Temp-pass-1');
+
+    expect(result).toMatchObject({
+      accessToken: 'jwt',
+      mustChangePassword: true,
+      agent: {
+        id: 6,
+        name: 'P. Fernando',
+        role: 'Tea Collecting Agent',
+      },
+    });
+    expect(directory.byUserId).toHaveBeenCalledWith(11);
+    expect(directory.roleByUserId).toHaveBeenCalledWith(11);
+    expect(sign).toHaveBeenCalledWith(
+      { sub: '11', role: 'CollectionAgent', tv: 7 },
+      { expiresIn: '30d' },
+    );
   });
 
   it('validates the JWT subject against the current active Agent and returns a safe profile', async () => {
@@ -168,6 +191,66 @@ describe('AuthService — agent sign-in & first password change', () => {
       svc.changeAgentPassword(11, 'Temp-pass-1', 'My-own-password-9'),
     ).rejects.toThrow(UnauthorizedException);
   });
+});
+
+describe('AuthService — shared mobile login for estate roles', () => {
+  const roles = [
+    { dbRole: 'estate_owner', appRole: 'Estate Owner' },
+    { dbRole: 'estate_manager', appRole: 'Estate Manager' },
+  ] as const;
+
+  it.each(roles)(
+    'authenticates $dbRole through the shared mobile login',
+    async ({ dbRole, appRole }) => {
+      const user = {
+        id: 21,
+        name: 'Mobile User',
+        phone: '0777000021',
+        role: dbRole,
+        status: 'active',
+        must_change_password: false,
+        failed_login_count: 0,
+        locked_until: null,
+        password_hash: await bcrypt.hash('Mobile-pass-1', 4),
+      } as User;
+      const usersService = {
+        findByPhone: jest.fn().mockResolvedValue(user),
+        markLogin: jest.fn().mockResolvedValue(undefined),
+        setLoginFailures: jest.fn().mockResolvedValue(undefined),
+        getEstateOwnerProfile: jest
+          .fn()
+          .mockResolvedValue({
+            name: 'Mobile User',
+            estate: 'Green Valley Estate',
+          }),
+        getEstateManagerProfile: jest.fn().mockResolvedValue({
+          name: 'Mobile User',
+          estate: 'Green Valley Estate',
+        }),
+      };
+      const svc = new AuthService(
+        usersService as unknown as UsersService,
+        { sign: jest.fn().mockReturnValue('mobile-jwt') } as unknown as JwtService,
+        {} as Repository<RolePermissionEntity>,
+        {} as AgentDirectoryService,
+      );
+
+      const result = await svc.mobileLogin('0777000021', 'Mobile-pass-1');
+
+      expect(result).toEqual({
+        accessToken: 'mobile-jwt',
+        user: {
+          id: '21',
+          name: 'Mobile User',
+          role: appRole,
+          phone: '0777000021',
+          estate: 'Green Valley Estate',
+        },
+      });
+      expect(usersService.findByPhone).toHaveBeenCalledWith('0777000021');
+      expect(usersService.markLogin).toHaveBeenCalledWith(21);
+    },
+  );
 });
 
 describe('AuthService — lockout after 5 wrong passwords (Users-Roles-Addendum §7)', () => {
