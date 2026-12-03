@@ -75,7 +75,11 @@ export default function MobileLoginForm({
       const formMessages: string[] = [];
 
       messages.forEach((message) => {
-        if (/phone number|account found/i.test(message)) {
+        // the server gives one answer for an unknown phone and a wrong password (so it never
+        // reveals which numbers have an account): show it for the form, not on either field
+        if (/incorrect phone number or password/i.test(message)) {
+          formMessages.push(message);
+        } else if (/phone number/i.test(message)) {
           const phoneMessage = getPhoneNumberResponseError(message, "login");
           nextFieldErrors.phoneNumber = [nextFieldErrors.phoneNumber, phoneMessage]
             .filter(Boolean)

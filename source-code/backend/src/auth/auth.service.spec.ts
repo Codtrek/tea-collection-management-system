@@ -10,7 +10,7 @@ import type { RolePermissionEntity } from '../admin/role-permission.entity';
 import type { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import type { User } from '../users/user.entity';
 import type { UsersService } from '../users/users.service';
-import { AuthService } from './auth.service';
+import { AuthService, REGISTER_FAILED, SIGN_IN_FAILED } from './auth.service';
 
 /** Agent auth: the temporary-password flow for newly registered Tea Collecting Agents. */
 async function setup(userPatch: Partial<User> = {}) {
@@ -213,7 +213,7 @@ describe('AuthService — lockout after 5 wrong passwords (Users-Roles-Addendum 
     const { svc, user, audit } = await portal();
     for (let i = 0; i < 4; i++) {
       await expect(svc.login('0771234568', 'wrong')).rejects.toThrow(
-        /incorrect/,
+        SIGN_IN_FAILED,
       );
     }
     expect(user.failed_login_count).toBe(4);
@@ -271,5 +271,112 @@ describe('AuthService — lockout after 5 wrong passwords (Users-Roles-Addendum 
     await expect(
       svc.changePortalPassword(2, 'nope', 'Another-pass-3'),
     ).rejects.toThrow(/incorrect/);
+  });
+});
+
+describe('AuthService — one neutral sign-in failure (no account enumeration)', () => {
+  async function make(user: Partial<User> | null) {
+    const row = user
+      ? ({
+          id: 5,
+          phone: '0771111111',
+          status: 'active',
+          must_change_password: false,
+          failed_login_count: 0,
+          locked_until: null,
+          password_hash: await bcrypt.hash('Right-pass-1', 4),
+          ...user,
+        } as User)
+      : null;
+    const usersService = {
+      findByPhone: jest.fn().mockResolvedValue(row),
+      setLoginFailures: jest.fn().mockResolvedValue(undefined),
+      markLogin: jest.fn().mockResolvedValue(undefined),
+    };
+    const svc = new AuthService(
+      usersService as unknown as UsersService,
+      { sign: jest.fn().mockReturnValue('jwt') } as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+    return svc;
+  }
+  const failure = async (p: Promise<unknown>) => {
+    const err = await p.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(UnauthorizedException);
+    return (err as UnauthorizedException).message;
+  };
+
+  it.each([
+    ['portal', (s: AuthService) => s.login('0771111111', 'wrong')],
+    ['mobile', (s: AuthService) => s.mobileLogin('0771111111', 'wrong')],
+    ['agent', (s: AuthService) => s.agentLogin('0771111111', 'wrong')],
+  ])(
+    '%s: an unknown phone and a wrong password get the same 401 and message',
+    async (_name, signIn) => {
+      const unknown = await failure(signIn(await make(null)));
+      const wrong = await failure(signIn(await make({ role: 'estate_owner' })));
+      expect(unknown).toBe(SIGN_IN_FAILED);
+      expect(wrong).toBe(SIGN_IN_FAILED);
+    },
+  );
+
+  it('mobile: a portal account with a wrong password gets the neutral answer, not "no mobile dashboard"', async () => {
+    const svc = await make({ role: 'factory_officer' });
+    expect(await failure(svc.mobileLogin('0771111111', 'wrong'))).toBe(
+      SIGN_IN_FAILED,
+    );
+    // with the right password the person may be told why
+    expect(await failure(svc.mobileLogin('0771111111', 'Right-pass-1'))).toBe(
+      'This account does not have a mobile dashboard.',
+    );
+  });
+});
+
+describe('AuthService — estate-owner registration never reveals what is registered', () => {
+  function make(existing: { phone?: boolean; nic?: boolean }) {
+    const usersService = {
+      findByPhone: jest
+        .fn()
+        .mockResolvedValue(existing.phone ? ({ id: 1 } as User) : null),
+      findByNic: jest
+        .fn()
+        .mockResolvedValue(existing.nic ? ({ id: 2 } as User) : null),
+      createEstateOwner: jest.fn(),
+    };
+    const svc = new AuthService(
+      usersService as unknown as UsersService,
+      { signAsync: jest.fn() } as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+    return { svc, usersService };
+  }
+  const attempt = async (existing: { phone?: boolean; nic?: boolean }) => {
+    const { svc, usersService } = make(existing);
+    const err = await svc
+      .register('A. Owner', '0771111111', '199012345678', 'Pass-word-1')
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(usersService.createEstateOwner).not.toHaveBeenCalled();
+    return err as ConflictException;
+  };
+
+  it('a registered phone, a registered NIC, or both: the same 409 and message', async () => {
+    const answers = await Promise.all([
+      attempt({ phone: true }),
+      attempt({ nic: true }),
+      attempt({ phone: true, nic: true }),
+    ]);
+    for (const err of answers) {
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.message).toBe(REGISTER_FAILED);
+      expect(err.message).not.toMatch(/phone|nic/i);
+    }
   });
 });

@@ -1,7 +1,6 @@
 import { Body, Controller, Get, Post, Req, UseGuards , HttpCode } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthService, type LoginResult, type PublicUser } from './auth.service';
-import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RegisterEstateManagerDto } from './dto/register-estate-manager.dto';
 import { ExtractJwt } from 'passport-jwt';
@@ -14,11 +13,8 @@ import { PortalOnly } from './permissions';
 export class AuthMobileController {
   constructor(private readonly authService: AuthService) {}
 
-  @SkipThrottle({short: true , medium:true , long:true})
-  @Post('login')
-  login(@Body() dto: LoginDto): Promise<LoginResult> {
-    return this.authService.login(dto.phone, dto.password);
-  }
+  // POST /auth/mobile/login is AuthController.mobileLogin (role-checked); a second handler here
+  // was unreachable (AuthController registers first) and would have skipped the mobile role check.
 
   @SkipThrottle({short: true , medium:true , long:true})
   @Post('register')

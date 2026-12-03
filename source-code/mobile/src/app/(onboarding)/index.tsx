@@ -1,148 +1,124 @@
-import { useCallback, useRef, useState } from "react";
-import { FlatList, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type ViewToken } from "react-native";
+import { useRef, useState } from "react";
+import { FlatList, Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
-
-import AppButton from "@/components/ui/AppButton";
-import AppText from "@/components/ui/AppText";
-import { useTheme } from "@/hooks/use-theme";
-import { colors, spacing } from "@/theme";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppText, Screen } from "@/components/ui";
+import EstateArtwork from "@/components/onboarding/EstateArtwork";
+import CollectionArtwork from "@/components/onboarding/CollectionArtwork";
+import ConnectedArtwork from "@/components/onboarding/ConnectedArtwork";
+import wordmark from "@/assets/brand/wordmark/png/wordmarkGreen.png";
+import GreenBrandMark from "@/components/onboarding/GreenBrandMark";
 
 const slides = [
   {
-    id: "1",
-    title: "Growing Tea, Smarter Together Every Day",
-    description: "Digitize tea collection, and manage estate operations with confidence.",
+    id: "estate",
+    title: "Manage Your Tea Estate Smarter",
+    description: "Everything you need to manage your tea estate in one place.",
+    Artwork: EstateArtwork,
   },
   {
-    id: "2",
-    title: "Connecting Every Step of Tea Collection",
-    description: "One connected platform for seamless communication and operations.",
+    id: "collection",
+    title: "Stay on Top of Every Collection",
+    description: "Track daily plucking, monitor collections, and understand your estate performance.",
+    Artwork: CollectionArtwork,
   },
   {
-    id: "3",
-    title: "Empowering Every Step, Enabling Growth",
-    description: "Simplify daily operations and build a more productive tea industry.",
+    id: "connected",
+    title: "Everything Connected, Made Simple",
+    description: "Request fertilizer, manage tea collections, and stay updated on every activity.",
+    Artwork: ConnectedArtwork,
   },
 ];
 
-const viewabilityConfig = { viewAreaCoveragePercentThreshold: 50 };
-
 export default function OnboardingScreen() {
   const router = useRouter();
-  const { colors: theme } = useTheme();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [containerWidth, setContainerWidth] = useState(0);
-  const slideWidth = containerWidth || Math.max(1, width - spacing.lg * 2);
   const flatListRef = useRef<FlatList<(typeof slides)[number]>>(null);
-  const isLastSlide = currentIndex === slides.length - 1;
+  const contentWidth = Math.min(width, 393);
 
-  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
-    const index = viewableItems[0]?.index;
-    if (index != null) setCurrentIndex(index);
-  }, []);
+  const finishOnboarding = () => router.push("/auth/login");
+  const advance = () => {
+    if (currentIndex === slides.length - 1) {
+      finishOnboarding();
+      return;
+    }
+    flatListRef.current?.scrollToOffset({ offset: contentWidth * (currentIndex + 1), animated: true });
+  };
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
-      <View
-        style={styles.content}
-        onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)}
-      >
+    <Screen style={styles.screen}>
+      <View style={[styles.app, { width: contentWidth }]}>
         <FlatList
           ref={flatListRef}
           data={slides}
           horizontal
           pagingEnabled
-          style={styles.carousel}
+          bounces={false}
           showsHorizontalScrollIndicator={false}
           keyExtractor={(item) => item.id}
-          getItemLayout={(_, index) => ({
-            length: slideWidth,
-            offset: slideWidth * index,
-            index,
-          })}
-          renderItem={({ item }) => (
-            <ScrollView style={{ width: slideWidth }} contentContainerStyle={styles.slide}>
-              <AppText variant="heading" accessibilityRole="header" style={{ color: theme.textPrimary }}>
-                {item.title}
-              </AppText>
-              <AppText style={{ color: theme.textSecondary }}>{item.description}</AppText>
-            </ScrollView>
-          )}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
-        />
-
-        <View
-          accessible
-          accessibilityLabel={`Page ${currentIndex + 1} of ${slides.length}`}
-          style={styles.pagination}
-        >
-          {slides.map((slide, index) => (
-            <View
-              key={slide.id}
-              style={[
-                styles.dot,
-                { backgroundColor: currentIndex === index ? theme.primary : theme.textMuted },
-              ]}
-            />
-          ))}
-        </View>
-
-        <AppButton
-          title={isLastSlide ? "Get Started" : "Next"}
-          labelStyle={styles.buttonLabel}
-          onPress={() => {
-            if (isLastSlide) {
-              router.push("/auth/login");
-            } else {
-              flatListRef.current?.scrollToOffset({
-                offset: slideWidth * (currentIndex + 1),
-                animated: true,
-              });
-            }
+          getItemLayout={(_, index) => ({ length: contentWidth, offset: contentWidth * index, index })}
+          onMomentumScrollEnd={(event) => {
+            const nextIndex = Math.round(event.nativeEvent.contentOffset.x / contentWidth);
+            setCurrentIndex(nextIndex);
+          }}
+          style={styles.carousel}
+          renderItem={({ item }) => {
+            const Artwork = item.Artwork;
+            return (
+              <View style={[styles.slide, { width: contentWidth }]}>
+                <View collapsable={false} style={styles.artwork}><Artwork /></View>
+                <View style={styles.copy}>
+                  <AppText style={styles.title}>{item.title}</AppText>
+                  <AppText style={styles.description}>{item.description}</AppText>
+                </View>
+              </View>
+            );
           }}
         />
+
+        <View pointerEvents="box-none" style={[styles.brandOverlay, { top: insets.top + 12 }]}>
+          <View style={styles.logo} accessibilityLabel="Harboost">
+            <View style={styles.brandMark}><GreenBrandMark /></View>
+            <Image source={wordmark} resizeMode="contain" tintColor="#111C15" style={styles.wordmark} />
+          </View>
+        </View>
+
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 0) + 16 }]}>
+          <View style={styles.pagination} accessibilityLabel={`Slide ${currentIndex + 1} of ${slides.length}`}>
+            {slides.map((slide, index) => (
+              <View key={slide.id} style={[styles.dot, index === currentIndex && styles.activeDot]} />
+            ))}
+          </View>
+          <Pressable onPress={advance} style={styles.nextButton} accessibilityRole="button">
+            <AppText style={styles.nextText}>
+              {currentIndex === slides.length - 1 ? `Get Started  ${"\u2192"}` : `Next  ${"\u2192"}`}
+            </AppText>
+          </Pressable>
+        </View>
       </View>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    paddingHorizontal: spacing.lg,
-  },
-  content: {
-    flex: 1,
-    width: "100%",
-    maxWidth: Platform.OS === "web" ? 393 - spacing.lg * 2 : undefined,
-    alignSelf: "center",
-    paddingVertical: spacing.lg,
-    gap: spacing.md,
-  },
-  carousel: {
-    flex: 1,
-  },
-  slide: {
-    flexGrow: 1,
-    gap: spacing.lg,
-    justifyContent: "center",
-    paddingVertical: spacing.md,
-  },
-  pagination: {
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: spacing.sm,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  buttonLabel: {
-    color: colors.text.primary,
-    fontWeight: "600",
-  },
+  screen: { flex: 1, paddingHorizontal: 0, paddingVertical: 0, backgroundColor: "#F9FCF9" },
+  app: { flex: 1, alignSelf: "center", maxWidth: 393, backgroundColor: "#F9FCF9" },
+  carousel: { flex: 1 },
+  slide: { flex: 1, paddingHorizontal: 0 },
+  artwork: { width: "100%", height: "62%", overflow: "hidden", borderBottomLeftRadius: 34, borderBottomRightRadius: 34, backgroundColor: "#DDF3E5" },
+  copy: { paddingHorizontal: 24, paddingTop: 24 },
+  title: { color: "#111C15", fontSize: 27, lineHeight: 32, fontWeight: "700", marginBottom: 12 },
+  description: { color: "#66736A", fontSize: 16, lineHeight: 24 },
+  footer: { minHeight: 116, flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18, paddingHorizontal: 24, paddingBottom: 12 },
+  pagination: { flexDirection: "row", alignItems: "center", gap: 6 },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#D6E5DA" },
+  activeDot: { width: 27, backgroundColor: "#4ACA80" },
+  nextButton: { width: "100%", height: 52, paddingHorizontal: 18, borderRadius: 27, backgroundColor: "#4ACA80", alignItems: "center", justifyContent: "center", shadowColor: "#1B8B4C", shadowOpacity: 0.2, shadowRadius: 10, shadowOffset: { width: 0, height: 5 }, elevation: 4 },
+  nextText: { color: "#102318", fontSize: 13, fontWeight: "700" },
+  brandOverlay: { position: "absolute", left: 24, right: 24, height: 38, justifyContent: "center" },
+  logo: { width: 154, height: 30, flexDirection: "row", gap: 9 },
+  brandMark: { width: 24, height: 24 },
+  wordmark: { width: 100, height: 23 },
 });

@@ -8,9 +8,11 @@ import { StatCard } from '@/components/data/StatCard'
 import { ErrorState } from '@/components/data/ErrorState'
 import { Combobox } from '@/components/ui/Combobox'
 import { Button } from '@/components/ui/Button'
-import { useToast } from '@/components/ui/Toast'
 import * as estatesService from '@/services/estates'
 import { formatCurrency, formatPercent, formatWeight } from '@/lib/format'
+import { downloadCsv } from '@/lib/csv'
+import { factoryToday } from '@/features/dispatch/status'
+import { analyticsCsv, analyticsFilename } from './analytics-csv'
 
 /*
   EST-09 — per-estate revenue & quality analytics vs the factory average, now
@@ -81,11 +83,16 @@ export function EstateAnalyticsBody({ estateId }: { estateId: string }) {
 }
 
 export function EstateAnalyticsPage() {
-  const { toast } = useToast()
   const [estateId, setEstateId] = useState<string | undefined>(undefined)
 
   const { data: estates } = useQuery({ queryKey: ['estates'], queryFn: estatesService.list })
   const selected = estateId ?? estates?.[0]?.id
+  // the same query (and cache) the body below shows, so the file is exactly what's on screen
+  const { data: analytics } = useQuery({
+    queryKey: ['estates', selected, 'analytics'],
+    queryFn: () => estatesService.getEstateAnalytics(selected!),
+    enabled: !!selected,
+  })
 
   return (
     <div>
@@ -93,7 +100,11 @@ export function EstateAnalyticsPage() {
         title="Revenue & Quality Analytics"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Estate Owners', to: '/estates' }, { label: 'Analytics' }]}
         actions={
-          <Button variant="secondary" onClick={() => toast('Analytics exported (demo)')}>
+          <Button
+            variant="secondary"
+            disabled={!analytics}
+            onClick={() => analytics && downloadCsv(analyticsFilename(analytics, factoryToday()), analyticsCsv(analytics))}
+          >
             <FileDown className="size-4" /> Export
           </Button>
         }
