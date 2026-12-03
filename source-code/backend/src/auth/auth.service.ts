@@ -66,8 +66,9 @@ export const SIGN_IN_FAILED = 'Incorrect phone number or password.';
  * verified. Sign-in tells them so — only after the right password (a wrong one gets
  * SIGN_IN_FAILED like everyone else).
  */
+// the app shows it under a "Registration received" heading
 export const REGISTRATION_RECEIVED =
-  'Registration received. The factory will verify your account; you can sign in once it is verified.';
+  'The factory will verify your account; you can sign in once it is verified.';
 export const REGISTRATION_PENDING = {
   code: 'REGISTRATION_PENDING',
   message: 'Your registration is waiting for the factory to verify it.',

@@ -309,7 +309,7 @@ The password is never in the audit row, a log or a file. It is printed once, aft
 **The problem:** a sign-up in the mobile app (`POST /auth/mobile/register`) used to return an active Estate Owner token at once. With it, anyone could register estates (auto-assigned to a route), create collection requests and add managers.
 
 **Pending until an Officer verifies:**
-- A self-registered owner is created with `users.status = 'pending'` (and `tea_estate_owners.self_registered = true`). **No token** is returned: "Registration received. The factory will verify your account; you can sign in once it is verified."
+- A self-registered owner is created with `users.status = 'pending'` (and `tea_estate_owners.self_registered = true`). **No token** is returned; the app shows "Registration received" with "The factory will verify your account; you can sign in once it is verified."
 - **Sign-in**, only after a correct password (a wrong one gets the neutral §11 answer):
   - pending → 403 `REGISTRATION_PENDING` "Your registration is waiting for the factory to verify it.";
   - rejected → 403 `REGISTRATION_REJECTED` "Your registration was not approved. Contact the factory."
