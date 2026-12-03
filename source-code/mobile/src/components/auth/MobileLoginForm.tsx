@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { StyleSheet, type TextInput, View } from "react-native";
 
+import { getAuthPalette } from "@/components/auth/authTheme";
 import {
   MobileAuthError,
   MobileAuthField,
@@ -38,7 +39,8 @@ export default function MobileLoginForm({
   showRegistration = true,
   forgotPasswordUserType,
 }: MobileLoginFormProps) {
-  const { colors: theme } = useTheme();
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
   const passwordRef = useRef<TextInput>(null);
   const [phoneNumber, setPhoneNumber] = useState("");
   const [password, setPassword] = useState("");
@@ -158,7 +160,7 @@ export default function MobileLoginForm({
 
       {showRegistration ? (
         <View style={styles.registerContainer}>
-          <AppText variant="bodySmall" style={[styles.registrationText, { color: theme.textSecondary }]}>
+          <AppText variant="bodySmall" style={[styles.registrationText, { color: palette.textSecondary }]}>
             Estate Owner Registration?
           </AppText>
           <MobileAuthLink href="/auth/register">Create an account</MobileAuthLink>

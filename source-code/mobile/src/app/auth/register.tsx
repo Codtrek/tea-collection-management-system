@@ -3,6 +3,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { useRouter } from "expo-router";
 
+import { getAuthPalette } from "@/components/auth/authTheme";
 import {
   MobileAuthError,
   MobileAuthField,
@@ -17,7 +18,6 @@ import { useTheme } from "@/hooks/use-theme";
 import { spacing } from "@/theme";
 import { register } from "../services/api/auth.api";
 import { ApiError, getErrorMessages } from "../services/api/client";
-import BrandLogo from "@/assets/brand/logo&wordmark/png/FullLogoWhite.png";
 import {
   getPhoneNumberError,
   getPhoneNumberResponseError,
@@ -33,7 +33,8 @@ type RegisterFieldErrors = {
 
 export default function SignUpScreen() {
   const router = useRouter();
-  const { colors: theme } = useTheme();
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
   const [name, setName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [NIC, setNIC] = useState("");
@@ -161,7 +162,11 @@ export default function SignUpScreen() {
   }
 
   return (
-    <MobileLoginScreen title="" headerAlignment="left">
+    <MobileLoginScreen
+      title="Create account"
+      subtitle="Set up your Harboost estate owner account."
+      headerAlignment="left"
+    >
       <View style={styles.fields}>
         <MobileAuthField
           label="Full name"
@@ -251,7 +256,7 @@ export default function SignUpScreen() {
       <MobileAuthSubmit title="Create account" loading={loading} onPress={handleRegister} />
 
       <View style={styles.signinContainer}>
-        <AppText variant="bodySmall" style={[styles.signinPrompt, { color: theme.textSecondary }]}>
+        <AppText variant="bodySmall" style={[styles.signinPrompt, { color: palette.textSecondary }]}>
           Already have an account?
         </AppText>
         <MobileAuthLink href="/auth/login">Sign in</MobileAuthLink>

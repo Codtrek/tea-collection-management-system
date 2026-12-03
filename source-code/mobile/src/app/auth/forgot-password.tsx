@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
-import PasswordRecoveryHeader from "@/components/auth/PasswordRecoveryHeader";
-import { AppButton, AppInput, AppText, Screen } from "@/components/ui";
+import { MobileAuthAction, MobileAuthField, MobileAuthSubmit } from "@/components/auth/MobileAuthControls";
+import MobileLoginScreen from "@/components/auth/MobileLoginScreen";
+import AppText from "@/components/ui/AppText";
 import { usePasswordRecovery } from "@/context/PasswordRecoveryContext";
-import { colors, spacing } from "@/theme";
+import { useTheme } from "@/hooks/use-theme";
+import { spacing } from "@/theme";
 import { getPhoneNumberError } from "@/utils/phoneValidation";
 import {
   getPasswordRecoveryLoginHref,
@@ -14,6 +16,7 @@ import {
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
+  const { colors: theme } = useTheme();
   const { userType: userTypeParam } = useLocalSearchParams<{
     userType?: string;
   }>();
@@ -36,71 +39,39 @@ export default function ForgotPasswordScreen() {
   }
 
   return (
-    <Screen scroll style={styles.container}>
-      <View style={styles.page}>
-        <PasswordRecoveryHeader
-          title="Forgot password?"
-          subtitle="Enter your mobile number to receive a verification code."
-        />
+    <MobileLoginScreen
+      headerAlignment="top-left"
+      title="Forgot password?"
+      subtitle="Enter the phone number linked to your Harboost account."
+    >
+      <MobileAuthField
+        label="Phone number"
+        icon="phone-outline"
+        placeholder="0712345678"
+        accessibilityHint="Sri Lanka country code plus 94. Enter your 10-digit mobile number starting with 07."
+        helperText="Use a 10-digit number starting with 07."
+        feedbackLines={2}
+        keyboardType="phone-pad"
+        textContentType="telephoneNumber"
+        autoComplete="tel"
+        maxLength={10}
+        value={phoneNumber}
+        error={phoneError}
+        onChangeText={(value) => {
+          setPhoneNumber(value.replace(/\D/g, ""));
+          setPhoneError("");
+        }}
+      />
 
-        <AppInput
-          label="Mobile number"
-          placeholder="Enter your 10-digit mobile number"
-          keyboardType="phone-pad"
-          textContentType="telephoneNumber"
-          autoComplete="tel"
-          maxLength={10}
-          value={phoneNumber}
-          error={phoneError}
-          onChangeText={(value) => {
-            setPhoneNumber(value.replace(/\D/g, ""));
-            setPhoneError("");
-          }}
-        />
-
-
-
-        <AppButton title="Send OTP" onPress={handleSendOtp} />
-
-        <Pressable
-          accessibilityRole="button"
-          onPress={() =>
-            router.replace(getPasswordRecoveryLoginHref(initialUserType))
-          }
-          style={styles.backLink}
-        >
-          <AppText variant="bodySmall" style={styles.link}>
-            Back to sign in
-          </AppText>
-        </Pressable>
-      </View>
-    </Screen>
+      <MobileAuthSubmit title="Continue" onPress={handleSendOtp} />
+      <MobileAuthAction
+        title="Back to login"
+        onPress={() => router.replace(getPasswordRecoveryLoginHref(initialUserType))}
+      />
+    </MobileLoginScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    justifyContent: "center",
-    backgroundColor: colors.background,
-    paddingVertical: spacing.xl,
-  },
-  page: {
-    width: "100%",
-    maxWidth: 440,
-    alignSelf: "center",
-  },
-  mockNotice: {
-    color: colors.text.secondary,
-    marginTop: -spacing.sm,
-    marginBottom: spacing.md,
-  },
-  backLink: {
-    alignSelf: "center",
-    marginTop: spacing.lg,
-    padding: spacing.sm,
-  },
-  link: {
-    color: colors.primary,
-    fontWeight: "700",
-  },
+  note: { marginBottom: spacing.sm },
 });

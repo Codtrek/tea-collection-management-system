@@ -7,15 +7,15 @@ import {
   StyleSheet,
   TextInput,
   type TextInputProps,
+  useWindowDimensions,
   View,
 } from "react-native";
 
+import { getAuthPalette } from "@/components/auth/authTheme";
 import AppText from "@/components/ui/AppText";
 import { useTheme } from "@/hooks/use-theme";
-import { colors, spacing, typography } from "@/theme";
+import { spacing, typography } from "@/theme";
 
-const errorOnLight = "#B91C1C";
-const errorOnDark = "#FCA5A5";
 const iconSize = 20;
 
 interface MobileAuthFieldProps extends TextInputProps {
@@ -24,11 +24,14 @@ interface MobileAuthFieldProps extends TextInputProps {
   icon: ComponentProps<typeof MaterialCommunityIcons>["name"];
   error?: string;
   helperText?: string;
+  feedbackLines?: number;
+  prefix?: string;
 }
 
 export function MobileAuthPasswordField(props: MobileAuthFieldProps) {
   const [visible, setVisible] = useState(false);
-  const { colors: theme } = useTheme();
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
 
   return (
     <MobileAuthField
@@ -39,12 +42,15 @@ export function MobileAuthPasswordField(props: MobileAuthFieldProps) {
           accessibilityRole="button"
           accessibilityLabel={`${visible ? "Hide" : "Show"} ${props.label.toLowerCase()}`}
           onPress={() => setVisible((current) => !current)}
-          style={({ pressed }) => [styles.visibilityButton, pressed && styles.visibilityPressed]}
+          style={({ pressed }) => [
+            styles.visibilityButton,
+            pressed && { backgroundColor: `${palette.primary}24` },
+          ]}
         >
           <MaterialCommunityIcons
             name={visible ? "eye-off-outline" : "eye-outline"}
             size={iconSize}
-            color={theme.textSecondary}
+            color={palette.icon}
           />
         </Pressable>
       }
@@ -58,6 +64,8 @@ export function MobileAuthField({
   icon,
   error,
   helperText,
+  feedbackLines,
+  prefix,
   editable = true,
   onFocus,
   onBlur,
@@ -65,35 +73,54 @@ export function MobileAuthField({
   ...props
 }: MobileAuthFieldProps & { accessory?: ReactNode }) {
   const [focused, setFocused] = useState(false);
-  const { colors: theme, isDark } = useTheme();
-  const fieldBackground = isDark ? theme.surface : theme.background;
-  const disabledBackground = isDark ? theme.background : theme.surface;
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
   const showFocus = focused && editable;
+  const fieldBackground = !editable
+    ? palette.surfaceDisabled
+    : showFocus && !error
+      ? palette.surfaceFocused
+      : palette.surface;
+  const borderColor = error
+    ? palette.error
+    : showFocus
+      ? palette.borderFocused
+      : palette.border;
 
   return (
     <View style={styles.fieldGroup}>
-      <AppText variant="bodySmall" style={[styles.fieldLabel, { color: theme.textPrimary }]}>
+      <AppText variant="bodySmall" style={[styles.fieldLabel, { color: palette.textLabel }]}>
         {label}
       </AppText>
       <View
         style={[
           styles.field,
           {
-            borderColor: error ? (isDark ? errorOnDark : colors.error) : theme.border,
-            backgroundColor: editable ? fieldBackground : disabledBackground,
+            borderColor,
+            backgroundColor: fieldBackground,
           },
-          showFocus && !isDark && !error && styles.focusFill,
-          showFocus && (error ? styles.focusedError : styles.focusedField),
+          showFocus && {
+            boxShadow: `0 0 0 1px ${error ? palette.error : palette.borderFocused}`,
+          },
         ]}
       >
-        <MaterialCommunityIcons name={icon} size={iconSize} color={theme.textSecondary} />
+        <MaterialCommunityIcons
+          name={icon}
+          size={iconSize}
+          color={showFocus && !error ? palette.primary : palette.icon}
+        />
+        {prefix && (
+          <AppText accessible={false} style={{ color: palette.textPrimary }}>
+            {prefix}
+          </AppText>
+        )}
         <TextInput
           {...props}
           ref={ref}
           editable={editable}
           accessibilityLabel={label}
           accessibilityState={{ disabled: !editable }}
-          placeholderTextColor={theme.textSecondary}
+          placeholderTextColor={palette.placeholder}
           underlineColorAndroid="transparent"
           onFocus={(event) => {
             setFocused(true);
@@ -103,17 +130,40 @@ export function MobileAuthField({
             setFocused(false);
             onBlur?.(event);
           }}
-          style={[styles.input, { color: editable ? theme.textPrimary : theme.textSecondary }]}
+          style={[styles.input, { color: editable ? palette.textPrimary : palette.textSecondary }]}
         />
         {accessory}
       </View>
-      {error ? (
-        <AppText accessibilityLiveRegion="polite" variant="bodySmall" style={{ color: isDark ? errorOnDark : errorOnLight }}>
-          {error}
-        </AppText>
-      ) : helperText ? (
-        <AppText variant="bodySmall" style={{ color: theme.textSecondary }}>
-          {helperText}
+      {(error || helperText || feedbackLines) ? (
+        <MobileAuthFeedback
+          message={error || helperText}
+          isError={Boolean(error)}
+          minLines={feedbackLines}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+export function MobileAuthFeedback({ message, isError, minLines = 0 }: {
+  message?: string;
+  isError?: boolean;
+  minLines?: number;
+}) {
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
+  const color = isError ? palette.error : palette.textSecondary;
+  const { fontScale } = useWindowDimensions();
+
+  return (
+    <View style={minLines ? { minHeight: minLines * typography.bodySmall.lineHeight * fontScale } : undefined}>
+      {message ? (
+        <AppText
+          accessibilityLiveRegion={isError ? "polite" : undefined}
+          variant="bodySmall"
+          style={{ color }}
+        >
+          {message}
         </AppText>
       ) : null}
     </View>
@@ -121,40 +171,83 @@ export function MobileAuthField({
 }
 
 export function MobileAuthError({ message }: { message: string }) {
-  const { colors: theme, isDark } = useTheme();
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
   if (!message) return null;
 
   return (
-    <View style={[styles.errorBox, isDark && { backgroundColor: theme.surface }]}>
-      <AppText accessibilityLiveRegion="polite" variant="bodySmall" style={{ color: isDark ? errorOnDark : errorOnLight }}>
+    <View style={[styles.errorBox, { backgroundColor: palette.errorBackground }]}>
+      <AppText accessibilityLiveRegion="polite" variant="bodySmall" style={{ color: palette.error }}>
         {message}
       </AppText>
     </View>
   );
 }
 
-export function MobileAuthSubmit({ title, loading, onPress }: {
+export function MobileAuthSubmit({ title, loading = false, disabled = false, onPress }: {
   title: string;
-  loading: boolean;
+  loading?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }) {
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
+  const inactive = loading || disabled;
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={title}
       aria-busy={loading}
-      disabled={loading}
+      disabled={inactive}
       onPress={onPress}
       style={({ pressed }) => [
         styles.submit,
-        pressed && styles.submitPressed,
-        loading && styles.submitDisabled,
+        {
+          backgroundColor: inactive
+            ? palette.primaryDisabled
+            : pressed
+              ? palette.primaryPressed
+              : palette.primary,
+          shadowColor: palette.buttonShadow,
+          shadowOpacity: inactive ? 0 : isDark ? 0.35 : 0.2,
+          elevation: inactive ? 0 : 4,
+        },
       ]}
     >
-      <AppText variant="bodySmall" style={[styles.submitLabel, loading && styles.hiddenLabel]}>
+      <AppText
+        style={[
+          styles.submitLabel,
+          { color: inactive ? palette.primaryDisabledText : palette.primaryText },
+          loading && styles.hiddenLabel,
+        ]}
+      >
         {title}
       </AppText>
-      {loading && <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.text.primary} />}
+      {loading && <ActivityIndicator style={StyleSheet.absoluteFill} color={palette.primaryText} />}
+    </Pressable>
+  );
+}
+
+export function MobileAuthAction({ title, disabled = false, onPress }: {
+  title: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
+
+  return (
+    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={styles.linkTarget}>
+      <AppText
+        variant="bodySmall"
+        style={[
+          disabled ? styles.centeredText : styles.link,
+          { color: disabled ? palette.textSecondary : palette.link },
+        ]}
+      >
+        {title}
+      </AppText>
     </Pressable>
   );
 }
@@ -164,14 +257,15 @@ export function MobileAuthLink({ href, children, alignRight }: {
   children: string;
   alignRight?: boolean;
 }) {
-  const { colors: theme } = useTheme();
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
 
   return (
     <Link href={href} asChild>
       <Pressable accessibilityRole="link" style={styles.linkTarget}>
         <AppText
           variant="bodySmall"
-          style={[styles.link, alignRight && styles.alignRight, { color: theme.textPrimary }]}
+          style={[styles.link, alignRight && styles.alignRight, { color: palette.link }]}
         >
           {children}
         </AppText>
@@ -181,63 +275,58 @@ export function MobileAuthLink({ href, children, alignRight }: {
 }
 
 const styles = StyleSheet.create({
-  fieldGroup: { gap: spacing.sm },
-  fieldLabel: { fontWeight: "500" },
+  fieldGroup: { gap: spacing.xs + 2 },
+  fieldLabel: { fontWeight: "600" },
   field: {
-    minHeight: 56,
+    minHeight: 54,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    borderWidth: 1,
-    borderRadius: 12,
+    borderWidth: 1.25,
+    borderRadius: 14,
     paddingLeft: spacing.md - 2,
     paddingRight: spacing.xs - 2,
   },
-  focusFill: { backgroundColor: colors.brandSurface },
-  focusedField: { borderColor: colors.border.focused, boxShadow: `0 0 0 1px ${colors.text.tertiary}` },
-  focusedError: { boxShadow: `0 0 0 2px ${colors.border.focused}` },
   input: {
     ...typography.body,
     flex: 1,
     minWidth: 0,
-    paddingVertical: spacing.md - 2,
+    paddingVertical: spacing.md - 3,
     paddingLeft: 0,
     paddingRight: spacing.sm,
   },
   visibilityButton: {
-    width: 48,
-    minHeight: 48,
+    width: 44,
+    minHeight: 44,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
-  visibilityPressed: { backgroundColor: `${colors.primary}30` },
   linkTarget: {
     width: "100%",
-    minHeight: 48,
+    minHeight: 44,
     justifyContent: "center",
     paddingVertical: spacing.xs,
   },
   errorBox: {
-    backgroundColor: colors.errorBackground,
-    borderRadius: 12,
-    padding: spacing.sm,
+    borderRadius: 14,
+    padding: spacing.sm + 2,
     marginTop: spacing.xs,
   },
   submit: {
     width: "100%",
-    minHeight: 56,
-    borderRadius: 12,
-    backgroundColor: colors.primary,
+    height: 52,
+    paddingHorizontal: 18,
+    borderRadius: 27,
+    alignItems: "center",
     justifyContent: "center",
-    padding: spacing.md,
-    marginTop: spacing.sm,
+    marginTop: spacing.md,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
   },
-  submitPressed: { backgroundColor: colors.brandBorder },
-  submitDisabled: { backgroundColor: colors.brandSurface },
   submitLabel: {
-    color: colors.text.primary,
-    fontWeight: "600",
+    fontSize: 15,
+    fontWeight: "700",
     textAlign: "center",
   },
   hiddenLabel: { opacity: 0 },
@@ -247,4 +336,5 @@ const styles = StyleSheet.create({
     textDecorationLine: "underline",
   },
   alignRight: { textAlign: "right" },
+  centeredText: { textAlign: "center" },
 });
