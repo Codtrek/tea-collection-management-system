@@ -303,3 +303,39 @@ The password is never in the audit row, a log or a file. It is printed once, aft
 - Before this, every per-IP limit was shared by all clients in deployment.
 - A load balancer or gateway in front of nginx would also need to be trusted.
 - **`GET /auth/mobile/me`** is `@PortalOnly`, so estate tokens are refused. The mobile app never calls it.
+
+## 12. Estate-owner registration verification (2026-12-03, `feat/owner-verification`)
+
+**The problem:** a sign-up in the mobile app (`POST /auth/mobile/register`) used to return an active Estate Owner token at once. With it, anyone could register estates (auto-assigned to a route), create collection requests and add managers.
+
+**Pending until an Officer verifies:**
+- A self-registered owner is created with `users.status = 'pending'` (and `tea_estate_owners.self_registered = true`). **No token** is returned: "Registration received. The factory will verify your account; you can sign in once it is verified."
+- **Sign-in**, only after a correct password (a wrong one gets the neutral §11 answer):
+  - pending → 403 `REGISTRATION_PENDING` "Your registration is waiting for the factory to verify it.";
+  - rejected → 403 `REGISTRATION_REJECTED` "Your registration was not approved. Contact the factory."
+- **No data access unless active:**
+  - the collection-request endpoints re-read the user and require `active` (before, they trusted the token alone, so even a suspended owner's old token worked);
+  - `requireEstateOwner` (owned estates, managers) already did.
+  - Status checks are allow-lists (`status !== 'active'` → refused) in the portal session, agent session and logins, and agent credentials.
+- **First sign-in without an estate:** a verified owner with no estate yet can sign in (the profile no longer requires an estate) and adds one in the app.
+- **Already verified:** owners created by staff (EST-02) or by the seed are verified at creation.
+
+**The Officer queue** (`/estates/registrations` in the portal; API `/estate-registrations`):
+
+| Action | Permission | Rule |
+|---|---|---|
+| See the queue | Estate Owners **Edit** | tabs: Waiting, Rejected, Verified (last 30 days, self-registered only) |
+| Verify | Edit | pending or rejected → active |
+| Reject | Edit | pending → rejected; reason required; the row is kept and can still be verified later |
+| Correct details | Edit | name / phone / NIC of a pending or rejected sign-up; reason required; uniqueness-checked; updates `users` and `tea_estate_owners` together; doesn't verify |
+| Release phone & NIC | Estate Owners **Approve** | rejected only, for a sign-up in someone else's name. The phone becomes `RELEASED-<id>` and the NIC is cleared, so the real person can register; the row is kept for history and can't change any more |
+
+- Each action is one transaction (the user row is locked), plus an audit entry (module Estate Owner) with before / after; the NIC is masked to its last 4.
+- **Dashboard:** "N registrations waiting" (To decide, Estate Owners Edit) → the queue.
+
+**Migration `1794400029000-EstateOwnerVerification`** (mirrored in `init.sql`):
+- `users_status_check` gains `pending` and `rejected`.
+- `tea_estate_owners` gains `self_registered`, plus verified / rejected / released `_at`, `_by` and a reason.
+- **Every owner existing at migration time is marked verified**; no `users.status` changes.
+- `down()` turns pending / rejected into suspended, never active.
+- **Azure-copy check:** `docs/runbooks/owner-verification-azure-check.md` and `owner-verification-counts.sql`.

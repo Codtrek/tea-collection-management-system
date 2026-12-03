@@ -1332,6 +1332,15 @@ Settlements are calculated from the deliveries now, not typed into the seed.
 - **Factory location** (Factory Setup → General Info lat/lng, Sri Lanka bounds, audited) → board `mapCentre`; the map centres there at zoom 11 when it has nothing to show, else on the estates' middle. §12.2.
 - `seed:demo` used to crash when the DB had an agent outside its five stories (e.g. one made in the app); those agents now get no demo attendance.
 
+**Estate-owner registration verification (2026-12-03, `feat/owner-verification`; Users-Roles-Addendum §12; migration 1794400029000).**
+- **Pending:** app sign-ups are `pending` and get no token. Sign-in says pending or rejected only after the right password.
+- **Allow-lists:** **only `active` logins get data.** Any new status check must be `!== 'active'`, never `=== 'suspended'`. The collection-request controller now re-reads the user.
+- **The Officer queue:** `/estates/registrations` (API `/estate-registrations`, `estates/owner-registrations.*`). Edit: verify / reject / correct; Approve: release phone & NIC (`RELEASED-<id>`). Every decision is audited with the NIC masked.
+- **Dashboard:** "N registrations waiting".
+- **Migration:** every existing owner is marked verified; staff- and seed-created owners are verified at creation.
+- **First sign-in:** a verified owner with no estate can sign in; the profile no longer requires an estate.
+- **Gap noted:** `database/init.sql` lacks `users.name` / `users.nic` (only the migration baseline has them), so "init.sql + seed" fails on dev. Use migrations + seed.
+
 **Honesty and security (2026-12-03, `feat/honesty-security`; Users-Roles-Addendum §11).**
 - **Sign-in:** one neutral failure, "Incorrect phone number or password.", for an unknown phone and a wrong password (portal, mobile, agent; `SIGN_IN_FAILED` in `auth.service.ts`).
   - The unknown-phone path runs a dummy bcrypt compare, so the timing matches. **Never add an early return before the compare.**
