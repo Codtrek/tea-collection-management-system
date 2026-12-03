@@ -8,6 +8,8 @@ import CollectionArtwork from "@/components/onboarding/CollectionArtwork";
 import ConnectedArtwork from "@/components/onboarding/ConnectedArtwork";
 import wordmark from "@/assets/brand/wordmark/png/wordmarkGreen.png";
 import GreenBrandMark from "@/components/onboarding/GreenBrandMark";
+import { getOnboardingPalette } from "@/components/onboarding/onboardingTheme";
+import { useTheme } from "@/hooks/use-theme";
 
 const slides = [
   {
@@ -34,6 +36,8 @@ export default function OnboardingScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const { isDark } = useTheme();
+  const palette = getOnboardingPalette(isDark);
   const [currentIndex, setCurrentIndex] = useState(0);
   const flatListRef = useRef<FlatList<(typeof slides)[number]>>(null);
   const contentWidth = Math.min(width, 393);
@@ -48,8 +52,8 @@ export default function OnboardingScreen() {
   };
 
   return (
-    <Screen style={styles.screen}>
-      <View style={[styles.app, { width: contentWidth }]}>
+    <Screen style={[styles.screen, { backgroundColor: palette.screenBackground }]}>
+      <View style={[styles.app, { width: contentWidth, backgroundColor: palette.screenBackground }]}>
         <FlatList
           ref={flatListRef}
           data={slides}
@@ -68,10 +72,12 @@ export default function OnboardingScreen() {
             const Artwork = item.Artwork;
             return (
               <View style={[styles.slide, { width: contentWidth }]}>
-                <View collapsable={false} style={styles.artwork}><Artwork /></View>
+                <View collapsable={false} style={[styles.artwork, { backgroundColor: palette.artworkContainer }]}>
+                  <Artwork isDark={isDark} />
+                </View>
                 <View style={styles.copy}>
-                  <AppText style={styles.title}>{item.title}</AppText>
-                  <AppText style={styles.description}>{item.description}</AppText>
+                  <AppText style={[styles.title, { color: palette.title }]}>{item.title}</AppText>
+                  <AppText style={[styles.description, { color: palette.description }]}>{item.description}</AppText>
                 </View>
               </View>
             );
@@ -81,18 +87,29 @@ export default function OnboardingScreen() {
         <View pointerEvents="box-none" style={[styles.brandOverlay, { top: insets.top + 12 }]}>
           <View style={styles.logo} accessibilityLabel="Harboost">
             <View style={styles.brandMark}><GreenBrandMark /></View>
-            <Image source={wordmark} resizeMode="contain" tintColor="#111C15" style={styles.wordmark} />
+            <Image source={wordmark} resizeMode="contain" tintColor={palette.wordmarkTint} style={styles.wordmark} />
           </View>
         </View>
 
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 0) + 16 }]}>
           <View style={styles.pagination} accessibilityLabel={`Slide ${currentIndex + 1} of ${slides.length}`}>
             {slides.map((slide, index) => (
-              <View key={slide.id} style={[styles.dot, index === currentIndex && styles.activeDot]} />
+              <View
+                key={slide.id}
+                style={[
+                  styles.dot,
+                  { backgroundColor: palette.dot },
+                  index === currentIndex && [styles.activeDot, { backgroundColor: palette.activeDot }],
+                ]}
+              />
             ))}
           </View>
-          <Pressable onPress={advance} style={styles.nextButton} accessibilityRole="button">
-            <AppText style={styles.nextText}>
+          <Pressable
+            onPress={advance}
+            style={[styles.nextButton, { backgroundColor: palette.buttonBackground, shadowColor: palette.buttonShadow }]}
+            accessibilityRole="button"
+          >
+            <AppText style={[styles.nextText, { color: palette.buttonText }]}>
               {currentIndex === slides.length - 1 ? `Get Started  ${"\u2192"}` : `Next  ${"\u2192"}`}
             </AppText>
           </Pressable>
