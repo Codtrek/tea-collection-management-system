@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useUrlSearch } from '@/hooks/useUrlSearch'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Eye, Pencil, CircleSlash, HandCoins, Wallet, Loader2, Mountain } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -40,7 +41,8 @@ export function EstateListPage() {
   const config = DIRECTORY_VIEWS[view]
   const canManage = view === 'management'
 
-  const [search, setSearch] = useState('')
+  // in the URL (?q=), so the global search's "View all" lands here filtered
+  const [search, setSearch] = useUrlSearch()
   const [route, setRoute] = useState('')
   const [status, setStatus] = useState('')
   const [outstanding, setOutstanding] = useState('')

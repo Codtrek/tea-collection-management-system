@@ -35,6 +35,9 @@ import type {
 } from '../route-schedule.entity';
 import { RouteScheduleService } from '../route-schedule.service';
 import { FakeRepository } from './fake-repository';
+import { DayStopsService } from '../day-stops.service';
+import type { FertilizerDeliveryEntity } from '../../fertilizer/fertilizer-delivery.entity';
+import type { FertilizerRequestEntity } from '../../fertilizer/fertilizer-request.entity';
 
 /** "Now" for dispatch specs: 09:30 on 2026-10-09 (a Friday) in Sri Lanka (04:00Z). */
 export const NOW = new Date('2026-10-09T04:00:00.000Z');
@@ -60,6 +63,8 @@ export function buildHarness() {
   const routes = new FakeRepository<RouteEntity>();
   const estates = new FakeRepository<EstateEntity>();
   const records = new FakeRepository<CollectionRecordEntity>();
+  const fertDeliveries = new FakeRepository<FertilizerDeliveryEntity>();
+  const fertRequests = new FakeRepository<FertilizerRequestEntity>();
   const neighbours = new FakeRepository<RouteNeighbourEntity>(null);
   const agentRows = new FakeRepository<CollectionAgentEntity>();
   const employeeRows = new FakeRepository<EmployeeEntity>();
@@ -147,6 +152,7 @@ export function buildHarness() {
     get: () => undefined,
   } as unknown as ConfigService);
   const settings = {
+    factoryLocation: jest.fn().mockResolvedValue(null),
     get: jest.fn().mockResolvedValue({
       coverRequestTimeoutMin: 15,
       shiftStartTime: '06:00',
@@ -170,6 +176,12 @@ export function buildHarness() {
     ranking,
     directory,
     cache,
+    new DayStopsService(
+      cast<CollectionRecordEntity>(records),
+      cast<FertilizerDeliveryEntity>(fertDeliveries),
+      cast<FertilizerRequestEntity>(fertRequests),
+      cast<EstateEntity>(estates),
+    ),
     notifier as unknown as DispatchNotifier,
     settings as unknown as DispatchSettingsService,
     audit as unknown as AuditService,
@@ -206,6 +218,8 @@ export function buildHarness() {
     routes,
     estates,
     records,
+    fertDeliveries,
+    fertRequests,
     neighbours,
     tokens,
     directory,
@@ -299,7 +313,8 @@ export function buildHarness() {
         id: `R-${++recSeq}`,
         estateId: null,
         estateRef: null,
-        estateName: 'Estate',
+        // one estate per record (a day's stop is one estate; same-name records would merge)
+        estateName: `Estate ${recSeq}`,
         routeId: o.routeId,
         routeName: `Route ${o.routeId}`,
         weightKg: String(o.kg),

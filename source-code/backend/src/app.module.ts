@@ -2,10 +2,12 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { SearchModule } from './search/search.module';
 import { AdminModule } from './admin/admin.module';
 import { AuditModule } from './audit/audit.module';
 import { ThrottlerModule, seconds } from '@nestjs/throttler';
 import { IdentityThrottlerGuard } from './auth/identity-throttler.guard';
+import { registerThrottler } from './auth/register-throttle';
 
 import { AuthModule } from './auth/auth.module';
 import { CollectionsModule } from './collections/collections.module';
@@ -96,6 +98,7 @@ import { RedisService } from './redis/redis.service';
     DashboardModule,
     AuditModule,
     AdminModule,
+    SearchModule,
   ],
 
   providers: [

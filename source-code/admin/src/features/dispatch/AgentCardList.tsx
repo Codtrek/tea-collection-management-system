@@ -18,8 +18,8 @@ const columns = agentColumns()
 const cell = (key: string, a: BoardAgent) => columns.find((c) => c.key === key)?.render?.(a)
 
 /*
-  COL-05 below 768px: the agent table becomes a card per agent — agent, route, status, last seen
-  and an actions menu. The cells are the table's own renderers, so the two can't drift apart.
+  COL-05 below 768px: the agent table becomes a card per agent — agent, route, status, last GPS,
+  progress, kg collected and an actions menu. The cells are the table's own renderers, so the two can't drift apart.
 */
 export function AgentCardList({
   agents,
@@ -92,6 +92,10 @@ export function AgentCardList({
             <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
               <div className="min-w-0">{cell('route', a)}</div>
               {cell('lastSeen', a)}
+            </div>
+            <div className="mt-2 flex items-end justify-between gap-2">
+              {cell('progress', a)}
+              {cell('kg', a)}
             </div>
           </li>
         )

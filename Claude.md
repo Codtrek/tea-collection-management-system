@@ -1322,6 +1322,30 @@ Settlements are calculated from the deliveries now, not typed into the seed.
 
 **PR #100 merged 2026-11-25** (`0d8ac99`; Azure dev at 33 migrations). After-merge list: issue #101. **Break-glass** `npm run admin:recover -- --phone … [--promote]` (`src/scripts/admin-recover.ts`, addendum §10) on `feat/admin-recover`: server-only, compiled (`dist/`), `BREAK_GLASS=1` + TTY + re-typed phone, one transaction incl. the audit row (not the best-effort `AuditService.record`). Next: read-endpoint permission checks + the 5 row-less keys + rate limits (short 60/10s per user, medium/long per user when signed in, auth 5/min).
 
+**Dispatch Table / Map (2026-12-02, `feat/dispatch-map`; Collection-Agent-Dispatch-Addendum §12).**
+- Board stops = the date's records + fertilizer deliveries per route (`day-stops.ts`, `DayStopsService`), one per estate, ordered done-by-time then "suggested" nearest-neighbour. Progress counts fertilizer-only visits.
+- Positions are only fixes from the board's date (`positionOn`), never older.
+- Portal state (date, view, filters, layers) lives in the URL (`dispatch-view.ts`).
+- **Script-only CSS tokens go in `:root`, not `@theme`**: Tailwind v4 drops unused @theme vars, which made the Leaflet markers colourless.
+- The mobile app sends no GPS yet; `npm run seed:today-pings` fakes today's fixes locally. Better: **`npm run seed:demo:today`** (after `seed:demo`) builds a whole day: one route on route, one covered, one not started, with stops, deliveries and 2-minute GPS trails; rerunnable (registry `batch = 'today'`); demo estates sit on real roads (`demo/demo-estate-points.ts`). Addendum §12.3.
+- **Overlays:** one z-scale in `:root` (`--z-sticky 10 … --z-header 30 · dropdown 40 · overlay 45 · drawer 50 · modal 60 · modal-dropdown 65 · toast 70 · tooltip 80`); use `z-[var(--z-…)]`, never a raw z number. A Leaflet map must sit in an `isolate` box. Popover/Combobox render through a portal into their dialog (else the body; `components/ui/anchored.ts`) — never leave a transform on a dialog (fixed children would break). Modals cap at `100dvh − 2rem` with a scrolling body. `e2e/overlays.spec.ts` checks it. §12.1.
+- **Factory location** (Factory Setup → General Info lat/lng, Sri Lanka bounds, audited) → board `mapCentre`; the map centres there at zoom 11 when it has nothing to show, else on the estates' middle. §12.2.
+- `seed:demo` used to crash when the DB had an agent outside its five stories (e.g. one made in the app); those agents now get no demo attendance.
+
+**Honesty and security (2026-12-03, `feat/honesty-security`; Users-Roles-Addendum §11).**
+- **Sign-in:** one neutral failure, "Incorrect phone number or password.", for an unknown phone and a wrong password (portal, mobile, agent; `SIGN_IN_FAILED` in `auth.service.ts`).
+  - The unknown-phone path runs a dummy bcrypt compare, so the timing matches. **Never add an early return before the compare.**
+  - The lockout message stays.
+- **Global search** = `GET /search` (`backend/src/search/`): per-group permission filter; names / ids / references only, **never NIC, phone or bank**.
+  - Portal: `components/layout/GlobalSearch.tsx` (debounced type-ahead) and `features/search/`.
+  - Employees and Estates keep their search box in `?q=` (`hooks/useUrlSearch.ts`).
+- **Estate Analytics** Export downloads a real CSV (`features/estates/analytics-csv.ts`).
+  - The revenue trend is now in date order with years (`estates/estate-revenue-trend.ts`); it used to sort "Month YYYY" labels as text.
+- **Register:** `/auth/mobile/register` is limited to 5 per hour per client IP (`auth/register-throttle.ts`), and a registered phone or NIC gets one neutral 409.
+  - New owners are still **active immediately**; the next PR adds "pending + Officer verifies".
+  - `/auth/mobile/me` is unused by the app.
+- **Client IP:** `http/trust-proxy.ts` trusts `X-Forwarded-For` from loopback and private proxies only. Before, `req.ip` was nginx for everyone, so per-IP limits were shared.
+
 **Read permissions, rate limits, agent sessions (2026-11-25, `feat/read-permissions`; addendum §4a).**
 - Every portal GET carries `@RequirePermission(...keys)` (any of) or `@PortalOnly()` (`src/auth/permissions.ts`). `JwtAuthGuard` checks `role_permissions` live after authentication. `permissions.coverage.spec.ts` fails on an unlabelled GET, so **label every new portal GET**.
 - The portal's `AccessGuard` wraps every route with the same keys.

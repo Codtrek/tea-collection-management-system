@@ -8,6 +8,8 @@ export interface CachedPosition {
   /** device time of the fix, ISO */
   recordedAt: string;
   source: 'ping' | 'checkin';
+  /** metres, when the device reported it */
+  accuracyM?: number | null;
 }
 
 const KEY = (agentId: number) => `agent:pos:${agentId}`;

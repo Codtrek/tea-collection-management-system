@@ -103,7 +103,7 @@ export default function Estates() {
               name={estate.name}
               location={estate.location}
               onPress={() => router.push({
-                pathname: "./estate/[estateId]/dashboard",
+                pathname: "./estate/[estateId]",
                 params: { estateId: String(estate.id) },
               })}
             />
