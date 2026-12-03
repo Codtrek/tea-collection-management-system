@@ -80,7 +80,7 @@ export default function LogInScreen() {
   }
 
   return (
-    <MobileLoginScreen>
+    <MobileLoginScreen headerAlignment="left">
       <MobileLoginForm
         onSubmit={handleLogIn}
         forgotPasswordUserType={forgotPasswordUserType}

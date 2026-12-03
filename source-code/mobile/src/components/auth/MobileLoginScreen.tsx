@@ -22,21 +22,60 @@ interface MobileLoginScreenProps {
   children: ReactNode;
   title?: string;
   compact?: boolean;
+  subtitle?: string;
+  headerAlignment?: "center" | "left";
 }
 
 export default function MobileLoginScreen({
   children,
   title = "Welcome back",
   compact = false,
+  subtitle,
+  headerAlignment = "center",
 }: MobileLoginScreenProps) {
   const { colors, isDark } = useTheme();
   const { height, width } = useWindowDimensions();
   const { left, right } = useSafeAreaInsets();
   const [viewportHeight, setViewportHeight] = useState<number>();
   const availableHeight = viewportHeight ?? height;
-  const roomy = !compact && availableHeight >= 720;
+  const leftAligned = headerAlignment === "left";
+  const roomy = !leftAligned && !compact && availableHeight >= 720;
   const compactLogo = compact || availableHeight < 480;
-  const logoWidth = Math.max(0, Math.min(compactLogo ? 196 : 224, width - left - right - spacing.lg * 2));
+  const logoWidth =
+    Math.max(0, Math.min(compactLogo ? 196 : 224, width - left - right - spacing.lg * 2)) *
+    (leftAligned ? 0.85 : 1);
+
+  const logo = (
+    <Image
+      source={leftAligned || !isDark ? GreenLogo : WhiteLogo}
+      accessible
+      accessibilityLabel="Harboost"
+      style={{
+        width: logoWidth,
+        height: logoWidth / logoAspectRatio,
+        alignSelf: leftAligned ? "flex-start" : undefined,
+        marginBottom: leftAligned ? 0 : compactLogo ? spacing.sm : spacing.md,
+      }}
+      resizeMode="contain"
+    />
+  );
+
+  const heading = (
+    <View style={[styles.headingGroup, leftAligned && styles.leftHeadingGroup]}>
+      <AppText
+        accessibilityRole="header"
+        variant="heading"
+        style={[styles.headingText, { color: colors.textPrimary }]}
+      >
+        {title}
+      </AppText>
+      {subtitle && (
+        <AppText style={[styles.centeredSubtitle, { color: colors.textSecondary }]}>
+          {subtitle}
+        </AppText>
+      )}
+    </View>
+  );
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
@@ -55,33 +94,26 @@ export default function MobileLoginScreen({
           ]}
         >
           {roomy && <View style={styles.topSpace} />}
-          <View style={styles.page}>
-            <View style={[styles.header, compact && styles.compactHeader]}>
-              <Image
-                source={isDark ? WhiteLogo : GreenLogo}
-                accessible
-                accessibilityLabel="Harboost"
-                style={{
-                  width: logoWidth,
-                  height: logoWidth / logoAspectRatio,
-                  marginBottom: compactLogo ? spacing.sm : spacing.md,
-                }}
-                resizeMode="contain"
-              />
-              <AppText
-                accessibilityRole="header"
-                variant="heading"
-                style={[styles.centeredText, { color: colors.textPrimary }]}
-              >
-                {title}
-              </AppText>
-              {!compact && (
-                <AppText style={[styles.centeredText, { color: colors.textSecondary }]}>
-                  Sign in with your phone number.
-                </AppText>
-              )}
-            </View>
-            {children}
+          <View style={[styles.page, leftAligned && styles.loginPage]}>
+            {leftAligned ? (
+              <>
+                {logo}
+                <View style={styles.loginRegion}>
+                  <View>
+                    {heading}
+                    {children}
+                  </View>
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={[styles.header, compact && styles.compactHeader]}>
+                  {logo}
+                  {heading}
+                </View>
+                {children}
+              </>
+            )}
           </View>
           {roomy && <View style={styles.bottomSpace} />}
         </ScrollView>
@@ -103,7 +135,12 @@ const styles = StyleSheet.create({
   topSpace: { flexGrow: 1, maxHeight: 56 },
   bottomSpace: { flexGrow: 2 },
   page: { width: "100%", maxWidth: 440, alignSelf: "center" },
+  loginPage: { flexGrow: 1, flexShrink: 0 },
+  loginRegion: { flexGrow: 1, flexShrink: 0, justifyContent: "center", paddingVertical: spacing.xl },
   header: { alignItems: "center", gap: spacing.xs, marginBottom: spacing.lg },
   compactHeader: { marginBottom: spacing.md },
-  centeredText: { alignSelf: "stretch", textAlign: "center" },
+  headingGroup: { alignSelf: "stretch", gap: spacing.xs },
+  leftHeadingGroup: { marginBottom: spacing.md },
+  headingText: { textAlign: "center" },
+  centeredSubtitle: { textAlign: "center" },
 });
