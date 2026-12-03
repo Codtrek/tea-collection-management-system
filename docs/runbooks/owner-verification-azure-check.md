@@ -1,50 +1,102 @@
-# Azure-copy test: migration 1794400029000 (estate-owner verification)
+# Azure check: migration 1794400029000 (estate-owner verification), run ON THE SERVER
 
-This runbook proves on a **copy** of the Azure dev database that the migration locks out no existing owner. The hosted database is only **read** (`pg_dump`); everything else runs on a local scratch database.
+**Goal:** prove on a **copy** of the live dev database that the migration locks out no existing estate owner. Report only counts.
 
-## 1. Dump (read-only) and restore locally
+**Rules:**
+- Everything runs on the Azure VM.
+- The live database (`harboost_dev`) is only **read**, by `pg_dump`.
+- The copy is made through a pipe **inside the postgres container**, so no dump file is written anywhere and nothing leaves the server.
+- The migration runs only against the copy, `harboost_dev_verify`.
+- What you send back: the four count outputs. They contain numbers and status names only, no personal data.
+
+**Time:** about 10 minutes. The copy step reads the whole database; run it when the server is quiet.
+
+## 0. On the server
 ```bash
-# the tunnel to the hosted DB listens on 127.0.0.1:15432 (never 5432/5433)
-pg_dump "postgresql://<user>@127.0.0.1:15432/harboost_dev" -Fc -f ~/tea-backups/azure-before-29000.dump
+ssh harboostuser@<azure-vm>
 
-createdb -h ::1 -p 5433 -U tea azure_copy_29000
-pg_restore -h ::1 -p 5433 -U tea -d azure_copy_29000 --no-owner --no-acl ~/tea-backups/azure-before-29000.dump
+# the postgres container from deploy/database/compose.yaml (compose project "harboost-db")
+PG=$(docker ps --filter "label=com.docker.compose.project=harboost-db" --filter "label=com.docker.compose.service=postgres" --format '{{.Names}}')
+echo "$PG"          # expect one name, e.g. harboost-db-postgres-1
+
+LIVE=harboost_dev
+COPY=harboost_dev_verify
 ```
 
-## 2. Counts before
+## 1. Get this branch's code onto the server (code only)
+Use either way:
 ```bash
-psql "postgresql://tea@[::1]:5433/azure_copy_29000" -X -f docs/runbooks/owner-verification-counts.sql > before.txt
+# a) clone the branch
+git clone --depth 1 -b feat/owner-verification https://github.com/Codtrek/tea-collection-management-system.git /tmp/ov-check
+# b) or copy the repo from your laptop:  scp -r <repo> harboostuser@<azure-vm>:/tmp/ov-check
+cd /tmp/ov-check
 ```
 
-## 3. Migrate the copy
+## 2. Make the copy (read-only on the live database; no file is written)
 ```bash
-cd source-code/backend
-export DATABASE_URL='postgresql://tea@localhost:5433/azure_copy_29000?host=::1'
-export DATABASE_URL_DIRECT="$DATABASE_URL"   # set both explicitly
-npm run migration:run       # applies every pending migration, ending with EstateOwnerVerification1794400029000
+docker exec "$PG" psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $COPY OWNER harboost_dev_owner"
+
+# pg_dump reads the live DB; its output goes straight into pg_restore inside the same container
+docker exec "$PG" sh -c "pg_dump -U postgres -Fc $LIVE | pg_restore -U postgres -d $COPY --no-owner --no-acl --role=harboost_dev_owner --exit-on-error"
+```
+If `CREATE DATABASE` says it already exists (a previous run), drop it first with the clean-up command in step 6.
+
+## 3. Counts BEFORE the migration (send this output: "before")
+```bash
+docker exec -i "$PG" psql -U postgres -d "$COPY" -X < docs/runbooks/owner-verification-counts.sql
 ```
 
-## 4. Counts after
+## 4. Run the migration on the COPY only
+Build a one-off image from this branch (its `builder` stage has the TypeScript sources TypeORM reads). Then run the migrator against the copy, with the same login and role as the Azure Dev Migrations workflow:
 ```bash
-psql "postgresql://tea@[::1]:5433/azure_copy_29000" -X -f ../../docs/runbooks/owner-verification-counts.sql > after.txt
+docker build --target builder -t harboost-ov-check source-code/backend
+
+read -rs -p "harboost_dev_migrator password: " MIGRATOR_PW; echo
+URL="postgresql://harboost_dev_migrator:$(printf %s "$MIGRATOR_PW" | jq -sRr @uri)@postgres:5432/$COPY?options=-c%20role%3Dharboost_dev_owner"
+
+# guard: never anything but the copy
+case "$URL" in *"/$COPY?"*) echo "target: $COPY" ;; *) echo "REFUSING: not the copy" ; exit 1 ;; esac
+
+mig() { docker run --rm --network harboost-db-net -e DATABASE_URL_DIRECT="$URL" harboost-ov-check \
+          npx --no-install typeorm-ts-node-commonjs "migration:$1" -d src/data-source.ts; }
+
+mig show                 # expect [ ] for 1794400029000 (and any other new ones)
+mig run                  # applies the pending migrations, ending with EstateOwnerVerification1794400029000
+```
+If `jq` isn't installed, put the URL together by hand. The password must be URL-encoded if it has special characters.
+
+## 5. Counts AFTER, then rollback and re-apply (send these three outputs)
+```bash
+docker exec -i "$PG" psql -U postgres -d "$COPY" -X < docs/runbooks/owner-verification-counts.sql   # "after"
+
+mig revert               # pending / rejected → suspended (never active); columns dropped; old CHECK back
+docker exec -i "$PG" psql -U postgres -d "$COPY" -X < docs/runbooks/owner-verification-counts.sql   # "after revert"
+
+mig run                  # applied again
+docker exec -i "$PG" psql -U postgres -d "$COPY" -X < docs/runbooks/owner-verification-counts.sql   # "after re-apply"
 ```
 
 **Expected:**
-- `owners_total` is the same as before, and `owners_without_login` is unchanged.
-- Estate-owner logins by status are **the same as before**; `pending` and `rejected` don't appear.
-- `users_status_check` now lists active, suspended, pending and rejected.
-- `owners_verified` equals `owners_total`, `owners_not_verified` is **0**, `verified_by_migration` equals `owners_total`, and `self_registered` is 0.
 
-## 5. Rollback and re-apply (idempotency)
-```bash
-npm run migration:revert    # pending / rejected → suspended (never active); columns dropped
-npm run migration:run       # applied again
-psql "postgresql://tea@[::1]:5433/azure_copy_29000" -X -f ../../docs/runbooks/owner-verification-counts.sql
-```
-The counts must match step 4.
+| Output | What it should show |
+|---|---|
+| after | `owners_total` and `owners_without_login` as before; estate-owner logins by status **unchanged** (no `pending`, no `rejected`); `owners_verified` = `owners_total`; `owners_not_verified` = **0**; `verified_by_migration` = `owners_total`; `self_registered` = 0; the CHECK lists active, suspended, pending, rejected |
+| after revert | the old CHECK (active, suspended); "not migrated yet"; statuses unchanged |
+| after re-apply | the same as "after" |
 
-## 6. Clean up
+## 6. Clean up (always, even if a step failed)
 ```bash
-dropdb -h ::1 -p 5433 -U tea azure_copy_29000
+docker exec "$PG" psql -U postgres -c "DROP DATABASE IF EXISTS $COPY WITH (FORCE)"
+docker image rm harboost-ov-check
+rm -rf /tmp/ov-check
+unset MIGRATOR_PW URL
 ```
-Send `before.txt` and `after.txt` (counts only, no personal data) for the PR.
+
+## What was tested where
+- **Tested locally:** the copy pipe (`pg_dump -Fc | pg_restore --no-owner --no-acl --role=<owner>`, so all tables are owned by the owner role), the counts SQL, and `migration:show` / `run` / `revert` / `run` (the same TypeORM command as the Azure workflow) with the migrator login plus `options=-c role=<owner>`. The new objects are owned by the owner role. They ran against a stand-in "live" database restored from a tea_dev backup taken before this migration, on local PostgreSQL 17, with stand-in roles; 6 owners → 6 verified, 0 pending, then revert, then re-apply.
+- **Not tested locally (no Docker here):**
+  - the `docker exec` / `docker build` / `docker run` wrappers;
+  - the `postgres` host name on `harboost-db-net`;
+  - the container lookup by compose labels.
+
+  If any of those differs on the server, the step that fails will say so before anything touches the live database.
