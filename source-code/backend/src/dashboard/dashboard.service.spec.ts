@@ -601,7 +601,7 @@ describe('DashboardService.summary', () => {
 });
 
 describe('DashboardService — registrations waiting (Users-Roles-Addendum §12)', () => {
-  it('an Officer (Estate Owners: Edit) sees "Registrations waiting: N" linking to the queue', async () => {
+  it('an Officer (Estate Owners: Edit) sees "N registrations waiting" linking to the queue', async () => {
     const { service, actor } = build('Officer', DEFAULTS.Officer, {
       registrations: 3,
     });
@@ -610,7 +610,7 @@ describe('DashboardService — registrations waiting (Users-Roles-Addendum §12)
       {
         group: 'toDecide',
         count: 3,
-        label: 'Registrations waiting: 3',
+        label: '3 registrations waiting',
         href: '/estates/registrations',
         action: 'Verify registrations',
       },

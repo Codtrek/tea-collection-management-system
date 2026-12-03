@@ -56,7 +56,7 @@ test('a sign-up waits: no token, the clear message only after the right password
   // the dashboard points the Officer at the queue
   await page.goto('/dashboard')
   await ready(page)
-  await expect(page.getByText(/Registrations waiting: \d+/)).toBeVisible()
+  await expect(page.getByText(/registrations? waiting$/)).toBeVisible()
 
   await page.goto('/estates/registrations')
   await ready(page)

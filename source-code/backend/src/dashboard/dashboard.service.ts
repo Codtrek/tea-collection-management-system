@@ -745,7 +745,8 @@ export class DashboardService {
       out.push({
         key: 'ownerRegistrations',
         count: n,
-        label: `Registrations waiting: ${n}`,
+        // the dashboard shows the leading count in bold: "4 registrations waiting"
+        label: `${plural(n, 'registration')} waiting`,
         reason: registrations.oldest
           ? `Oldest registered ${formatDay(localDate(registrations.oldest))}`
           : null,
