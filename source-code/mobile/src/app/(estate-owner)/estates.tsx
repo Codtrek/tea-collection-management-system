@@ -1,19 +1,21 @@
 import { useCallback, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { EstateCard } from "@/components/estate-owner";
 import { teaGardenImage } from "@/data/estateOwnerEstates";
 import { useEstateStore } from "@/store/estateStore";
-import { AppButton, AppText, GeneralHeader, Screen, SearchBar } from "@/components/ui";
+import { AppText, GeneralHeader, Screen, SearchBar } from "@/components/ui";
 import { getOwnedEstates, type OwnedEstate } from "../services/api/estate-owner.api";
 import { colors, spacing } from "@/theme";
 
 export default function Estates() {
-  const localEstates = useEstateStore(state => state.estates);
+  const localEstates = useEstateStore((state) => state.estates);
   const [estateProfiles, setEstates] = useState<OwnedEstate[] | null>(null);
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+
   useFocusEffect(useCallback(() => {
     let active = true;
     setEstates(null);
@@ -25,81 +27,49 @@ export default function Estates() {
       });
     return () => { active = false; };
   }, []));
-  const [search, setSearch] = useState("");
+
   const query = search.trim().toLowerCase();
   const filteredEstates = query
-    ? estateProfiles?.filter((estate) =>
-        [estate.name, estate.location].some(
-          (value) => value.toLowerCase().includes(query)
-        )
-      )
+    ? estateProfiles?.filter((estate) => [estate.name, estate.location].some((value) => value.toLowerCase().includes(query)))
     : estateProfiles;
 
   return (
-    <Screen style={styles.container}
-      header = {
-        <GeneralHeader 
-          title="Estates"
-          description="Manage your estates and see insights!"
-        />
+    <Screen
+      style={styles.container}
+      header={
+        <GeneralHeader title="Estates" description="Manage your estates and see insights!" height={180}>
+          <View style={styles.headerActions}>
+            <View style={styles.searchInput}>
+              <SearchBar
+                value={search}
+                placeholder="Search by name or location"
+                onChangeText={setSearch}
+              />
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add estate"
+              onPress={() => router.push("/(estate-owner)/add-estate")}
+              style={({ pressed }) => [styles.addEstateButton, pressed && styles.pressed]}
+            >
+              <Ionicons name="add" size={30} color={colors.brandDark} />
+            </Pressable>
+          </View>
+        </GeneralHeader>
       }
     >
-      {/* <View style={styles.heading}>
-        <View>
-          <AppText variant="subHeading" style={styles.title}>
-            Estates
-          </AppText>
-          <AppText variant="bodySmall" style={styles.subtitle}>
-            Manage your tea-growing properties
-          </AppText>
-        </View>
-        <View style={styles.countBadge}>
-          <AppText variant="label" style={styles.countText}>
-            {estateProfiles.length}
-          </AppText>
-        </View>
-      </View> */}
-
-      {/* <View style={styles.searchSection}> */}
-        {/* <AppText variant="label" style={styles.sectionTitle}>
-          All estates
-        </AppText> */}
-        {/* <View style={styles.searchInput}> */}
-        {/* <SearchBar */}
-          {/* value={search} */}
-          {/* placeholder="Search by name, location or manager" */}
-          {/* onChangeText={setSearch} */}
-        {/* /> */}
-        {/* </View> */}
-        {/* <AppButton title="+ Add estate" width="auto" style={styles.addButton} onPress={() => router.push("/(estate-owner)/add-estate")} /> */}
-      {/* </View> */}
-
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.searchSection}>
-        {/* <AppText variant="label" style={styles.sectionTitle}>
-          All estates
-        </AppText> */}
-        <View style={styles.searchInput}>
-          <SearchBar
-          value={search}
-          placeholder="Search by name or location"
-          onChangeText={setSearch}
-          />
-        </View>
-          <AppButton title="+ Add estate" width="auto" style={styles.addButton} onPress={() => router.push("/(estate-owner)/add-estate")} />
-        </View>
-
         {error ? <AppText accessibilityRole="alert">{error}</AppText> : !filteredEstates ? (
-          <AppText>Loading estates…</AppText>
+          <AppText>Loading estates...</AppText>
         ) : filteredEstates.length > 0 ? (
           filteredEstates.map((estate) => (
             <EstateCard
               key={estate.id}
-              imageSrc={localEstates.find(item => item.id === String(estate.id))?.imageSrc ?? teaGardenImage}
+              imageSrc={localEstates.find((item) => item.id === String(estate.id))?.imageSrc ?? teaGardenImage}
               name={estate.name}
               location={estate.location}
               onPress={() => router.push({
@@ -111,15 +81,9 @@ export default function Estates() {
         ) : (
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
-              <Ionicons
-                name="search-outline"
-                size={24}
-                color={colors.brandDark}
-              />
+              <Ionicons name="search-outline" size={24} color={colors.brandDark} />
             </View>
-            <AppText variant="subHeading" style={styles.emptyTitle}>
-              No estates found
-            </AppText>
+            <AppText variant="subHeading" style={styles.emptyTitle}>No estates found</AppText>
             <AppText variant="bodySmall" style={styles.emptyCopy}>
               {query ? "Try another name or location." : "No estates are registered to your account."}
             </AppText>
@@ -136,49 +100,23 @@ const styles = StyleSheet.create({
     width: "100%",
     paddingTop: spacing.lg,
   },
-  heading: {
+  headerActions: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: spacing.lg,
+    gap: spacing.sm,
   },
-  title: {
-    color: colors.text.primary,
-  },
-  subtitle: {
-    marginTop: spacing.xs,
-    color: colors.text.secondary,
-  },
-  countBadge: {
-    width: 42,
-    height: 42,
+  searchInput: { flex: 1, minWidth: 0 },
+  addEstateButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 14,
-    backgroundColor: colors.brandSurface,
+    backgroundColor: colors.white,
   },
-  countText: {
-    color: colors.brandDark,
-  },
-  addButton: { height: 50, aspectRatio: undefined, paddingHorizontal: spacing.md },
-  searchInput: { flex: 1, minWidth: 0 },
-  searchSection: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  sectionTitle: {
-    color: colors.text.primary,
-    marginBottom: spacing.sm,
-  },
-  scroll: {
-    flex: 1,
-    width: "100%",
-  },
-  scrollContent: {
-    paddingBottom: spacing.xl,
-  },
+  pressed: { opacity: 0.82, transform: [{ scale: 0.96 }] },
+  scroll: { flex: 1, width: "100%" },
+  scrollContent: { paddingBottom: spacing.xl },
   emptyState: {
     alignItems: "center",
     paddingHorizontal: spacing.lg,
@@ -197,12 +135,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.brandSurface,
     marginBottom: spacing.md,
   },
-  emptyTitle: {
-    color: colors.text.primary,
-    marginBottom: spacing.xs,
-  },
-  emptyCopy: {
-    color: colors.text.secondary,
-    textAlign: "center",
-  },
+  emptyTitle: { color: colors.text.primary, marginBottom: spacing.xs },
+  emptyCopy: { color: colors.text.secondary, textAlign: "center" },
 });
