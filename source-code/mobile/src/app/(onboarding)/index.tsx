@@ -104,7 +104,7 @@ export default function OnboardingScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 0, paddingVertical: 0, backgroundColor: "#F9FCF9" },
-  app: { flex: 1, alignSelf: "center", maxWidth: 393, backgroundColor: "#F9FCF9" },
+  app: { flex: 1, alignSelf: "center", width: "100%", backgroundColor: "#F9FCF9" },
   carousel: { flex: 1 },
   slide: { flex: 1, paddingHorizontal: 0 },
   artwork: { width: "100%", height: "62%", overflow: "hidden", borderBottomLeftRadius: 34, borderBottomRightRadius: 34, backgroundColor: "#DDF3E5" },
