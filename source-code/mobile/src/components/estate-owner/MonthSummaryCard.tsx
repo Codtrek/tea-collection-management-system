@@ -1,5 +1,4 @@
 import { StyleSheet, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 
 import AppText from "@/components/ui/AppText";
 import { colors, spacing } from "@/theme";
@@ -13,35 +12,18 @@ interface MonthSummaryCardProps {
 export default function MonthSummaryCard({ summary }: MonthSummaryCardProps) {
   return (
     <View style={styles.card}>
-      <AppText variant="label" style={styles.eyebrow}>
-        This month · {summary.month}
-      </AppText>
-
+      <View style={styles.monthPill}>
+        <AppText style={styles.eyebrow}>THIS MONTH · {summary.month.toUpperCase()}</AppText>
+      </View>
       <View style={styles.metrics}>
         <View style={styles.metric}>
-          <View style={styles.metricHeader}>
-            <Ionicons name="scale-outline" size={16} color={colors.white} />
-            <AppText variant="caption" style={styles.metricLabel}>
-              Total weight
-            </AppText>
-          </View>
-          <AppText variant="subheading" style={styles.metricValue} numberOfLines={1}>
-            {formatKg(summary.totalWeightKg)}
-          </AppText>
+          <AppText variant="caption" style={styles.metricLabel}>Tea leaf weight</AppText>
+          <AppText style={styles.metricValue} numberOfLines={1}>{formatKg(summary.totalWeightKg)}</AppText>
         </View>
-
         <View style={styles.divider} />
-
         <View style={styles.metric}>
-          <View style={styles.metricHeader}>
-            <Ionicons name="cash-outline" size={16} color={colors.white} />
-            <AppText variant="caption" style={styles.metricLabel}>
-              Revenue
-            </AppText>
-          </View>
-          <AppText variant="subheading" style={styles.metricValue} numberOfLines={1}>
-            {formatLKR(summary.revenue)}
-          </AppText>
+          <AppText variant="caption" style={styles.metricLabel}>Balance</AppText>
+          <AppText style={styles.metricValue} numberOfLines={1}>{formatLKR(summary.revenue)}</AppText>
         </View>
       </View>
     </View>
@@ -50,58 +32,48 @@ export default function MonthSummaryCard({ summary }: MonthSummaryCardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: colors.primary,
-    borderRadius: 18,
+    backgroundColor: colors.white,
+    borderRadius: 24,
     padding: spacing.lg,
-    marginTop: spacing.md,
-
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    elevation: 3,
+    marginTop: -34,
+    marginBottom: spacing.md,
+    zIndex: 2,
+    shadowColor: "#173B26",
+    shadowOpacity: 0.1,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 5,
   },
-
+  monthPill: {
+    alignSelf: "flex-start",
+    backgroundColor: colors.brandSurface,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
   eyebrow: {
-    color: colors.white,
-    opacity: 0.9,
-    textTransform: "uppercase",
+    color: colors.brandDark,
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: "400",
     letterSpacing: 1,
   },
-
   metrics: {
     flexDirection: "row",
     alignItems: "stretch",
     marginTop: spacing.md,
   },
-
-  metric: {
-    flex: 1,
-  },
-
-  metricHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.xs,
-  },
-
-  metricLabel: {
-    color: colors.white,
-    opacity: 0.9,
-  },
-
+  metric: { flex: 1, justifyContent: "center" },
+  metricLabel: { color: colors.text.secondary, marginBottom: 3 },
   metricValue: {
-    color: colors.white,
-    marginTop: spacing.xs,
+    color: colors.text.primary,
+    fontSize: 23,
+    lineHeight: 29,
+    fontWeight: "400",
   },
-
   divider: {
     width: 1,
-    backgroundColor: colors.white,
-    opacity: 0.3,
+    backgroundColor: colors.border.light,
     marginHorizontal: spacing.md,
   },
 });

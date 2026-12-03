@@ -1,184 +1,160 @@
 import { useCallback, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
-import { getSignedInOwnerName } from "../services/api/estate-owner.api";
-import { getOwnerCollectionRequests, type OwnerCollectionRequest } from "../services/api/collection-request.api";
 
-import { AppText, Screen, Header, EstateOwnerBottomTab, GeneralHeader } from "@/components/ui";
-import type { BottomTabItem } from "@/components/ui/BottomTab";
-import {
-  MonthSummaryCard,
-  SectionHeader,
-  EstateListItem,
-  RequestListItem,
-  DeliveryListItem,
-} from "@/components/estate-owner";
-import {
-  activeDeliveries,
-  monthlySummary,
-  ownerName,
-  pendingRequests,
-  registeredEstates,
-  todayLabel,
-} from "@/data/estateOwnerHome";
+import { AppText, GeneralHeader, Screen } from "@/components/ui";
+import { MonthSummaryCard } from "@/components/estate-owner";
+import { getSignedInOwnerName } from "../services/api/estate-owner.api";
+import { monthlySummary, ownerName, registeredEstates } from "@/data/estateOwnerHome";
+import { estateProfiles } from "@/data/estateOwnerEstates";
 import { colors, spacing } from "@/theme";
-import { CollectionRequestDetailsModal } from "@/components/collection-request/CollectionRequestDetailsModal";
+
+const quickActions = [
+  { number: "01", label: "Request\nFertilizer", key: "fertilizer" },
+  { number: "02", label: "Add\nManager", key: "manager" },
+  { number: "03", label: "Add\nEstate", key: "estate" },
+];
 
 export default function EstateOwnerHome() {
-  // const router = useRouter();
-
-  // const handleTabPress = (tab: BottomTabItem) => {
-  //   if (tab.key === "home") {
-  //     router.navigate("/(estate-owner)/home");
-  //   } else if (tab.key === "estates") {
-  //     router.navigate("/(estate-owner)/estates");
-  //   }
-  // };
-
+  const router = useRouter();
   const [signedInOwnerName, setSignedInOwnerName] = useState("");
-  const [openRequests, setOpenRequests] = useState<OwnerCollectionRequest[] | null>(null);
-  const [requestError, setRequestError] = useState("");
-  const [selectedRequest, setSelectedRequest] = useState<OwnerCollectionRequest | null>(null);
+  const factoryCount = new Set(estateProfiles.flatMap((estate) => estate.factories.map((factory) => factory.name))).size;
 
   useFocusEffect(useCallback(() => {
     let active = true;
-    setSignedInOwnerName("");
-    setOpenRequests(null);
-    setSelectedRequest(null);
-    setRequestError("");
-    void getOwnerCollectionRequests()
-      .then((requests) => {
-        if (active) setOpenRequests(requests.filter((request) => request.status === "open"));
-      })
-      .catch((error: unknown) => {
-        if (active) setRequestError(error instanceof Error ? error.message : "Could not load collection requests.");
-      });
-
     void getSignedInOwnerName()
       .then((name) => { if (active) setSignedInOwnerName(name); })
       .catch(() => { if (active) setSignedInOwnerName(""); });
     return () => { active = false; };
   }, []));
 
+  const openQuickAction = (key: string) => {
+    if (key === "manager") router.push("/(estate-owner)/employees");
+    if (key === "estate") router.push("/(estate-owner)/add-estate");
+  };
+
   return (
-    <>
-      {/* <Header
-        username={ownerName}
-        greeting="Good morning,"
-        date={todayLabel}
-        notificationCount={3}
-        onNotificationPress={() => {
-          // TODO: navigate to notifications once the route exists
-        }}
-      /> */}
-
-      <Screen 
-        // style={styles.container}
-        header={
-          <GeneralHeader
-            title="Home"
-            description={signedInOwnerName ? `Welcome back, ${signedInOwnerName}!` : "Welcome back!"}
-            notificationCount={3}
-            onNotificationPress={() => {
-              // TODO: navigate to notifications once the route exists
-            }}
-          />
-        }
-        scroll={true}
-        >
-        {/* <GeneralHeader
-          title="Home"
-          description="Welcome Back!"
+    <Screen style={styles.content} scroll>
+      <View style={styles.headerBleed}>
+        <GeneralHeader
+          eyebrow="Welcome back,"
+          title={signedInOwnerName || ownerName}
           notificationCount={3}
-          onNotificationPress={() => {
-            // TODO: navigate to notifications once the route exists
-          }}
-        /> */}
-
-        {/* <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        > */}
-          <MonthSummaryCard summary={monthlySummary} />
-
-          <SectionHeader
-            title="Active Deliveries"
-            count={activeDeliveries.length}
-            onViewAll={() => {}}
-          />
-          <View style={styles.list}>
-            {activeDeliveries.map((delivery) => (
-              <DeliveryListItem
-                key={delivery.id}
-                delivery={delivery}
-                onPress={() => {}}
-              />
-            ))}
-          </View>
-
-          <SectionHeader
-            title="Pending Requests"
-            count={openRequests?.length}
-          />
-          <View style={styles.list}>
-            {requestError ? <AppText>{requestError}</AppText>
-              : openRequests === null ? <AppText>Loading requests…</AppText>
-              : openRequests.length === 0 && <AppText>No pending collection requests.</AppText>}
-            {openRequests?.map((request) => (
-              <RequestListItem
-                key={request.id}
-                onPress={() => setSelectedRequest(request)}
-                request={{
-                  id: String(request.id),
-                  estateName: request.estate.name,
-                  teaWeightKg: request.teaWeightKg,
-                  requestedAt: new Date(request.createdAt).toLocaleString(),
-                  status: "pending",
-                }}
-              />
-            ))}
-          </View>
-        {/* </ScrollView> */}
-              
-        
-      </Screen>
-      {selectedRequest && (
-        <CollectionRequestDetailsModal
-          request={selectedRequest}
-          onUpdated={(updated) => {
-            setOpenRequests((items) => items?.map((item) => item.id === updated.id ? updated : item) ?? null);
-            setSelectedRequest(updated);
-          }}
-          onDeleted={(id) => {
-            setOpenRequests((requests) => requests?.filter((request) => request.id !== id) ?? null);
-            setSelectedRequest(null);
-          }}
-          onClose={() => setSelectedRequest(null)}
+          onNotificationPress={() => {}}
         />
-      )}
-    </>
+      </View>
+      <MonthSummaryCard summary={monthlySummary} />
+
+      <View style={styles.sectionHeading}>
+        <AppText variant="subHeading" style={styles.sectionTitle}>Quick actions</AppText>
+        <Pressable onPress={() => router.push("/(estate-owner)/estates")} hitSlop={8}>
+          <AppText style={styles.seeAll}>See all</AppText>
+        </Pressable>
+      </View>
+
+      <View style={styles.actionsRow}>
+        {quickActions.map((action, index) => (
+          <Pressable
+            key={action.key}
+            onPress={() => openQuickAction(action.key)}
+            style={({ pressed }) => [styles.actionCard, index === 0 && styles.primaryAction, pressed && styles.pressed]}
+          >
+            <AppText style={[styles.actionNumber, index === 0 && styles.primaryActionNumber]}>{action.number}</AppText>
+            <AppText style={styles.actionLabel}>{action.label}</AppText>
+          </Pressable>
+        ))}
+      </View>
+
+      <View style={[styles.sectionHeading, styles.overviewHeading]}>
+        <AppText variant="subHeading" style={styles.sectionTitle}>Estate overview</AppText>
+      </View>
+      <View style={styles.overviewCard}>
+        <OverviewRow label="Total estates" value={String(registeredEstates.length)} onPress={() => router.push("/(estate-owner)/estates")} />
+        <View style={styles.rowDivider} />
+        <OverviewRow label="Total factories" value={String(factoryCount)} onPress={() => router.push("/(estate-owner)/estates")} />
+      </View>
+      <View style={{ height: spacing.lg }} />
+    </Screen>
+  );
+}
+
+function OverviewRow({ label, value, onPress }: { label: string; value: string; onPress: () => void }) {
+  return (
+    <View style={styles.overviewRow}>
+      <View>
+        <AppText variant="caption" style={styles.overviewLabel}>{label}</AppText>
+        <AppText style={styles.overviewValue}>{value}</AppText>
+      </View>
+      <Pressable onPress={onPress} style={styles.detailsButton}>
+        <AppText style={styles.detailsText}>View details</AppText>
+      </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  content: {
+    paddingBottom: spacing.lg,
+  },
+  headerBleed: { marginHorizontal: -20, zIndex: 1 },
+  sectionHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  sectionTitle: { color: colors.text.primary, fontWeight: "400" },
+  seeAll: { color: colors.brandDark, fontSize: 14, fontWeight: "400" },
+  actionsRow: { flexDirection: "row", gap: 10 },
+  actionCard: {
     flex: 1,
-    width: "100%",
+    minHeight: 96,
+    padding: 13,
+    justifyContent: "space-between",
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.brandBorder,
     backgroundColor: colors.white,
   },
-
-  scroll: {
-    flex: 1,
-    width: "100%",
+  primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
+  pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
+  actionNumber: { color: colors.brandDark, fontSize: 12, fontWeight: "400" },
+  primaryActionNumber: { color: colors.text.primary },
+  actionLabel: { color: colors.text.primary, fontSize: 14, lineHeight: 17, fontWeight: "400" },
+  overviewHeading: { marginTop: spacing.lg, marginBottom: spacing.sm },
+  overviewCard: {
+    backgroundColor: colors.white,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "#E6EEE8",
+    overflow: "hidden",
+    shadowColor: "#173B26",
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 2,
   },
-
-  scrollContent: {
-    // paddingBottom: spacing.lg,
+  overviewRow: {
+    minHeight: 91,
+    paddingHorizontal: 20,
+    paddingVertical: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
-
-  list: {
-    gap: spacing.sm,
+  overviewLabel: { color: colors.text.secondary, marginBottom: 4 },
+  overviewValue: { color: colors.text.primary, fontSize: 23, lineHeight: 28, fontWeight: "400" },
+  detailsButton: {
+    minWidth: 108,
+    height: 40,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.brandDark,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
   },
-
+  detailsText: { color: colors.brandDark, fontSize: 13, fontWeight: "400" },
+  rowDivider: { height: 1, backgroundColor: "#EDF1EE" },
 });

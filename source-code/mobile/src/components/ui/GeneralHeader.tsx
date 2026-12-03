@@ -3,11 +3,12 @@ import {Ionicons} from "@expo/vector-icons";
 
 import AppText from "@/components/ui/AppText";
 import {colors, spacing} from "@/theme";
-import { Children } from "react";
 
 interface GeneralHeaderProps {
     title?: string;
     description?: string;
+    eyebrow?: string;
+    height?: number;
     notificationCount?: number;
     children?: React.ReactNode;
     onNotificationPress?: () => void;
@@ -16,34 +17,39 @@ interface GeneralHeaderProps {
 export default function GeneralHeader({
     title,
     description,
+    eyebrow,
+    height = 150,
     children,
     notificationCount = 0,
     onNotificationPress,
 }:GeneralHeaderProps) {
     return (
         <>
-        <View style={styles.container}>
+        <View style={[styles.container, { height }]}>
             <View style={styles.subContainer}>
                 <View>
-                    <View>
-                        <AppText variant="subHeading" style={styles.title}>
-                            {title}
-                        </AppText>
-                    </View>
-                    <View>
-                        <AppText variant="bodySmall" style={styles.description}>
-                            {description}
-                        </AppText>
-                    </View>
+                    {eyebrow ? (
+                        <>
+                            <AppText variant="bodySmall" style={styles.eyebrow}>{eyebrow}</AppText>
+                            <AppText variant="heading" style={styles.dashboardTitle}>{title}</AppText>
+                            {description ? <AppText variant="bodySmall" style={styles.description}>{description}</AppText> : null}
+                        </>
+                    ) : (
+                        <>
+                            <AppText variant="subHeading" style={styles.title}>{title}</AppText>
+                            <AppText variant="bodySmall" style={styles.description}>{description}</AppText>
+                        </>
+                    )}
                 </View>
                 <Pressable
+                    style={styles.notificationButton}
                     onPress={onNotificationPress}
                     hitSlop={8}
                 >
                     <Ionicons
                         name="notifications-outline"
                         size={24}
-                        color={colors.text.primary}
+                        color={colors.brandDark}
                     />
                     {notificationCount > 0 && (
                               <View style={styles.badge}>
@@ -65,12 +71,11 @@ export default function GeneralHeader({
 const styles = StyleSheet.create({
     container:{
         width: "100%",
-        height: 150,
         backgroundColor: colors.primary,
         paddingHorizontal: spacing.md,
         paddingTop: 40,
-        borderBottomLeftRadius: 20,
-        borderBottomRightRadius: 20,
+        borderBottomLeftRadius: 34,
+        borderBottomRightRadius: 34,
     },
     subContainer: {
         flexDirection: "row",
@@ -80,8 +85,29 @@ const styles = StyleSheet.create({
         color: colors.black,
         marginBottom: spacing.xs,
     },
+    eyebrow: {
+        color: colors.text.primary,
+        opacity: 0.72,
+        marginBottom: 2,
+    },
+    dashboardTitle: {
+        color: colors.text.primary,
+        fontSize: 25,
+        lineHeight: 30,
+        fontWeight: "400",
+    },
     description: {
         color: colors.black,
+    },
+    notificationButton: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        alignItems: "center",
+        justifyContent: "center",
+        borderWidth: 1,
+        borderColor: "rgba(255,255,255,0.45)",
+        backgroundColor: "rgba(255,255,255,0.22)",
     },
     badge: {
         position: "absolute",
