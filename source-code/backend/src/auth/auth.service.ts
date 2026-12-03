@@ -61,6 +61,27 @@ export const LOCKOUT_MINUTES = 15;
  */
 export const SIGN_IN_FAILED = 'Incorrect phone number or password.';
 
+/**
+ * A self-registered estate owner waits for an Officer (Users-Roles-Addendum §12): no token until
+ * verified. Sign-in tells them so — only after the right password (a wrong one gets
+ * SIGN_IN_FAILED like everyone else).
+ */
+export const REGISTRATION_RECEIVED =
+  'Registration received. The factory will verify your account; you can sign in once it is verified.';
+export const REGISTRATION_PENDING = {
+  code: 'REGISTRATION_PENDING',
+  message: 'Your registration is waiting for the factory to verify it.',
+};
+export const REGISTRATION_REJECTED = {
+  code: 'REGISTRATION_REJECTED',
+  message: 'Your registration was not approved. Contact the factory.',
+};
+
+export interface RegisterResult {
+  status: 'pending';
+  message: string;
+}
+
 /** The one answer when a phone or NIC is already registered (POST /auth/mobile/register). */
 export const REGISTER_FAILED =
   "We couldn't complete registration. If you already have an account, sign in or contact the factory.";
@@ -226,7 +247,7 @@ export class AuthService {
     phone: string,
     nic: string,
     password: string,
-  ): Promise<LoginResult> {
+  ): Promise<RegisterResult> {
     const [existingPhone, existingNic] = await Promise.all([
       this.usersService.findByPhone(phone),
       this.usersService.findByNic(nic),
@@ -238,27 +259,9 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const user = await this.usersService.createEstateOwner(
-      name,
-      phone,
-      nic,
-      passwordHash,
-    );
-
-    const accessToken = await this.jwtService.signAsync({
-      sub: String(user.id),
-      role: 'Estate Owner',
-    });
-
-    return {
-      accessToken,
-      user: {
-        id: String(user.id),
-        name,
-        role: 'Estate Owner',
-        phone: user.phone,
-      },
-    };
+    // pending until an Officer verifies the owner: no token, so no data access until then
+    await this.usersService.createEstateOwner(name, phone, nic, passwordHash);
+    return { status: 'pending', message: REGISTRATION_RECEIVED };
   }
 
   /**
@@ -297,7 +300,7 @@ export class AuthService {
         'This account is not a collection agent.',
       );
     }
-    if (user.status === 'suspended') {
+    if (user.status !== 'active') {
       throw new ForbiddenException({
         code: 'AGENT_SESSION_INVALID',
         message: 'This login has been suspended. Contact your factory.',
@@ -345,7 +348,12 @@ export class AuthService {
   ): Promise<LoginResult> {
     await this.verifyPassword(user, password);
 
-    if (user.status === 'suspended') {
+    // after the password check: these say an account exists, so only its owner may hear them
+    if (user.status === 'pending')
+      throw new ForbiddenException(REGISTRATION_PENDING);
+    if (user.status === 'rejected')
+      throw new ForbiddenException(REGISTRATION_REJECTED);
+    if (user.status !== 'active') {
       throw new UnauthorizedException(
         'This account has been suspended. Contact an administrator.',
       );
@@ -430,7 +438,7 @@ export class AuthService {
   ): Promise<AgentLoginResult> {
     await this.verifyPassword(user, password);
 
-    if (user.status === 'suspended') {
+    if (user.status !== 'active') {
       throw new UnauthorizedException(
         'This account has been suspended. Contact your factory.',
       );

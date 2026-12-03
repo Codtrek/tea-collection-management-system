@@ -44,7 +44,7 @@ export function checkAgentSession(
   if (!user || user.role !== 'collection_agent') {
     throw new UnauthorizedException('This login no longer exists.');
   }
-  if (user.status === 'suspended') {
+  if (user.status !== 'active') {
     throw new UnauthorizedException(
       'This login has been suspended. Contact your factory.',
     );

@@ -133,6 +133,11 @@ export class EstatesService {
         email: dto.email ?? null,
       });
     }
+    // registered by staff in the portal: verified at creation (Users-Roles-Addendum §12)
+    if (!owner.verifiedAt) {
+      owner.verifiedAt = new Date();
+      owner.verifiedBy = actor.name;
+    }
     owner = await this.ownerRepo.save(owner);
 
     const route = await this.assignRoute();

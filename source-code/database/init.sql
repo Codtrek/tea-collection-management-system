@@ -1612,3 +1612,23 @@ INSERT INTO role_permissions (role, module, level) VALUES
     ('Administrator', 'gradingApproval', 'view'),('Officer', 'gradingApproval', 'view'), ('Manager', 'gradingApproval', 'approve'),
     ('Administrator', 'administration', 'approve'),('Officer', 'administration', 'none'),('Manager', 'administration', 'none')
 ON CONFLICT (role, module) DO NOTHING;
+
+-- Estate-owner registration verification (Users-Roles-Addendum §12, 2026-12-03 — migration
+-- 1794400029000). A self-registered estate owner is 'pending' until an Officer verifies them;
+-- 'rejected' keeps the row for history. tea_estate_owners records the decision (verified /
+-- rejected / released). Owners present at migration time are marked verified.
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_check;
+ALTER TABLE users ADD CONSTRAINT users_status_check
+    CHECK (status IN ('active', 'suspended', 'pending', 'rejected'));
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS self_registered BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS verified_by VARCHAR(100);
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMPTZ;
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS rejected_by VARCHAR(100);
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS released_at TIMESTAMPTZ;
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS released_by VARCHAR(100);
+ALTER TABLE tea_estate_owners ADD COLUMN IF NOT EXISTS release_reason TEXT;
+UPDATE tea_estate_owners
+   SET verified_at = NOW(), verified_by = 'Existing owner (verified by migration)'
+ WHERE verified_at IS NULL;

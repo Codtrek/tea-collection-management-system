@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { MODULE_KEYS } from '../admin/admin-map';
 import type { PublicAuditEntry } from '../audit/audit-map';
+import { OwnerRegistrationsService } from '../estates/owner-registrations.service';
 import { AuditService } from '../audit/audit.service';
 import type { PublicCollection } from '../collections/collection-map';
 import { CollectionsService } from '../collections/collections.service';
@@ -228,6 +229,7 @@ export class DashboardService {
     private readonly settlements: SettlementViewService,
     private readonly transport: TransportStatusService,
     private readonly audit: AuditService,
+    private readonly registrations: OwnerRegistrationsService,
   ) {}
 
   async perms(role: string): Promise<Perms> {
@@ -567,6 +569,7 @@ export class DashboardService {
       holidays,
       alerts,
       corrections,
+      registrations,
     ] = await Promise.all([
       can('payrollDue')
         ? this.payroll.month({ month: lastMonth, limit: 1 }, now)
@@ -594,6 +597,7 @@ export class DashboardService {
       can('gradingCorrections')
         ? this.grading.pendingCorrectionDeliveryIds()
         : null,
+      can('ownerRegistrations') ? this.registrations.pendingSummary() : null,
     ]);
 
     if (payrollLast) {
@@ -734,6 +738,18 @@ export class DashboardService {
         label: `${plural(n, 'holiday request')} to decide`,
         reason: d ? `Earliest starts ${formatDay(d)}` : null,
         href: '/holidays',
+      });
+    }
+    if (registrations) {
+      const n = registrations.count;
+      out.push({
+        key: 'ownerRegistrations',
+        count: n,
+        label: `Registrations waiting: ${n}`,
+        reason: registrations.oldest
+          ? `Oldest registered ${formatDay(localDate(registrations.oldest))}`
+          : null,
+        href: '/estates/registrations',
       });
     }
     if (alerts) {

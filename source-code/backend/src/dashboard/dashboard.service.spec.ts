@@ -111,6 +111,8 @@ interface Opts {
   transport?: boolean;
   /** this service throws */
   failAudit?: boolean;
+  /** self-registered estate owners waiting for an Officer */
+  registrations?: number;
 }
 
 function build(
@@ -278,6 +280,12 @@ function build(
     transport: {
       forPeriod: spy('transport', { configured: opts.transport ?? true }),
     },
+    registrations: {
+      pendingSummary: spy('registrations', {
+        count: opts.registrations ?? 0,
+        oldest: opts.registrations ? new Date('2026-11-01T04:00:00Z') : null,
+      }),
+    },
     audit: {
       list: opts.failAudit
         ? () => Promise.reject(new Error('audit down'))
@@ -307,6 +315,7 @@ function build(
     s.settlements,
     s.transport,
     s.audit,
+    s.registrations,
   );
   const actor: DashboardActor = { name: 'T', role, sub: 1 };
   return { service, actor, calls };
@@ -588,5 +597,38 @@ describe('DashboardService.summary', () => {
       const s = await service.summary(actor, NOW);
       expect(Object.keys(s)).toEqual([...DASHBOARD_SUMMARY_KEYS]);
     }
+  });
+});
+
+describe('DashboardService — registrations waiting (Users-Roles-Addendum §12)', () => {
+  it('an Officer (Estate Owners: Edit) sees "Registrations waiting: N" linking to the queue', async () => {
+    const { service, actor } = build('Officer', DEFAULTS.Officer, {
+      registrations: 3,
+    });
+    const s = await service.summary(actor, NOW);
+    expect(s.actions.find((a) => a.key === 'ownerRegistrations')).toMatchObject(
+      {
+        group: 'toDecide',
+        count: 3,
+        label: 'Registrations waiting: 3',
+        href: '/estates/registrations',
+        action: 'Verify registrations',
+      },
+    );
+  });
+
+  it('no item when none wait, or when the role cannot edit Estate Owners', async () => {
+    const none = build('Officer', DEFAULTS.Officer, { registrations: 0 });
+    expect(
+      (await none.service.summary(none.actor, NOW)).actions.some(
+        (a) => a.key === 'ownerRegistrations',
+      ),
+    ).toBe(false);
+    const manager = build('Manager', DEFAULTS.Manager, { registrations: 3 });
+    const s = await manager.service.summary(manager.actor, NOW);
+    expect(s.actions.some((a) => a.key === 'ownerRegistrations')).toBe(false);
+    expect(manager.calls.some((c) => c.startsWith('registrations'))).toBe(
+      false,
+    );
   });
 });

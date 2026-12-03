@@ -2463,9 +2463,11 @@ async function seed() {
 
       if (seedUser.role === 'estate_owner') {
         const estateOwner = await client.query<{ id: number }>(
-          `INSERT INTO tea_estate_owners (user_id, name)
-           VALUES ($1, $2)
-           ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name
+          `INSERT INTO tea_estate_owners (user_id, name, verified_at, verified_by)
+           VALUES ($1, $2, NOW(), 'Seed')
+           ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name,
+             verified_at = COALESCE(tea_estate_owners.verified_at, EXCLUDED.verified_at),
+             verified_by = COALESCE(tea_estate_owners.verified_by, EXCLUDED.verified_by)
            RETURNING id`,
           [userId, seedUser.name],
         );
@@ -2553,10 +2555,12 @@ async function seed() {
       const ownerUserId = ownerUser.rows[0].id;
 
       const owner = await client.query<{ id: number }>(
-        `INSERT INTO tea_estate_owners (user_id, name, nic, contact, email)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO tea_estate_owners (user_id, name, nic, contact, email, verified_at, verified_by)
+         VALUES ($1, $2, $3, $4, $5, NOW(), 'Seed')
          ON CONFLICT (user_id) DO UPDATE SET
-           name = EXCLUDED.name, nic = EXCLUDED.nic, contact = EXCLUDED.contact, email = EXCLUDED.email
+           name = EXCLUDED.name, nic = EXCLUDED.nic, contact = EXCLUDED.contact, email = EXCLUDED.email,
+           verified_at = COALESCE(tea_estate_owners.verified_at, EXCLUDED.verified_at),
+           verified_by = COALESCE(tea_estate_owners.verified_by, EXCLUDED.verified_by)
          RETURNING id`,
         [ownerUserId, e.ownerName, e.nic, e.contact, e.email ?? null],
       );

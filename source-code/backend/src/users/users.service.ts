@@ -160,6 +160,8 @@ export class UsersService {
         nic,
         password_hash,
         role: 'estate_owner',
+        // self-registered: pending until an Officer verifies (Users-Roles-Addendum §12)
+        status: 'pending',
       });
       const savedUser = await manager.save(user);
 
@@ -168,6 +170,7 @@ export class UsersService {
         name,
         contact: phone,
         nic,
+        selfRegistered: true,
       });
 
       return savedUser;

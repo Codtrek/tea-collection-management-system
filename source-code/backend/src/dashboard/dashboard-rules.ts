@@ -75,7 +75,8 @@ export type ActionKey =
   | 'staleAllocations'
   | 'ungradedOld'
   | 'employeesNoBank'
-  | 'estatesNoBank';
+  | 'estatesNoBank'
+  | 'ownerRegistrations';
 
 /**
  * urgent: blocks money moving, or is overdue · dueSoon: due this cycle · toDecide: someone is
@@ -190,6 +191,14 @@ export const ACTION_RULES: Record<
     group: 'toDecide',
     urgency: 35,
     action: 'Review',
+  },
+  // estate owners who signed up in the app, waiting for an Officer (Users-Roles-Addendum §12)
+  ownerRegistrations: {
+    module: 'estateOwners',
+    level: 'edit',
+    group: 'toDecide',
+    urgency: 36,
+    action: 'Verify registrations',
   },
 };
 

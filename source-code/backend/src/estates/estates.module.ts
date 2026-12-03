@@ -24,6 +24,8 @@ import { EstateDocumentEntity } from './estate-document.entity';
 import { EstateOwnerEntity } from './estate-owner.entity';
 import { EstateEntity } from './estate.entity';
 import { EstateLifetimeService } from './estate-lifetime.service';
+import { OwnerRegistrationsController } from './owner-registrations.controller';
+import { OwnerRegistrationsService } from './owner-registrations.service';
 import { EstatesController } from './estates.controller';
 import { EstatesService } from './estates.service';
 import { TransportStatusService } from './transport-status.service';
@@ -69,9 +71,14 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
     AuthModule,
     AuditModule,
   ],
-  controllers: [EstatesController, OwnedEstatesController],
+  controllers: [
+    EstatesController,
+    OwnedEstatesController,
+    OwnerRegistrationsController,
+  ],
   providers: [
     OwnerEmployeesService,
+    OwnerRegistrationsService,
     EstatesService,
     TransportStatusService,
     EstateLifetimeService,
@@ -82,6 +89,11 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
     EstateAdvanceSettingsService,
   ],
   // the Dashboard's settlement counts (Dashboard-Addendum)
-  exports: [SettlementViewService, TransportStatusService],
+  exports: [
+    SettlementViewService,
+    TransportStatusService,
+    // the dashboard's "Registrations waiting" item
+    OwnerRegistrationsService,
+  ],
 })
 export class EstatesModule {}

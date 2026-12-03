@@ -10,7 +10,13 @@ import type { RolePermissionEntity } from '../admin/role-permission.entity';
 import type { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import type { User } from '../users/user.entity';
 import type { UsersService } from '../users/users.service';
-import { AuthService, REGISTER_FAILED, SIGN_IN_FAILED } from './auth.service';
+import {
+  AuthService,
+  REGISTER_FAILED,
+  REGISTRATION_PENDING,
+  REGISTRATION_REJECTED,
+  SIGN_IN_FAILED,
+} from './auth.service';
 
 /** Agent auth: the temporary-password flow for newly registered Tea Collecting Agents. */
 async function setup(userPatch: Partial<User> = {}) {
@@ -379,4 +385,84 @@ describe('AuthService — estate-owner registration never reveals what is regist
       expect(err.message).not.toMatch(/phone|nic/i);
     }
   });
+});
+
+describe('AuthService — a self-registered owner waits for an Officer (Users-Roles-Addendum §12)', () => {
+  it('registering creates a pending owner and returns no token', async () => {
+    const usersService = {
+      findByPhone: jest.fn().mockResolvedValue(null),
+      findByNic: jest.fn().mockResolvedValue(null),
+      createEstateOwner: jest
+        .fn()
+        .mockResolvedValue({ id: 30, phone: '0771111111' }),
+    };
+    const signAsync = jest.fn();
+    const svc = new AuthService(
+      usersService as unknown as UsersService,
+      { signAsync, sign: signAsync } as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+    const res = await svc.register(
+      'A. Owner',
+      '0771111111',
+      '199012345678',
+      'Pass-word-1',
+    );
+    expect(res.status).toBe('pending');
+    expect(res.message).toMatch(/verify/);
+    expect(res).not.toHaveProperty('accessToken');
+    expect(signAsync).not.toHaveBeenCalled();
+    expect(usersService.createEstateOwner).toHaveBeenCalledTimes(1);
+  });
+
+  async function owner(status: User['status']) {
+    const user = {
+      id: 30,
+      phone: '0771111111',
+      role: 'estate_owner',
+      status,
+      failed_login_count: 0,
+      locked_until: null,
+      password_hash: await bcrypt.hash('Right-pass-1', 4),
+    } as User;
+    const sign = jest.fn().mockReturnValue('jwt');
+    const svc = new AuthService(
+      {
+        findByPhone: jest.fn().mockResolvedValue(user),
+        setLoginFailures: jest.fn().mockResolvedValue(undefined),
+        markLogin: jest.fn().mockResolvedValue(undefined),
+      } as unknown as UsersService,
+      { sign, signAsync: sign } as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+    return { svc, sign };
+  }
+  const refusal = async (p: Promise<unknown>) =>
+    p.then(
+      () => null,
+      (e: unknown) => e as { getStatus(): number; getResponse(): unknown },
+    );
+
+  it.each([
+    ['pending', REGISTRATION_PENDING],
+    ['rejected', REGISTRATION_REJECTED],
+  ] as const)(
+    '%s: a wrong password gets the neutral answer; the right one gets the clear message, and no token',
+    async (status, expected) => {
+      const { svc, sign } = await owner(status);
+      const wrong = await refusal(svc.mobileLogin('0771111111', 'wrong'));
+      expect(wrong).toBeInstanceOf(UnauthorizedException);
+      expect((wrong as unknown as Error).message).toBe(SIGN_IN_FAILED);
+
+      const right = await refusal(
+        svc.mobileLogin('0771111111', 'Right-pass-1'),
+      );
+      expect(right).toBeInstanceOf(ForbiddenException);
+      expect(right!.getStatus()).toBe(403);
+      expect(right!.getResponse()).toEqual(expected);
+      expect(sign).not.toHaveBeenCalled();
+    },
+  );
 });

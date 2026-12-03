@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Post, Req, UseGuards , HttpCode } from '@nestjs/common';
 import type { Request } from 'express';
-import { AuthService, type LoginResult, type PublicUser } from './auth.service';
+import { AuthService, type PublicUser, type RegisterResult } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { RegisterEstateManagerDto } from './dto/register-estate-manager.dto';
 import { ExtractJwt } from 'passport-jwt';
@@ -18,7 +18,7 @@ export class AuthMobileController {
 
   @SkipThrottle({short: true , medium:true , long:true})
   @Post('register')
-  register(@Body() dto: RegisterDto): Promise<LoginResult> {
+  register(@Body() dto: RegisterDto): Promise<RegisterResult> {
     return this.authService.register(
       dto.name,
       dto.phone,
