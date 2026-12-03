@@ -199,11 +199,12 @@ export class UsersService {
       where: { userId },
     });
     if (!estateOwner) return null;
+    // a newly verified owner has no estate yet — they add it in the app after signing in, so the
+    // profile must not require one (Users-Roles-Addendum §12)
     const estate = await this.estatesRepository.findOne({
       where: { ownerId: estateOwner.id },
     });
-    if (!estate) return null;
-    return { name: estateOwner.name, estate: estate.name };
+    return { name: estateOwner.name, estate: estate?.name };
   }
   async getEstateManagerProfile(userId: number): Promise<UserProfile | null> {
     const estateManager = await this.estateManagersRepository
