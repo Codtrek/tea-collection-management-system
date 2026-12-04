@@ -21,6 +21,8 @@ import { ReportsModule } from './reports/reports.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { UsersModule } from './users/users.module';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
+import { RedisModule } from './redis/redis.module';
+import { RedisService } from './redis/redis.service';
 
 @Module({
   imports: [
@@ -28,49 +30,48 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
       isGlobal: true,
     }),
 
-    ThrottlerModule.forRoot({
-      throttlers: [
-        {
-          // per signed-in user (identity-throttler.guard.ts); a portal page fires several
-          // requests at once, and the dashboard more — 60 / 10 s (Users-Roles-Addendum §4a)
-          name : 'short',
-          ttl : seconds(10),
-          limit : 60,
-        },
-        {
-          name : 'medium',
-          ttl : seconds(60),
-          limit : 120
-        },
-        {
-          name : 'long',
-          ttl : seconds(600),
-          limit : 600
-        },
-        {
-          name: 'auth',
-          ttl: seconds(60),
-          limit: 5,
-          skipIf: (context) => {
-            const req = context.switchToHttp().getRequest();
-            const path = String(
-            req.originalUrl ?? req.url ?? '',
-          )
-            .split('?')[0]
-            .toLowerCase();
-
-          return !/\/auth\/(?:mobile\/|agent\/)?(?:login|register)\/?$/.test(
-            path,
-          );
+    RedisModule,
+    ThrottlerModule.forRootAsync({
+      imports: [RedisModule],
+      inject: [RedisService],
+      useFactory: (redisService: RedisService) => ({
+        throttlers: [
+          {
+            // per signed-in user (identity-throttler.guard.ts); a portal page fires several
+            // requests at once, and the dashboard more — 60 / 10 s (Users-Roles-Addendum §4a)
+            name: 'short',
+            ttl: seconds(10),
+            limit: 60,
           },
-        },
-        // per client IP: 5 estate-owner sign-ups an hour (auth/register-throttle.ts)
-        registerThrottler,
-      ],
-      errorMessage : "Try again in shortly",
-      storage: new ThrottlerStorageRedisService(
-        process.env.REDIS_URL,
-      ),
+          {
+            name: 'medium',
+            ttl: seconds(60),
+            limit: 120,
+          },
+          {
+            name: 'long',
+            ttl: seconds(600),
+            limit: 600,
+          },
+          {
+            name: 'auth',
+            ttl: seconds(60),
+            limit: 5,
+            skipIf: (context) => {
+              const req = context.switchToHttp().getRequest();
+              const path = String(req.originalUrl ?? req.url ?? '')
+                .split('?')[0]
+                .toLowerCase();
+
+              return !/\/auth\/(?:mobile\/|agent\/)?(?:login|register)\/?$/.test(
+                path,
+              );
+            },
+          },
+        ],
+        errorMessage: 'Try again in shortly',
+        storage: new ThrottlerStorageRedisService(redisService.client),
+      }),
     }),
 
     TypeOrmModule.forRootAsync({

@@ -795,3 +795,793 @@ The backend reuses the Agent JWT implementation rather than introducing a new st
 2. Test expired/signature-invalid tokens, suspended/deactivated Agents, 401 responses, the two coded Agent 403 responses, offline retry, and temporary-password completion.
 3. Regression-test Estate Owner and Estate Manager login/navigation before and after Collector login/logout to confirm generic sessions remain unchanged.
 4. Add focused automated mobile tests for session serialization/corruption, active-role crossover, route guard states, and API failure handling when a mobile test harness is available.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Mobile password recovery and Redis implementation analysis (2026-11-26)
+
+Scope: password recovery UI, backend authentication/password handling, Redis use, and compatibility for Estate Owner, Estate Manager, and Collection Agent. Analysis only; no implementation changes made in this review.
+
+### 1. Existing implementation
+
+- The mobile flow is scaffolded at `mobile/src/app/auth/forgot-password.tsx`, `verify-otp.tsx`, and `reset-password.tsx`; `PasswordRecoveryProvider` stores the selected UI role and phone in memory. Those screens are not connected to the API:
+  - Forgot Password validates the phone locally, stores it in context, and navigates without calling the backend.
+  - Verify OTP accepts any six-digit value and advances; resend only restarts a local 60-second countdown.
+  - Reset Password validates required fields, minimum length 8, and confirmation locally, then displays a demo success message and redirects. It does not change a password.
+  - The flow loses its context if the app process is restarted. The countdown is UI-only and does not establish server-side OTP expiry.
+- `mobile/src/app/services/api/auth.api.ts` has login/register and agent password-change calls, but no forgot-password request, OTP verification, or reset endpoint client.
+- Backend auth already uses the shared `users` table keyed by phone. `AuthService` handles Estate Owner/Manager login through `/auth/mobile/login` and Collection Agent login through the mobile dispatcher or `/auth/agent/login`. Passwords are bcrypt hashes in `users.password_hash`.
+- `UsersService.setPassword()` updates `password_hash` and clears `must_change_password`; it can bump `token_version`. Existing authenticated password-change routes use current-password verification and bcrypt. `ChangePasswordDto` requires a new password of 8–72 characters; confirmation is currently a frontend-only concept.
+- A separate Administrator-only `POST /admin/users/:id/reset-password` exists. It generates a temporary password, hashes it, sets `must_change_password`, bumps `token_version`, clears failed-login/lockout fields, audits the action, and returns the temporary password once. It is not a self-service mobile OTP flow and should not be duplicated as a second admin path.
+- Redis is already a backend dependency and is currently used for:
+  - Global Nest throttling through `ThrottlerStorageRedisService` in `app.module.ts` (`REDIS_URL`).
+  - Agent position caching through `PositionCacheService` (`ioredis`), with an in-process fallback suitable only for non-security cache data.
+  No Redis-backed OTP/password-reset keys or self-service password-reset API were found. Existing `otp` values in notification checks / schema are unrelated to password recovery; the older collection-verification OTP path was superseded and is not a reusable auth flow.
+- Existing login protection includes account/IP throttling and a five-failure, 15-minute user lockout. Recovery endpoints are not included in the dedicated 5-per-minute `auth` path filter, which currently covers login/register routes only.
+
+### 2. Missing functionality and recommended contract
+
+The mobile screens need to call backend operations, and the backend needs an unauthenticated, one-time, expiring recovery grant. A suitable API contract is:
+
+| Endpoint | Request | Result / effect |
+|---|---|---|
+| `POST /auth/mobile/password-reset/request` | `{ phone }` | Generate a cryptographically random six-digit OTP, save a short-lived Redis record, and print it only in development. Return the same generic accepted response whether or not an eligible account exists. |
+| `POST /auth/mobile/password-reset/verify` | `{ phone, otp }` | Verify expiry and attempt limit; consume the OTP and issue a random, short-lived, one-time reset token (or equivalent grant) bound in Redis to the user. Do not treat an untrusted client boolean as proof of OTP verification. |
+| `POST /auth/mobile/password-reset/confirm` | `{ resetToken, newPassword, confirmPassword }` | Validate password and confirmation, consume the grant once, hash the password, update the user row, invalidate existing sessions, and return success without issuing an authenticated session. |
+
+Recommended Redis design (no new database table required):
+
+- Normalize the phone exactly as the login/storage format before lookup and key construction.
+- OTP record key: `auth:password-reset:otp:<normalized-phone>`; store a keyed hash of the OTP plus the user id and expiry metadata, with a five-minute TTL as the recommended starting policy. Avoid storing plaintext OTP.
+- Attempt / resend controls: keys scoped to the phone and, where useful, IP; cap verification guesses (for example five attempts per OTP) and apply a resend cooldown. The UI currently shows a 60-second resend wait; keep that as a resend cooldown, separate from the OTP validity window, and align messaging with the backend TTL.
+- Reset grant key: `auth:password-reset:grant:<opaque-random-token>` with a short TTL (for example 5–10 minutes), bound to the user and usable exactly once. A successful verify deletes/consumes the OTP so it cannot be replayed. Consume the grant atomically before changing the password; handle Redis/database failure explicitly rather than accepting a fallback.
+- Use Redis atomic operations or a Lua script for attempt counting and one-time consumption to prevent parallel requests from replaying a code/grant. Do not use the in-process fallback in `PositionCacheService` for OTPs: another API instance would not see that state, and restart would lose it.
+- Since Redis throttling is already required by this backend, fail closed for recovery if Redis is unavailable. Configure an explicit recovery rate limit in addition to the generic global throttles.
+
+### 3. Files likely to change or be created during implementation
+
+**Backend**
+
+- Modify `backend/src/auth/auth.controller.ts` or `auth.mobile.controller.ts` to expose the recovery routes. Prefer the mobile controller or an explicitly mobile-scoped route so portal auth semantics stay unchanged.
+- Modify `backend/src/auth/auth.service.ts` or delegate recovery-specific state to a new `backend/src/auth/password-reset.service.ts`; keep OTP lifecycle and user eligibility logic in one place.
+- Add request/verify/confirm DTOs under `backend/src/auth/dto/` with phone, six-digit OTP, opaque token, 8–72 character password, and matching confirmation validation.
+- Register/provide a Redis client or a focused Redis service in `backend/src/auth/auth.module.ts`; use existing `REDIS_URL`/`ioredis` instead of adding another Redis dependency.
+- Reuse `UsersService.findByPhone()` and `setPassword()` in `backend/src/users/users.service.ts`, extending the update path or adding a reset-specific atomic update to bump `token_version` and clear `failed_login_count`/`locked_until` consistently with admin reset.
+- Add focused tests in auth service/controller specs for unknown account response, OTP expiry/replay/attempt limits, grant expiry/one-time use, password hash update, lockout clearing, and role eligibility. No schema/entity change is indicated.
+
+**Mobile API wiring (UI structure already exists)**
+
+- Add typed request/verify/confirm methods to `mobile/src/app/services/api/auth.api.ts`.
+- Wire `forgot-password.tsx`, `verify-otp.tsx`, and `reset-password.tsx` to those calls; represent loading, API errors, resend state, and successful completion rather than advancing locally.
+- Extend `mobile/src/context/PasswordRecoveryContext.tsx` to hold the verified reset grant (not the raw OTP longer than needed); clear it on success, cancellation, or expiry. Keep UI role as presentation/navigation state only, never as backend authorization evidence.
+
+### 4. Recommended implementation sequence
+
+1. Confirm the role policy and public error contract: permit only `estate_owner`, `estate_manager`, and active `collection_agent` identities; do not allow this public endpoint to reset factory accounts. Resolve eligible account by normalized phone, not by the user-selected role parameter.
+2. Implement DTOs and focused Redis recovery service with cryptographic OTP/token generation, TTLs, resend/attempt throttles, one-time atomic consumption, and development-only OTP logging.
+3. Add request and verify endpoints, keeping the response generic to prevent phone/account enumeration. Verify current Collection Agent active/role linkage at reset time if that role must remain eligible.
+4. Add confirm endpoint; validate the grant and password confirmation, bcrypt-hash the new password, update the user, increment `token_version`, clear login failures/lockout, and consume the grant. Ensure a database write failure is surfaced and the grant cannot be reused.
+5. Add focused backend tests for expiration, invalid guesses, replay/concurrent use, eligible/ineligible roles, inactive/suspended users, lockout reset, and login with the new password.
+6. Connect the existing mobile screens/API service and align the visible resend timer with backend policy; test the complete Owner, Manager, and Collector flows including navigation back to the appropriate login screen.
+
+### 5. Conflicts and security considerations
+
+- Do not confuse self-service recovery with `/auth/agent/change-password` or `/auth/change-password`: those are authenticated/current-password flows. Do not duplicate the Administrator temporary-password endpoint.
+- Estate Owner/Manager and Collection Agent use different role-aware login/profile paths. Recovery must change the shared `users.password_hash` without minting a JWT; the next normal role-specific login should establish the session. Trusting the frontend `userType` could permit role confusion or leak account existence.
+- Protect against enumeration: response body/status and timing for unknown phone and eligible phone should be as similar as practical; never echo account role or profile details. Do not print the phone or OTP in production logs. The requested terminal OTP is a development-only bridge to SMS and must be guarded by an explicit non-production setting.
+- Six-digit OTPs have low entropy. Enforce expiry, resend throttling, strict guess limits, one-time use, and per-account/IP abuse controls; store a keyed hash rather than a raw OTP. Do not log request bodies, passwords, reset tokens, or OTPs outside the explicitly gated development output.
+- Redis currently stores throttle state and positions but no recovery state. Missing/misconfigured Redis currently causes auth-related failures according to the backend README; recovery should not silently fall back to process memory.
+- Password reset should revoke other sessions by incrementing `users.token_version`, matching the admin reset and existing Agent session checks. The current Estate Owner/Manager JWT flow needs its session enforcement checked: existing login signing branches do not visibly attach `tv`, and `/auth/mobile/me` is marked `PortalOnly()` and guarded by the portal strategy, which does not accept estate roles. Confirm all protected estate endpoints reject stale tokens after reset; do not weaken portal/agent strategy separation to solve this.
+- Existing login throttling has a dedicated `auth` bucket, but its path matcher excludes new recovery endpoints unless updated. Add explicit rate limits for request/resend and OTP verify/confirm; avoid relying solely on broad global limits.
+- Require confirmation server-side as requested by the UI, even though confirmation is not an authentication factor. Apply bcrypt's 72-byte input limit (the current DTO's max length is 72 characters, so consider consistent byte-length enforcement if non-ASCII passwords are supported).
+
+
+
+
+
+
+
+## Redis environment and password-reset readiness (2026-11-26)
+
+Scope: configuration, Docker Compose, backend Redis clients, and local runtime reachability. No files were modified for the Redis investigation; this section is appended as analysis only.
+
+### Findings
+
+- **Runtime `REDIS_URL`:** the local `source-code/backend/.env` defines `REDIS_URL` for the backend's local Redis endpoint (`redis://localhost:6379`). The value is not repeated here; do not commit the local `.env`. `ConfigModule.forRoot({ isGlobal: true })` in `backend/src/app.module.ts` loads environment configuration from the process environment / dotenv `.env` for the current working directory. `ThrottlerModule` passes `process.env.REDIS_URL` directly to `ThrottlerStorageRedisService`, whereas `PositionCacheService` reads the same setting through `ConfigService`.
+- **Example configuration gap:** the tracked `source-code/.env.example` contains no `REDIS_URL`. No `backend/.env.example` was found. New developers or deployments copying the checked-in example could therefore omit Redis configuration. Add a documented placeholder such as `REDIS_URL=redis://localhost:6379` to the appropriate example file when making a config change; do not put real credentials there.
+- **Docker / external service:** `source-code/docker-compose.yml` actively defines a `redis:7-alpine` service, publishes host port `6379`, enables append-only persistence, mounts `redis_data`, and attaches it to `tea-network`. It does not configure a backend service in the active Compose configuration. The backend in this environment is running separately on the host; its local `.env` points to the host-published Redis port. If the backend is later containerized on `tea-network`, its Redis host should be the Compose service name `redis` rather than `localhost`.
+- **Local runtime status:** Docker reports `source-code-redis-1` (`redis:7-alpine`) running and publishing port 6379. A direct Redis protocol `PING` returned `PONG`. The backend is listening on port 3001. A request to its protected `/auth/agent/session` route returned HTTP 401 without a token—the expected authentication result—rather than a Redis/throttler error. Because the global `IdentityThrottlerGuard` uses Redis-backed throttler storage, this verifies the backend can serve a request through the configured global throttling path in this local runtime. It does not prove a future OTP service exists or that a separate `PositionCacheService` command was exercised.
+- **Throttler connection:** `app.module.ts` constructs `ThrottlerStorageRedisService(process.env.REDIS_URL)`. This is the global throttling store; the code does not expose its Redis client as an injectable application service. The successful backend probe indicates its current local use is operational.
+- **Position cache connection:** `PositionCacheService` creates its own `ioredis` client from `REDIS_URL`, uses lazy connect with a background `connect()`, and logs a warning on connection failure. Its reads/writes catch Redis errors and fall back to an in-process map (Postgres remains its durable history). That availability-oriented fallback is appropriate to position caching, not OTP authentication state.
+- **Can OTP reuse Redis?** The same Redis **server and `REDIS_URL`** are available for recovery, and `ioredis` is already a backend dependency. There is no shared application-level Redis connection available to inject: the throttler owns its storage client, while `PositionCacheService` keeps its client private. Recovery can either add a dedicated injected Redis provider/client using the existing URL (recommended minimal change), or introduce a carefully designed shared client/provider if consolidating client lifecycle is desired. It should not depend on PositionCacheService or its in-memory fallback.
+- **Password-reset readiness:** Redis infrastructure is locally operational and technically suitable for OTP keys, so no additional local Redis installation or service is required. Password recovery is **not yet ready end-to-end**: there is no OTP Redis implementation/endpoints, recovery-specific rate/attempt controls, or mobile API wiring; the sample environment omits `REDIS_URL`; and deployed environment availability/configuration was not inspected. Recovery implementation should fail closed if Redis is unavailable, use expiry and atomic one-time consumption, and avoid logging OTPs outside an explicit development-only mode.
+
+### Configuration and runtime evidence
+
+| Check | Result |
+|---|---|
+| Local backend `.env` has Redis URL | Yes; local endpoint on port 6379 (secret values, if any, intentionally not copied here). |
+| Checked-in `.env.example` documents Redis | No. |
+| Compose Redis service | Yes; `redis:7-alpine`, persistent volume, host port 6379. |
+| Compose Redis container running | Yes; `source-code-redis-1` was Up when inspected. |
+| Redis protocol check | `PING` → `PONG`. |
+| Backend listener | Port 3001; protected route probe returned expected HTTP 401. |
+| Global throttler connection | Current local request passed through the Redis-backed global guard without a Redis error. |
+| Password reset implementation | No; Redis is used by throttling and the agent-position cache only. |
+
+
+
+
+
+
+## Proposed reusable Redis provider for NestJS (2026-11-26)
+
+Scope: architecture proposal only. No source files were changed for this design review. The proposed provider should own one application-level `ioredis` connection and share it with the throttler, position cache, and future `PasswordResetService`.
+
+### Existing wiring and lifecycle
+
+- `backend/src/app.module.ts` calls `ConfigModule.forRoot({ isGlobal: true })`, then creates `ThrottlerStorageRedisService(process.env.REDIS_URL)` in `ThrottlerModule.forRoot()`. This passes a URL, so the throttler adapter creates and owns its own connection.
+- `backend/src/auth/auth.module.ts` imports auth dependencies and provides `AuthService`, strategies, and controllers. It does not currently register a Redis client or a password-recovery service.
+- `backend/src/dispatch/position-cache.service.ts` creates a second `new Redis(url, ...)` client in its constructor, connects asynchronously, and owns its shutdown through `OnModuleDestroy`. Redis command errors fall back to its in-memory position map.
+- The only current direct `ioredis` import/client construction in application source is `PositionCacheService`; the throttler package also depends on ioredis. `ioredis` is already a backend dependency, so no additional package is needed.
+- `main.ts` does not call `app.enableShutdownHooks()`. The position cache's `OnModuleDestroy` runs when Nest closes the app programmatically; to reliably invoke lifecycle hooks for process shutdown signals, enable Nest shutdown hooks in `main.ts`.
+- The installed `@nest-lab/throttler-storage-redis` type declaration has a constructor overload that accepts an existing `Redis` instance. Its implementation marks `disconnectRequired` only when it creates a client from a URL/options; when passed an existing instance, its destroy hook does not disconnect that client. This permits a separate provider to own lifecycle safely.
+
+### Proposed file structure
+
+```text
+backend/src/
+  redis/
+    redis.module.ts       # exports the shared RedisService
+    redis.service.ts      # creates/exposes one ioredis client and owns shutdown
+  auth/
+    password-reset.service.ts  # consumes RedisService for OTP/grant state
+    dto/
+      password-reset-request.dto.ts
+      password-reset-verify.dto.ts
+      password-reset-confirm.dto.ts
+```
+
+### Registration and injection proposal
+
+Create `RedisModule` as a global module, import it once from the root `AppModule`, and export a singleton injectable `RedisService`. The service owns the only application-level ioredis client:
+
+```ts
+@Global()
+@Module({
+  imports: [ConfigModule],
+  providers: [RedisService],
+  exports: [RedisService],
+})
+export class RedisModule {}
+```
+
+`RedisService` should construct the client using `ConfigService.get<string>('REDIS_URL')`, preserving the existing retry / `enableOfflineQueue: false` behavior where appropriate. It should attach a centralized error listener and implement `OnApplicationShutdown` (or `OnModuleDestroy`) to `quit()` a ready connection and `disconnect()` a connection that is not ready. Avoid creating clients in consumer services. Keep OTP handlers' Redis errors explicit/fail-closed; the position cache may retain its existing memory fallback.
+
+`AppModule` should import `RedisModule` and configure throttling asynchronously so the adapter receives the provider's existing client instead of a URL:
+
+```ts
+ThrottlerModule.forRootAsync({
+  imports: [RedisModule],
+  inject: [RedisService],
+  useFactory: (redis: RedisService) => ({
+    throttlers: existingThrottlers,
+    storage: new ThrottlerStorageRedisService(redis.client),
+  }),
+})
+```
+
+Keep the current throttler definitions, names, limits, and `skipIf` predicate unchanged. Passing `redis.client` is the important difference: continuing to pass `REDIS_URL` here would leave a duplicate throttler connection.
+
+`AuthModule` should provide `PasswordResetService` alongside `AuthService` and expose its request/verify/confirm controller routes. The service injects `RedisService` and the existing `UsersService`; it uses the shared client with namespaced OTP, attempt, resend, and reset-grant keys. It does not construct an ioredis client. `DispatchModule`'s existing `PositionCacheService` should also inject `RedisService` and use `redis.client` for its current `GET`/`SET EX` operations.
+
+### Connection-count and compatibility plan
+
+- Today there are two application Redis clients in the design: one internal to `ThrottlerStorageRedisService` (constructed from the URL) and one created by `PositionCacheService`. With a shared provider, the throttler and both app services can all use one client; the shared instance is constructed once by Nest's singleton provider.
+- Do not make separate Redis providers in `AuthModule` and `DispatchModule`; do not instantiate Redis inside `PasswordResetService`. The global module should be imported once from `AppModule`; consumers inject the exported `RedisService`.
+- `ThrottlerStorageRedisService` must receive the **client object**, not the URL, to share it. The provider owns disconnect; the throttler adapter will not disconnect an injected client, per the installed adapter implementation.
+- Redis commands for throttle counters, position cache, and reset state are short and can multiplex over one ioredis connection. Keep their key namespaces disjoint (the throttler's own keys are already namespaced). Do not use blocking commands for recovery flows.
+- Preserve position behavior: continue comparing timestamps, keep the 12-hour TTL, keep warning/error handling, and retain the memory fallback for cache-only operations. Remove the position service's private Redis construction and connection shutdown once lifecycle is centralized.
+- Preserve throttling behavior exactly while changing only how storage gets its client. Exercise a rate-limited endpoint after wiring to confirm the same limits and key behavior.
+- Enable `app.enableShutdownHooks()` in `main.ts` so SIGINT/SIGTERM causes Nest lifecycle cleanup. The Redis provider is the sole owner of client shutdown; consumers and the throttler adapter must not independently disconnect it.
+- Consider adding `REDIS_URL=redis://localhost:6379` to the checked-in backend environment example. Existing Compose Redis is reachable from a host-run backend via localhost; a backend container on the Compose network should use `redis://redis:6379`.
+
+### Implementation sequence and verification (when authorized)
+
+1. Add `RedisService` and `RedisModule`, with one injected client and explicit lifecycle ownership.
+2. Register the module once at the application root; convert throttler setup to `forRootAsync` and pass the shared client object.
+3. Inject that provider into `PositionCacheService`, preserving its behavior while removing its client construction/cleanup.
+4. Add `PasswordResetService` and inject the same provider; implement OTP/grant atomicity and fail-closed Redis errors without changing portal or agent authentication strategies.
+5. Add shutdown-hook wiring and document `REDIS_URL` in the environment example.
+6. Verify one client instance is shared, throttler commands still work, position cache still reads/writes and falls back on cache errors, Redis closes on Nest shutdown, and password-reset operations use the same provider without creating another connection.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## RedisService connection readiness verification (2026-11-26)
+
+### Does the existing check confirm a real Redis connection?
+
+Yes, for application startup. `RedisService` creates its ioredis client with `lazyConnect: true`, so construction alone does not connect. In `onModuleInit()`, it awaits `this.client.connect()`; ioredis resolves that promise when the connection has reached its `ready` state, not merely when the client object is constructed. Nest awaits module initialization before completing application initialization. Since `main.ts` calls `app.listen()` only after creating the Nest application, a successful startup/listening state means this readiness check completed successfully.
+
+The service also races the connection attempt against a 10-second timer. If readiness is not reached in that time, or the connection rejects, it disconnects the client and throws an initialization error. Nest startup therefore fails instead of serving requests with an unconnected Redis client. A missing or blank `REDIS_URL` throws even earlier, in the constructor.
+
+### How to verify with the current implementation
+
+1. Make sure the backend process receives a valid `REDIS_URL` for the Redis server it can reach.
+2. Start the backend normally and wait for it to finish bootstrapping and listen on its configured port. Reaching the listening state without a Redis initialization exception is the in-application confirmation: `app.listen()` is not reached until Nest has awaited `RedisService.onModuleInit()`.
+3. If startup fails, check the backend output for `Redis connection failed` and the final `Redis initialization failed during application startup` message. Check the URL, host/container network, port, and Redis availability, then restart.
+4. For an independent server-side check, run `redis-cli -u "$REDIS_URL" PING` (or the equivalent using the environment variable syntax for your shell); `PONG` confirms that the URL reaches a Redis server. This complements, but does not replace, the backend startup check because it does not prove that the backend process loaded the same environment value.
+5. To confirm the shared connection is being exercised after startup, use a normal endpoint covered by the Redis-backed throttler, or inspect the expected throttler/cache activity on the Redis server. The throttler receives `RedisService.client`; `PositionCacheService` also injects the same service.
+
+### What the current check does not guarantee
+
+- There is no positive “Redis connected” log line. The `ready` event only clears the error-log suppression flag; successful startup is the observable confirmation.
+- This is an initial readiness gate, not a continuous health gate. If Redis disconnects after Nest has started, `RedisService` logs connection errors and ioredis applies its retry strategy, but the code does not automatically shut down Nest or expose a Redis health endpoint.
+- `connectTimeout` and the outer startup race are both set to 10 seconds. The race bounds how long Nest waits; a failure within that window propagates as a startup error.
+- `OnModuleDestroy()` closes the owned client (`quit()` when ready, otherwise `disconnect()`); it does not serve as a readiness check.
+
+
+
+
+
+
+
+
+
+
+
+
+## Redis-backed throttling configuration and safe verification (2026-11-26)
+
+### Configured throttlers
+
+`AppModule` registers four named throttlers in `ThrottlerModule.forRootAsync()`. TTL values below are the configured window durations; `seconds()` converts them to the Throttler package's expected units.
+
+| Name | Limit | TTL |
+|---|---:|---:|
+| `short` | 60 requests | 10 seconds |
+| `medium` | 120 requests | 60 seconds |
+| `long` | 600 requests | 600 seconds (10 minutes) |
+| `auth` | 5 requests | 60 seconds |
+
+`IdentityThrottlerGuard` stores the counters in Redis. For the common buckets, signed-in requests are keyed by user ID; unsigned requests use IP/account tracking as implemented in that guard. The `auth` bucket is keyed by IP plus a hash of the supplied phone/NIC when present, or by IP alone. The buckets are shared across routes for each tracker key, not separate counters per individual route.
+
+### Routes that skip throttling
+
+There is no controller-wide `@SkipThrottle()` disabling all limits. These method-level decorators skip only the named common buckets, and **do not skip `auth`**:
+
+- `POST /auth/login` — skips `short`, `medium`, and `long`.
+- `POST /auth/mobile/login` — both existing controller declarations have the same route and each skips `short`, `medium`, and `long`.
+- `POST /auth/mobile/register` — skips `short`, `medium`, and `long`.
+
+The `auth` throttler is independently limited by `skipIf`: it applies to paths matching `/auth/login`, `/auth/mobile/login`, `/auth/agent/login`, `/auth/register`, `/auth/mobile/register`, or `/auth/agent/register` (the matcher is path-based and does not check the HTTP method). Thus Agent login has the `auth` limit and, unlike the decorated portal/mobile login handlers, is not marked to skip the common buckets.
+
+For paths outside that matcher, only the `auth` bucket is skipped; the common buckets still apply unless a handler explicitly skips them. In particular, password-change routes are not in the auth matcher.
+
+### Safe GET endpoint for exercising the limits
+
+Use **`GET /auth/me`** with a valid factory-portal bearer token. It is a read-only identity/profile lookup (`AuthController.me()` delegates to `AuthService.me()`), and it does not carry a `@SkipThrottle` decorator. Repeated requests count against the signed-in user’s shared `short`, `medium`, and `long` buckets; because this path does not match the auth-path filter, it does not count against the `auth` bucket. Avoid testing against a production account or sending unnecessary bursts; use a development environment and stop once the expected response is observed.
+
+### Expected limit-exceeded response
+
+When a configured bucket is exceeded, Nest’s Throttler throws HTTP **429 Too Many Requests**. `AppModule` sets the message to `Try again in shortly`, so the default Nest JSON response is:
+
+```json
+{
+  "statusCode": 429,
+  "message": "Try again in shortly"
+}
+```
+
+The Throttler package may also return rate-limit headers, including the bucket-specific `Retry-After-<name>` header on a blocked request.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Administrator role eligibility for GET /auth/me (2026-11-26)
+
+### Findings
+
+- **Role definition:** The backend database role is `factory_admin`; the portal-facing role name is `Administrator`. `auth/role-map.ts` maps `factory_admin` → `Administrator`, and `admin/admin-map.ts` includes `Administrator` in `PORTAL_ROLES` alongside `Officer` and `Manager`.
+- **Factory Administrator vs. system administrator:** This is the factory-side portal Administrator, not a distinct platform/system-wide superuser role. `users/user.entity.ts`'s `DbRole` union and its database CHECK list contain `factory_admin` but no `system_admin` or `super_admin`. `users/factory-employee.entity.ts` describes the factory-side profile and associates it with a `factory_id`. The system-user administration service also limits its managed users to `FACTORY_DB_ROLES`.
+- **JWT strategy:** `auth/jwt.strategy.ts` accepts only roles in `PORTAL_ROLES` and rejects Agent/other-role tokens. `auth/session-check.ts` then checks the live User row, suspension state, token version, and factory DB role; its returned role is mapped from the database, not trusted solely from the JWT.
+- **`GET /auth/me`:** `auth/auth.controller.ts` decorates `me()` with `@PortalOnly()` and `@UseGuards(JwtAuthGuard)`. `PortalOnly` allows any authenticated factory-portal user and does not impose a role-specific permission key. `AuthService.me()` reads the user/profile and builds the public user response; a `factory_admin` reaches the factory-user branch and is represented as `Administrator`.
+
+### Testing conclusion
+
+An active factory Administrator is suitable for testing `GET /auth/me` when using a valid factory-portal bearer token. The request must still pass the normal checks: the account exists, is not suspended, the JWT is valid and unexpired, and its `tv` matches the database. A temporary-password session is also allowed on `/auth/me` by the portal session check. The endpoint is read-only, though it returns the signed-in user's public profile, so use a development/test account and do not expose its response unnecessarily.
+
+This route is not one of the login/register paths covered by the dedicated `auth` throttler matcher, and it has no `@SkipThrottle` decorator; the common Redis-backed `short`, `medium`, and `long` limits still apply. Thus a factory Administrator token can exercise the protected GET endpoint for the throttling test as well.
+
+### Source references
+
+- `source-code/backend/src/users/user.entity.ts` — `DbRole` and allowed DB roles.
+- `source-code/backend/src/users/factory-employee.entity.ts` — factory-side profile and `factory_id`.
+- `source-code/backend/src/auth/role-map.ts` — `factory_admin` ↔ `Administrator` mapping and factory DB role allowlist.
+- `source-code/backend/src/admin/admin-map.ts` — `PortalRole` and `PORTAL_ROLES`.
+- `source-code/backend/src/auth/jwt.strategy.ts` and `session-check.ts` — token role/session validation.
+- `source-code/backend/src/auth/auth.controller.ts` — guarded `GET /auth/me`.
+- `source-code/backend/src/auth/permissions.ts` — `PortalOnly()` means any signed-in portal user.
+- `source-code/backend/src/auth/auth.service.ts` — `AuthService.me()` profile resolution.
+- `source-code/backend/src/admin/system-users.service.ts` — factory-role-only system-user management.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Inspecting Redis-backed throttler counters (2026-11-26)
+
+### Key format
+
+`IdentityThrottlerGuard.generateKey()` first creates a tracker key. The Redis storage adapter then appends the throttler name again and creates two keys, wrapping the shared portion in `{...}` (a Redis Cluster hash tag):
+
+```text
+{<tracker-key>:<throttlerName>}:hits
+{<tracker-key>:<throttlerName>}:blocked
+```
+
+Current tracker-key formats from `identity-throttler.guard.ts`:
+
+| Throttler | Tracker key before adapter suffix |
+|---|---|
+| `short`, signed-in | `identity:short:user:<userId>` |
+| `short`, unauthenticated with phone/NIC | `identity:short:account:<ip>:<sha256(trimmed-lowercase-phone-or-NIC)>` |
+| `short`, unauthenticated without account value | `identity:short:ip:<ip>` |
+| `medium` / `long`, signed-in | `identity:<name>:user:<userId>` |
+| `medium` / `long`, unauthenticated | `identity:<name>:ip:<ip>` |
+| `auth`, with phone/NIC | `identity:auth:account:<ip>:<sha256(trimmed-lowercase-phone-or-NIC)>` |
+| `auth`, without phone/NIC | `identity:auth:ip:<ip>` |
+
+For example, the signed-in user's `short` counter is `{identity:short:user:123:short}:hits`; its companion block key is `{identity:short:user:123:short}:blocked`. The name appears twice because it is included in the custom tracker key and appended by the adapter. The block key is created only when the limit is exceeded.
+
+### Redis data types and update behavior
+
+- Both `:hits` and `:blocked` are Redis **strings**, not hashes. The Lua script uses `INCR` for the hit counter and stores `1` in the block key with `SET`.
+- Each request runs the adapter's Lua script atomically: it increments `:hits`, checks the counter TTL with `PTTL`, and applies `PEXPIRE` for the configured window TTL if the key has no active TTL. The hit-key TTL is therefore established on its first hit and is not refreshed on every request while it remains positive.
+- Once hits exceed the configured limit, the script sets the companion `:blocked` string to `1` with `PX <blockDuration>`. The application does not set `blockDuration` explicitly in `AppModule`; this value comes from the Nest Throttler options/defaults.
+- The script returns the count, remaining TTL, blocked state, and block TTL to the adapter. It does not use a Redis hash or a separate sorted-set counter.
+
+### Read-only CLI inspection
+
+Use `SCAN`, `TYPE`, `GET`, and `PTTL`; these commands inspect keys and values without changing or deleting them. Avoid `KEYS *` on a shared/production Redis because it can block while scanning the full keyspace. Do not run `DEL`, `FLUSHDB`, `INCR`, `EXPIRE`, or `EVAL` while inspecting.
+
+Example in PowerShell, replacing `123` with the signed-in test user's ID:
+
+```powershell
+redis-cli -u $env:REDIS_URL --scan --pattern '*identity:short:user:123:short}:*'
+redis-cli -u $env:REDIS_URL TYPE '{identity:short:user:123:short}:hits'
+redis-cli -u $env:REDIS_URL GET '{identity:short:user:123:short}:hits'
+redis-cli -u $env:REDIS_URL PTTL '{identity:short:user:123:short}:hits'
+redis-cli -u $env:REDIS_URL TYPE '{identity:short:user:123:short}:blocked'
+redis-cli -u $env:REDIS_URL GET '{identity:short:user:123:short}:blocked'
+redis-cli -u $env:REDIS_URL PTTL '{identity:short:user:123:short}:blocked'
+```
+
+`--scan` iterates matching keys; plain `SCAN 0 MATCH '<pattern>' COUNT 100` is also read-only but must be repeated with each returned cursor until the cursor is `0`. `TYPE` should report `string`, `GET` shows the numeric hit count or block marker, and `PTTL` reports remaining lifetime in milliseconds (`-2` means the key does not exist; `-1` means it exists without an expiry). For a different bucket, substitute its exact pattern from the table and adapter suffix. Do not paste or log the Redis URL if it contains credentials.
+
+### Source references
+
+- `source-code/backend/src/auth/identity-throttler.guard.ts:91-130` — tracker key construction and account hashing.
+- `source-code/backend/src/app.module.ts:32-72` — throttler names, limits, TTLs, and shared Redis storage registration.
+- `source-code/backend/node_modules/@nest-lab/throttler-storage-redis/src/throttler-storage-redis.service.js:21-68` — exact hit/block key suffixes, Lua script, string operations, and TTL handling.
+
+
+
+
+
+
+
+
+
+
+
+
+## Backend authentication source analysis for mobile password recovery (2026-11-26)
+
+Scope: actual backend source for phone lookup, roles, JWT/session invalidation, existing password operations, and the shared Redis provider. No implementation code was changed as part of this analysis.
+
+### Summary
+
+- Accounts for all three mobile roles use `users`; passwords are bcrypt hashes in `users.password_hash`.
+- `UsersService.findByPhone()` compares the supplied string exactly with `users.phone`. No backend phone canonicalizer/normalizer was found.
+- No self-service mobile OTP/password-recovery API or OTP Redis storage exists.
+- `UsersService.setPassword()` is a reusable low-level hash update, but by itself it does not guarantee session revocation or clear sign-in lockout state. Callers must bcrypt-hash first and opt into `bumpTokenVersion`.
+- Portal and Collection Agent password changes bump `token_version`, and their strategies check the stored version on each request. Estate Owner/Manager login tokens omit `tv`; the one custom owner-token check (`requireEstateOwner`) does not compare token versions. A password reset therefore would not currently revoke already-issued estate-role tokens.
+- `AuthController` and `AuthMobileController` both declare `POST /auth/mobile/login`. They delegate to different service methods (the former supports Collection Agent dispatch; the latter calls `login`). This duplicate route must be resolved or tested before relying on one role-routing path.
+- Redis can be injected from the globally registered `RedisModule`; the throttler and position cache already use the shared client. Redis currently backs rate limiting, not OTP or auth-token state.
+
+### 1. UsersService: phone lookup and password persistence
+
+| Source | Current behavior |
+|---|---|
+| `source-code/backend/src/users/users.service.ts:35` — `findByPhone(phone)` | `usersRepository.findOne({ where: { phone } })`: exact value equality. It does not strip punctuation, whitespace, country prefixes, or normalize local/international forms. |
+| `source-code/backend/src/users/user.entity.ts` — `phone` | `users.phone` is a unique `varchar(15)` field. |
+| `source-code/backend/src/auth/dto/login.dto.ts` | Login phone is only required to be a string; there is no phone format or normalization decorator. |
+| `source-code/backend/src/auth/dto/register.dto.ts` | Public registration validates with `@IsPhoneNumber('LK')`, but the DTO does not transform/canonicalize the value before storage. |
+| `source-code/backend/src/users/users.service.ts:47` — `setPassword(userId, passwordHash, opts)` | Writes `password_hash` and clears `must_change_password`; if `opts.bumpTokenVersion` is true it reads current `token_version`, adds one, writes that value, and returns it. The caller must pass a hash, not plaintext. |
+| `source-code/backend/src/users/users.service.ts:66` — `bumpTokenVersion(userId)` | Uses a database increment to revoke versioned sessions. |
+| `source-code/backend/src/users/users.service.ts:70` — `setLoginFailures(...)` | Can clear/reset `failed_login_count` and `locked_until`, but `setPassword()` does not call it. |
+
+`setPassword()` can be reused as a hash-write helper after OTP proof, but is not a complete recovery operation by itself:
+
+- It has no password policy/confirmation checks; the caller must validate and bcrypt-hash.
+- `bumpTokenVersion` uses a read-then-write calculation, not an atomic increment. A concurrent reset/change can race.
+- It does not clear `failed_login_count` or `locked_until`; a reset may be followed by a still-locked login.
+- It does not check affected-row count or explicitly reject a missing user.
+- Estate Owner/Manager session checks do not currently use the bumped version.
+
+For robust recovery, use one database update/transaction that replaces the hash, increments the existing `token_version`, clears login failures/lockout, and verifies that the target user still exists. Do not store a password or hash in Redis.
+
+### 2. Authentication, JWTs, and session invalidation
+
+**Login and token creation**
+
+- `AuthService.login()` (`auth.service.ts:131`) finds a user by exact phone and calls `loginWithUser()`. `verifyPassword()` compares with `bcrypt.compare`; five consecutive wrong passwords trigger a 15-minute lockout and audit event.
+- `AuthService.mobileLogin()` (`auth.service.ts:149`) has an explicit mobile-role allowlist: `estate_owner`, `estate_manager`, `collection_agent`. It dispatches Collection Agent accounts to `agentLoginWithUser()` and Owner/Manager accounts to `loginWithUser()`.
+- `AuthService.agentLogin()` (`auth.service.ts:262`) is the dedicated Agent login. `agentLoginWithUser()` verifies the password/status and requires an AgentDirectory identity plus active job role.
+- `AuthModule` configures `JwtService` with `JWT_SECRET` and `JWT_EXPIRES_IN`, default `7d` (`auth.module.ts:36-46`).
+- Factory portal login tokens include `sub`, app role, and `tv`. Estate Owner/Manager tokens include `sub` and app role but do **not** include `tv` (`AuthService.loginWithUser()`).
+- Agent tokens are made by `signAgentToken()` (`agent-session.ts:72`): role `CollectionAgent`, `sub`, and `tv`, with `30d` expiry and a sliding refresh mechanism.
+
+**Validation**
+
+- `JwtStrategy` (`jwt.strategy.ts:28`) verifies the bearer JWT signature/expiry using `JWT_SECRET`, rejects Agent/non-factory roles, reads the user from the database, and calls `checkPortalSession()`.
+- `checkPortalSession()` (`session-check.ts:17`) rejects missing/suspended users, mismatched `tv`, non-factory DB roles, and disallowed temporary-password requests. It returns the DB role/version rather than trusting stale role claims.
+- `AgentJwtStrategy` (`agent-jwt.strategy.ts:30`) uses the separate `jwt-agent` Passport strategy and reloads the User on each request. `checkAgentSession()` (`agent-session.ts:31`) enforces Collection Agent role, active account, matching `tv`, and temporary-password path restrictions.
+- `JwtAuthGuard` wraps the `jwt` strategy and checks server-side portal permissions; `AgentJwtGuard` wraps `jwt-agent`. The JWT secret is shared; audience separation relies on role validation and distinct strategies/guards, not a separate JWT `aud` claim.
+- Estate-role tokens are not accepted by either of those strategies. `AuthService.requireEstateOwner()` verifies token signature and Owner role, then checks the DB account is an active `estate_owner`, but does not check `tv`. `AuthMobileController.me()` is marked `PortalOnly()` and uses `JwtAuthGuard`, so it is not an Estate Owner/Manager session endpoint.
+
+**Does changing a password revoke old tokens?**
+
+- **Portal password change:** yes. `changePortalPassword()` calls `setPassword(..., { bumpTokenVersion: true })`, audits the change, and returns a fresh token carrying the new `tv`.
+- **Agent password change:** yes. `changeAgentPassword()` bumps the version and returns a new Agent token; older Agent tokens fail the next guarded request.
+- **Administrator reset:** yes for portal users. It increments `token_version`, clears lockout state, sets `must_change_password`, and audit-logs the operation.
+- **Generic `UsersService.setPassword()`:** not automatically. Revocation occurs only when the caller opts into bumping the version.
+- **Estate Owner/Manager:** not reliably. Their login tokens omit `tv`, and the custom owner token check does not compare it. Bumping the DB field during recovery alone will not invalidate those existing tokens. Resolve this separately before claiming immediate session revocation for estate roles.
+
+### 3. User roles, records, eligibility, and factory exclusion
+
+- **Estate Owner:** `users.role = 'estate_owner'`; `UsersService.createEstateOwner()` creates the User and linked `EstateOwnerEntity` (`tea_estate_owners.user_id`). `getEstateOwnerProfile()` resolves that link and an owned estate. Login rejects suspended accounts and requires the profile to build its response.
+- **Estate Manager:** `users.role = 'estate_manager'`; `UsersService.createEstateManager()` transactionally creates User, `EstateEmployee`, and `EstateManager` linked to an estate. `getEstateManagerProfile()` resolves the user-to-employee-to-manager/estate relationship.
+- **Collection Agent:** `users.role = 'collection_agent'`; provisioning creates a User and links it through `factory_employees`, `collection_agents`, and the HR `employees.user_id` / `collection_agents.hr_employee_id` relationship (`dispatch/agent-provisioning.service.ts`). The initial password is bcrypt-hashed and marked `must_change_password`.
+- **Active Agent check:** `AgentDirectoryService.byUserId()` uses `all()`. It requires a dispatch identity linked to an HR employee whose status is exactly `Active`, whose job role is `AGENT_JOB_ROLE` (`Tea Collecting Agent`), and whose `userId` is non-null. `roleByUserId()` applies the same Active + role checks. Login additionally rejects a suspended User; the Agent JWT strategy repeats User status/version/role checks on every request.
+- **Factory roles:** `factory_admin`, `factory_officer`, `factory_manager` are the portal roles. `SystemUsersService.load()` rejects non-factory roles using `FACTORY_DB_ROLES`; Admin reset is therefore a factory-portal tool, not mobile recovery.
+- For public mobile recovery, explicitly allow only the three mobile DB roles above, and additionally verify current `User.status` and the relevant profile/active-Agent relation. Do not accept a client-supplied role as proof of eligibility; resolve the role from the user row. This allowlist prevents resetting Factory, Receiving Officer, Plucking Employee, or other non-mobile accounts.
+
+### 4. Existing password routes, DTOs, and overlap
+
+| Flow | Route and implementation | Reusable parts / boundaries |
+|---|---|---|
+| Login | `/auth/login`, `/auth/agent/login`, and `/auth/mobile/login`; controllers use `LoginDto` (`phone` string, nonempty password). `AuthService` uses bcrypt comparison and shared lockout rules. | Reuse shared User lookup, bcrypt conventions, mobile role allowlist, throttling. |
+| Agent change | `POST /auth/agent/change-password`, `AgentJwtGuard`; `ChangePasswordDto` validates `currentPassword` and `newPassword` (8–72 characters). `AuthService.changeAgentPassword()` verifies current password, rejects reuse, hashes at bcrypt cost 10, bumps version, returns new token. | Authenticated current-password flow only; it is not a forgotten-password endpoint. No server-side confirmation field. |
+| Portal change | `POST /auth/change-password`, `JwtAuthGuard` + `PortalOnly`; `AuthService.changePortalPassword()` follows the same current-password/reuse/hash checks and returns a fresh versioned portal token. | Factory roles only because the portal strategy rejects estate/Agent tokens. |
+| Admin reset | `POST /admin/users/:id/reset-password`; `AdminController` delegates to `SystemUsersService.resetPassword()`. The service generates a CSPRNG temporary password, bcrypt-hashes at cost 10, sets `must_change_password`, increments `token_version`, clears failed-login/lockout fields, audits, and returns the plaintext once. `user-rules.ts` disallows self-reset. | Admin-only, factory roles only, temporary-password delivery model; do not reuse as the public OTP flow. |
+| Mobile registration | `RegisterDto` uses Sri Lankan phone validation, 8-character minimum, and `Match` for confirmation. Estate Owner/Manager registration hashes at cost 10. | `Match` (`auth/dto/match.decorator.ts`) can be reused for a separate reset-confirm DTO; `ChangePasswordDto` itself requires current password and is unsuitable for unauthenticated reset. |
+
+**Route collision to resolve:** `AuthController` is `@Controller('auth')` and declares `@Post('mobile/login')` (delegates to `AuthService.mobileLogin()`); `AuthMobileController` is `@Controller('auth/mobile')` and declares `@Post('login')` (delegates to `AuthService.login()`). Both map to `POST /auth/mobile/login`, and `AuthModule` registers both controllers. The source therefore has competing handlers: `mobileLogin()` explicitly supports Collection Agent accounts, whereas `login()`'s default branch is portal-role-only and does not. Confirm actual route registration behavior and consolidate this duplicate before relying on mobile role routing.
+
+### 5. Redis integration and authentication use
+
+- `RedisService` (`redis/redis.service.ts`) exposes its single `ioredis` instance as `readonly client`; it validates `REDIS_URL`, awaits connection in `OnModuleInit` with a 10-second timeout, centralizes connection-error logging, and closes it from `OnModuleDestroy`.
+- `RedisModule` (`redis/redis.module.ts`) is `@Global()` and exports `RedisService`; `AppModule` imports it and builds throttler storage with `new ThrottlerStorageRedisService(redisService.client)` (`app.module.ts:31-72`).
+- `PositionCacheService` injects the `RedisService` token and reads/writes through `redisService.client`; its in-memory position fallback remains cache-specific. A future `PasswordResetService` should inject this same service and must not construct another Redis client or reuse the position-cache fallback.
+- Redis is already used indirectly for authentication protection: the global `IdentityThrottlerGuard` uses Redis-backed Nest throttler storage for request limits, including auth routes. Redis does not currently store OTPs, reset grants, passwords, JWTs, or a token blacklist. `token_version` invalidation is database-backed.
+- The dedicated `auth` throttler path matcher currently matches login/register paths; new reset request/verify/confirm endpoints need explicit rate-limit coverage.
+
+### 6. Recommended recovery design based on the existing code
+
+1. Before coding, choose and apply one phone canonicalization rule consistently across registration, Agent provisioning, login, and recovery. Current lookup is exact equality; silently normalizing only recovery can target a different/nonexistent string.
+2. Add a dedicated mobile password-reset service/controller path. On request, resolve the User by canonical phone, return a generic response for unknown/ineligible accounts, and permit only active Estate Owner, Estate Manager, or valid active Collection Agent identities.
+3. Use `RedisService.client` for namespaced OTP and attempt/resend state; store an OTP verifier/hash rather than a raw OTP, set TTLs, cap guesses, throttle resend/request, and consume code/grant atomically. Fail closed if Redis is unavailable.
+4. After OTP verification, require a short-lived one-time reset grant at completion; do not let a client boolean or UI role substitute for verified proof. Add a reset DTO validating 8–72 password length and matching confirmation (`Match` can be reused).
+5. At completion, bcrypt-hash using the established cost 10, update the hash and lockout fields, and increment `token_version` atomically. Do not issue a JWT; the user signs in normally with the changed password.
+6. Address Estate Owner/Manager token version enforcement so recovery truly revokes their existing tokens, and resolve the duplicate `/auth/mobile/login` declaration. Keep the existing Agent and factory JWT strategies role-separated.
+7. Add focused tests for exact/canonical phone lookup, account eligibility, enumeration-safe behavior, OTP expiry/guessing/replay, one-time grant use, lockout clearing, token invalidation by role, and login with the new password.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Focused authentication findings (2026-11-26)
+
+This is an investigation-only follow-up for the duplicate mobile login route, Estate Owner/Manager
+session invalidation, and phone canonicalization. No implementation behavior is changed here.
+
+### 1. Duplicate `POST /auth/mobile/login`
+
+- `AuthController` in `auth.controller.ts` declares `@Controller('auth')` and
+  `@Post('mobile/login')`. Its `mobileLogin()` calls `AuthService.mobileLogin()`, which explicitly
+  allows `estate_owner`, `estate_manager`, and `collection_agent`; agents are sent through
+  `agentLoginWithUser()`.
+- `AuthMobileController` in `auth.mobile.controller.ts` declares `@Controller('auth/mobile')` and
+  `@Post('login')`. Its `login()` currently calls `AuthService.login()`, not `mobileLogin()`.
+- Both therefore resolve to the same `POST /auth/mobile/login`. `AuthModule` registers
+  `controllers: [AuthController, AuthMobileController]` in that order. The app uses Nest's default
+  Express adapter (`main.ts` calls `NestFactory.create(AppModule)`). Nest registers both routes;
+  Express does not reject the duplicate, and dispatches the first matching route that completes
+  the response. Given the current controller registration order, `AuthController.mobileLogin()`
+  is the effective handler; the later `AuthMobileController.login()` is shadowed.
+- The distinction matters: the effective handler supports all three mobile roles. The shadowed
+  handler's `AuthService.login()` does not have the mobile-role allowlist or Agent-specific login
+  path; Collection Agent authentication would not be preserved by simply making it the sole
+  handler.
+- **Safest consolidation:** keep one route under the mobile-auth controller (the natural owner of
+  mobile registration and manager-registration routes), have that handler delegate to
+  `AuthService.mobileLogin()`, and remove the duplicate declaration from `AuthController`.
+  Preserve the response union and the existing role-specific dispatch. Add a route-level test that
+  proves Owner, Manager, and Agent accounts all still use this one endpoint.
+
+Relevant files/methods: `auth/auth.module.ts` (`AuthModule` controller order),
+`auth/auth.controller.ts` (`AuthController.mobileLogin`),
+`auth/auth.mobile.controller.ts` (`AuthMobileController.login`),
+`auth/auth.service.ts` (`mobileLogin`, `login`, `agentLoginWithUser`), and `main.ts`
+(`NestFactory.create`).
+
+### 2. Estate Owner/Manager session invalidation
+
+- `AuthService.loginWithUser()` issues Estate Owner and Estate Manager JWTs with `sub` and `role`
+  only. The factory-role branch includes `tv: user.token_version`; the two estate-role branches do
+  not. `AuthService.register()` also directly issues the newly registered Owner's token without
+  `tv`. The Estate Manager's account is created in `UsersService.createEstateManager()`; the
+  manager obtains a token through the mobile login branch.
+- The normal `JwtStrategy` calls `checkPortalSession()`, which checks `tv`, but it explicitly
+  rejects non-factory roles before that check. Estate tokens therefore cannot use this session
+  validation path.
+- The Owner-specific `AuthService.requireEstateOwner()` verifies token signature, Owner claim,
+  active DB account, and DB role, but never compares the JWT claim's `tv` with `users.token_version`.
+  `OwnedEstatesController` uses this helper.
+- `CollectionRequestController.authenticate()` verifies signature/expiry and parses `sub`, but
+  does not reload the User, check status/current DB role, or compare token version. Its collection
+  request operations accept both Owner and Manager roles, so this is the shared path through which
+  stale Owner and Manager tokens continue to work. A database version bump alone therefore does
+  not invalidate these tokens on that path.
+- Agent sessions are separate: `agentLoginWithUser()` calls `signAgentToken()` with the current
+  version, and `AgentJwtStrategy`/`checkAgentSession()` check it per request. Do not replace or
+  weaken that flow.
+- **Smallest safe correction:** include `tv: user.token_version ?? 0` in both estate-role branches
+  of `loginWithUser()` and in the Owner token created by `register()`. Add/reuse one mobile-session
+  validation helper that re-reads the user and enforces active status, current DB role matching the
+  allowed mobile role/claim, and `(payload.tv ?? 0) === (user.token_version ?? 0)`. Call it from
+  `requireEstateOwner()` and `CollectionRequestController.authenticate()` (or have those endpoints
+  use a shared guarded strategy implementing the same checks). Keep the Owner-only authorization
+  restriction in `requireEstateOwner()`.
+- No schema change is needed: `users.token_version` already exists and is incremented by password
+  change/reset and other invalidation flows. Legacy estate tokens without `tv` can be treated as
+  version 0; those accounts whose DB version has already advanced will need to sign in again, which
+  is the intended effect of invalidation. Agent login/session behavior remains unchanged.
+
+Relevant files/methods: `auth/auth.service.ts` (`loginWithUser`, `register`,
+`requireEstateOwner`), `auth/jwt-payload.interface.ts` (`JwtPayload.tv`), `auth/jwt.strategy.ts`
+and `auth/session-check.ts` (factory-only check), `estates/owned-estates.controller.ts`
+(`ownerId`), `collections/collection-requests/collection-request.controller.ts` (`authenticate`),
+`auth/agent-session.ts` (`checkAgentSession`/`signAgentToken`), and
+`auth/agent-jwt.strategy.ts`.
+
+### 3. Phone-number formats and canonicalization
+
+- `RegisterDto.phone` uses `@IsPhoneNumber('LK')`, but neither the DTO nor `AuthService.register()`
+  transforms the value. Registration passes the submitted string through `createEstateOwner()` to
+  `users.phone` unchanged. `RegisterEstateManagerDto` inherits the same phone field; the
+  `UsersService.createEstateManager()` transaction stores `dto.phone` unchanged.
+- Agent provisioning takes the HR `employee.contact` value and writes it unchanged to
+  `users.phone`. `CreateEmployeeDto.contact` currently accepts either `0` followed by nine digits
+  or `+94` followed by nine digits; `AgentProvisioningService.syncContact()` also copies it
+  verbatim. The agent contact is thus a second source that must be normalized together with the
+  login row.
+- `LoginDto.phone` is only checked as a string. `AuthService.login()`, `mobileLogin()`, and
+  `agentLogin()` pass it to `UsersService.findByPhone()`, whose repository query is exact equality
+  (`where: { phone }`). There is no normalization on login or in `findByPhone()`.
+- `users.phone` is `VARCHAR(15) UNIQUE NOT NULL`; the database has no phone-format check constraint.
+  The checked-in seeds and test fixtures use national-format 10-digit numbers such as
+  `0771234567`. Registration can also preserve an accepted international-format input, and Agent
+  provisioning accepts the two formats allowed by the employee contact regex. The code therefore
+  does not guarantee one format in stored rows. I did not query a live database, so the exact
+  distribution of non-seed production rows cannot be established from the repository alone.
+- **Recommended canonical form:** E.164 for Sri Lanka, `+94` followed by the national number with
+  its leading `0` removed; for example, `0771234567` becomes `+94771234567`. Normalize validated
+  national and international inputs to this form on every account-creation/update path, and
+  normalize login input before lookup. Keep phone values as strings (never numeric), preserving
+  the leading digits and `+`.
+- **Safe rollout:** first inventory existing `users.phone` values and compute their canonical
+  equivalents; identify and resolve collisions before any update because `users.phone` is unique.
+  Deploy lookup compatibility that can resolve both canonical and existing local forms (and fails
+  explicitly if a candidate is ambiguous), while new/updated values are canonicalized. Migrate
+  `users.phone` and linked contact fields (`employees.contact` and `tea_estate_owners.contact`)
+  consistently, respecting the existing uniqueness rules; then verify every provisioned Agent's
+  employee contact matches its user phone. Once migration and account-login checks pass, remove
+  legacy lookup fallback. Do not merge colliding accounts automatically.
+
+Relevant files/methods: `auth/dto/register.dto.ts` (`RegisterDto.phone`),
+`auth/dto/register-estate-manager.dto.ts` (`RegisterEstateManagerDto`),
+`auth/dto/login.dto.ts` (`LoginDto`), `auth/auth.service.ts` (`register`, `mobileLogin`, `login`,
+`agentLogin`), `users/users.service.ts` (`findByPhone`, `createEstateOwner`, `createEstateManager`,
+`createUser`), `users/user.entity.ts` (`User.phone`), `employees/dto/create-employee.dto.ts`
+(`contact` validation), and `dispatch/agent-provisioning.service.ts` (`provision`,
+`assertContactFree`, `syncContact`).
+
+### Recommended implementation order
+
+1. Inventory all stored `users.phone` and linked contact formats; identify canonicalization
+   collisions and decide how to resolve any before changing data.
+2. Consolidate `/auth/mobile/login` into one handler, preserving `AuthService.mobileLogin()` and
+   testing Estate Owner, Estate Manager, and Agent flows.
+3. Implement centralized phone normalization plus compatibility lookup, normalize every write and
+   login path, then migrate existing rows and remove the compatibility fallback only after
+   verification.
+4. Add Estate Owner/Manager `tv` claims at every token issuance site and enforce the DB-version
+   check on every estate-mobile request path; test legacy version-0 tokens and revocation after a
+   version bump while confirming Agent sessions remain intact.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Mobile login endpoint usage follow-up (2026-11-26)
+
+This follow-up checks the separate Collection Agent login endpoint against the shared mobile-login
+design. Investigation only; no implementation behavior is changed.
+
+### Findings
+
+1. **`POST /auth/agent/login` is still registered.**
+   `AuthController.agentLogin()` in `source-code/backend/src/auth/auth.controller.ts` maps this
+   route to `AuthService.agentLogin()`. It returns an Agent-specific result. It is separate from
+   the duplicate `POST /auth/mobile/login` declarations documented above.
+
+2. **The main shared login form uses `POST /auth/mobile/login` and handles all three roles.**
+   `source-code/mobile/src/app/auth/login.tsx` calls `login()` from
+   `source-code/mobile/src/app/services/api/auth.api.ts`. That API function posts to
+   `/auth/mobile/login`; the screen handles an Agent result (`"agent" in result`) as well as
+   Estate Owner and Estate Manager results. The endpoint's `AuthService.mobileLogin()` identifies
+   the DB role and delegates Collection Agents to `agentLoginWithUser()`.
+
+3. **The frontend also retains a separate Agent sign-in path that uses the old endpoint.**
+   `source-code/mobile/src/app/auth/collector-login.tsx` calls `loginAgent()` from `auth.api.ts`,
+   which posts to `/auth/agent/login`. This route is not just a dead file: the Stack registers
+   `auth/collector-login`; `source-code/mobile/src/data/userRoles.ts` routes the Collection Agent
+   role to it; and `source-code/mobile/src/utils/passwordRecovery.ts` routes Collection Agent
+   password-recovery return navigation to it. Thus the app has a shared login path capable of all
+   three roles, but its role-selection/recovery paths still send Agents through the dedicated
+   screen.
+
+4. **Backend service logic is shared; backend tests still exercise the dedicated service method.**
+   `AuthService.agentLogin()` calls `agentLoginWithUser()`, and `AuthService.mobileLogin()` also
+   calls that same private method when the DB role is `collection_agent`. The shared Agent logic
+   verifies the password and account status, checks `AgentDirectoryService.byUserId()` and
+   `roleByUserId()`, and issues the versioned Agent token via `signAgentToken()`. Agent API
+   requests continue to be checked by `AgentJwtStrategy` and `checkAgentSession()`, including the
+   database `token_version` comparison.
+   `auth/auth.service.spec.ts` directly tests `AuthService.agentLogin()` and its Agent-specific
+   validation outcomes. The repository search found no other backend service calling the public
+   `agentLogin()` method. The dispatch addendum and Users-Roles addendum still document
+   `/auth/agent/login`, including its first-sign-in/temporary-password behavior and throttle
+   coverage.
+
+5. **The dedicated login endpoint is redundant for new shared-form clients, but not safe to remove
+   immediately.**
+   Removing it now would break the current `/auth/collector-login` flow, and legacy clients may
+   also still call it. Agent session validation, password-change, and logout endpoints are separate
+   Agent API requirements and are not made obsolete by consolidating login.
+
+### Safest consolidation recommendation
+
+- Make `/auth/mobile/login` the one canonical login endpoint in the frontend and backend. Keep one
+  route declaration for it, with its handler calling `AuthService.mobileLogin()`; do not add a
+  third route or alter the role dispatch. This resolves the duplicate route described above while
+  preserving the shared endpoint's Agent-specific checks.
+- Do **not** remove `/auth/agent/login` as part of that consolidation. Retain it temporarily as a
+  compatibility endpoint calling the Agent-only `AuthService.agentLogin()` behavior, so old
+  clients continue receiving the Agent result and non-Agent accounts are not silently accepted
+  through the old URL.
+- Before eventual deprecation, migrate the Collection Agent role-selection route and
+  password-recovery return path to the shared login flow, remove the separate `loginAgent()` client
+  call and collector-specific login form only if its remaining UX is intentionally retired, and
+  update the endpoint documentation. Keep `/auth/agent/session`,
+  `/auth/agent/change-password`, `/auth/agent/logout`, `AgentJwtStrategy`, and
+  `checkAgentSession()`; they provide Agent session behavior, not an alternative login route.
+- After all supported clients no longer call `/auth/agent/login`, deprecate/remove that route in a
+  separately communicated compatibility change. Preserve `agentLoginWithUser()` and its
+  AgentDirectory and token-version checks regardless of whether the dedicated route remains.
+
+Relevant files/methods: `source-code/backend/src/auth/auth.controller.ts`
+(`agentLogin`, `mobileLogin`, Agent session endpoints),
+`source-code/backend/src/auth/auth.service.ts` (`agentLogin`, `mobileLogin`,
+`agentLoginWithUser`), `source-code/backend/src/auth/agent-session.ts`
+(`checkAgentSession`, `signAgentToken`),
+`source-code/backend/src/auth/agent-jwt.strategy.ts` (`validate`),
+`source-code/backend/src/auth/auth.service.spec.ts` (Agent login tests),
+`source-code/mobile/src/app/auth/login.tsx` (shared response dispatch),
+`source-code/mobile/src/app/auth/collector-login.tsx`,
+`source-code/mobile/src/app/services/api/auth.api.ts` (`login`, `loginAgent`),
+`source-code/mobile/src/data/userRoles.ts`,
+`source-code/mobile/src/utils/passwordRecovery.ts`,
+`source-code/mobile/src/app/_layout.tsx`, and
+`docs/specs/Collection-Agent-Dispatch-Addendum.md`.
+
+### Recommended order for the login-route work
+
+1. Consolidate the duplicate `/auth/mobile/login` route so exactly one handler calls
+   `AuthService.mobileLogin()`.
+2. Keep `/auth/agent/login` as a compatibility route while migrating the Collection Agent
+   role-selection and password-recovery paths to the shared login screen.
+3. Verify all three roles through the shared endpoint, including AgentDirectory eligibility,
+   temporary-password handling, Agent token version issuance, and token-version enforcement on
+   Agent requests; retain the dedicated Agent session/change-password/logout endpoints.
+4. Only after frontend and supported clients no longer use `/auth/agent/login`, deprecate or remove
+   that endpoint in a separate compatibility change.
+
+
+
+
