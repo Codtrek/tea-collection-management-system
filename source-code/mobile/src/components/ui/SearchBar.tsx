@@ -19,7 +19,7 @@ export default function SearchBar({
       <Ionicons
         name="search"
         size={20}
-        color={colors.primary}
+        color={colors.brandDark}
         style={styles.icon}
       />
 
@@ -42,11 +42,11 @@ const styles = StyleSheet.create({
     width: "100%",
     minHeight: 50,
     borderWidth: 1,
-    borderColor: colors.border.default,
+    borderColor: colors.brandBorder,
     borderRadius: 20,
-    // backgroundColor: colors.surface,
+    backgroundColor: colors.white,
     paddingHorizontal: 14,
-    marginBottom: 16,
+    marginBottom: 0,
   },
 
   icon: {
