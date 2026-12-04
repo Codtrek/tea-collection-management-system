@@ -11,9 +11,12 @@ import { AuthModule } from './auth/auth.module';
 import { CollectionsModule } from './collections/collections.module';
 import { DispatchModule } from './dispatch/dispatch.module';
 import { EmployeesModule } from './employees/employees.module';
+import { HolidaysModule } from './holidays/holidays.module';
+import { PerformanceModule } from './performance/performance.module';
 import { EstatesModule } from './estates/estates.module';
 import { FertilizerModule } from './fertilizer/fertilizer.module';
 import { ReportsModule } from './reports/reports.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { UsersModule } from './users/users.module';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 
@@ -26,9 +29,11 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
     ThrottlerModule.forRoot({
       throttlers: [
         {
+          // per signed-in user (identity-throttler.guard.ts); a portal page fires several
+          // requests at once, and the dashboard more — 60 / 10 s (Users-Roles-Addendum §4a)
           name : 'short',
           ttl : seconds(10),
-          limit : 15,
+          limit : 60,
         },
         {
           name : 'medium',
@@ -52,7 +57,7 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
             .split('?')[0]
             .toLowerCase();
 
-          return !/\/auth\/(?:mobile\/)?(?:login|register)\/?$/.test(
+          return !/\/auth\/(?:mobile\/|agent\/)?(?:login|register)\/?$/.test(
             path,
           );
           },
@@ -81,8 +86,11 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
     DispatchModule,
     EstatesModule,
     EmployeesModule,
+    HolidaysModule,
+    PerformanceModule,
     FertilizerModule,
     ReportsModule,
+    DashboardModule,
     AuditModule,
     AdminModule,
   ],

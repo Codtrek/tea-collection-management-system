@@ -9,9 +9,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 export default function EstateOwnerLayout() {
     const pathname = usePathname();
     const activeTab =
-        pathname.endsWith("/estates") || pathname.includes("/estate/")
+        pathname.endsWith("/estates") || pathname.endsWith("/add-estate") || pathname.includes("/estate/")
             ? "estates"
             : "home";
+
+    const showBottomTab = !pathname.includes("/estate/") && !pathname.includes("/workers/");
 
     useEffect(() => {
         router.prefetch("/(estate-owner)/home");
@@ -44,14 +46,14 @@ export default function EstateOwnerLayout() {
                 />
             </View>
 
-            <View style={[styles.bottomTab, { paddingBottom: insets.bottom }]}>
+            {showBottomTab && <View style={[styles.bottomTab, { paddingBottom: insets.bottom }]}>
 
                 <EstateOwnerBottomTab
                     activeTab={activeTab}
                     onTabPress={handleTabPress}
                     style={styles.bottomTab}
                 />
-            </View>
+            </View>}
         </View>
     );
 }

@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseIntPipe,
   Patch,
   Post,
   Put,
@@ -21,7 +22,34 @@ import type {
   PublicSettlement,
 } from './estate-map';
 import { CreateEstateDto } from './dto/create-estate.dto';
+import type { EstateAdvanceRecoveryStatus } from './estate-advance-balance';
+import type { EstateAdvanceListResult } from './estate-advance-view';
+import {
+  type EstateAdvanceContext,
+  type EstateAdvanceDetail,
+  EstateAdvanceViewService,
+} from './estate-advance-view.service';
+import {
+  EstateAdvancePlanService,
+  type PublicEstateReschedule,
+} from './estate-advance-plan.service';
+import {
+  DecideRescheduleDto,
+  EstateRepaymentDto,
+  RescheduleAdvanceDto,
+} from './dto/estate-advance-change.dto';
 import { IssueAdvanceDto } from './dto/issue-advance.dto';
+import {
+  ExcludeDeliveryDto,
+  PrepareSettlementsDto,
+  ProcessSettlementsDto,
+} from './dto/process-settlements.dto';
+import {
+  SettlementGeneratorService,
+  type SettlementRun,
+} from './settlement-generator.service';
+import type { RunTotals } from './settlement-generator';
+import { labelToKey } from '../reports/reports-map';
 import { UpdateEstateDto } from './dto/update-estate.dto';
 import type {
   EstateAnalytics,
@@ -33,8 +61,35 @@ import type {
 } from './estate-lifetime-map';
 import { EstateLifetimeService } from './estate-lifetime.service';
 import { type Actor, EstatesService } from './estates.service';
+import { TransportStatusService } from './transport-status.service';
+import type { TransportStatus } from '../admin/transport-rules';
+import {
+  ALL_PERIODS,
+  type SettlementListResult,
+  type SettlementSort,
+} from './settlement-view';
+import {
+  type SettlementDetail,
+  SettlementViewService,
+  type UnsettledOwner,
+} from './settlement-view.service';
+import { RequirePermission, RequirePermissionLevel } from '../auth/permissions';
 
 type AuthedRequest = Request & { user: JwtPayload };
+
+const SETTLEMENT_SORTS: readonly string[] = [
+  'period',
+  'estate',
+  'gross',
+  'deductions',
+  'net',
+];
+
+const ESTATE_ADVANCE_STATUSES: EstateAdvanceRecoveryStatus[] = [
+  'Pending deduction',
+  'Recovering',
+  'Deducted',
+];
 
 @Controller('estates')
 @UseGuards(JwtAuthGuard)
@@ -42,17 +97,105 @@ export class EstatesController {
   constructor(
     private readonly estatesService: EstatesService,
     private readonly lifetimeService: EstateLifetimeService,
+    private readonly settlementView: SettlementViewService,
+    private readonly advanceView: EstateAdvanceViewService,
+    private readonly advancePlans: EstateAdvancePlanService,
     private readonly usersService: UsersService,
+    private readonly transport: TransportStatusService,
+    private readonly generator: SettlementGeneratorService,
   ) {}
 
   // Static segments (advances/settlements) are registered before the `:id`
   // catch-all so they don't get swallowed by it.
 
+  /**
+   * EST-05 (Estate-Owner-Advances-Addendum §3) — filtered + paged; `from`/`to` are the date
+   * issued, but advances still pending deduction always show. `summary` covers the range only.
+   */
+  @RequirePermission('estateAdvances')
   @Get('advances')
-  listAdvances(): Promise<PublicAdvance[]> {
-    return this.estatesService.listAdvances();
+  listAdvances(
+    @Query('search') search?: string,
+    @Query('routeId') routeId?: string,
+    @Query('status') status?: string,
+    @Query('issuedBy') issuedBy?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ): Promise<EstateAdvanceListResult> {
+    const day = (d?: string) =>
+      d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : undefined;
+    return this.advanceView.list({
+      search,
+      routeId: routeId ? Number(routeId) : undefined,
+      status: ESTATE_ADVANCE_STATUSES.includes(
+        status as EstateAdvanceRecoveryStatus,
+      )
+        ? (status as EstateAdvanceRecoveryStatus)
+        : undefined,
+      issuedBy: issuedBy || undefined,
+      from: day(from),
+      to: day(to),
+      page: page ? Number(page) : undefined,
+      pageSize: limit !== undefined ? Number(limit) : undefined,
+    });
   }
 
+  /** One advance: its deduction schedule and which settlement recovered each part. */
+  @RequirePermission('estateAdvances')
+  @Get('advances/:aid')
+  advanceDetail(@Param('aid') aid: string): Promise<EstateAdvanceDetail> {
+    return this.advanceView.detail(aid);
+  }
+
+  /** §4 — ask to change the plan; someone else approves. Processed periods never change. */
+  @RequirePermissionLevel('edit', 'estateAdvances')
+  @Post('advances/:aid/reschedules')
+  async requestReschedule(
+    @Param('aid') aid: string,
+    @Body() dto: RescheduleAdvanceDto,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicEstateReschedule> {
+    return this.advancePlans.requestReschedule(
+      aid,
+      dto,
+      await this.resolveActor(req),
+    );
+  }
+
+  @RequirePermissionLevel('approve', 'estateAdvances')
+  @Patch('advances/:aid/reschedules/:rid')
+  async decideReschedule(
+    @Param('aid') aid: string,
+    @Param('rid', ParseIntPipe) rid: number,
+    @Body() dto: DecideRescheduleDto,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicEstateReschedule> {
+    return this.advancePlans.decideReschedule(
+      aid,
+      rid,
+      dto,
+      await this.resolveActor(req),
+    );
+  }
+
+  /** §4 — an early repayment in cash or by bank transfer. */
+  @RequirePermissionLevel('edit', 'estateAdvances')
+  @Post('advances/:aid/repayments')
+  async recordRepayment(
+    @Param('aid') aid: string,
+    @Body() dto: EstateRepaymentDto,
+    @Req() req: AuthedRequest,
+  ): Promise<{ remaining: number }> {
+    return this.advancePlans.recordRepayment(
+      aid,
+      dto,
+      await this.resolveActor(req),
+    );
+  }
+
+  @RequirePermissionLevel('edit', 'estateAdvances')
   @Post('advances')
   async issueAdvance(
     @Body() dto: IssueAdvanceDto,
@@ -61,9 +204,105 @@ export class EstatesController {
     return this.estatesService.issueAdvance(dto, await this.resolveActor(req));
   }
 
+  /**
+   * EST-07 period view (Settlement-Period-View-Addendum) — `month` is 'YYYY-MM' or 'all'
+   * (default: all). Filtered, sorted and paged here; `summary` is always the whole period.
+   * `limit=0` returns every filtered row (the CSV export).
+   */
+  @RequirePermission('estateOwners')
   @Get('settlements')
-  listSettlements(): Promise<PublicSettlement[]> {
-    return this.estatesService.listSettlements();
+  listSettlements(
+    @Query('month') month?: string,
+    @Query('search') search?: string,
+    @Query('routeId') routeId?: string,
+    @Query('status') status?: string,
+    @Query('method') method?: string,
+    @Query('nonPositive') nonPositive?: string,
+    @Query('noBank') noBank?: string,
+    @Query('sort') sort?: string,
+    @Query('dir') dir?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ): Promise<SettlementListResult> {
+    return this.settlementView.list({
+      month:
+        month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : ALL_PERIODS,
+      search,
+      routeId: routeId ? Number(routeId) : undefined,
+      status:
+        status === 'Pending' || status === 'Processed' || status === 'Legacy'
+          ? status
+          : undefined,
+      method: method === 'bank' || method === 'cash' ? method : undefined,
+      nonPositive: nonPositive === 'true' || nonPositive === '1',
+      noBank: noBank === 'true' || noBank === '1',
+      sort: SETTLEMENT_SORTS.includes(sort as SettlementSort)
+        ? (sort as SettlementSort)
+        : undefined,
+      dir: dir === 'asc' || dir === 'desc' ? dir : undefined,
+      page: page ? Number(page) : undefined,
+      limit: limit !== undefined ? Number(limit) : undefined,
+    });
+  }
+
+  /** "Owners not yet settled" — active owners who delivered in `month` with no settlement row. */
+  @RequirePermission('estateOwners')
+  @Get('settlements/unsettled')
+  unsettledOwners(@Query('month') month: string): Promise<UnsettledOwner[]> {
+    return this.settlementView.unsettled(month);
+  }
+
+  /** Whether transport can be charged for a settlement period (Administration-Addendum §4). */
+  @RequirePermission('estateOwners')
+  @Get('settlements/transport-status')
+  transportStatus(
+    @Query('period') period: string | undefined,
+  ): Promise<TransportStatus> {
+    return this.transport.forPeriod(period ?? '');
+  }
+
+  /**
+   * Settlement generator (Settlement-Addendum) — the month's run: every estate's calculation
+   * (drafts recalculate until processed), what blocks or excludes it, and the totals a Process
+   * run would take. Read-only.
+   */
+  @RequirePermission('estateOwners')
+  @Get('settlements/run')
+  settlementRun(@Query('month') month: string): Promise<SettlementRun> {
+    return this.generator.run(month);
+  }
+
+  /** "Prepare settlements for <month>": create or recalculate the drafts. */
+  @RequirePermissionLevel('edit', 'estateOwners')
+  @Post('settlements/prepare')
+  async prepareSettlements(
+    @Body() dto: PrepareSettlementsDto,
+    @Req() req: AuthedRequest,
+  ): Promise<SettlementRun> {
+    return this.generator.prepare(await this.resolveActor(req), dto.month);
+  }
+
+  /** A Manager leaves an ungraded delivery out of a month, with a reason (it rolls on). */
+  @RequirePermissionLevel('approve', 'gradingApproval')
+  @Post('settlements/deliveries/:deliveryId/exclude')
+  async excludeDelivery(
+    @Param('deliveryId') deliveryId: string,
+    @Body() dto: ExcludeDeliveryDto,
+    @Req() req: AuthedRequest,
+  ): Promise<SettlementRun> {
+    return this.generator.exclude(
+      await this.resolveActor(req),
+      deliveryId,
+      dto.month,
+      dto.reason,
+    );
+  }
+
+  /** One settlement: deliveries + grade lines, each deduction line, net. */
+  @RequirePermission('estateOwners')
+  @Get('settlements/:sid')
+  settlementDetail(@Param('sid') sid: string): Promise<SettlementDetail> {
+    return this.settlementView.detail(sid);
   }
 
   /**
@@ -72,23 +311,45 @@ export class EstatesController {
    * from `GET /estates` below: that one stays a lightweight id+name lookup
    * for the four other screens that use it; this one does real aggregation.
    */
+  @RequirePermission(
+    'estateOwners',
+    'estateAdvances',
+    'collection',
+    'dispatch',
+    'fertilizer',
+  )
   @Get('directory')
   directory(): Promise<EstateDirectoryRow[]> {
     return this.lifetimeService.directory();
   }
 
+  /** Processes the month's ready drafts in one run — freezing each calculation. */
+  @RequirePermissionLevel('approve', 'estateOwners')
   @Post('settlements/process')
   async processSettlements(
+    @Body() dto: ProcessSettlementsDto,
     @Req() req: AuthedRequest,
-  ): Promise<PublicSettlement[]> {
-    return this.estatesService.processSettlements(await this.resolveActor(req));
+  ): Promise<{ processed: string[]; totals: RunTotals }> {
+    return this.generator.process(
+      await this.resolveActor(req),
+      dto.month ?? labelToKey(dto.period ?? ''),
+      dto.expectedNet,
+    );
   }
 
+  @RequirePermission(
+    'estateOwners',
+    'estateAdvances',
+    'collection',
+    'dispatch',
+    'fertilizer',
+  )
   @Get()
   findAll(): Promise<PublicEstate[]> {
     return this.estatesService.findAll();
   }
 
+  @RequirePermissionLevel('approve', 'estateOwners')
   @Post()
   async create(
     @Body() dto: CreateEstateDto,
@@ -97,11 +358,13 @@ export class EstatesController {
     return this.estatesService.create(dto, await this.resolveActor(req));
   }
 
+  @RequirePermission('estateOwners')
   @Get(':id')
   findOne(@Param('id') id: string): Promise<PublicEstate> {
     return this.estatesService.findById(id);
   }
 
+  @RequirePermissionLevel('edit', 'estateOwners')
   @Put(':id')
   async update(
     @Param('id') id: string,
@@ -111,6 +374,7 @@ export class EstatesController {
     return this.estatesService.update(id, dto, await this.resolveActor(req));
   }
 
+  @RequirePermissionLevel('approve', 'estateOwners')
   @Patch(':id/deactivate')
   async deactivate(
     @Param('id') id: string,
@@ -121,13 +385,22 @@ export class EstatesController {
 
   // ── Estate Owner Lifetime History (EST-03 amended + EST-10) ──────
 
+  /** Issue form helper (§4–5): open advance balance, 3-period average net, plan limits. */
+  @RequirePermission('estateAdvances')
+  @Get(':id/advance-context')
+  advanceContext(@Param('id') id: string): Promise<EstateAdvanceContext> {
+    return this.advanceView.context(id);
+  }
+
   /** §3 — the shared selector every Lifetime Summary figure comes from. */
+  @RequirePermission('estateOwners', 'fertilizer')
   @Get(':id/lifetime')
   lifetimeMetrics(@Param('id') id: string): Promise<EstateLifetimeMetrics> {
     return this.lifetimeService.lifetime(id);
   }
 
   /** §5 — the merged Delivery/Fertilizer/Settlement/Advance/Account feed. */
+  @RequirePermission('estateOwners')
   @Get(':id/timeline')
   timeline(
     @Param('id') id: string,
@@ -147,12 +420,14 @@ export class EstatesController {
   }
 
   /** §9 — EST-09 pre-scoped to this owner. */
+  @RequirePermission('estateOwners')
   @Get(':id/analytics')
   analytics(@Param('id') id: string): Promise<EstateAnalytics> {
     return this.lifetimeService.analytics(id);
   }
 
   /** §7 — paginated Deliveries tab, default window last 90 days. */
+  @RequirePermission('estateOwners')
   @Get(':id/deliveries')
   deliveries(
     @Param('id') id: string,
@@ -170,6 +445,7 @@ export class EstatesController {
   }
 
   /** §7 — paginated Payments tab, default window last 90 days. */
+  @RequirePermission('estateOwners')
   @Get(':id/payments')
   payments(
     @Param('id') id: string,
@@ -191,6 +467,7 @@ export class EstatesController {
    * shape from the global `GET /estates/advances` above (an extra `:id`
    * segment), so there's no ordering conflict between the two.
    */
+  @RequirePermission('estateAdvances')
   @Get(':id/advances')
   advancesForEstate(
     @Param('id') id: string,
@@ -211,6 +488,7 @@ export class EstatesController {
    * EST-03 amended — paginated Fertilizer tab, default window last 90 days.
    * The Timeline's Fertilizer entries' `recordHref` deep-links here.
    */
+  @RequirePermission('estateOwners')
   @Get(':id/fertilizer')
   fertilizerForEstate(
     @Param('id') id: string,
@@ -230,6 +508,10 @@ export class EstatesController {
   /** Resolves the JWT's `sub` to the acting user's display name + role for stamping. */
   private async resolveActor(req: AuthedRequest): Promise<Actor> {
     const profile = await this.usersService.getProfile(Number(req.user.sub));
-    return { name: profile?.name ?? 'Unknown', role: req.user.role };
+    return {
+      name: profile?.name ?? 'Unknown',
+      role: req.user.role,
+      sub: Number(req.user.sub),
+    };
   }
 }

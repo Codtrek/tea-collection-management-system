@@ -8,15 +8,23 @@ export type ModuleKey =
   | 'collection'
   | 'fertilizer'
   | 'estateOwners'
+  | 'estateAdvances'
+  | 'holidayCalendar'
+  | 'holidayStatutory'
   | 'payroll'
   | 'advances'
   | 'employees'
   | 'attendance'
   | 'performance'
   | 'reports'
+  | 'expenses'
+  | 'itemPrices'
+  | 'payRates'
   | 'dispatch'
   | 'grading'
   | 'gradingApproval'
+  | 'fertilizerApproval'
+  | 'fertilizerManagerApproval'
   | 'administration'
 
 /** Ordered so that a higher level implies the lower ones. */
@@ -37,6 +45,8 @@ export interface User {
    * DEFAULT_PERMISSIONS constant when absent (e.g. an unseeded backend).
    */
   permissions?: Record<ModuleKey, PermissionLevel>
+  /** a temporary password is in use: the portal sends the user to change it before anything else */
+  mustChangePassword?: boolean
 }
 
 export type NotificationTone = 'success' | 'warning' | 'danger' | 'info'

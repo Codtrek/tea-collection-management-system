@@ -1,5 +1,7 @@
 import { apiRequest } from "./client";
 
+export type MobileLoginResult = LoginResult | AgentLoginResult;
+
 export interface PublicUser {
   id: string;
   name: string;
@@ -14,16 +16,51 @@ export interface LoginResult {
   user: PublicUser;
 }
 
+export interface AgentLoginResult {
+  accessToken: string;
+  agent: {
+    id: number;
+    name: string;
+    phone: string;
+    role: string;
+  };
+  mustChangePassword: boolean;
+}
+
 export async function login(
   phone: string,
   password: string,
-): Promise<LoginResult> {
-  return apiRequest<LoginResult>("/auth/mobile/login", {
+): Promise<MobileLoginResult> {
+  return apiRequest<MobileLoginResult>("/auth/mobile/login", {
     method: "POST",
     body: JSON.stringify({
       phone,
       password,
     }),
+  });
+}
+
+export async function loginAgent(
+  phone: string,
+  password: string,
+): Promise<AgentLoginResult> {
+  return apiRequest<AgentLoginResult>("/auth/agent/login", {
+    method: "POST",
+    body: JSON.stringify({ phone, password }),
+  });
+}
+
+export async function changeAgentPassword(
+  accessToken: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>("/auth/agent/change-password", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ currentPassword, newPassword }),
   });
 }
 

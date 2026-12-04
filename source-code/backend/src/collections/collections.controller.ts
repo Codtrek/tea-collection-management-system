@@ -26,6 +26,11 @@ import { DecideCorrectionDto } from './dto/decide-correction.dto';
 import { RequestCorrectionDto } from './dto/request-correction.dto';
 import { SetGradeLinesDto } from './dto/set-grade-lines.dto';
 import { UpdateCollectionDto } from './dto/update-collection.dto';
+import {
+  RequirePermission,
+  RequirePermissionLevel,
+  ServiceChecked,
+} from '../auth/permissions';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
@@ -39,32 +44,45 @@ export class CollectionsController {
     private readonly usersService: UsersService,
   ) {}
 
+  /** Every record; `pendingCorrectionId` marks the ones a Manager has a correction to decide on. */
+  @RequirePermission('collection')
   @Get()
-  findAll(): Promise<PublicCollection[]> {
-    return this.collectionsService.findAll();
+  async findAll(): Promise<PublicCollection[]> {
+    const [rows, pending] = await Promise.all([
+      this.collectionsService.findAll(),
+      this.grading.pendingCorrections(),
+    ]);
+    return rows.map((r) =>
+      pending.has(r.id) ? { ...r, pendingCorrectionId: pending.get(r.id) } : r,
+    );
   }
 
+  @RequirePermission('collection')
   @Get(':id')
   async findOne(@Param('id') id: string): Promise<PublicCollection> {
     return this.grading.decorate(await this.collectionsService.findById(id));
   }
 
   /** Estate weight, tolerance, usual range — what the grading review step warns against. */
+  @RequirePermission('collection')
   @Get(':id/grading-context')
   gradingContext(@Param('id') id: string): Promise<GradingContext> {
     return this.grading.context(id);
   }
 
+  @RequirePermission('collection')
   @Get(':id/revisions')
   revisions(@Param('id') id: string): Promise<PublicRevision[]> {
     return this.grading.listRevisions(id);
   }
 
+  @RequirePermission('collection')
   @Get(':id/corrections')
   corrections(@Param('id') id: string): Promise<PublicCorrectionRequest[]> {
     return this.grading.listCorrections(id);
   }
 
+  @RequirePermissionLevel('edit', 'collection')
   @Put(':id')
   async update(
     @Param('id') id: string,
@@ -78,6 +96,7 @@ export class CollectionsController {
     );
   }
 
+  @RequirePermissionLevel('edit', 'collection')
   @Post()
   async createException(
     @Body() dto: CreateExceptionDto,
@@ -93,6 +112,9 @@ export class CollectionsController {
    * Factory-side grading — grade lines are never written by agents or owners. The first save
    * grades + confirms; while the delivery is OPEN the same call edits it (a reason is required).
    */
+  @ServiceChecked(
+    'grading / gradingApproval keys, the grading window and record state (GradingService)',
+  )
   @Put(':id/grade-lines')
   async setGradeLines(
     @Param('id') id: string,
@@ -104,6 +126,9 @@ export class CollectionsController {
   }
 
   /** End the OPEN window now (also releases the held owner notification). */
+  @ServiceChecked(
+    'grading / gradingApproval keys, the grading window and record state (GradingService)',
+  )
   @Post(':id/finalize')
   async finalize(
     @Param('id') id: string,
@@ -113,6 +138,9 @@ export class CollectionsController {
     return this.findOne(id);
   }
 
+  @ServiceChecked(
+    'grading / gradingApproval keys, the grading window and record state (GradingService)',
+  )
   @Post(':id/corrections')
   async requestCorrection(
     @Param('id') id: string,
@@ -122,6 +150,9 @@ export class CollectionsController {
     return this.grading.requestCorrection(id, dto, await this.resolveActor(req));
   }
 
+  @ServiceChecked(
+    'grading / gradingApproval keys, the grading window and record state (GradingService)',
+  )
   @Post('corrections/:requestId/approve')
   async approveCorrection(
     @Param('requestId', ParseIntPipe) requestId: number,
@@ -132,6 +163,9 @@ export class CollectionsController {
     return this.findOne(id);
   }
 
+  @ServiceChecked(
+    'grading / gradingApproval keys, the grading window and record state (GradingService)',
+  )
   @Post('corrections/:requestId/reject')
   async rejectCorrection(
     @Param('requestId', ParseIntPipe) requestId: number,
@@ -143,6 +177,9 @@ export class CollectionsController {
   }
 
   /** Officer resend of a failed owner notification. */
+  @ServiceChecked(
+    'grading / gradingApproval keys, the grading window and record state (GradingService)',
+  )
   @Post(':id/notification/resend')
   async resendNotification(
     @Param('id') id: string,
