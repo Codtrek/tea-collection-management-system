@@ -6,6 +6,7 @@ import { MobileAuthPasswordField, MobileAuthSubmit } from "@/components/auth/Mob
 import MobileLoginScreen from "@/components/auth/MobileLoginScreen";
 import PasswordRecoveryConfirmation from "@/components/auth/PasswordRecoveryConfirmation";
 import AppText from "@/components/ui/AppText";
+import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
 import { usePasswordRecovery } from "@/context/PasswordRecoveryContext";
 import { useTheme } from "@/hooks/use-theme";
 import { spacing } from "@/theme";
@@ -22,9 +23,12 @@ export default function ResetPasswordScreen() {
   const { colors: theme } = useTheme();
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmPasswordTouched, setConfirmPasswordTouched] = useState(false);
+  const [passwordFocused, setPasswordFocused] = useState(false);
   const [errors, setErrors] = useState<PasswordErrors>({});
   const [demoComplete, setDemoComplete] = useState(false);
   const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const passwordsMismatch = confirmPassword !== "" && confirmPassword !== newPassword;
 
   useEffect(
     () => () => {
@@ -48,21 +52,22 @@ export default function ResetPasswordScreen() {
   }
 
   function handleResetPassword() {
+    setConfirmPasswordTouched(true);
     const nextErrors: PasswordErrors = {};
     if (!newPassword) {
-      nextErrors.newPassword = "Enter a new password.";
+      nextErrors.newPassword = "Create a password.";
     } else if (newPassword.length < 8) {
-      nextErrors.newPassword = "Use at least 8 characters.";
+      nextErrors.newPassword = "Password must be at least 8 characters.";
     }
 
     if (!confirmPassword) {
-      nextErrors.confirmPassword = "Confirm your new password.";
+      nextErrors.confirmPassword = "Confirm your password.";
     } else if (confirmPassword !== newPassword) {
-      nextErrors.confirmPassword = "Passwords do not match.";
+      nextErrors.confirmPassword = "Passwords do not match";
     }
 
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0 || !userType) {
+    if (passwordsMismatch || Object.keys(nextErrors).length > 0 || !userType) {
       return;
     }
 
@@ -100,7 +105,7 @@ export default function ResetPasswordScreen() {
         <MobileAuthPasswordField
           label="New password"
           icon="lock-outline"
-          helperText="Use at least 8 characters."
+          helperText="At least 8 characters"
           feedbackLines={1}
           placeholder="Enter new password"
           autoComplete="new-password"
@@ -115,7 +120,11 @@ export default function ResetPasswordScreen() {
               confirmPassword: undefined,
             }));
           }}
+          onFocus={() => setPasswordFocused(true)}
+          onBlur={() => setPasswordFocused(false)}
         />
+
+        {passwordFocused ? <PasswordStrengthMeter password={newPassword} /> : null}
 
         <MobileAuthPasswordField
           label="Confirm new password"
@@ -125,7 +134,12 @@ export default function ResetPasswordScreen() {
           autoComplete="new-password"
           textContentType="newPassword"
           value={confirmPassword}
-          error={errors.confirmPassword}
+          error={errors.confirmPassword ?? (
+            confirmPasswordTouched && passwordsMismatch ? "Passwords do not match" : undefined
+          )}
+          onBlur={() => {
+            if (confirmPassword) setConfirmPasswordTouched(true);
+          }}
           onChangeText={(value) => {
             setConfirmPassword(value);
             setErrors((current) => ({
