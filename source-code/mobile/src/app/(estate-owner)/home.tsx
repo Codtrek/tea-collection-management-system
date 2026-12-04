@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 
 import { AppText, GeneralHeader, Screen } from "@/components/ui";
 import { MonthSummaryCard } from "@/components/estate-owner";
@@ -10,9 +11,9 @@ import { estateProfiles } from "@/data/estateOwnerEstates";
 import { colors, spacing } from "@/theme";
 
 const quickActions = [
-  { number: "01", label: "Request\nFertilizer", key: "fertilizer" },
-  { number: "02", label: "Add\nManager", key: "manager" },
-  { number: "03", label: "Add\nEstate", key: "estate" },
+  { number: "01", label: "Request\nFertilizer", key: "fertilizer", icon: "leaf-outline" as const },
+  { number: "02", label: "Add\nManager", key: "manager", icon: "person-add-outline" as const },
+  { number: "03", label: "Add\nEstate", key: "estate", icon: "business-outline" as const },
 ];
 
 export default function EstateOwnerHome() {
@@ -53,13 +54,15 @@ export default function EstateOwnerHome() {
       </View>
 
       <View style={styles.actionsRow}>
-        {quickActions.map((action, index) => (
+        {quickActions.map((action) => (
           <Pressable
             key={action.key}
             onPress={() => openQuickAction(action.key)}
-            style={({ pressed }) => [styles.actionCard, index === 0 && styles.primaryAction, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.actionCard, pressed && styles.pressed]}
           >
-            <AppText style={[styles.actionNumber, index === 0 && styles.primaryActionNumber]}>{action.number}</AppText>
+            <View style={styles.actionTopRow}>
+              <Ionicons name={action.icon} size={20} color={colors.brandDark} />
+            </View>
             <AppText style={styles.actionLabel}>{action.label}</AppText>
           </Pressable>
         ))}
@@ -104,23 +107,22 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     marginBottom: spacing.sm,
   },
-  sectionTitle: { color: colors.text.primary, fontWeight: "400" },
+  sectionTitle: { color: colors.text.primary },
   seeAll: { color: colors.brandDark, fontSize: 14, fontWeight: "400" },
   actionsRow: { flexDirection: "row", gap: 10 },
   actionCard: {
     flex: 1,
-    minHeight: 96,
+    minHeight: 104,
     padding: 13,
     justifyContent: "space-between",
     borderRadius: 22,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: colors.brandBorder,
     backgroundColor: colors.white,
   },
-  primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
+  actionTopRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
   actionNumber: { color: colors.brandDark, fontSize: 12, fontWeight: "400" },
-  primaryActionNumber: { color: colors.text.primary },
   actionLabel: { color: colors.text.primary, fontSize: 14, lineHeight: 17, fontWeight: "400" },
   overviewHeading: { marginTop: spacing.lg, marginBottom: spacing.sm },
   overviewCard: {

@@ -92,9 +92,9 @@ const styles = StyleSheet.create({
     },
     dashboardTitle: {
         color: colors.text.primary,
-        fontSize: 25,
+        fontSize: 18,
         lineHeight: 30,
-        fontWeight: "400",
+        fontWeight: "500",
     },
     description: {
         color: colors.black,

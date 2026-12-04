@@ -69,7 +69,7 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     fontSize: 23,
     lineHeight: 29,
-    fontWeight: "400",
+    fontWeight: "500",
   },
   divider: {
     width: 1,
