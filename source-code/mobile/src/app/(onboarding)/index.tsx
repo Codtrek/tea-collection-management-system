@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { FlatList, Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { FlatList, Image, Pressable, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText, Screen } from "@/components/ui";
@@ -53,6 +53,7 @@ export default function OnboardingScreen() {
 
   return (
     <Screen style={[styles.screen, { backgroundColor: palette.screenBackground }]}>
+      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} backgroundColor="transparent" translucent />
       <View style={[styles.app, { width: contentWidth, backgroundColor: palette.screenBackground }]}>
         <FlatList
           ref={flatListRef}
