@@ -1,12 +1,15 @@
-import { useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  type StyleProp,
   StyleSheet,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -16,6 +19,45 @@ import GreenBrandMark from "@/components/onboarding/GreenBrandMark";
 import { AppText } from "@/components/ui";
 import { useTheme } from "@/hooks/use-theme";
 import { spacing } from "@/theme";
+
+interface AuthScrollContextValue {
+  scrollToTarget: (targetRef: RefObject<View | null>, topOffset?: number) => void;
+}
+
+const AuthScrollContext = createContext<AuthScrollContextValue>({
+  scrollToTarget: () => {},
+});
+
+export function useAuthScroll() {
+  return useContext(AuthScrollContext);
+}
+
+export function AuthScrollGroup({
+  children,
+  focusTrigger = 0,
+  topOffset = 16,
+  style,
+}: {
+  children: ReactNode;
+  focusTrigger?: number;
+  topOffset?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const ref = useRef<View>(null);
+  const { scrollToTarget } = useAuthScroll();
+
+  useEffect(() => {
+    if (focusTrigger > 0) {
+      scrollToTarget(ref, topOffset);
+    }
+  }, [focusTrigger, scrollToTarget, topOffset]);
+
+  return (
+    <View ref={ref} style={style}>
+      {children}
+    </View>
+  );
+}
 
 interface MobileLoginScreenProps {
   children: ReactNode;
@@ -36,9 +78,69 @@ export default function MobileLoginScreen({
   const palette = getAuthPalette(isDark);
   const { height } = useWindowDimensions();
   const [viewportHeight, setViewportHeight] = useState<number>();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const contentRef = useRef<View>(null);
+  const pendingScrollRef = useRef<{ targetRef: RefObject<View | null>; topOffset: number } | null>(null);
   const availableHeight = viewportHeight ?? height;
   const leftAligned = headerAlignment !== "center";
   const roomy = !leftAligned && !compact && availableHeight >= 720;
+
+  const measureAndScroll = useCallback((targetRef: RefObject<View | null>, topOffset: number) => {
+    const target = targetRef.current;
+    const container = contentRef.current;
+    if (!target || !container) return;
+
+    target.measureLayout(
+      container,
+      (_x, y) => {
+        scrollViewRef.current?.scrollTo({
+          y: Math.max(0, y - topOffset),
+          animated: true,
+        });
+      },
+      () => {},
+    );
+  }, []);
+
+  const scrollToTarget = useCallback(
+    (targetRef: RefObject<View | null>, topOffset = 16) => {
+      pendingScrollRef.current = { targetRef, topOffset };
+      if (keyboardHeight > 0) {
+        requestAnimationFrame(() => {
+          measureAndScroll(targetRef, topOffset);
+        });
+      }
+    },
+    [keyboardHeight, measureAndScroll],
+  );
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+      pendingScrollRef.current = null;
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (keyboardHeight <= 0 || !pendingScrollRef.current) return;
+    const { targetRef, topOffset } = pendingScrollRef.current;
+    const timer = setTimeout(() => {
+      measureAndScroll(targetRef, topOffset);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [keyboardHeight, measureAndScroll]);
 
   const brandLogo = (
     <View style={[styles.brandBar, !leftAligned && styles.centeredBrandBar]}>
@@ -91,6 +193,7 @@ export default function MobileLoginScreen({
         style={styles.fill}
       >
         <ScrollView
+          ref={scrollViewRef}
           onLayout={({ nativeEvent }) => setViewportHeight(nativeEvent.layout.height)}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -99,26 +202,31 @@ export default function MobileLoginScreen({
             leftAligned && styles.leftScrollContent,
             roomy && styles.roomyContent,
             compact && styles.compactContent,
+            keyboardHeight > 0 && {
+              paddingBottom: spacing.xl + (Platform.OS === "android" ? keyboardHeight : 0) + 48,
+            },
           ]}
         >
           {roomy && <View style={styles.topSpace} />}
-          <View style={styles.page}>
-            {leftAligned ? (
-              <>
-                {brandLogo}
-                {heading}
-                <View style={styles.formBody}>{children}</View>
-              </>
-            ) : (
-              <>
-                <View style={[styles.header, compact && styles.compactHeader]}>
+          <AuthScrollContext.Provider value={{ scrollToTarget }}>
+            <View ref={contentRef} style={styles.page}>
+              {leftAligned ? (
+                <>
                   {brandLogo}
                   {heading}
-                </View>
-                {children}
-              </>
-            )}
-          </View>
+                  <View style={styles.formBody}>{children}</View>
+                </>
+              ) : (
+                <>
+                  <View style={[styles.header, compact && styles.compactHeader]}>
+                    {brandLogo}
+                    {heading}
+                  </View>
+                  {children}
+                </>
+              )}
+            </View>
+          </AuthScrollContext.Provider>
           {roomy && <View style={styles.bottomSpace} />}
         </ScrollView>
       </KeyboardAvoidingView>

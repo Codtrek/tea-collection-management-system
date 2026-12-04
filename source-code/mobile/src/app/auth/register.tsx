@@ -11,7 +11,7 @@ import {
   MobileAuthPasswordField,
   MobileAuthSubmit,
 } from "@/components/auth/MobileAuthControls";
-import MobileLoginScreen from "@/components/auth/MobileLoginScreen";
+import MobileLoginScreen, { AuthScrollGroup } from "@/components/auth/MobileLoginScreen";
 import AppText from "@/components/ui/AppText";
 import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
 import { useTheme } from "@/hooks/use-theme";
@@ -42,6 +42,8 @@ export default function SignUpScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [confirmPasswordTouched, setConfirmPasswordTouched] = useState(false);
   const [passwordFocused, setPasswordFocused] = useState(false);
+  const [passwordFocusTick, setPasswordFocusTick] = useState(0);
+  const [confirmPasswordFocusTick, setConfirmPasswordFocusTick] = useState(0);
   const [formError, setFormError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
   const [loading, setLoading] = useState(false);
@@ -213,43 +215,51 @@ export default function SignUpScreen() {
           }}
         />
 
-        <MobileAuthPasswordField
-          label="Password"
-          icon="lock-outline"
-          placeholder="Create a password"
-          autoComplete="new-password"
-          textContentType="newPassword"
-          value={password}
-          helperText="At least 8 characters"
-          error={fieldErrors.password}
-          onChangeText={(value) => {
-            setPassword(value);
-            setFieldErrors((current) => ({ ...current, password: undefined }));
-          }}
-          onFocus={() => setPasswordFocused(true)}
-          onBlur={() => setPasswordFocused(false)}
-        />
+        <AuthScrollGroup focusTrigger={passwordFocusTick} style={styles.passwordGroup}>
+          <MobileAuthPasswordField
+            label="Password"
+            icon="lock-outline"
+            placeholder="Create a password"
+            autoComplete="new-password"
+            textContentType="newPassword"
+            value={password}
+            helperText="At least 8 characters"
+            error={fieldErrors.password}
+            onChangeText={(value) => {
+              setPassword(value);
+              setFieldErrors((current) => ({ ...current, password: undefined }));
+            }}
+            onFocus={() => {
+              setPasswordFocused(true);
+              setPasswordFocusTick((count) => count + 1);
+            }}
+            onBlur={() => setPasswordFocused(false)}
+          />
 
-        {passwordFocused ? <PasswordStrengthMeter password={password} /> : null}
+          {passwordFocused ? <PasswordStrengthMeter password={password} /> : null}
+        </AuthScrollGroup>
 
-        <MobileAuthPasswordField
-          label="Confirm password"
-          icon="lock-outline"
-          placeholder="Re-enter your password"
-          autoComplete="new-password"
-          textContentType="newPassword"
-          value={confirmPassword}
-          error={fieldErrors.confirmPassword ?? (
-            confirmPasswordTouched && passwordsMismatch ? "Passwords do not match" : undefined
-          )}
-          onBlur={() => {
-            if (confirmPassword) setConfirmPasswordTouched(true);
-          }}
-          onChangeText={(value) => {
-            setConfirmPassword(value);
-            setFieldErrors((current) => ({ ...current, confirmPassword: undefined }));
-          }}
-        />
+        <AuthScrollGroup focusTrigger={confirmPasswordFocusTick} topOffset={24}>
+          <MobileAuthPasswordField
+            label="Confirm password"
+            icon="lock-outline"
+            placeholder="Re-enter your password"
+            autoComplete="new-password"
+            textContentType="newPassword"
+            value={confirmPassword}
+            error={fieldErrors.confirmPassword ?? (
+              confirmPasswordTouched && passwordsMismatch ? "Passwords do not match" : undefined
+            )}
+            onFocus={() => setConfirmPasswordFocusTick((count) => count + 1)}
+            onBlur={() => {
+              if (confirmPassword) setConfirmPasswordTouched(true);
+            }}
+            onChangeText={(value) => {
+              setConfirmPassword(value);
+              setFieldErrors((current) => ({ ...current, confirmPassword: undefined }));
+            }}
+          />
+        </AuthScrollGroup>
       </View>
 
       <MobileAuthError message={formError} />
@@ -267,6 +277,7 @@ export default function SignUpScreen() {
 
 const styles = StyleSheet.create({
   fields: { gap: spacing.md, marginBottom: spacing.sm },
+  passwordGroup: { gap: spacing.md },
   signinContainer: { marginTop: spacing.sm },
   signinPrompt: { textAlign: "center" },
 });
