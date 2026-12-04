@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 
-import PasswordRecoveryHeader from "@/components/auth/PasswordRecoveryHeader";
-import { AppButton, AppText, PasswordInput, Screen } from "@/components/ui";
+import { MobileAuthPasswordField, MobileAuthSubmit } from "@/components/auth/MobileAuthControls";
+import MobileLoginScreen, { AuthScrollGroup } from "@/components/auth/MobileLoginScreen";
+import PasswordRecoveryConfirmation from "@/components/auth/PasswordRecoveryConfirmation";
+import AppText from "@/components/ui/AppText";
+import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
 import { usePasswordRecovery } from "@/context/PasswordRecoveryContext";
-import { colors, spacing } from "@/theme";
+import { useTheme } from "@/hooks/use-theme";
+import { spacing } from "@/theme";
 import { getPasswordRecoveryLoginHref } from "@/utils/passwordRecovery";
 
 interface PasswordErrors {
@@ -16,11 +20,17 @@ interface PasswordErrors {
 export default function ResetPasswordScreen() {
   const router = useRouter();
   const { userType, clearRecovery } = usePasswordRecovery();
+  const { colors: theme } = useTheme();
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmPasswordTouched, setConfirmPasswordTouched] = useState(false);
+  const [passwordFocused, setPasswordFocused] = useState(false);
+  const [passwordFocusTick, setPasswordFocusTick] = useState(0);
+  const [confirmPasswordFocusTick, setConfirmPasswordFocusTick] = useState(0);
   const [errors, setErrors] = useState<PasswordErrors>({});
-  const [successMessage, setSuccessMessage] = useState("");
+  const [demoComplete, setDemoComplete] = useState(false);
   const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const passwordsMismatch = confirmPassword !== "" && confirmPassword !== newPassword;
 
   useEffect(
     () => () => {
@@ -31,131 +41,132 @@ export default function ResetPasswordScreen() {
     [],
   );
 
+  function returnToLogin() {
+    if (!userType) return;
+    if (redirectTimer.current) {
+      clearTimeout(redirectTimer.current);
+      redirectTimer.current = null;
+    }
+
+    const loginHref = getPasswordRecoveryLoginHref(userType);
+    clearRecovery();
+    router.replace(loginHref);
+  }
+
   function handleResetPassword() {
+    setConfirmPasswordTouched(true);
     const nextErrors: PasswordErrors = {};
     if (!newPassword) {
-      nextErrors.newPassword = "Enter a new password.";
+      nextErrors.newPassword = "Create a password.";
     } else if (newPassword.length < 8) {
-      nextErrors.newPassword = "Use at least 8 characters.";
+      nextErrors.newPassword = "Password must be at least 8 characters.";
     }
 
     if (!confirmPassword) {
-      nextErrors.confirmPassword = "Confirm your new password.";
+      nextErrors.confirmPassword = "Confirm your password.";
     } else if (confirmPassword !== newPassword) {
-      nextErrors.confirmPassword = "Passwords do not match.";
+      nextErrors.confirmPassword = "Passwords do not match";
     }
 
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0 || !userType) {
+    if (passwordsMismatch || Object.keys(nextErrors).length > 0 || !userType) {
       return;
     }
 
     // Temporary UI mock: no password is stored or changed by this screen.
-    setSuccessMessage("Demo reset complete. Returning to sign in...");
-    redirectTimer.current = setTimeout(() => {
-      const loginHref = getPasswordRecoveryLoginHref(userType);
-      clearRecovery();
-      router.replace(loginHref);
-    }, 900);
+    setDemoComplete(true);
+    redirectTimer.current = setTimeout(returnToLogin, 900);
   }
 
   if (!userType) {
     return (
-      <Screen style={styles.container}>
-        <View style={styles.page}>
-          <PasswordRecoveryHeader
-            title="Reset password"
-            subtitle="Start a password recovery request first."
-          />
-          <AppButton
-            title="Back to forgot password"
-            onPress={() => router.replace("/auth/forgot-password")}
-          />
-        </View>
-      </Screen>
+      <MobileLoginScreen
+        headerAlignment="top-left"
+        title="Reset password"
+        subtitle="Start a password recovery request first."
+      >
+        <MobileAuthSubmit
+          title="Back to forgot password"
+          onPress={() => router.replace("/auth/forgot-password")}
+        />
+      </MobileLoginScreen>
     );
   }
 
+  if (demoComplete) {
+    return <PasswordRecoveryConfirmation status="demo" onBackToLogin={returnToLogin} />;
+  }
+
   return (
-    <Screen scroll style={styles.container}>
-      <View style={styles.page}>
-        <PasswordRecoveryHeader
-          title="Create a new password"
-          subtitle="Choose a new password for your account."
-        />
+    <MobileLoginScreen
+      headerAlignment="top-left"
+      title="Create a new password"
+      subtitle="Choose a new password for your Harboost account."
+    >
+      <View style={styles.fields}>
+        <AuthScrollGroup focusTrigger={passwordFocusTick} style={styles.passwordGroup}>
+          <MobileAuthPasswordField
+            label="New password"
+            icon="lock-outline"
+            helperText="At least 8 characters"
+            feedbackLines={1}
+            placeholder="Enter new password"
+            autoComplete="new-password"
+            textContentType="newPassword"
+            value={newPassword}
+            error={errors.newPassword}
+            onChangeText={(value) => {
+              setNewPassword(value);
+              setErrors((current) => ({
+                ...current,
+                newPassword: undefined,
+                confirmPassword: undefined,
+              }));
+            }}
+            onFocus={() => {
+              setPasswordFocused(true);
+              setPasswordFocusTick((count) => count + 1);
+            }}
+            onBlur={() => setPasswordFocused(false)}
+          />
 
-        <PasswordInput
-          label="New password"
-          placeholder="Enter new password"
-          autoComplete="new-password"
-          textContentType="newPassword"
-          value={newPassword}
-          error={errors.newPassword}
-          onChangeText={(value) => {
-            setNewPassword(value);
-            setErrors((current) => ({
-              ...current,
-              newPassword: undefined,
-              confirmPassword: undefined,
-            }));
-          }}
-        />
+          {passwordFocused ? <PasswordStrengthMeter password={newPassword} /> : null}
+        </AuthScrollGroup>
 
-        <PasswordInput
-          label="Confirm new password"
-          placeholder="Confirm new password"
-          autoComplete="new-password"
-          textContentType="newPassword"
-          value={confirmPassword}
-          error={errors.confirmPassword}
-          onChangeText={(value) => {
-            setConfirmPassword(value);
-            setErrors((current) => ({
-              ...current,
-              confirmPassword: undefined,
-            }));
-          }}
-        />
-
-        <AppText variant="bodySmall" style={styles.mockNotice}>
-          Demo only: this screen does not update your account password.
-        </AppText>
-
-        {successMessage ? (
-          <AppText variant="bodySmall" style={styles.successMessage}>
-            {successMessage}
-          </AppText>
-        ) : null}
-
-        <AppButton
-          title="Reset Password"
-          onPress={handleResetPassword}
-          disabled={Boolean(successMessage)}
-        />
+        <AuthScrollGroup focusTrigger={confirmPasswordFocusTick} topOffset={24}>
+          <MobileAuthPasswordField
+            label="Confirm new password"
+            icon="lock-outline"
+            feedbackLines={1}
+            placeholder="Confirm new password"
+            autoComplete="new-password"
+            textContentType="newPassword"
+            value={confirmPassword}
+            error={errors.confirmPassword ?? (
+              confirmPasswordTouched && passwordsMismatch ? "Passwords do not match" : undefined
+            )}
+            onFocus={() => setConfirmPasswordFocusTick((count) => count + 1)}
+            onBlur={() => {
+              if (confirmPassword) setConfirmPasswordTouched(true);
+            }}
+            onChangeText={(value) => {
+              setConfirmPassword(value);
+              setErrors((current) => ({
+                ...current,
+                confirmPassword: undefined,
+              }));
+            }}
+          />
+        </AuthScrollGroup>
       </View>
-    </Screen>
+
+      <MobileAuthSubmit title="Update password" onPress={handleResetPassword} />
+    </MobileLoginScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    justifyContent: "center",
-    backgroundColor: colors.background,
-    paddingVertical: spacing.xl,
-  },
-  page: {
-    width: "100%",
-    maxWidth: 440,
-    alignSelf: "center",
-  },
-  mockNotice: {
-    color: colors.text.secondary,
-    marginTop: -spacing.sm,
-    marginBottom: spacing.md,
-  },
-  successMessage: {
-    color: colors.success,
-    marginBottom: spacing.md,
-    textAlign: "center",
-  },
+  fields: { gap: spacing.md },
+  passwordGroup: { gap: spacing.md },
+  note: { marginTop: spacing.md, textAlign: "center" },
 });
