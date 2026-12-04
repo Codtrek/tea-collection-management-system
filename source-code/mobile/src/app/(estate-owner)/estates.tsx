@@ -98,12 +98,12 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    paddingTop: spacing.lg,
   },
   headerActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
+
   },
   searchInput: { flex: 1, minWidth: 0 },
   addEstateButton: {
