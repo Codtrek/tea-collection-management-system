@@ -1,7 +1,8 @@
 import { StyleSheet, View } from "react-native";
 
 import AppText from "./AppText";
-import { colors } from "@/theme/colors";
+import { useTheme } from "@/hooks/use-theme";
+import { colors, spacing } from "@/theme";
 
 interface PasswordStrengthMeterProps {
   password: string;
@@ -26,14 +27,15 @@ function getStrength(password: string) {
 
 export default function PasswordStrengthMeter({ password }: PasswordStrengthMeterProps) {
   const strength = getStrength(password);
+  const { colors: theme } = useTheme();
 
   return (
-    <View style={styles.container}>
+    <View>
       <View style={styles.header}>
-        <AppText variant="caption" style={styles.label}>
+        <AppText variant="caption" style={[styles.label, { color: theme.textSecondary }]}>
           Password strength
         </AppText>
-        <AppText variant="caption" style={[styles.value, { color: strength.color }]}>
+        <AppText variant="caption" style={[styles.value, { color: theme.textPrimary }]}>
           {strength.label}
         </AppText>
       </View>
@@ -44,8 +46,7 @@ export default function PasswordStrengthMeter({ password }: PasswordStrengthMete
             key={state}
             style={[
               styles.segment,
-              index < strength.level && { backgroundColor: strength.color },
-              index === strengthStates.length - 1 && styles.lastSegment,
+              { backgroundColor: index < strength.level ? strength.color : theme.border },
             ]}
           />
         ))}
@@ -55,20 +56,17 @@ export default function PasswordStrengthMeter({ password }: PasswordStrengthMete
 }
 
 const styles = StyleSheet.create({
-  container: {
-    marginTop: -8,
-    marginBottom: 16,
-  },
-
   header: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.xs,
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 8,
+    marginBottom: spacing.sm,
   },
 
   label: {
-    color: colors.text.secondary,
+    flexShrink: 1,
     fontWeight: "600",
   },
 
@@ -80,18 +78,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     width: "100%",
     height: 5,
-    marginBottom: 10,
+    gap: spacing.xs,
   },
 
   segment: {
     flex: 1,
-    backgroundColor: colors.border.light,
     borderRadius: 999,
-    marginRight: 4,
-  },
-
-  lastSegment: {
-    marginRight: 0,
   },
 
 });
