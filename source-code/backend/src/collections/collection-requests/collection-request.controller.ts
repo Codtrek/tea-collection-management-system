@@ -15,6 +15,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { ExtractJwt } from 'passport-jwt';
 import type { JwtPayload } from '../../auth/jwt-payload.interface';
+import { UsersService } from '../../users/users.service';
 import { CollectionRequestService } from './collection-request.service';
 import { CollectionRequestDto } from './dto/create-collection-request.dto';
 import { PatchCollectionRequestDto } from './dto/patch-collection-request.dto';
@@ -24,6 +25,7 @@ export class CollectionRequestController {
   constructor(
     private readonly collectionRequests: CollectionRequestService,
     private readonly jwtService: JwtService,
+    private readonly users: UsersService,
   ) {}
 
   @Post('create')
@@ -80,6 +82,14 @@ export class CollectionRequestController {
     const userId = Number(actor?.sub);
     if (!Number.isInteger(userId) || userId < 1) {
       throw new UnauthorizedException();
+    }
+    // the token alone is not enough: the login must still be active (a suspended owner's
+    // existing token used to keep working here)
+    const user = await this.users.findById(userId);
+    if (!user || user.status !== 'active') {
+      throw new UnauthorizedException(
+        'This account cannot use the app right now.',
+      );
     }
 
     return { userId, role: actor.role };
