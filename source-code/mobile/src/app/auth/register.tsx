@@ -97,7 +97,7 @@ export default function SignUpScreen() {
     try {
       setLoading(true);
 
-      await register(
+      const { accessToken, user } = await register(
         name,
         normalizedPhoneNumber,
         normalizedNIC,
@@ -105,10 +105,10 @@ export default function SignUpScreen() {
         confirmPassword
       );
 
+      // the account is active at once: keep the session, as sign-in does, so the owner home can
+      // load their estates
+      await persistSession(accessToken, user);
       router.replace("/(estate-owner)/home");
-
-      // TODO:
-      // Navigate to login or show success message
     } catch (error) {
       // too many sign-ups from this network (the server allows 5 an hour per address)
       if (error instanceof ApiError && error.status === 429) {
