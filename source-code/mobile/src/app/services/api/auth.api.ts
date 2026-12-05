@@ -47,16 +47,6 @@ export async function login(
   });
 }
 
-export async function loginAgent(
-  phone: string,
-  password: string,
-): Promise<AgentLoginResult> {
-  return apiRequest<AgentLoginResult>("/auth/agent/login", {
-    method: "POST",
-    body: JSON.stringify({ phone, password }),
-  });
-}
-
 export async function validateAgentSession(
   accessToken: string,
 ): Promise<AgentSessionResult> {

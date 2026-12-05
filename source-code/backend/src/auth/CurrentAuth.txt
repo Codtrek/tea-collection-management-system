@@ -1585,3 +1585,435 @@ Relevant files/methods: `source-code/backend/src/auth/auth.controller.ts`
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Collector-Specific Login Screen – Usage Investigation
+
+Date: 2026-12-05
+
+### Verdict
+
+`collector-login.tsx` is **conditionally, indirectly reachable, but is not part of the current
+normal onboarding/login path**. The Collection Agent row in the role-selection screen and
+Collection-Agent-specific password-recovery return links point to it. However, the normal
+onboarding flow never opens that role-selection screen; it finishes at the shared `/auth/login`.
+That shared screen can already authenticate a Collection Agent and route the result to the
+Collector dashboard or required password-change screen. Therefore the Collector-specific screen
+is a secondary active entry point, not the only Agent login path and not completely unused.
+
+### Route registration versus in-app reachability
+
+- `src/app/_layout.tsx` registers `auth/collector-login` as a Stack screen. This makes the route
+  known to Expo Router, but by itself does not put a button or link to it in front of users.
+- `src/app/(onboarding)/select-role.tsx` renders buttons from `src/data/userRoles.ts`. The
+  Collection Agent item in that data has `route: '/auth/collector-login'`, and tapping it would
+  navigate to this screen.
+- There is no current in-app navigation reference to `select-role` outside that screen itself.
+  In particular, `src/app/(onboarding)/index.tsx`'s “Get Started” action calls
+  `router.push('/auth/login')`, not the role selector. `src/app/index.tsx` sends an unauthenticated
+  user to the onboarding group; it does not send them to `select-role`.
+- Thus the role-selector button is a real route target **if the selector is opened**, but the
+  selector is not linked from the normal onboarding path found in the current app. A user who
+  already knows the Expo Router path may be able to open the route directly; that is distinct from
+  a discoverable in-app entry point.
+
+### Other references that can navigate to the screen
+
+`src/utils/passwordRecovery.ts` returns `/auth/collector-login` from
+`getPasswordRecoveryLoginHref('collection-agent')`. That helper is used by:
+
+- `src/app/auth/forgot-password.tsx` for its “Back to login” action.
+- `src/app/auth/reset-password.tsx` after the demo reset flow returns to login.
+
+These are conditional return paths when the recovery context identifies the user type as
+Collection Agent. The Collector login form itself sets
+`forgotPasswordUserType="collection-agent"`, so a user who enters through that screen and opens
+Forgot Password can return here. The regular shared login screen normally defaults the recovery
+type to Estate Owner; it can receive a different `userType` route parameter, but no current
+in-app navigation reference was found that opens it with `collection-agent`.
+
+The only source references that name `/auth/collector-login` are the role data, the
+password-recovery helper, and the Stack registration. No other screen button/link or authentication
+redirect points to it.
+
+### Normal login and authentication redirects
+
+The current first-run path is:
+
+1. `src/app/index.tsx` restores any saved Collector session; if unauthenticated, it navigates to
+   the onboarding group.
+2. `src/app/(onboarding)/index.tsx` completes onboarding by navigating directly to
+   `/auth/login`.
+3. `src/app/auth/login.tsx` calls `login()` from `src/app/services/api/auth.api.ts`, which posts
+   to `/auth/mobile/login`. If the response contains an `agent`, the shared screen starts the
+   Agent session and routes to `/auth/collector-change-password` when required, or to the
+   Collector dashboard otherwise. The backend's shared endpoint supports Agent accounts.
+
+The Collector-specific screen follows a parallel route: it calls `loginAgent()` against
+`/auth/agent/login` and then routes to the same password-change screen or Collector dashboard.
+It is therefore still usable when reached, but is not necessary for a Collector to authenticate
+through the current normal flow.
+
+No current authentication/session redirect sends a user *to* `/auth/collector-login`:
+
+- `src/app/index.tsx` sends a restored Agent to the Collector dashboard, a pending password
+  change to the change-password screen, and an unauthenticated user to onboarding. Its
+  unavailable-session “Sign in” action opens `/auth/login`.
+- `src/app/teacollector/_layout.tsx` sends an unauthenticated user to `/auth/login` and a user
+  who must change a password to `/auth/collector-change-password`.
+- `src/app/auth/login.tsx` sends a successful Agent login directly to password change or the
+  Collector dashboard.
+- `src/app/auth/collector-change-password.tsx` returns to `/auth/login` or the Collector
+  dashboard, not to the Collector-specific login screen.
+
+### Would removal break anything?
+
+Deleting only `collector-login.tsx` would not remove the ability for a Collection Agent to sign
+in through the shared `/auth/login` → `/auth/mobile/login` flow. It would, however, leave existing
+references pointing at a missing route:
+
+- the Collection Agent entry in `userRoles.ts` (if/when the role selector is opened);
+- the Collection Agent branch of `getPasswordRecoveryLoginHref()`, used by the recovery screen's
+  back/return actions;
+- the explicit Stack registration in `src/app/_layout.tsx`.
+
+Those references should be migrated or removed together before deleting the screen. Also note
+that `loginAgent()` and `/auth/agent/login` currently support this screen; the server endpoint is
+separate and can remain for external/backward-compatible clients, but this repository's
+Collector-specific screen is its current mobile caller.
+
+### Conclusion
+
+The screen is **indirectly reachable and still functional**, but not exposed through the normal
+onboarding path. Its role-selector entry is attached to a selector screen that the current
+onboarding flow does not navigate to; conditional password-recovery paths can also return to it.
+Agents can nevertheless sign in using the shared login screen. Removing the screen alone would
+break those known route references, but would not eliminate the shared Agent authentication
+capability.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Duplicate Mobile Login Routes – Investigation
+
+Date: 2026-12-05
+
+### Verdict
+
+**The duplicate `POST /auth/mobile/login` route conflict is fully fixed in the current backend
+source.** There is one registered handler for that exact method/path, and it delegates to the
+role-aware `AuthService.mobileLogin()`. Estate Owners, Estate Managers, and Collection Agents are
+covered by that shared service. The separate `/auth/agent/login` route remains distinct and
+functional.
+
+The broader move to have every mobile screen use only the shared URL is **not complete**:
+`collector-login.tsx` still deliberately calls `/auth/agent/login`. That is not a route collision
+and is compatible with retaining the endpoint, but it means the Agent endpoint is still an active
+client path, not just unused backward compatibility. This current section supersedes the older
+duplicate-route findings earlier in this file, which describe the previous source state.
+
+### Route registration and conflicts
+
+Current controller metadata yields these separate routes:
+
+| Controller prefix | Method decorator | Effective route |
+|---|---|---|
+| `AuthController` (`@Controller('auth')`) | `@Post('login')` | `POST /auth/login` |
+| `AuthController` (`@Controller('auth')`) | `@Post('agent/login')` | `POST /auth/agent/login` |
+| `AuthMobileController` (`@Controller('auth/mobile')`) | `@Post('login')` | `POST /auth/mobile/login` |
+
+`AuthModule` registers `AuthController` and `AuthMobileController`. Searching the current backend
+source finds only one `@Post('login')` under the `auth/mobile` prefix. The prior collision was
+between a former `AuthController @Post('mobile/login')` and this `AuthMobileController
+@Post('login')`; the former declaration is no longer present. The remaining `/auth/login` and
+`/auth/agent/login` routes have different paths, so controller prefixes/decorators do not create a
+conflict.
+
+Evidence: `auth.controller.ts` declares `/login` and `/agent/login`;
+`auth.mobile.controller.ts` declares its one `/login`; `auth.module.ts` registers both
+controllers. `auth.mobile.controller.spec.ts` walks the controllers registered in `AuthModule`,
+combines controller and method metadata, and asserts exactly one `POST /auth/mobile/login` plus
+the retained `POST /auth/agent/login`.
+
+### Shared endpoint role flow
+
+`AuthMobileController.login()` passes the validated `{ phone, password }` DTO to
+`AuthService.mobileLogin()`. The service looks up the user by phone. For an unknown phone it does
+a dummy bcrypt comparison and returns the same generic sign-in failure used for an incorrect
+password.
+
+After lookup, the service permits only the three mobile roles:
+
+1. **Estate Owner:** falls through to `loginWithUser()`, which checks the password and lockout,
+   refuses a suspended account, records the login, and builds the estate-owner profile response.
+2. **Estate Manager:** follows the same standard login path and builds the manager profile.
+3. **Collection Agent:** delegates to `agentLoginWithUser()`, which checks password/lockout and
+   suspension, then requires a valid active Agent directory link and role. It records login and
+   issues the Agent-audience token with the current `token_version`; the response has the Agent
+   shape and `mustChangePassword` flag.
+
+A correct password for a supported non-mobile account gets “This account does not have a mobile
+dashboard.”; an incorrect password remains the neutral sign-in failure. Thus unsupported roles
+are not silently authenticated through the shared mobile URL.
+
+### Separate Agent endpoint and backward compatibility
+
+`AuthController.agentLogin()` still calls `AuthService.agentLogin()`, which routes through the
+same Agent-only `agentLoginWithUser()` logic. It does not become a general login endpoint: users
+without an eligible active Collection Agent profile are refused. Agent token audience, 30-day
+token signing, session validation, and temporary-password behavior remain separate from
+Estate Owner/Manager sessions. The shared mobile endpoint uses the same Agent result shape when
+the looked-up user is a Collection Agent.
+
+The endpoint is presently used by `mobile/src/app/auth/collector-login.tsx` through
+`loginAgent()` in `mobile/src/app/services/api/auth.api.ts`. It should therefore be described as
+an active supported path, not assumed to be called only by old clients. Removing it would break
+that screen unless the screen is migrated first.
+
+### Frontend compatibility
+
+`auth.api.ts` defines `MobileLoginResult = LoginResult | AgentLoginResult`; `login()` sends
+`POST /auth/mobile/login`, and `loginAgent()` sends `POST /auth/agent/login`. In
+`mobile/src/app/auth/login.tsx`, the shared login result is discriminated by the presence of
+`agent`: Agent results enter the Collector session/password-change flow, while Owner/Manager
+results persist the token and route based on the returned role. The Collector-specific login
+screen continues to consume the Agent-only response from the legacy/separate endpoint.
+
+Those current API calls and response shapes are compatible with the controllers. The shared
+endpoint can now authenticate all three roles, but the Collector-specific screen does not use it;
+this is an intentional compatibility seam unless the product requirement is to consolidate the
+screens as well.
+
+### Test coverage and validation
+
+The targeted command
+`npm test -- --runInBand auth.service.spec.ts auth.mobile.controller.spec.ts` passed **2 suites /
+24 tests**. The wider auth-spec run `npm test -- --runInBand auth` passed **11 suites / 106 tests**.
+`npm run build` also completed successfully.
+
+Relevant coverage in the current tests:
+
+- Controller test verifies delegation to `mobileLogin()` and inspects registered controller
+  metadata to assert exactly one `POST /auth/mobile/login` while retaining
+  `POST /auth/agent/login`.
+- Service tests exercise successful shared login for Estate Owner and Estate Manager, and
+  successful shared login for a Collection Agent, including Agent directory calls and signed
+  Agent token claims.
+- Agent service tests cover login rejection for suspended, deactivated/unlinked, or missing-role
+  Agent cases, plus wrong-password behavior. Other auth tests cover neutral unknown-phone/wrong-
+  password responses and lockout behavior.
+
+The tests are strong for the route-metadata and service-branch regression. They are unit/metadata
+tests, not an HTTP-level Nest application test against a real database; the mobile result
+discrimination is verified by source inspection rather than a frontend test. The Agent route is
+asserted present in metadata, while there is no dedicated test that invokes
+`AuthController.agentLogin()` and checks its delegation; its service behavior is tested directly.
+
+### Remaining considerations
+
+- The original duplicate handler is absent, so there is no current first-match/last-match route
+  registration ambiguity.
+- `/auth/agent/login` remains actively called by the Collector-specific mobile screen. Preserve
+  it for compatibility; if moving all clients to the shared route is desired, migrate that screen
+  before deprecating the endpoint.
+- Throttling differs slightly: the shared mobile login skips the `short`, `medium`, and `long`
+  throttler buckets but still receives the dedicated `auth` bucket. The Agent login route also
+  matches the dedicated `auth` path filter and receives that bucket, but does not declare the
+  same `SkipThrottle` decorator, so the broader buckets also apply there. Keep this distinction
+  intentional or align it in a separate rate-limit change.
+- No source change was made during this investigation. The evidence supports “fully fixed” for
+  the duplicate route conflict itself; it supports “not fully consolidated” only if the intended
+  scope was to make every mobile login screen call the shared URL.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Forgot Password – Redis Implementation Analysis
+
+Date: 2026-12-05
+
+### Summary
+
+The current Forgot Password experience is a **mobile-only UI demo**, not an implemented password
+recovery flow. No Forgot Password request, OTP verification, or reset endpoint exists in the
+backend. The mobile app does not call an API for any of these steps. No password-recovery OTP or
+reset grant is generated, stored, verified, expired, or deleted in Redis. Consequently, completing
+the current screens does not change any account password or invalidate any session.
+
+### Actual mobile execution, step by step
+
+1. **Opening the flow:** `MobileLoginForm` links to `/auth/forgot-password`; it may include a
+   `userType` route parameter for estate owner, estate manager, or collection agent. That value is
+   UI/navigation context, not a server-verified identity or authorization credential.
+2. **Entering identity details:** `forgot-password.tsx` validates the shape of the NIC and phone
+   locally, normalizes them, and calls `findRecoveryUserMatch()` in
+   `utils/passwordRecoveryMatch.ts`. This searches the bundled `RECOVERY_MOCK_USERS` array.
+   There is no backend lookup and no SMS request. A mismatch displays a local message saying the
+   NIC and phone do not match an account. A match stores the mock user's type and phone in
+   in-memory `PasswordRecoveryContext`, then navigates to `/auth/verify-otp`.
+3. **Entering an OTP:** `verify-otp.tsx` only checks that the entered value is six digits. Any
+   six-digit value passes; the screen then navigates to `/auth/reset-password`. The source comment
+   explicitly marks this as a temporary mock.
+4. **Resending:** the screen starts a local 60-second countdown. Once it reaches zero, Resend only
+   resets the local countdown. It sends no SMS and makes no API call. The timer is not an OTP
+   lifetime or server-enforced cooldown.
+5. **Choosing a password:** `reset-password.tsx` checks locally for a non-empty password of at
+   least eight characters and a matching confirmation. It does not submit either value to the
+   backend. It displays the demo completion state, waits about 900 ms, clears the in-memory
+   recovery context, and returns to the appropriate login screen.
+6. **Process restart/navigation:** recovery context is ordinary React state. It is not persisted;
+   restarting the app loses the selected mock user and phone. No server-side recovery session
+   exists to resume.
+
+The involved mobile files are:
+
+- `source-code/mobile/src/components/auth/MobileLoginForm.tsx` — Forgot Password link.
+- `source-code/mobile/src/app/auth/forgot-password.tsx` — local NIC/phone checks and navigation.
+- `source-code/mobile/src/utils/passwordRecoveryMatch.ts` — hard-coded mock identities and
+  normalization.
+- `source-code/mobile/src/context/PasswordRecoveryContext.tsx` — in-memory role and phone only.
+- `source-code/mobile/src/app/auth/verify-otp.tsx` — six-digit format check and local resend timer.
+- `source-code/mobile/src/app/auth/reset-password.tsx` — local password checks and demo success.
+- `source-code/mobile/src/app/services/api/auth.api.ts` — currently has login, registration,
+  agent session, and agent password-change calls, but no recovery API client.
+
+### Backend routes, services, DTOs, and Redis
+
+The current auth controllers expose login, registration, session/profile, and authenticated
+password-change operations. `AuthController` has portal and agent login/change-password routes;
+`AuthMobileController` has mobile login, registration, manager registration, and profile retrieval.
+Neither controller has a password-reset request, OTP verification, or reset-confirm route.
+`AuthModule` provides `AuthService`, strategies, and the agent session interceptor; it does not
+provide a password-reset service. The auth DTO directory has login, registration, and
+change-password DTOs, but no password-reset/OTP DTOs.
+
+Redis is configured, but it is not used for password recovery:
+
+- `RedisModule` is global and provides one `RedisService` client, configured from `REDIS_URL`.
+  The URL is required. Redis connects during application startup; failure to become ready within
+  10 seconds fails startup. Connection errors are logged, and the client is closed on module
+  destruction.
+- `AppModule` injects that client into the Nest Redis throttler. Redis-backed throttling is not
+  OTP storage, and the throttler's keys contain request counters/block state rather than OTP
+  proofs or reset grants.
+- There are **no password-reset Redis key names or TTLs** in the current implementation. There
+  are no OTP attempt counters, resend keys/cooldowns, reset-grant keys, or recovery-specific
+  deletion/consumption operations. OTPs are not hashed or logged by a recovery service because
+  none is implemented.
+- The mobile app's 60-second countdown is the only resend-related value; it is local UI state,
+  not a Redis TTL or enforced limit.
+
+For context, the global throttler currently configures `short` at 60 requests per 10 seconds,
+`medium` at 120 per 60 seconds, and `long` at 600 per 600 seconds. Its dedicated `auth` bucket is
+5 per 60 seconds and its path filter currently matches login and registration only. The identity
+guard builds Redis key prefixes such as `identity:auth:account:<ip>:<sha256-account>` (or
+`identity:auth:ip:<ip>` when there is no account identifier); short unauthenticated requests use
+`identity:short:account:<ip>:<sha256-account>` or `identity:short:ip:<ip>`. These are general
+throttling keys, **not** Forgot Password keys. Any future recovery endpoints would need deliberate
+request/resend/verify limits and inclusion in the appropriate policy; simply relying on the
+current login/register filter would not give them the dedicated auth bucket.
+
+### Password persistence and existing sessions
+
+The current mobile reset screen saves nothing, so it neither changes `users.password_hash` nor
+clears lockout state nor revokes existing sessions.
+
+There are existing password-change mechanisms, but they are not Forgot Password:
+
+- Authenticated portal password change and agent password change verify the current password,
+  bcrypt-hash the new password (cost 10), then call `UsersService.setPassword()`. That helper
+  writes `password_hash` and clears `must_change_password`; these call sites request a
+  `token_version` increment. The portal receives a newly signed portal token, and the agent
+  receives a newly signed agent token for the current device. Other tokens with the old version
+  are rejected by the corresponding session checks.
+- A separate Administrator-only system-user reset issues a generated temporary password. The
+  service bcrypt-hashes it (cost 10), sets `must_change_password`, increments `token_version`,
+  clears failed-login/lockout fields, audits the action, and returns the plaintext temporary
+  password once. This is a factory-admin workflow, not an OTP-based self-service mobile flow.
+
+There is therefore no answer in the current self-service flow to “how is the reset password
+saved?” or “what happens to existing sessions?”: neither operation is reached. The behavior of
+`UsersService.setPassword()` and the Admin reset must not be mistaken for behavior of the mobile
+Forgot Password screens.
+
+### Security and error-handling assessment
+
+- **No OTP proof exists:** any six digits advance the UI. There is no expiry, guess cap,
+  replay protection, one-time grant, or atomic Redis operation.
+- **No actual password change occurs:** the UI reports demo completion, which can mislead a user
+  into believing the account was recovered even though the old password remains active.
+- **Identity checking is client-side and based on public app code:** the bundled mock NIC/phone
+  pairs can be inspected, and local validation is bypassable. This is not a safe basis for
+  account recovery. The mismatch message also reveals whether the entered pair appears in the
+  mock list.
+- **No recovery abuse controls or recovery API error handling exist:** the screens have no
+  loading, network-error, server rejection, lockout, or service-unavailable path for recovery.
+  The client timer can be restarted freely after it reaches zero.
+- **No enumeration protections apply to a real recovery endpoint:** there is no backend response
+  to compare for known versus unknown accounts. A production implementation should use a
+  generic response and avoid logging OTPs, reset tokens, passwords, or sensitive account data.
+- **No recovery-specific tests exist in the current backend because the recovery endpoints and
+  service are absent.**
+
+### Conclusion
+
+As of 2026-12-05, the implementation consists of a front-end demonstration with hard-coded mock
+identity matching, arbitrary six-digit acceptance, and a non-persistent “success” state. Redis is
+available to the application for shared request throttling (and other non-recovery uses), but
+there is no Redis-backed Forgot Password implementation. The supported conclusion is not that an
+OTP has a particular Redis key, TTL, attempt limit, or resend rule: **none of those recovery
+controls currently exists in code**.
+
+
+
+
+
