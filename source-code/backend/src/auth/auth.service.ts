@@ -199,17 +199,38 @@ export class AuthService {
 
 
 
-  async requireEstateOwner(token: string | null) {
+  async requireEstateSession(
+    token: string | null,
+  ): Promise<{ userId: number; role: 'Estate Owner' | 'Estate Manager' }> {
     if (!token) throw new UnauthorizedException();
     const actor = await this.jwtService.verifyAsync<JwtPayload>(token).catch(() => {
       throw new UnauthorizedException();
     });
-    const ownerId = Number(actor.sub);
-    if (!Number.isSafeInteger(ownerId) || ownerId < 1) throw new UnauthorizedException();
+    const userId = Number(actor.sub);
+    if (!Number.isSafeInteger(userId) || userId < 1) {
+      throw new UnauthorizedException();
+    }
+    if (actor.role !== 'Estate Owner' && actor.role !== 'Estate Manager') {
+      throw new ForbiddenException();
+    }
+    const user = await this.usersService.findById(userId);
+    const expectedRole =
+      actor.role === 'Estate Owner' ? 'estate_owner' : 'estate_manager';
+    if (user?.role !== expectedRole || user.status !== 'active') {
+      throw new ForbiddenException();
+    }
+    if ((actor.tv ?? 0) !== (user.token_version ?? 0)) {
+      throw new UnauthorizedException(
+        'Your session has ended; please sign in again.',
+      );
+    }
+    return { userId, role: actor.role };
+  }
+
+  async requireEstateOwner(token: string | null): Promise<number> {
+    const actor = await this.requireEstateSession(token);
     if (actor.role !== 'Estate Owner') throw new ForbiddenException();
-    const owner = await this.usersService.findById(ownerId);
-    if (owner?.role !== 'estate_owner' || owner.status !== 'active') throw new ForbiddenException();
-    return ownerId;
+    return actor.userId;
   }
 
   async registerEstateManager(token: string | null, dto: RegisterEstateManagerDto) {
@@ -248,6 +269,7 @@ export class AuthService {
     const accessToken = await this.jwtService.signAsync({
       sub: String(user.id),
       role: 'Estate Owner',
+      tv: user.token_version ?? 0,
     });
 
     return {
@@ -364,6 +386,7 @@ export class AuthService {
         const payload: JwtPayload = {
           sub: String(user.id),
           role: publicUser.role,
+          tv: user.token_version ?? 0,
         };
 
         return {
@@ -382,6 +405,7 @@ export class AuthService {
         const payload: JwtPayload = {
           sub: String(user.id),
           role: publicUser.role,
+          tv: user.token_version ?? 0,
         };
 
         return {

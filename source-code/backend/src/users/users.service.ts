@@ -41,25 +41,58 @@ export class UsersService {
   }
 
   /**
-   * Sets a new password and clears the temporary-password flag. With `bumpTokenVersion`, every
-   * existing portal token is refused from the next request; returns the new token version.
+   * Sets a password and related session state in one update. Returns the resulting token version.
    */
   async setPassword(
     userId: number,
     passwordHash: string,
-    opts: { bumpTokenVersion?: boolean } = {},
+    opts: {
+      bumpTokenVersion?: boolean;
+      clearLoginFailures?: boolean;
+      requireActive?: boolean;
+      allowedRoles?: readonly DbRole[];
+    } = {},
   ): Promise<number> {
-    const user = await this.findById(userId);
-    const tv = (user?.token_version ?? 0) + (opts.bumpTokenVersion ? 1 : 0);
-    await this.usersRepository.update(
-      { id: userId },
-      {
+    const query = this.usersRepository
+      .createQueryBuilder()
+      .update(User)
+      .set({
         password_hash: passwordHash,
         must_change_password: false,
-        ...(opts.bumpTokenVersion ? { token_version: tv } : {}),
-      },
-    );
-    return tv;
+        ...(opts.bumpTokenVersion
+          ? { token_version: () => '"token_version" + 1' }
+          : {}),
+        ...(opts.clearLoginFailures
+          ? { failed_login_count: 0, locked_until: null }
+          : {}),
+      })
+      .where('id = :userId', { userId });
+
+    if (opts.requireActive) {
+      query.andWhere('status = :status', { status: 'active' });
+    }
+    if (opts.allowedRoles?.length) {
+      query.andWhere('role IN (:...allowedRoles)', {
+        allowedRoles: [...opts.allowedRoles],
+      });
+    }
+
+    const result = await query.returning(['token_version']).execute();
+    const raw: unknown = result.raw as unknown;
+    const first: unknown = Array.isArray(raw)
+      ? (raw as unknown[])[0]
+      : undefined;
+    const tokenVersion =
+      first && typeof first === 'object' && 'token_version' in first
+        ? first.token_version
+        : undefined;
+    if (
+      !result.affected ||
+      (typeof tokenVersion !== 'number' && typeof tokenVersion !== 'string')
+    ) {
+      throw new NotFoundException('Account is no longer available.');
+    }
+    return Number(tokenVersion);
   }
 
   /** Ends every existing session of this user (portal and agent tokens carry the version). */

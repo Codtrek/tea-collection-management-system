@@ -63,8 +63,13 @@ import { RedisService } from './redis/redis.service';
                 .split('?')[0]
                 .toLowerCase();
 
-              return !/\/auth\/(?:mobile\/|agent\/)?(?:login|register)\/?$/.test(
-                path,
+              return !(
+                /\/auth\/(?:mobile\/|agent\/)?(?:login|register)\/?$/.test(
+                  path,
+                ) ||
+                /\/auth\/mobile\/password-reset\/(?:request|verify|confirm)\/?$/.test(
+                  path,
+                )
               );
             },
           },

@@ -9,12 +9,10 @@ import {
   Post,
   Put,
   Req,
-  UnauthorizedException,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { ExtractJwt } from 'passport-jwt';
-import type { JwtPayload } from '../../auth/jwt-payload.interface';
+import { AuthService } from '../../auth/auth.service';
 import { CollectionRequestService } from './collection-request.service';
 import { CollectionRequestDto } from './dto/create-collection-request.dto';
 import { PatchCollectionRequestDto } from './dto/patch-collection-request.dto';
@@ -23,7 +21,7 @@ import { PatchCollectionRequestDto } from './dto/patch-collection-request.dto';
 export class CollectionRequestController {
   constructor(
     private readonly collectionRequests: CollectionRequestService,
-    private readonly jwtService: JwtService,
+    private readonly authService: AuthService,
   ) {}
 
   @Post('create')
@@ -70,18 +68,6 @@ export class CollectionRequestController {
 
   private async authenticate(req: Request) {
     const token = ExtractJwt.fromAuthHeaderAsBearerToken()(req);
-    if (!token) throw new UnauthorizedException();
-
-    const actor = await this.jwtService
-      .verifyAsync<JwtPayload>(token)
-      .catch(() => {
-        throw new UnauthorizedException();
-      });
-    const userId = Number(actor?.sub);
-    if (!Number.isInteger(userId) || userId < 1) {
-      throw new UnauthorizedException();
-    }
-
-    return { userId, role: actor.role };
+    return this.authService.requireEstateSession(token);
   }
 }
