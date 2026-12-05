@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { UsersService } from '../users/users.service';
 import { type Actor, AdminService } from './admin.service';
 import type {
@@ -56,7 +56,7 @@ import {
   ServiceChecked,
 } from '../auth/permissions';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard)
@@ -362,6 +362,11 @@ export class AdminController {
   private async resolveActor(req: AuthedRequest): Promise<Actor> {
     const sub = Number(req.user.sub);
     const profile = await this.usersService.getProfile(sub);
-    return { name: profile?.name ?? 'Unknown', role: req.user.role, sub };
+    return {
+      name: profile?.name ?? 'Unknown',
+      role: req.user.role,
+      sub,
+      factoryId: req.user.factoryId,
+    };
   }
 }

@@ -1,7 +1,7 @@
 # Multi-Factory — Addendum
 
 **Decided:** 2026-12-05
-**Status:** decided; built step by step (§6). Step 1 (account hardening) is the first PR.
+**Status:** decided; built step by step (§6). Step 1 (account hardening, #127) and step 2 (factory context + platform script) are built.
 **Amends:**
 - estate-owner sign-up (replaces the owner-level verification drafted in #121);
 - estate registration (EST-02 route auto-assignment);
@@ -27,11 +27,15 @@ The owner-level verification drafted in #121 verified the wrong unit (the owner,
 - Any estate owner can sign up in the app and **is active at once**: sign-up returns a session, and the app keeps it.
 - The account alone gives **no factory data**. The owner can manage their own estates, see the factory directory, and ask to join a factory per estate.
 - Releasing a phone number or NIC that someone else registered with, and adding a factory, are **platform jobs**: a server-only script for now, a platform-admin role later. No factory's staff can do either.
+- **The script** (`npm run platform -- help`; `src/platform/`) is run on the server from a checkout of the backend, the way migrations run. There is no HTTP endpoint. Every job is audited as "Platform script" (role Platform) under Administration.
+  - `add-factory`: the factory starts **inactive** and not accepting new suppliers, with its first Administrator login (temporary password printed once, changed at first sign-in).
+  - `set-factory-status <id> active|inactive`: an inactive factory's staff and agents can't sign in. **Until per-factory data isolation is built (§6 steps 5–7), only one factory can be active**; the script refuses a second.
+  - `release-identity (--phone | --nic) --reason … [--apply]`: estate-owner logins only (staff identities are their factory's job). Without `--apply` it only shows the holder. With it, the login keeps a placeholder phone (`RELEASED-000123`) and no NIC, is suspended and signed out, and the owner profile loses its contact and NIC, so the real person can register.
 
 ## 3. The factory directory
 
 - **Who sees it:** signed-in estate owners only.
-- **What it lists:** **active** factories, with name, area, contact, and the current grade rates (Super, Normal and their effective date; nothing else).
+- **What it lists:** **active** factories, with name, area (`factories.location`), contact, and the current grade rates (Super, Normal and their effective date; nothing else).
 - **Accepting new suppliers:** each factory has an on/off setting for this, set by its Administrator. A join request to a factory that is off is refused.
 
 ## 4. Estate–factory links (memberships)
@@ -66,7 +70,7 @@ The owner-level verification drafted in #121 verified the wrong unit (the owner,
 
 ## 5. Data (planned)
 
-- **`factories`** gains `status` (active / inactive), `area`, `contact_phone`, `contact_email`, `accepting_new_suppliers`.
+- **`factories`** gains `status` (active / inactive), `contact_phone`, `contact_email`, `accepting_new_suppliers` (migration 1794400030000, step 2). The area is the existing `location`. Existing factories stay active and accepting; with exactly one factory, its contacts come from the Factory Setup profile.
 - **`estate_factory_memberships`** (new):
   - **Columns:**
     - `estate_id`, `factory_id`, `status`;
@@ -92,11 +96,12 @@ The owner-level verification drafted in #121 verified the wrong unit (the owner,
    - collection requests re-check the login, so a suspended owner's old token stops working;
    - an owner with no estate yet can sign in;
    - the app keeps the session after sign-up.
-2. **Factory context:**
+2. **Factory context** (built):
    - the directory fields on `factories`;
-   - the actor's factory resolved on the server;
-   - no "first factory" fallbacks;
-   - the platform script (add a factory; release a phone / NIC).
+   - the actor's factory resolved on the server: the portal and agent session checks read `factory_employees` → `factories` on every request (never the token), refuse a login with no factory or an inactive one, and hand controllers `req.user.factoryId`; sign-in refuses the same before any token is issued;
+   - no "first factory" fallbacks: new portal logins and new agents join the acting user's factory;
+   - the platform script (§2).
+   - Not yet: the Factory Setup switch for "Accepting new suppliers" and the directory itself (step 3). A freshly seeded database has factory 1 not accepting; switch it on in step 3's seed.
 3. **Memberships:**
    - the table and its backfill;
    - the app's directory and join requests;

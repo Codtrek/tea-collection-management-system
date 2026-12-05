@@ -1553,3 +1553,9 @@ the Administration slice — this slice didn't touch that gap).
 - collection-request endpoints re-read the user and require active (a suspended owner's token used to keep working there);
 - `getEstateOwnerProfile` no longer requires an estate (a new owner who left before adding one could never sign in again);
 - mobile `register.tsx` now stores the session it gets back (`persistSession` was never called).
+
+**Step 2 (`feat/factory-context`, migration 1794400030000):**
+- `factories` gains `status`, `contact_phone`, `contact_email`, `accepting_new_suppliers`; the area is `location`. The entity mirrors it (`@Check factories_status_check`).
+- **The actor's factory comes from the database:** `JwtStrategy` / `AgentJwtStrategy` read it with `factoryOf()` (`auth/factory-of.ts`); `checkPortalSession` / `checkAgentSession` refuse no factory or an inactive one (`assertFactoryOpen`) and the portal principal carries `factoryId` (`PortalPrincipal`). Sign-in (portal and agent) refuses the same before signing a token.
+- **No "first factory" fallbacks:** `SystemUsersService.create` and `AgentProvisioningService.provision(employee, factoryId)` use the actor's factory (`actorFactoryId(actor)`, fails closed). Only the admin and employees controllers pass `factoryId` on the actor so far; the rest get it when their queries are scoped (step 5).
+- **Platform script** `npm run platform -- …` (`src/platform/`): `add-factory` (inactive + first Administrator), `set-factory-status` (refuses a second active factory until isolation is built), `release-identity` (owners only; dry run unless `--apply`). Audited as "Platform script", role `Platform`, module Administration. Server only, from a backend checkout; never from a laptop against the hosted DB.

@@ -23,9 +23,13 @@ import {
 import { AgentSessionInterceptor } from './agent-session.interceptor';
 import { AuthService } from './auth.service';
 import { AGENT_ROLE, type AgentJwtPayload } from './jwt-payload.interface';
+import type { PortalFactory } from './session-check';
+import type { FactoryEmployee } from '../users/factory-employee.entity';
 import type { ConfigService } from '@nestjs/config';
 
 const SECRET = 'test-secret';
+/** The agent's factory, as the strategy reads it (`factory_employees` → `factories`). */
+const open: PortalFactory = { id: 1, status: 'active' };
 const jwt = new JwtService({ secret: SECRET });
 const DAY = 24 * 60 * 60;
 
@@ -55,6 +59,7 @@ describe('checkAgentSession (every agent request)', () => {
         agentUser(),
         payload({ iat: 100 }),
         '/dispatch/me/stops',
+        open,
       ),
     ).toEqual({
       sub: '11',
@@ -66,25 +71,30 @@ describe('checkAgentSession (every agent request)', () => {
 
   it('refuses an old-version token (password changed, logged out)', () => {
     expect(() =>
-      checkAgentSession(agentUser({ token_version: 4 }), payload(), '/x'),
+      checkAgentSession(agentUser({ token_version: 4 }), payload(), '/x', open),
     ).toThrow(/session has ended/);
   });
 
   it('a token from before `tv` existed counts as version 0, so the deploy signs nobody out', () => {
     const old = { sub: '11', role: AGENT_ROLE } as AgentJwtPayload;
     expect(
-      checkAgentSession(agentUser({ token_version: 0 }), old, '/x').tv,
+      checkAgentSession(agentUser({ token_version: 0 }), old, '/x', open).tv,
     ).toBe(0);
     expect(() =>
-      checkAgentSession(agentUser({ token_version: 1 }), old, '/x'),
+      checkAgentSession(agentUser({ token_version: 1 }), old, '/x', open),
     ).toThrow(UnauthorizedException);
   });
 
   it('refuses a suspended or missing login, and a non-agent user', () => {
     expect(() =>
-      checkAgentSession(agentUser({ status: 'suspended' }), payload(), '/x'),
+      checkAgentSession(
+        agentUser({ status: 'suspended' }),
+        payload(),
+        '/x',
+        open,
+      ),
     ).toThrow(/suspended/);
-    expect(() => checkAgentSession(null, payload(), '/x')).toThrow(
+    expect(() => checkAgentSession(null, payload(), '/x', open)).toThrow(
       UnauthorizedException,
     );
     expect(() =>
@@ -92,19 +102,22 @@ describe('checkAgentSession (every agent request)', () => {
         agentUser({ role: 'factory_officer' }),
         payload(),
         '/x',
+        open,
       ),
     ).toThrow(UnauthorizedException);
   });
 
   it('a temporary password blocks everything except change-password and logout', () => {
     const u = agentUser({ must_change_password: true });
-    expect(() => checkAgentSession(u, payload(), '/dispatch/me/stops')).toThrow(
-      ForbiddenException,
-    );
+    expect(() =>
+      checkAgentSession(u, payload(), '/dispatch/me/stops', open),
+    ).toThrow(ForbiddenException);
     expect(
-      checkAgentSession(u, payload(), '/auth/agent/change-password'),
+      checkAgentSession(u, payload(), '/auth/agent/change-password', open),
     ).toBeTruthy();
-    expect(checkAgentSession(u, payload(), '/auth/agent/logout/')).toBeTruthy();
+    expect(
+      checkAgentSession(u, payload(), '/auth/agent/logout/', open),
+    ).toBeTruthy();
   });
 });
 
@@ -206,9 +219,15 @@ describe('AgentJwtStrategy re-reads the user on every request', () => {
     const users = {
       findOne: jest.fn().mockResolvedValue(agentUser({ token_version: 5 })),
     };
+    const profiles = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ factory: { id: 1, status: 'active' } }),
+    };
     const strategy = new AgentJwtStrategy(
       { getOrThrow: () => SECRET } as unknown as ConfigService,
       users as unknown as Repository<User>,
+      profiles as unknown as Repository<FactoryEmployee>,
     );
     const req = { originalUrl: '/dispatch/me/stops' } as never;
     await expect(
@@ -218,6 +237,29 @@ describe('AgentJwtStrategy re-reads the user on every request', () => {
       strategy.validate(req, { sub: '11', role: AGENT_ROLE, tv: 5 }),
     ).resolves.toMatchObject({ tv: 5 });
     expect(users.findOne).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses an agent whose factory isn't open, or who has no factory (Multi-Factory step 2)", async () => {
+    const profiles = { findOne: jest.fn() };
+    const strategy = new AgentJwtStrategy(
+      { getOrThrow: () => SECRET } as unknown as ConfigService,
+      {
+        findOne: jest.fn().mockResolvedValue(agentUser()),
+      } as unknown as Repository<User>,
+      profiles as unknown as Repository<FactoryEmployee>,
+    );
+    const req = { originalUrl: '/dispatch/me/stops' } as never;
+    const token = { sub: '11', role: AGENT_ROLE, tv: 3 } as const;
+    profiles.findOne.mockResolvedValueOnce({
+      factory: { id: 2, status: 'inactive' },
+    });
+    await expect(strategy.validate(req, token)).rejects.toThrow(
+      /isn't open on the platform/,
+    );
+    profiles.findOne.mockResolvedValueOnce(null);
+    await expect(strategy.validate(req, token)).rejects.toThrow(
+      /isn't linked to a factory/,
+    );
   });
 });
 
@@ -260,11 +302,20 @@ describe('AuthService: password change and logout revoke agent sessions', () => 
     // the old token (tv 3) is now refused, the new one accepted
     const after = agentUser({ token_version: 4 });
     expect(() =>
-      checkAgentSession(after, { sub: '11', role: AGENT_ROLE, tv: 3 }, '/x'),
+      checkAgentSession(
+        after,
+        { sub: '11', role: AGENT_ROLE, tv: 3 },
+        '/x',
+        open,
+      ),
     ).toThrow();
     expect(
-      checkAgentSession(after, jwt.decode<AgentJwtPayload>(accessToken), '/x')
-        .tv,
+      checkAgentSession(
+        after,
+        jwt.decode<AgentJwtPayload>(accessToken),
+        '/x',
+        open,
+      ).tv,
     ).toBe(4);
   });
 

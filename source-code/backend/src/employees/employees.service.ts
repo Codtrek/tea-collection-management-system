@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
+import { actorFactoryId } from '../auth/session-check';
 import { AgentProvisioningService } from '../dispatch/agent-provisioning.service';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { GeneratePayrollDto } from './dto/generate-payroll.dto';
@@ -60,6 +61,8 @@ export interface Actor {
   sub?: number;
   /** the portal user's NIC, when on file */
   nic?: string | null;
+  /** the portal user's factory, from the session check (never from the token) */
+  factoryId?: number;
 }
 
 @Injectable()
@@ -114,7 +117,9 @@ export class EmployeesService {
     // `hasLogin` is just a flag, EXCEPT for Tea Collecting Agents: registering one provisions
     // their mobile login and puts them on the dispatch board (see AgentProvisioningService).
     const becomesAgent = isAgentRole(dto.role);
-    if (becomesAgent) {
+    // the agent joins the acting user's own factory; checked BEFORE anything is saved
+    const agentFactoryId = becomesAgent ? actorFactoryId(actor) : null;
+    if (agentFactoryId !== null) {
       // fail BEFORE saving if the contact number already has a login
       await this.agentProvisioning.assertContactFree(dto.contact);
     }
@@ -146,9 +151,12 @@ export class EmployeesService {
 
     const saved = await this.employeeRepo.save(employee);
     let initialPassword: string | null = null;
-    if (becomesAgent) {
+    if (agentFactoryId !== null) {
       try {
-        ({ initialPassword } = await this.agentProvisioning.provision(saved));
+        ({ initialPassword } = await this.agentProvisioning.provision(
+          saved,
+          agentFactoryId,
+        ));
       } catch (err) {
         // never leave a registered-but-unprovisioned agent behind
         await this.employeeRepo.delete({ id: saved.id });
@@ -191,7 +199,10 @@ export class EmployeesService {
 
     const wasAgent = isAgentRole(employee.role) && employee.status === 'Active';
     const becomesAgent = isAgentRole(dto.role);
-    if (!wasAgent && becomesAgent && employee.userId === null) {
+    // becoming an agent: they join the acting user's own factory (checked before saving)
+    const agentFactoryId =
+      !wasAgent && becomesAgent ? actorFactoryId(actor) : null;
+    if (agentFactoryId !== null && employee.userId === null) {
       await this.agentProvisioning.assertContactFree(dto.contact);
     }
 
@@ -236,7 +247,10 @@ export class EmployeesService {
     let details: string | undefined;
     if (becomesAgent && saved.status === 'Active') {
       if (!wasAgent) {
-        ({ initialPassword } = await this.agentProvisioning.provision(saved));
+        ({ initialPassword } = await this.agentProvisioning.provision(
+          saved,
+          agentFactoryId ?? actorFactoryId(actor),
+        ));
         details = 'Now a Tea Collecting Agent — on the dispatch board';
       } else {
         await this.agentProvisioning.syncContact(saved);

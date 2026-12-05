@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
 import type { RegisterEstateManagerDto } from '../auth/dto/register-estate-manager.dto';
+import type { PortalFactory } from '../auth/session-check';
 import { EstateEmployee } from './estate-employee.entity';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
@@ -14,6 +15,8 @@ import { EstateManager } from './estate-manager.entity';
 export interface UserProfile {
   name: string;
   factory?: string;
+  /** Factory-side logins: `factory_employees.factory_id` and that factory's status. */
+  factoryRef?: PortalFactory;
   estate?: string;
 }
 
@@ -188,7 +191,11 @@ export class UsersService {
       relations: { factory: true },
     });
     if (!employee) return null;
-    return { name: employee.name, factory: employee.factory.name };
+    return {
+      name: employee.name,
+      factory: employee.factory.name,
+      factoryRef: { id: employee.factory.id, status: employee.factory.status },
+    };
   }
 
   async getEstateOwnerProfile(userId: number): Promise<UserProfile | null> {

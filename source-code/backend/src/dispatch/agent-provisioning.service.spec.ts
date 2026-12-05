@@ -2,7 +2,6 @@ import { ConflictException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import type { DataSource } from 'typeorm';
 import { EmployeeEntity } from '../employees/employee.entity';
-import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 import { AgentProvisioningService } from './agent-provisioning.service';
 import { CollectionAgentEntity } from './collection-agent.entity';
@@ -16,8 +15,6 @@ function setup() {
   const agents = new FakeRepository<CollectionAgentEntity>();
   const employees = new FakeRepository<EmployeeEntity>();
   const assignments = new FakeRepository<RouteAssignmentEntity>();
-  const factories = new FakeRepository<Factory>();
-  factories.seed({ id: 1, name: 'Harboost', location: 'NE' });
   const inserted: unknown[][] = [];
 
   // User.update isn't part of FakeRepository — add the bit provisioning needs
@@ -33,10 +30,6 @@ function setup() {
     [CollectionAgentEntity, agents],
     [EmployeeEntity, employees],
     [RouteAssignmentEntity, assignments],
-    [
-      Factory,
-      Object.assign(factories, { find: () => Promise.resolve(factories.rows) }),
-    ],
   ]);
   const manager = {
     getRepository: (e: unknown) => repos.get(e),
@@ -77,7 +70,7 @@ describe('AgentProvisioningService.provision — registering an agent', () => {
   it('creates login + dispatch identity together and returns a one-time password that works', async () => {
     const { svc, users, agents, employees, inserted } = setup();
     const emp = employee();
-    const { initialPassword } = await svc.provision(emp);
+    const { initialPassword } = await svc.provision(emp, 1);
 
     expect(initialPassword).toMatch(/^[\w-]{12}$/);
     const user = users.rows[0];
@@ -101,10 +94,23 @@ describe('AgentProvisioningService.provision — registering an agent', () => {
     expect(employees.rows).toContain(emp);
   });
 
+  it("the agent joins the acting user's factory, never the first factory (Multi-Factory step 2)", async () => {
+    const { svc, users, agents, inserted } = setup();
+    await svc.provision(employee(), 2);
+    expect(inserted[0]).toEqual([
+      users.rows[0].id,
+      2,
+      'P. Fernando',
+      '199312345706',
+    ]);
+    expect(agents.rows[0]).toMatchObject({ factoryId: 2 });
+  });
+
   it('the login gets the employee’s name, trimmed and cut to the column’s 32 characters', async () => {
     const { svc, users } = setup();
     await svc.provision(
       employee({ name: '  Wijesinghe Mudiyanselage Kamal Perera  ' }),
+      1,
     );
     expect(users.rows[0].name).toBe('Wijesinghe Mudiyanselage Kamal P');
     expect(users.rows[0].name).toHaveLength(32);
@@ -113,7 +119,9 @@ describe('AgentProvisioningService.provision — registering an agent', () => {
   it('refuses a contact number that already belongs to a login (409) and creates nothing', async () => {
     const { svc, users, agents } = setup();
     users.seed({ id: 1, phone: '0777000016', role: 'estate_owner' } as User);
-    await expect(svc.provision(employee())).rejects.toThrow(ConflictException);
+    await expect(svc.provision(employee(), 1)).rejects.toThrow(
+      ConflictException,
+    );
     expect(agents.rows).toHaveLength(0);
     await expect(svc.assertContactFree('0777000016')).rejects.toThrow(
       ConflictException,
@@ -136,7 +144,7 @@ describe('AgentProvisioningService.provision — registering an agent', () => {
       hrEmployeeId: 20,
       isAvailable: true,
     });
-    const res = await svc.provision(employee({ userId: 7 }));
+    const res = await svc.provision(employee({ userId: 7 }), 1);
     expect(res.initialPassword).toBeNull();
     expect(users.rows[0].status).toBe('active');
     expect(agents.rows).toHaveLength(1);

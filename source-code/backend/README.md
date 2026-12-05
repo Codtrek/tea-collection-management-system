@@ -51,6 +51,8 @@ Both seeds refuse any database that isn't on this machine: they check the URL an
 
 **Linting:** don't run `npm run lint` here. It runs `eslint --fix` over every file. Lint the files you changed with `npx eslint <files>`.
 
+**Platform jobs** (adding a factory, opening / closing one, releasing a phone number or NIC; `docs/specs/Multi-Factory-Addendum.md` §2): `npm run platform -- help`. These run on the server, from a checkout of the backend, the way migrations run. Never run them from a laptop against the hosted database. Locally, try them on a throwaway copy of `tea_dev`.
+
 ## Description
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.

@@ -10,6 +10,7 @@ import { AuditModule } from '../audit/audit.module';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { EmployeeEntity } from '../employees/employee.entity';
+import { FactoryEmployee } from '../users/factory-employee.entity';
 import { User } from '../users/user.entity';
 import { UsersModule } from '../users/users.module';
 import { AgentJwtStrategy } from './agent-jwt.strategy';
@@ -31,6 +32,7 @@ import { JwtStrategy } from './jwt.strategy';
       CollectionAgentEntity,
       EmployeeEntity,
       User,
+      FactoryEmployee,
     ]),
     PassportModule,
     JwtModule.registerAsync({
