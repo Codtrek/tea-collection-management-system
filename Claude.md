@@ -1528,3 +1528,28 @@ on the Timeline tab stays a demo toast, same deferred-export pattern as every ot
 **factory-average window is a fixed trailing 6 months**, not user-configurable; and **ADM-01's
 General Info / Transport / Beneficiary Items tabs still have no backing table** (unchanged from
 the Administration slice — this slice didn't touch that gap).
+
+## Multi-factory decision + account hardening (2026-12-05, `fix/account-hardening`, #127; `docs/specs/Multi-Factory-Addendum.md`)
+
+**Product decision:** the platform serves many factories.
+- Estate owners are **active as soon as they sign up**.
+- Approval is **per estate–factory link**: Pending / Approved / Rejected / Left / Suspended. On approval the factory assigns its own route, a supplier number and a payout method.
+- **Either** the Officer **or** the Manager decides: new key `estateMemberships` (Officer approve, Manager approve, Administrator view, separated).
+- After a rejection: a 14-day platform waiting period, which the approver can waive.
+- The factory directory is for signed-in owners only and lists active factories, each with "accepting new suppliers" on/off.
+- Phone / NIC release and adding factories are platform jobs (a server-only script first).
+- The owner-level verification drafted in #121 is superseded.
+
+**Readiness today:**
+- Only `routes`, `collection_agents` and `factory_employees` carry `factory_id`.
+- No query filters by factory.
+- `EstatesService.assignRoute()` picks the least-loaded route across all factories.
+- Agents and portal users fall back to the first factory.
+
+**Order of work** is in the addendum §6. New tables should carry `factory_id` from now on.
+
+**Step 1 (#127, no migration):**
+- status checks are allow-lists (`status !== 'active'`) on the portal session, agent session, agent directory and every sign-in;
+- collection-request endpoints re-read the user and require active (a suspended owner's token used to keep working there);
+- `getEstateOwnerProfile` no longer requires an estate (a new owner who left before adding one could never sign in again);
+- mobile `register.tsx` now stores the session it gets back (`persistSession` was never called).

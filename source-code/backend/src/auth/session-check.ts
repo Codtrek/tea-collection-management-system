@@ -23,7 +23,8 @@ export function checkPortalSession(
   path: string,
 ): JwtPayload {
   if (!user) throw new UnauthorizedException('Account no longer exists.');
-  if (user.status === 'suspended') {
+  // allow-list: only an active login may use the portal (never pending / rejected / suspended)
+  if (user.status !== 'active') {
     throw new UnauthorizedException('This account has been deactivated.');
   }
   if ((payload.tv ?? 0) !== (user.token_version ?? 0)) {
