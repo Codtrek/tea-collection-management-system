@@ -2106,15 +2106,17 @@ The recovery flow now uses the real API end to end:
   whitespace is removed, case is normalized, and the 9-digit-plus-V/X and equivalent 12-digit
   forms compare as the same NIC. Phone numbers remain exact-match values; no phone
   canonicalization was added.
-- The generic request response remains the same for eligible and ineligible details. Redis OTP
-  digests, expiry, attempt limits, resend cooldown, single-use reset grants, password hashing, and
-  session-token invalidation remain in the existing reset service flow.
+- A valid request returns `accepted: true`; invalid/ineligible details return one generic 400
+  message, “The NIC number or mobile number is incorrect.” The invalid path does not access Redis
+  or create OTP records. Redis OTP digests, expiry, attempt limits, resend cooldown, single-use
+  reset grants, password hashing, and session-token invalidation remain in the existing reset
+  service flow.
 
-Focused coverage now includes all three eligible roles, profile-only NIC values, correct and
-mismatched account details, equivalent old/new NIC formats, DTO acceptance, and the mobile API
-client's request/verify/confirm HTTP payloads. The backend build and focused tests pass. Production
-OTP delivery remains a separate infrastructure requirement; the existing service only logs codes
-in development.
+Focused coverage includes all three eligible roles, profile-only NIC values, correct details,
+incorrect NIC, incorrect mobile number, both values incorrect, equivalent old/new NIC formats,
+DTO acceptance, and the mobile API client's request/verify/confirm HTTP payloads and rejected
+response. Production OTP delivery remains a separate infrastructure requirement; the existing
+service only logs codes in development.
 
 
 

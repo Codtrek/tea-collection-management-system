@@ -83,7 +83,12 @@ export default function VerifyOtpScreen() {
     setFormError("");
     try {
       setResending(true);
-      await requestPasswordReset(phoneNumber, nic);
+      const result = await requestPasswordReset(phoneNumber, nic);
+      if (!result.accepted) {
+        setFormError(result.message);
+        return;
+      }
+
       setCountdown(60);
       setResendMessage(
         "If an eligible account exists, a new verification code will be available shortly.",

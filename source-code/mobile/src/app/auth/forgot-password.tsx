@@ -58,7 +58,12 @@ export default function ForgotPasswordScreen() {
 
     try {
       setLoading(true);
-      await requestPasswordReset(submittedPhone, submittedNic);
+      const result = await requestPasswordReset(submittedPhone, submittedNic);
+      if (!result.accepted) {
+        setFormError(result.message);
+        return;
+      }
+
       startRecovery(initialUserType, submittedPhone, submittedNic);
       router.push("/auth/verify-otp");
     } catch (error) {

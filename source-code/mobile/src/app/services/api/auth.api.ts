@@ -39,6 +39,11 @@ export interface PasswordResetVerification {
   expiresInSeconds: number;
 }
 
+export interface PasswordResetRequestResult {
+  accepted: boolean;
+  message: string;
+}
+
 export async function login(
   phone: string,
   password: string,
@@ -55,11 +60,14 @@ export async function login(
 export async function requestPasswordReset(
   phone: string,
   nic: string,
-): Promise<{ message: string }> {
-  return apiRequest<{ message: string }>("/auth/mobile/password-reset/request", {
-    method: "POST",
-    body: JSON.stringify({ phone, nic }),
-  });
+): Promise<PasswordResetRequestResult> {
+  return apiRequest<PasswordResetRequestResult>(
+    "/auth/mobile/password-reset/request",
+    {
+      method: "POST",
+      body: JSON.stringify({ phone, nic }),
+    },
+  );
 }
 
 export async function verifyPasswordReset(

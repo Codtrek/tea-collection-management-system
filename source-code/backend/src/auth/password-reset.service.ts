@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -24,6 +25,8 @@ export const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 export const PASSWORD_RESET_GRANT_TTL_SECONDS = 10 * 60;
 export const PASSWORD_RESET_REQUEST_MESSAGE =
   'If an eligible account exists, password reset instructions will be available shortly.';
+export const PASSWORD_RESET_INVALID_DETAILS_MESSAGE =
+  'The NIC number or mobile number is incorrect.';
 
 export const ISSUE_PASSWORD_RESET_OTP_SCRIPT = `
 if redis.call('EXISTS', KEYS[3]) == 1 then
@@ -99,13 +102,13 @@ export class PasswordResetService {
     this.hmacSecret = this.config.getOrThrow<string>('JWT_SECRET');
   }
 
-  async requestOtp(phone: string, nic: string): Promise<{ message: string }> {
+  async requestOtp(
+    phone: string,
+    nic: string,
+  ): Promise<{ accepted: true; message: string }> {
     const user = await this.findEligibleUserByPhoneAndNic(phone, nic);
     if (!user) {
-      await this.redisCall('check availability', () =>
-        this.redisService.client.ping(),
-      );
-      return { message: PASSWORD_RESET_REQUEST_MESSAGE };
+      throw new BadRequestException(PASSWORD_RESET_INVALID_DETAILS_MESSAGE);
     }
 
     const fingerprint = this.phoneFingerprint(phone);
@@ -132,7 +135,7 @@ export class PasswordResetService {
       this.logger.debug(`Development password reset OTP: ${code}`);
     }
 
-    return { message: PASSWORD_RESET_REQUEST_MESSAGE };
+    return { accepted: true, message: PASSWORD_RESET_REQUEST_MESSAGE };
   }
 
   async verifyOtp(

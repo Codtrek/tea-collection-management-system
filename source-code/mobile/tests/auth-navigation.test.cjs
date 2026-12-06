@@ -123,7 +123,11 @@ test("password recovery uses the mobile API client for request, verify, and conf
   global.fetch = async (url, options) => {
     requests.push({ url, options });
     const body = url.endsWith("/password-reset/request")
-      ? { message: "If an eligible account exists, instructions will be available shortly." }
+      ? {
+          accepted: true,
+          message:
+            "If an eligible account exists, instructions will be available shortly.",
+        }
       : url.endsWith("/password-reset/verify")
         ? { resetToken: "opaque-reset-token", expiresInSeconds: 600 }
         : { ok: true };
@@ -152,6 +156,7 @@ test("password recovery uses the mobile API client for request, verify, and conf
   assert.deepEqual(
     await api.requestPasswordReset("0771234567", "199001234567"),
     {
+      accepted: true,
       message:
         "If an eligible account exists, instructions will be available shortly.",
     },
@@ -195,5 +200,21 @@ test("password recovery uses the mobile API client for request, verify, and conf
         },
       },
     ],
+  );
+
+  global.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        statusCode: 400,
+        message: "The NIC number or mobile number is incorrect.",
+      }),
+      {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  await assert.rejects(
+    api.requestPasswordReset("0771234567", "199001234568"),
+    /The NIC number or mobile number is incorrect\./,
   );
 });
