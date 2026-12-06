@@ -217,4 +217,26 @@ test("password recovery uses the mobile API client for request, verify, and conf
     api.requestPasswordReset("0771234567", "199001234568"),
     /The NIC number or mobile number is incorrect\./,
   );
+
+  global.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        statusCode: 401,
+        message: "This account has been suspended. Contact an administrator.",
+      }),
+      {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  await assert.rejects(
+    api.requestPasswordReset("0771234567", "199001234567"),
+    (error) => {
+      assert.deepEqual(
+        client.getErrorMessages(error, "Unable to start password recovery."),
+        ["This account has been suspended. Contact an administrator."],
+      );
+      return true;
+    },
+  );
 });

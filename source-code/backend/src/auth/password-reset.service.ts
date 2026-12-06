@@ -18,6 +18,10 @@ import { normalizeNic } from '../employees/advance-schedule';
 import type { DbRole, User } from '../users/user.entity';
 import { UsersService } from '../users/users.service';
 import { RedisService } from '../redis/redis.service';
+import {
+  COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
+  ESTATE_ACCOUNT_SUSPENDED_MESSAGE,
+} from './auth-messages';
 
 export const PASSWORD_RESET_OTP_TTL_SECONDS = 5 * 60;
 export const PASSWORD_RESET_RESEND_COOLDOWN_SECONDS = 60;
@@ -106,8 +110,18 @@ export class PasswordResetService {
     phone: string,
     nic: string,
   ): Promise<{ accepted: true; message: string }> {
-    const user = await this.findEligibleUserByPhoneAndNic(phone, nic);
+    const user = await this.findUserByPhoneAndNic(phone, nic);
     if (!user) {
+      throw new BadRequestException(PASSWORD_RESET_INVALID_DETAILS_MESSAGE);
+    }
+    if (user.status === 'suspended') {
+      const message =
+        user.role === 'collection_agent'
+          ? COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE
+          : ESTATE_ACCOUNT_SUSPENDED_MESSAGE;
+      throw new UnauthorizedException(message);
+    }
+    if (user.status !== 'active') {
       throw new BadRequestException(PASSWORD_RESET_INVALID_DETAILS_MESSAGE);
     }
 
@@ -245,21 +259,23 @@ export class PasswordResetService {
     return { ok: true };
   }
 
-  private async findEligibleUserByPhoneAndNic(
+  private async findUserByPhoneAndNic(
     phone: string,
     nic: string,
   ): Promise<User | null> {
     const user = await this.usersService.findByPhone(phone);
     const submittedNic = normalizeNic(nic);
-    if (!user || !submittedNic || !(await this.isEligibleUser(user))) {
-      return null;
-    }
+    if (!user || !submittedNic) return null;
 
     const storedNic =
       user.role === 'collection_agent'
-        ? await this.agentDirectory.nicByUserId(user.id)
+        ? await this.agentDirectory.passwordResetNicByUserId(user.id)
         : await this.usersService.getPasswordResetNic(user.id, user.role);
-    return normalizeNic(storedNic) === submittedNic ? user : null;
+    if (normalizeNic(storedNic) !== submittedNic) return null;
+
+    if (user.status === 'suspended') return user;
+
+    return (await this.hasEligibleProfile(user)) ? user : null;
   }
 
   private async findEligibleUserByPhone(phone: string): Promise<User | null> {
@@ -270,6 +286,10 @@ export class PasswordResetService {
   private async isEligibleUser(user: User | null): Promise<boolean> {
     if (!user || user.status !== 'active') return false;
 
+    return this.hasEligibleProfile(user);
+  }
+
+  private async hasEligibleProfile(user: User): Promise<boolean> {
     switch (user.role) {
       case 'estate_owner':
         return Boolean(await this.usersService.getEstateOwnerProfile(user.id));

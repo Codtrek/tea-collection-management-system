@@ -2108,15 +2108,92 @@ The recovery flow now uses the real API end to end:
   canonicalization was added.
 - A valid request returns `accepted: true`; invalid/ineligible details return one generic 400
   message, “The NIC number or mobile number is incorrect.” The invalid path does not access Redis
-  or create OTP records. Redis OTP digests, expiry, attempt limits, resend cooldown, single-use
-  reset grants, password hashing, and session-token invalidation remain in the existing reset
-  service flow.
+  or create OTP records. If the matching eligible account is suspended, the service returns the
+  same role-specific suspension message as mobile login and does not access Redis. The Forgot
+  Password screen displays backend error messages through `getErrorMessages`.
+- Redis OTP digests, expiry, attempt limits, resend cooldown, single-use reset grants, password
+  hashing, and session-token invalidation remain in the existing reset service flow.
 
 Focused coverage includes all three eligible roles, profile-only NIC values, correct details,
 incorrect NIC, incorrect mobile number, both values incorrect, equivalent old/new NIC formats,
-DTO acceptance, and the mobile API client's request/verify/confirm HTTP payloads and rejected
-response. Production OTP delivery remains a separate infrastructure requirement; the existing
-service only logs codes in development.
+suspended active-identity rows, no OTP creation for suspended or incorrect identities, DTO
+acceptance, and the mobile API client's request/verify/confirm HTTP payloads plus generic and
+suspended error messages. Production OTP delivery remains a separate infrastructure requirement;
+the existing service only logs codes in development.
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Suspended collection-agent recovery error investigation (2026-12-06)
+
+**Root cause: backend account-status detection order, not mobile error handling.**
+
+The mobile Forgot Password screen sends the entered phone and NIC to
+`POST /auth/mobile/password-reset/request`. It navigates to OTP only when the response is accepted,
+and on an HTTP error it displays the message from the `ApiError`. The API client preserves the
+backend's `message` field. Therefore, the generic “The NIC number or mobile number is incorrect.”
+shown for this case is the backend's generic mismatch response; the mobile client is not replacing
+a suspension message.
+
+In `PasswordResetService.requestOtp()`, the suspension check is reached only after
+`findUserByPhoneAndNic()` returns a user. That lookup calls `hasEligibleProfile()` before it reads
+and compares the authoritative NIC. For collection agents, `hasEligibleProfile()` asks
+`AgentDirectoryService` for an active agent identity and role. Both the directory and
+`nicByUserId()` require the linked `employees` row to have `status = 'Active'` and the collection
+agent job role. If the employee is inactive or has left that role, the directory returns no
+eligible profile/NIC, `findUserByPhoneAndNic()` returns `null`, and `requestOtp()` throws the
+generic mismatch error before checking `users.status`.
+
+This state is produced by real deprovisioning paths: employee deactivation first sets
+`employees.status = 'Inactive'`; leaving the collection-agent role changes the employee role.
+`AgentProvisioningService.deprovision()` then sets the associated `users.status = 'suspended'`.
+Thus a correctly entered phone and NIC for a deprovisioned agent are hidden by the active-profile
+filter before the suspended account can be recognized. For a suspended account whose linked HR
+employee is still Active and still a collection agent, the current recovery service does reach
+the role-specific suspension response.
+
+This differs from mobile agent login: `AuthService.agentLoginWithUser()` verifies the password,
+then checks `users.status` and returns the collection-agent suspension message **before** checking
+the current active directory link. That is why login can report suspension for a deprovisioned
+agent while Forgot Password reports an identity mismatch.
+
+**Files requiring correction if implementing the fix:**
+
+- `password-reset.service.ts`: preserve the privacy boundary by validating the submitted NIC against
+  the HR record linked to the exact phone-matched account, including when that account has been
+  deprovisioned; only after the NIC matches should a suspended status produce the existing
+  suspension message. Invalid phone/NIC pairs must remain generic and must not reach OTP/Redis.
+- `agent-directory.service.ts`: its current `nicByUserId()` is intentionally limited to active
+  dispatch agents. Recovery needs an account-linked HR-NIC lookup that does not apply the active
+  dispatch eligibility filter, without weakening the directory methods used for dispatch/login.
+- `password-reset.service.spec.ts`: add coverage for suspended agents whose linked employee is
+  inactive and whose role has changed, verifying correct NIC returns the suspension message,
+  incorrect NIC remains generic, and neither path creates an OTP.
+
+No mobile source change is indicated: the API client and Forgot Password screen already preserve
+and display the backend response message. No application source files were changed during this
+investigation; this dated finding was appended to this note only.
+
+### Fix applied (2026-12-06)
+
+- Added `AgentDirectoryService.passwordResetNicByUserId()`, which reads the NIC from the exact
+  `employees.user_id` link without requiring an active status or current agent job role. The
+  existing active-agent directory and NIC methods remain unchanged.
+- Password recovery now looks up the account by the exact submitted phone, verifies the submitted
+  NIC against its authoritative profile, then returns the existing suspension message for a
+  matching suspended account. Active accounts still have to pass the existing eligible-profile
+  checks. Suspended and mismatched requests return before any Redis/OTP operation.
+- Regression tests cover inactive and re-roled HR records, incorrect NIC, active eligible agents,
+  exact linked-record lookup, and absence of Redis OTP records for suspended/mismatched requests.
 
 
 

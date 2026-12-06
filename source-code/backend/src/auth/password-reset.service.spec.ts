@@ -22,6 +22,10 @@ import {
   PasswordResetService,
   VERIFY_PASSWORD_RESET_OTP_SCRIPT,
 } from './password-reset.service';
+import {
+  COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
+  ESTATE_ACCOUNT_SUSPENDED_MESSAGE,
+} from './auth-messages';
 
 type StoredValue = { value: string; expiresAt: number };
 
@@ -177,6 +181,11 @@ function harness(
       .mockResolvedValue(
         options.agentNic === undefined ? TEST_NIC : options.agentNic,
       ),
+    passwordResetNicByUserId: jest
+      .fn()
+      .mockResolvedValue(
+        options.agentNic === undefined ? TEST_NIC : options.agentNic,
+      ),
   };
   const redis = new FakeRedis();
   const config = {
@@ -252,13 +261,97 @@ describe('PasswordResetService', () => {
       if (role === 'collection_agent') {
         expect(agentDirectory.byUserId).toHaveBeenCalledWith(21);
         expect(agentDirectory.roleByUserId).toHaveBeenCalledWith(21);
-        expect(agentDirectory.nicByUserId).toHaveBeenCalledWith(21);
+        expect(agentDirectory.passwordResetNicByUserId).toHaveBeenCalledWith(21);
         expect(usersService.getPasswordResetNic).not.toHaveBeenCalled();
       } else {
         expect(usersService.getPasswordResetNic).toHaveBeenCalledWith(21, role);
       }
     },
   );
+
+  it('returns the suspension message for an inactive agent employee with the correct NIC', async () => {
+    const { service, agentDirectory, redis } = harness({
+      role: 'collection_agent',
+      status: 'suspended',
+    });
+    agentDirectory.byUserId.mockResolvedValue(null);
+    agentDirectory.roleByUserId.mockResolvedValue(null);
+
+    await expect(service.requestOtp(TEST_PHONE, TEST_NIC)).rejects.toThrow(
+      new UnauthorizedException(COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE),
+    );
+
+    expect(agentDirectory.passwordResetNicByUserId).toHaveBeenCalledWith(21);
+    expect(agentDirectory.byUserId).not.toHaveBeenCalled();
+    expect(agentDirectory.roleByUserId).not.toHaveBeenCalled();
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(redis.values.size).toBe(0);
+  });
+
+  it('returns the suspension message when a suspended agent employee has changed roles', async () => {
+    const { service, agentDirectory, redis } = harness({
+      role: 'collection_agent',
+      status: 'suspended',
+    });
+    agentDirectory.byUserId.mockResolvedValue(null);
+    agentDirectory.roleByUserId.mockResolvedValue(null);
+
+    await expect(service.requestOtp(TEST_PHONE, TEST_NIC)).rejects.toThrow(
+      new UnauthorizedException(COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE),
+    );
+
+    expect(agentDirectory.passwordResetNicByUserId).toHaveBeenCalledWith(21);
+    expect(agentDirectory.byUserId).not.toHaveBeenCalled();
+    expect(agentDirectory.roleByUserId).not.toHaveBeenCalled();
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(redis.values.size).toBe(0);
+  });
+
+  it('keeps suspended agent NIC mismatches generic and does not issue an OTP', async () => {
+    const { service, agentDirectory, redis } = harness({
+      role: 'collection_agent',
+      status: 'suspended',
+    });
+    agentDirectory.byUserId.mockResolvedValue(null);
+    agentDirectory.roleByUserId.mockResolvedValue(null);
+
+    await expect(service.requestOtp(TEST_PHONE, DIFFERENT_NIC)).rejects.toThrow(
+      new BadRequestException(PASSWORD_RESET_INVALID_DETAILS_MESSAGE),
+    );
+
+    expect(agentDirectory.passwordResetNicByUserId).toHaveBeenCalledWith(21);
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(redis.values.size).toBe(0);
+  });
+
+  it.each([
+    ['estate_owner', ESTATE_ACCOUNT_SUSPENDED_MESSAGE],
+    ['estate_manager', ESTATE_ACCOUNT_SUSPENDED_MESSAGE],
+    ['collection_agent', COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE],
+  ] as const)(
+    'returns the matching login suspension message for a suspended %s with correct details',
+    async (role, message) => {
+      const { service, redis } = harness({ role, status: 'suspended' });
+
+      await expect(service.requestOtp(TEST_PHONE, TEST_NIC)).rejects.toThrow(
+        new UnauthorizedException(message),
+      );
+
+      expect(redis.eval).not.toHaveBeenCalled();
+      expect(redis.values.size).toBe(0);
+    },
+  );
+
+  it('uses the generic mismatch response when a suspended account has an incorrect NIC', async () => {
+    const { service, redis } = harness({ status: 'suspended' });
+
+    await expect(service.requestOtp(TEST_PHONE, DIFFERENT_NIC)).rejects.toThrow(
+      new BadRequestException(PASSWORD_RESET_INVALID_DETAILS_MESSAGE),
+    );
+
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(redis.values.size).toBe(0);
+  });
 
   it('uses the exact stored phone string and returns a generic rejection for unknown or ineligible accounts', async () => {
     const unknown = harness({ userExists: false });

@@ -24,6 +24,10 @@ import { signAgentToken } from './agent-session';
 import type { JwtPayload } from './jwt-payload.interface';
 import type { RegisterEstateManagerDto } from './dto/register-estate-manager.dto';
 import { toAppRole, toPortalRole, type AppRole } from './role-map';
+import {
+  COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
+  ESTATE_ACCOUNT_SUSPENDED_MESSAGE,
+} from './auth-messages';
 
 export interface PublicUser {
   id: string;
@@ -368,9 +372,7 @@ export class AuthService {
     await this.verifyPassword(user, password);
 
     if (user.status === 'suspended') {
-      throw new UnauthorizedException(
-        'This account has been suspended. Contact an administrator.',
-      );
+      throw new UnauthorizedException(ESTATE_ACCOUNT_SUSPENDED_MESSAGE);
     }
 
     await this.usersService.markLogin(user.id);
@@ -456,7 +458,7 @@ export class AuthService {
 
     if (user.status === 'suspended') {
       throw new UnauthorizedException(
-        'This account has been suspended. Contact your factory.',
+        COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
       );
     }
 
