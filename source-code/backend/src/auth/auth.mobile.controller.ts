@@ -55,7 +55,7 @@ export class AuthMobileController {
   @HttpCode(HttpStatus.ACCEPTED)
   @Post('password-reset/request')
   requestPasswordReset(@Body() dto: RequestPasswordResetDto) {
-    return this.passwordResetService.requestOtp(dto.phone);
+    return this.passwordResetService.requestOtp(dto.phone, dto.nic);
   }
 
   @Post('password-reset/verify')

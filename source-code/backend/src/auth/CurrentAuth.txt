@@ -2013,6 +2013,80 @@ there is no Redis-backed Forgot Password implementation. The supported conclusio
 OTP has a particular Redis key, TTL, attempt limit, or resend rule: **none of those recovery
 controls currently exists in code**.
 
+## Password recovery NIC/phone mismatch investigation (2026-12-06)
+
+The reported mismatch has two independent causes:
+
+1. **The current mobile screen rejects real accounts locally before calling the backend.**
+   `mobile/src/app/auth/forgot-password.tsx` calls `findRecoveryUserMatch()` and, if there is no
+   match, displays “NIC number and phone number do not match any single account.” It never calls
+   `POST /auth/mobile/password-reset/request`. `mobile/src/utils/passwordRecoveryMatch.ts`
+   searches only the four bundled `RECOVERY_MOCK_USERS` entries. Any real account not equal to one
+   of those example pairs will get the mismatch regardless of what is stored in the database.
+   The mobile `PasswordRecoveryContext` only saves the matched mock user's phone/type for the
+   subsequent demo flow.
+
+2. **The backend recovery check reads `users.nic`, but some supported account-creation paths do
+   not put the NIC there.** The recovery service loads a user by phone, then does the exact
+   comparison `user?.nic === nic`; it does not join the account's profile table. `User` maps
+   nullable `users.nic` (`VARCHAR(12)`), and the backend baseline schema includes that column.
+   However, portal-created estate owners go through `EstatesService.create()` →
+   `UsersService.createUser(phone, role, name)`, which does not accept or set a NIC; the NIC is
+   saved to `tea_estate_owners.nic` instead. Collection-agent provisioning similarly creates a
+   `users` row without NIC and stores the NIC in `factory_employees.nic` (and the HR employee
+   record). The seed inserts users without NIC and stores estate-owner NICs on
+   `tea_estate_owners`. For these accounts `findByPhone()` can retrieve the correct unique user
+   row, but `user.nic` is null, so the valid NIC comparison always fails. Mobile self-registration
+   and estate-manager registration do write `users.nic`, which explains why this can vary by
+   account provenance.
+
+### Matching and schema details
+
+- `UsersService.findByPhone(phone)` is an exact TypeORM equality query on unique `users.phone`;
+  it does not normalize whitespace, punctuation, or `+94`/`94` versus local `0` forms. The reset
+  service also uses the submitted phone unchanged for lookup and OTP fingerprinting. The mobile
+  mock helper normalizes phone separators and country prefixes first, but this normalization is
+  not used by the backend endpoint. A formatting difference can therefore prevent the backend
+  from finding a row; the phone query itself is correctly keyed if the supplied string matches the
+  stored `users.phone`.
+- NIC comparison is also exact. The mobile helper removes spaces and uppercases NIC input; the
+  backend DTO accepts only uppercase `V`/`X` for old NICs and the service does not normalize or
+  equate old and new NIC representations. The existing `employees/advance-schedule.ts` contains
+  a tested old/new NIC normalizer, but password recovery does not use it.
+- `database/init.sql`'s `CREATE TABLE users` omits `nic`, although `users/user.entity.ts` and
+  `backend/src/migrations/baseline.sql` include `users.nic`. A database created from `init.sql`
+  alone is therefore inconsistent with the entity; deployments where the column is absent may
+  fail the TypeORM user query rather than reach the ordinary mismatch branch. No NIC-adding
+  migration was found in the backend migrations.
+- Backend hardcoded NIC values are test fixtures (`TEST_NIC`/`DIFFERENT_NIC` in
+  `auth/password-reset.service.spec.ts`) and synthetic seed records, not values used by the
+  production comparison. The service test always places `TEST_NIC` directly on the fake User, so
+  it misses the profile-only NIC case. The four mobile mock NIC/phone pairs are the hardcoded
+  values that directly cause the current UI error.
+
+### Files requiring correction
+
+- `source-code/mobile/src/app/auth/forgot-password.tsx` and
+  `source-code/mobile/src/utils/passwordRecoveryMatch.ts`: remove local mock identity gating and
+  submit the entered phone/NIC to the real request endpoint.
+- `source-code/backend/src/auth/password-reset.service.ts`: compare against the account's
+  authoritative NIC for each eligible role (or consistently populate `users.nic`) and normalize
+  equivalent NIC/phone formats before matching.
+- Keep account storage consistent in `source-code/backend/src/estates/estates.service.ts`,
+  `source-code/backend/src/users/users.service.ts`, and
+  `source-code/backend/src/dispatch/agent-provisioning.service.ts` if choosing to make
+  `users.nic` authoritative; update `source-code/backend/src/seed.ts` to match. Add coverage in
+  `source-code/backend/src/auth/password-reset.service.spec.ts` for profile-only NICs and
+  equivalent input formats.
+- `source-code/database/init.sql`: add the missing `users.nic` definition and matching uniqueness
+  constraint if this file remains a supported fresh-database bootstrap.
+
+**Conclusion:** the exact visible “do not match” message is currently produced by the mobile
+mock-list check, without any backend/database lookup. Once that UI gate is replaced, portal-created
+estate owners and provisioned agents would still fail backend matching because their NIC is stored
+on a related profile row while recovery checks only nullable `users.nic`; exact-format comparison
+is a further issue.
+
 
 
 

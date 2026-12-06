@@ -98,8 +98,8 @@ export class PasswordResetService {
     this.hmacSecret = this.config.getOrThrow<string>('JWT_SECRET');
   }
 
-  async requestOtp(phone: string): Promise<{ message: string }> {
-    const user = await this.findEligibleUserByPhone(phone);
+  async requestOtp(phone: string, nic: string): Promise<{ message: string }> {
+    const user = await this.findEligibleUserByPhoneAndNic(phone, nic);
     if (!user) {
       await this.redisCall('check availability', () =>
         this.redisService.client.ping(),
@@ -239,6 +239,14 @@ export class PasswordResetService {
     });
 
     return { ok: true };
+  }
+
+  private async findEligibleUserByPhoneAndNic(
+    phone: string,
+    nic: string,
+  ): Promise<User | null> {
+    const user = await this.usersService.findByPhone(phone);
+    return user?.nic === nic && (await this.isEligibleUser(user)) ? user : null;
   }
 
   private async findEligibleUserByPhone(phone: string): Promise<User | null> {

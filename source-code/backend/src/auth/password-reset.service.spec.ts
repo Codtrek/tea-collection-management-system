@@ -23,6 +23,10 @@ import {
 
 type StoredValue = { value: string; expiresAt: number };
 
+const TEST_PHONE = '0777000021';
+const TEST_NIC = '199001234567';
+const DIFFERENT_NIC = '199001234568';
+
 class FakeRedis {
   readonly values = new Map<string, StoredValue>();
 
@@ -129,6 +133,7 @@ function harness(
   options: {
     role?: User['role'];
     status?: User['status'];
+    nic?: string | null;
     nodeEnv?: string;
     userExists?: boolean;
   } = {},
@@ -137,6 +142,7 @@ function harness(
     id: 21,
     name: 'Mobile User',
     phone: '0777000021',
+    nic: options.nic === undefined ? TEST_NIC : options.nic,
     role: options.role ?? 'estate_owner',
     status: options.status ?? 'active',
     token_version: 4,
@@ -211,7 +217,7 @@ describe('PasswordResetService', () => {
         role,
       });
 
-      const result = await service.requestOtp('0777000021');
+      const result = await service.requestOtp(TEST_PHONE, TEST_NIC);
 
       expect(result).toEqual({ message: PASSWORD_RESET_REQUEST_MESSAGE });
       expect(usersService.findByPhone).toHaveBeenCalledWith('0777000021');
@@ -237,12 +243,12 @@ describe('PasswordResetService', () => {
     const unknown = harness({ userExists: false });
     const ineligible = harness({ role: 'factory_officer' });
 
-    await expect(unknown.service.requestOtp(' 0777000021')).resolves.toEqual({
-      message: PASSWORD_RESET_REQUEST_MESSAGE,
-    });
-    await expect(ineligible.service.requestOtp('0777000021')).resolves.toEqual({
-      message: PASSWORD_RESET_REQUEST_MESSAGE,
-    });
+    await expect(
+      unknown.service.requestOtp(' 0777000021', TEST_NIC),
+    ).resolves.toEqual({ message: PASSWORD_RESET_REQUEST_MESSAGE });
+    await expect(
+      ineligible.service.requestOtp(TEST_PHONE, TEST_NIC),
+    ).resolves.toEqual({ message: PASSWORD_RESET_REQUEST_MESSAGE });
 
     expect(unknown.usersService.findByPhone).toHaveBeenCalledWith(
       ' 0777000021',
@@ -253,9 +259,22 @@ describe('PasswordResetService', () => {
     expect(ineligible.redis.eval).not.toHaveBeenCalled();
   });
 
+  it('does not issue an OTP when the NIC does not belong to the submitted phone', async () => {
+    const { service, usersService, redis } = harness();
+
+    await expect(
+      service.requestOtp(TEST_PHONE, DIFFERENT_NIC),
+    ).resolves.toEqual({ message: PASSWORD_RESET_REQUEST_MESSAGE });
+
+    expect(usersService.findByPhone).toHaveBeenCalledWith(TEST_PHONE);
+    expect(usersService.getEstateOwnerProfile).not.toHaveBeenCalled();
+    expect(redis.eval.mock.calls).toHaveLength(0);
+    expect(redis.ping.mock.calls).toHaveLength(1);
+  });
+
   it('stores only an HMAC digest with five-minute OTP and 60-second resend expiries', async () => {
     const { service, redis } = harness();
-    const response = await service.requestOtp('0777000021');
+    const response = await service.requestOtp(TEST_PHONE, TEST_NIC);
     const code = developmentCode();
     const otpEntry = [...redis.values.entries()].find(([key]) =>
       key.includes(':otp:'),
@@ -282,21 +301,21 @@ describe('PasswordResetService', () => {
   it('does not log the OTP outside development mode', async () => {
     const { service } = harness({ nodeEnv: 'production' });
 
-    await service.requestOtp('0777000021');
+    await service.requestOtp(TEST_PHONE, TEST_NIC);
 
     expect(debugSpy).not.toHaveBeenCalled();
   });
 
   it('blocks resend attempts during the 60-second cooldown without changing the first OTP', async () => {
     const { service, redis } = harness();
-    await service.requestOtp('0777000021');
+    await service.requestOtp(TEST_PHONE, TEST_NIC);
     const firstCode = developmentCode();
     const otpKey = [...redis.values.keys()].find((key) =>
       key.includes(':otp:'),
     )!;
     const firstDigest = redis.read(otpKey);
 
-    await expect(service.requestOtp('0777000021')).resolves.toEqual({
+    await expect(service.requestOtp(TEST_PHONE, TEST_NIC)).resolves.toEqual({
       message: PASSWORD_RESET_REQUEST_MESSAGE,
     });
 
@@ -308,7 +327,7 @@ describe('PasswordResetService', () => {
   it('rejects an OTP after its five-minute expiry', async () => {
     jest.useFakeTimers();
     const { service } = harness();
-    await service.requestOtp('0777000021');
+    await service.requestOtp(TEST_PHONE, TEST_NIC);
     const code = developmentCode();
     jest.advanceTimersByTime(PASSWORD_RESET_OTP_TTL_SECONDS * 1000 + 1);
 
@@ -319,7 +338,7 @@ describe('PasswordResetService', () => {
 
   it('allows at most five incorrect OTP attempts and consumes the code on the fifth', async () => {
     const { service, redis } = harness();
-    await service.requestOtp('0777000021');
+    await service.requestOtp(TEST_PHONE, TEST_NIC);
     const code = developmentCode();
 
     for (let attempt = 0; attempt < PASSWORD_RESET_MAX_ATTEMPTS; attempt++) {
@@ -336,7 +355,7 @@ describe('PasswordResetService', () => {
 
   it('issues a short-lived reset token once and prevents OTP replay', async () => {
     const { service, redis } = harness();
-    await service.requestOtp('0777000021');
+    await service.requestOtp(TEST_PHONE, TEST_NIC);
     const code = developmentCode();
 
     const verified = await service.verifyOtp('0777000021', code);
@@ -357,7 +376,7 @@ describe('PasswordResetService', () => {
   it('rejects a reset token after its ten-minute expiry', async () => {
     jest.useFakeTimers();
     const { service, usersService } = harness();
-    await service.requestOtp('0777000021');
+    await service.requestOtp(TEST_PHONE, TEST_NIC);
     const { resetToken } = await service.verifyOtp(
       '0777000021',
       developmentCode(),
@@ -372,7 +391,7 @@ describe('PasswordResetService', () => {
 
   it('hashes the new password, clears lockout state, bumps sessions, and consumes the reset token once', async () => {
     const { service, usersService, redis } = harness();
-    await service.requestOtp('0777000021');
+    await service.requestOtp(TEST_PHONE, TEST_NIC);
     const { resetToken } = await service.verifyOtp(
       '0777000021',
       developmentCode(),
@@ -418,19 +437,19 @@ describe('PasswordResetService', () => {
   it('fails closed and returns a service-unavailable error when Redis fails', async () => {
     const request = harness();
     request.redis.eval.mockRejectedValueOnce(new Error('redis down'));
-    await expect(request.service.requestOtp('0777000021')).rejects.toThrow(
-      ServiceUnavailableException,
-    );
+    await expect(
+      request.service.requestOtp(TEST_PHONE, TEST_NIC),
+    ).rejects.toThrow(ServiceUnavailableException);
 
     const unknownRequest = harness({ userExists: false });
     unknownRequest.redis.ping.mockRejectedValueOnce(new Error('redis down'));
     await expect(
-      unknownRequest.service.requestOtp('0777000021'),
+      unknownRequest.service.requestOtp(TEST_PHONE, TEST_NIC),
     ).rejects.toThrow(ServiceUnavailableException);
 
     const verification = harness();
     verification.redis.get.mockRejectedValueOnce(new Error('redis down'));
-    await verification.service.requestOtp('0777000021');
+    await verification.service.requestOtp(TEST_PHONE, TEST_NIC);
     await expect(
       verification.service.verifyOtp('0777000021', developmentCode()),
     ).rejects.toThrow(ServiceUnavailableException);

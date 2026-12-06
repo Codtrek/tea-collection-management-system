@@ -66,7 +66,10 @@ describe('AuthMobileController', () => {
     );
 
     await expect(
-      controller.requestPasswordReset({ phone: '0777000016' }),
+      controller.requestPasswordReset({
+        phone: '0777000016',
+        nic: '199001234567',
+      }),
     ).resolves.toEqual({ message: 'generic' });
     await expect(
       controller.verifyPasswordReset({
@@ -83,7 +86,10 @@ describe('AuthMobileController', () => {
       }),
     ).resolves.toEqual({ ok: true });
 
-    expect(passwordResetService.requestOtp).toHaveBeenCalledWith('0777000016');
+    expect(passwordResetService.requestOtp).toHaveBeenCalledWith(
+      '0777000016',
+      '199001234567',
+    );
     expect(passwordResetService.verifyOtp).toHaveBeenCalledWith(
       '0777000016',
       '012345',
