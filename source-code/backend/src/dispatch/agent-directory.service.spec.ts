@@ -27,6 +27,16 @@ describe('AgentDirectoryService — agents are driven by EMPLOYEES', () => {
     expect(await h.directory.roleByUserId(h.uid(2))).toBeNull();
   });
 
+  it('reads the NIC from the linked active HR employee record', async () => {
+    const h = buildHarness();
+    h.setEmployee(2, { nic: '853202937V' });
+
+    expect(await h.directory.nicByUserId(h.uid(2))).toBe('853202937V');
+
+    h.setEmployee(2, { status: 'Inactive' });
+    expect(await h.directory.nicByUserId(h.uid(2))).toBeNull();
+  });
+
   it.each(['Inactive', 'Suspended'] as const)(
     'excludes a %s employee',
     async (status) => {

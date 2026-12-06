@@ -10,6 +10,8 @@ import { AuthMobileController } from './auth.mobile.controller';
 import { AuthModule } from './auth.module';
 import type { AuthService } from './auth.service';
 import type { PasswordResetService } from './password-reset.service';
+import { validate } from 'class-validator';
+import { RequestPasswordResetDto } from './dto/request-password-reset.dto';
 
 type ControllerType = {
   name: string;
@@ -23,6 +25,18 @@ function paths(metadata: unknown): string[] {
 }
 
 describe('AuthMobileController', () => {
+  it.each(['853202937v', ' 853202937V ', '198532002937'])(
+    'accepts normalized old/new NIC input %s',
+    async (nic) => {
+      const dto = Object.assign(new RequestPasswordResetDto(), {
+        phone: '0777000016',
+        nic,
+      });
+
+      await expect(validate(dto)).resolves.toHaveLength(0);
+    },
+  );
+
   it('delegates mobile login to role-aware AuthService.mobileLogin', async () => {
     const result = {
       accessToken: 'agent-token',

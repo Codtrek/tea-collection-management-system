@@ -7,7 +7,7 @@ export class RequestPasswordResetDto {
   phone: string;
 
   @IsString()
-  @Matches(/^(?:\d{9}[VX]|\d{12})$/, {
+  @Matches(/^\s*(?:\d{9}[VX]|\d{12})\s*$/i, {
     message: 'NIC must be a valid old or new Sri Lankan NIC number',
   })
   nic: string;

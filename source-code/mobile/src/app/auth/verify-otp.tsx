@@ -3,13 +3,22 @@ import { StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { getAuthPalette } from "@/components/auth/authTheme";
-import { MobileAuthAction, MobileAuthSubmit } from "@/components/auth/MobileAuthControls";
+import {
+  MobileAuthAction,
+  MobileAuthError,
+  MobileAuthSubmit,
+} from "@/components/auth/MobileAuthControls";
 import MobileLoginScreen from "@/components/auth/MobileLoginScreen";
 import PasswordRecoveryCodeField from "@/components/auth/PasswordRecoveryCodeField";
 import AppText from "@/components/ui/AppText";
 import { usePasswordRecovery } from "@/context/PasswordRecoveryContext";
 import { useTheme } from "@/hooks/use-theme";
 import { spacing } from "@/theme";
+import {
+  requestPasswordReset,
+  verifyPasswordReset,
+} from "../services/api/auth.api";
+import { getErrorMessages } from "../services/api/client";
 
 function formatCountdown(seconds: number) {
   const minutes = Math.floor(seconds / 60);
@@ -19,11 +28,15 @@ function formatCountdown(seconds: number) {
 
 export default function VerifyOtpScreen() {
   const router = useRouter();
-  const { phoneNumber, userType } = usePasswordRecovery();
+  const { phoneNumber, nic, userType, setResetToken } =
+    usePasswordRecovery();
   const { isDark } = useTheme();
   const palette = getAuthPalette(isDark);
   const [otp, setOtp] = useState("");
   const [otpError, setOtpError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
   const [countdown, setCountdown] = useState(60);
   const [resendMessage, setResendMessage] = useState("");
 
@@ -38,28 +51,54 @@ export default function VerifyOtpScreen() {
     return () => clearTimeout(timer);
   }, [countdown]);
 
-  function handleVerify() {
+  async function handleVerify() {
     if (!/^\d{6}$/.test(otp)) {
       setOtpError("Enter the 6-digit verification code.");
       return;
     }
 
     setOtpError("");
-    // Temporary UI mock: accept any six-digit code until an OTP API is added.
-    router.push("/auth/reset-password");
+    setFormError("");
+    try {
+      setLoading(true);
+      const result = await verifyPasswordReset(phoneNumber, otp);
+      setResetToken(result.resetToken);
+      router.push("/auth/reset-password");
+    } catch (error) {
+      setFormError(
+        getErrorMessages(error, "Unable to verify the code. Please try again.")
+          .join("\n"),
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function handleResend() {
-    if (countdown > 0) {
+  async function handleResend() {
+    if (countdown > 0 || resending) {
       return;
     }
 
-    // Temporary UI mock: restart the timer without sending an SMS.
-    setCountdown(60);
     setResendMessage("");
+    setFormError("");
+    try {
+      setResending(true);
+      await requestPasswordReset(phoneNumber, nic);
+      setCountdown(60);
+      setResendMessage(
+        "If an eligible account exists, a new verification code will be available shortly.",
+      );
+    } catch (error) {
+      setFormError(
+        getErrorMessages(error, "Unable to resend the code. Please try again.")
+          .join("\n"),
+      );
+    } finally {
+      setResending(false);
+    }
   }
 
-  if (!phoneNumber) {
+  if (!phoneNumber || !nic) {
     return (
       <MobileLoginScreen
         headerAlignment="top-left"
@@ -80,7 +119,7 @@ export default function VerifyOtpScreen() {
     <MobileLoginScreen
       headerAlignment="top-left"
       title="Verify your number"
-      subtitle={`Enter the verification code sent to ${maskedNumber}.`}
+      subtitle={`Enter the 6-digit verification code for ${maskedNumber}.`}
     >
       <PasswordRecoveryCodeField
         value={otp}
@@ -91,12 +130,23 @@ export default function VerifyOtpScreen() {
         }}
       />
 
-      <MobileAuthSubmit title="Verify code" onPress={handleVerify} />
+      <MobileAuthError message={formError} />
+      <MobileAuthSubmit
+        title="Verify code"
+        loading={loading}
+        onPress={handleVerify}
+      />
 
       <View style={styles.actions}>
         <MobileAuthAction
-          title={countdown > 0 ? `Resend code in ${formatCountdown(countdown)}` : "Resend code"}
-          disabled={countdown > 0}
+          title={
+            resending
+              ? "Sending code..."
+              : countdown > 0
+                ? `Resend code in ${formatCountdown(countdown)}`
+                : "Resend code"
+          }
+          disabled={countdown > 0 || resending}
           onPress={handleResend}
         />
         <MobileAuthAction
@@ -118,7 +168,7 @@ export default function VerifyOtpScreen() {
         variant="bodySmall"
         style={[styles.note, { color: palette.textSecondary }]}
       >
-        
+        {resendMessage}
       </AppText>
     </MobileLoginScreen>
   );

@@ -13,6 +13,7 @@ import {
 } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
+import { normalizeNic } from '../employees/advance-schedule';
 import type { DbRole, User } from '../users/user.entity';
 import { UsersService } from '../users/users.service';
 import { RedisService } from '../redis/redis.service';
@@ -246,7 +247,16 @@ export class PasswordResetService {
     nic: string,
   ): Promise<User | null> {
     const user = await this.usersService.findByPhone(phone);
-    return user?.nic === nic && (await this.isEligibleUser(user)) ? user : null;
+    const submittedNic = normalizeNic(nic);
+    if (!user || !submittedNic || !(await this.isEligibleUser(user))) {
+      return null;
+    }
+
+    const storedNic =
+      user.role === 'collection_agent'
+        ? await this.agentDirectory.nicByUserId(user.id)
+        : await this.usersService.getPasswordResetNic(user.id, user.role);
+    return normalizeNic(storedNic) === submittedNic ? user : null;
   }
 
   private async findEligibleUserByPhone(phone: string): Promise<User | null> {

@@ -2,15 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 
-import { MobileAuthPasswordField, MobileAuthSubmit } from "@/components/auth/MobileAuthControls";
+import {
+  MobileAuthError,
+  MobileAuthPasswordField,
+  MobileAuthSubmit,
+} from "@/components/auth/MobileAuthControls";
 import MobileLoginScreen, { AuthScrollGroup } from "@/components/auth/MobileLoginScreen";
 import PasswordRecoveryConfirmation from "@/components/auth/PasswordRecoveryConfirmation";
-import AppText from "@/components/ui/AppText";
 import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
 import { usePasswordRecovery } from "@/context/PasswordRecoveryContext";
-import { useTheme } from "@/hooks/use-theme";
 import { spacing } from "@/theme";
 import { getPasswordRecoveryLoginHref } from "@/utils/passwordRecovery";
+import { confirmPasswordReset } from "../services/api/auth.api";
+import { getErrorMessages } from "../services/api/client";
 
 interface PasswordErrors {
   newPassword?: string;
@@ -19,8 +23,8 @@ interface PasswordErrors {
 
 export default function ResetPasswordScreen() {
   const router = useRouter();
-  const { userType, clearRecovery } = usePasswordRecovery();
-  const { colors: theme } = useTheme();
+  const { userType, phoneNumber, resetToken, clearRecovery } =
+    usePasswordRecovery();
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [confirmPasswordTouched, setConfirmPasswordTouched] = useState(false);
@@ -28,7 +32,9 @@ export default function ResetPasswordScreen() {
   const [passwordFocusTick, setPasswordFocusTick] = useState(0);
   const [confirmPasswordFocusTick, setConfirmPasswordFocusTick] = useState(0);
   const [errors, setErrors] = useState<PasswordErrors>({});
-  const [demoComplete, setDemoComplete] = useState(false);
+  const [resetComplete, setResetComplete] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [loading, setLoading] = useState(false);
   const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const passwordsMismatch = confirmPassword !== "" && confirmPassword !== newPassword;
 
@@ -53,8 +59,9 @@ export default function ResetPasswordScreen() {
     router.replace(loginHref);
   }
 
-  function handleResetPassword() {
+  async function handleResetPassword() {
     setConfirmPasswordTouched(true);
+    setFormError("");
     const nextErrors: PasswordErrors = {};
     if (!newPassword) {
       nextErrors.newPassword = "Create a password.";
@@ -69,16 +76,38 @@ export default function ResetPasswordScreen() {
     }
 
     setErrors(nextErrors);
-    if (passwordsMismatch || Object.keys(nextErrors).length > 0 || !userType) {
+    if (
+      passwordsMismatch ||
+      Object.keys(nextErrors).length > 0 ||
+      !userType ||
+      !resetToken
+    ) {
       return;
     }
 
-    // Temporary UI mock: no password is stored or changed by this screen.
-    setDemoComplete(true);
-    redirectTimer.current = setTimeout(returnToLogin, 900);
+    try {
+      setLoading(true);
+      await confirmPasswordReset(
+        phoneNumber,
+        resetToken,
+        newPassword,
+        confirmPassword,
+      );
+      setResetComplete(true);
+      redirectTimer.current = setTimeout(returnToLogin, 900);
+    } catch (error) {
+      setFormError(
+        getErrorMessages(
+          error,
+          "Unable to update your password. Please try again.",
+        ).join("\n"),
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
-  if (!userType) {
+  if (!userType || !phoneNumber || !resetToken) {
     return (
       <MobileLoginScreen
         headerAlignment="top-left"
@@ -93,8 +122,8 @@ export default function ResetPasswordScreen() {
     );
   }
 
-  if (demoComplete) {
-    return <PasswordRecoveryConfirmation status="demo" onBackToLogin={returnToLogin} />;
+  if (resetComplete) {
+    return <PasswordRecoveryConfirmation onBackToLogin={returnToLogin} />;
   }
 
   return (
@@ -160,7 +189,12 @@ export default function ResetPasswordScreen() {
         </AuthScrollGroup>
       </View>
 
-      <MobileAuthSubmit title="Update password" onPress={handleResetPassword} />
+      <MobileAuthError message={formError} />
+      <MobileAuthSubmit
+        title="Update password"
+        loading={loading}
+        onPress={handleResetPassword}
+      />
     </MobileLoginScreen>
   );
 }

@@ -78,6 +78,18 @@ test("password-recovery return links use shared login and preserve every role", 
   }
 });
 
+test("password recovery NIC validation normalizes case and the old/new NIC equivalent", () => {
+  const {
+    getPasswordRecoveryNicError,
+    normalizePasswordRecoveryNic,
+  } = loadTypeScriptModule("src/utils/passwordRecoveryValidation.ts");
+
+  assert.equal(normalizePasswordRecoveryNic(" 853202937v "), "853202937V");
+  assert.equal(getPasswordRecoveryNicError(" 853202937v "), undefined);
+  assert.equal(getPasswordRecoveryNicError("198532002937"), undefined);
+  assert.equal(getPasswordRecoveryNicError("not-a-nic"), "Enter a valid old or new NIC number.");
+});
+
 test("the mobile login API sends every role through the shared endpoint", async () => {
   const calls = [];
   const api = loadTypeScriptModule("src/app/services/api/auth.api.ts", {
@@ -103,4 +115,85 @@ test("the mobile login API sends every role through the shared endpoint", async 
       },
     ],
   ]);
+});
+
+test("password recovery uses the mobile API client for request, verify, and confirm", async (t) => {
+  const requests = [];
+  const originalFetch = global.fetch;
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    const body = url.endsWith("/password-reset/request")
+      ? { message: "If an eligible account exists, instructions will be available shortly." }
+      : url.endsWith("/password-reset/verify")
+        ? { resetToken: "opaque-reset-token", expiresInSeconds: 600 }
+        : { ok: true };
+    const status = url.endsWith("/password-reset/request") ? 202 : 200;
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  t.after(() => {
+    global.fetch = originalFetch;
+  });
+
+  const client = loadTypeScriptModule("src/app/services/api/client.ts", {
+    "expo-constants": {
+      default: { expoConfig: { hostUri: "127.0.0.1:8081" } },
+    },
+    "@/utils/collectorSession": {
+      getCollectorSession: async () => null,
+    },
+  });
+  const api = loadTypeScriptModule("src/app/services/api/auth.api.ts", {
+    "./client": client,
+  });
+
+  assert.deepEqual(
+    await api.requestPasswordReset("0771234567", "199001234567"),
+    {
+      message:
+        "If an eligible account exists, instructions will be available shortly.",
+    },
+  );
+  assert.deepEqual(await api.verifyPasswordReset("0771234567", "123456"), {
+    resetToken: "opaque-reset-token",
+    expiresInSeconds: 600,
+  });
+  assert.deepEqual(await api.confirmPasswordReset(
+    "0771234567",
+    "opaque-reset-token",
+    "new-password",
+    "new-password",
+  ), { ok: true });
+
+  assert.deepEqual(
+    requests.map(({ url, options }) => ({
+      url,
+      method: options.method,
+      body: JSON.parse(options.body),
+    })),
+    [
+      {
+        url: "http://localhost:3001/auth/mobile/password-reset/request",
+        method: "POST",
+        body: { phone: "0771234567", nic: "199001234567" },
+      },
+      {
+        url: "http://localhost:3001/auth/mobile/password-reset/verify",
+        method: "POST",
+        body: { phone: "0771234567", otp: "123456" },
+      },
+      {
+        url: "http://localhost:3001/auth/mobile/password-reset/confirm",
+        method: "POST",
+        body: {
+          phone: "0771234567",
+          resetToken: "opaque-reset-token",
+          newPassword: "new-password",
+          confirmPassword: "new-password",
+        },
+      },
+    ],
+  );
 });

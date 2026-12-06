@@ -134,6 +134,8 @@ function harness(
     role?: User['role'];
     status?: User['status'];
     nic?: string | null;
+    profileNic?: string | null;
+    agentNic?: string | null;
     nodeEnv?: string;
     userExists?: boolean;
   } = {},
@@ -142,7 +144,7 @@ function harness(
     id: 21,
     name: 'Mobile User',
     phone: '0777000021',
-    nic: options.nic === undefined ? TEST_NIC : options.nic,
+    nic: options.nic === undefined ? null : options.nic,
     role: options.role ?? 'estate_owner',
     status: options.status ?? 'active',
     token_version: 4,
@@ -158,11 +160,21 @@ function harness(
     getEstateManagerProfile: jest
       .fn()
       .mockResolvedValue({ name: user.name, estate: 'Green Valley Estate' }),
+    getPasswordResetNic: jest
+      .fn()
+      .mockResolvedValue(
+        options.profileNic === undefined ? TEST_NIC : options.profileNic,
+      ),
     setPassword: jest.fn().mockResolvedValue(5),
   };
   const agentDirectory = {
     byUserId: jest.fn().mockResolvedValue({ agentId: 6 }),
     roleByUserId: jest.fn().mockResolvedValue('Tea Collecting Agent'),
+    nicByUserId: jest
+      .fn()
+      .mockResolvedValue(
+        options.agentNic === undefined ? TEST_NIC : options.agentNic,
+      ),
   };
   const redis = new FakeRedis();
   const config = {
@@ -235,6 +247,10 @@ describe('PasswordResetService', () => {
       if (role === 'collection_agent') {
         expect(agentDirectory.byUserId).toHaveBeenCalledWith(21);
         expect(agentDirectory.roleByUserId).toHaveBeenCalledWith(21);
+        expect(agentDirectory.nicByUserId).toHaveBeenCalledWith(21);
+        expect(usersService.getPasswordResetNic).not.toHaveBeenCalled();
+      } else {
+        expect(usersService.getPasswordResetNic).toHaveBeenCalledWith(21, role);
       }
     },
   );
@@ -267,9 +283,56 @@ describe('PasswordResetService', () => {
     ).resolves.toEqual({ message: PASSWORD_RESET_REQUEST_MESSAGE });
 
     expect(usersService.findByPhone).toHaveBeenCalledWith(TEST_PHONE);
-    expect(usersService.getEstateOwnerProfile).not.toHaveBeenCalled();
+    expect(usersService.getPasswordResetNic).toHaveBeenCalledWith(
+      21,
+      'estate_owner',
+    );
     expect(redis.eval.mock.calls).toHaveLength(0);
     expect(redis.ping.mock.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['853202937V', '198532002937'],
+    ['198532002937', ' 853202937v '],
+  ])(
+    'matches equivalent old/new NIC forms from the linked profile (%s vs %s)',
+    async (profileNic, submittedNic) => {
+      const { service, user, usersService, redis } = harness({
+        nic: null,
+        profileNic,
+      });
+
+      await service.requestOtp(TEST_PHONE, submittedNic);
+
+      expect(usersService.getPasswordResetNic).toHaveBeenCalledWith(
+        user.id,
+        'estate_owner',
+      );
+      expect(redis.eval).toHaveBeenCalledWith(
+        ISSUE_PASSWORD_RESET_OTP_SCRIPT,
+        expect.any(Number),
+        expect.any(String),
+        expect.any(String),
+        expect.any(String),
+        expect.any(String),
+        expect.any(String),
+        PASSWORD_RESET_OTP_TTL_SECONDS,
+        PASSWORD_RESET_RESEND_COOLDOWN_SECONDS,
+      );
+    },
+  );
+
+  it('does not match a valid NIC against another phone account', async () => {
+    const { service, usersService, redis } = harness({ userExists: false });
+
+    await expect(service.requestOtp('0777000099', TEST_NIC)).resolves.toEqual({
+      message: PASSWORD_RESET_REQUEST_MESSAGE,
+    });
+
+    expect(usersService.findByPhone).toHaveBeenCalledWith('0777000099');
+    expect(usersService.getPasswordResetNic).not.toHaveBeenCalled();
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(redis.ping).toHaveBeenCalledTimes(1);
   });
 
   it('stores only an HMAC digest with five-minute OTP and 60-second resend expiries', async () => {

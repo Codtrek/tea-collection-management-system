@@ -235,6 +235,29 @@ export class UsersService {
     if (!estate) return null;
     return { name: estateOwner.name, estate: estate.name };
   }
+
+  async getPasswordResetNic(
+    userId: number,
+    role: DbRole,
+  ): Promise<string | null> {
+    if (role === 'estate_owner') {
+      const owner = await this.estateOwnersRepository.findOne({
+        where: { userId },
+      });
+      return owner?.nic ?? null;
+    }
+
+    if (role === 'estate_manager') {
+      const manager = await this.estateManagersRepository.findOne({
+        where: { employee: { user_id: userId } },
+        relations: { employee: true },
+      });
+      return manager?.employee?.nic ?? null;
+    }
+
+    return null;
+  }
+
   async getEstateManagerProfile(userId: number): Promise<UserProfile | null> {
     const estateManager = await this.estateManagersRepository
       .createQueryBuilder('estateManager')

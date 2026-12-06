@@ -2087,6 +2087,35 @@ estate owners and provisioned agents would still fail backend matching because t
 on a related profile row while recovery checks only nullable `users.nic`; exact-format comparison
 is a further issue.
 
+## Password recovery NIC/phone verification fix (2026-12-06)
+
+The recovery flow now uses the real API end to end:
+
+- The mobile Forgot Password screen no longer contains or consults mock account identities. It
+  submits the entered phone and NIC to `POST /auth/mobile/password-reset/request`, retains both
+  values in the in-memory recovery context, and shows loading/API error states without changing
+  the existing navigation or screen layout.
+- OTP verification/resend and password confirmation use their existing backend endpoints through
+  the mobile API client. The confirmed password call includes the reset token and matching
+  confirmation; the success screen no longer describes the old demo behavior.
+- Backend matching first looks up the user by the exact submitted `users.phone`, then reads the NIC
+  from that same eligible account's authoritative record: `tea_estate_owners.nic` for owners,
+  `estate_employees.nic` through `tea_estate_managers.employee_id` for managers, and the linked
+  active HR `employees.nic` record for collection agents. It does not depend on `users.nic`.
+- NIC input is normalized with the existing old/new NIC equivalence helper: surrounding
+  whitespace is removed, case is normalized, and the 9-digit-plus-V/X and equivalent 12-digit
+  forms compare as the same NIC. Phone numbers remain exact-match values; no phone
+  canonicalization was added.
+- The generic request response remains the same for eligible and ineligible details. Redis OTP
+  digests, expiry, attempt limits, resend cooldown, single-use reset grants, password hashing, and
+  session-token invalidation remain in the existing reset service flow.
+
+Focused coverage now includes all three eligible roles, profile-only NIC values, correct and
+mismatched account details, equivalent old/new NIC formats, DTO acceptance, and the mobile API
+client's request/verify/confirm HTTP payloads. The backend build and focused tests pass. Production
+OTP delivery remains a separate infrastructure requirement; the existing service only logs codes
+in development.
+
 
 
 

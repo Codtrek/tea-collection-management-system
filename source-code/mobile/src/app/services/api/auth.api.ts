@@ -34,6 +34,11 @@ export interface AgentSessionResult {
   mustChangePassword: boolean;
 }
 
+export interface PasswordResetVerification {
+  resetToken: string;
+  expiresInSeconds: number;
+}
+
 export async function login(
   phone: string,
   password: string,
@@ -44,6 +49,41 @@ export async function login(
       phone,
       password,
     }),
+  });
+}
+
+export async function requestPasswordReset(
+  phone: string,
+  nic: string,
+): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>("/auth/mobile/password-reset/request", {
+    method: "POST",
+    body: JSON.stringify({ phone, nic }),
+  });
+}
+
+export async function verifyPasswordReset(
+  phone: string,
+  otp: string,
+): Promise<PasswordResetVerification> {
+  return apiRequest<PasswordResetVerification>(
+    "/auth/mobile/password-reset/verify",
+    {
+      method: "POST",
+      body: JSON.stringify({ phone, otp }),
+    },
+  );
+}
+
+export async function confirmPasswordReset(
+  phone: string,
+  resetToken: string,
+  newPassword: string,
+  confirmPassword: string,
+): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>("/auth/mobile/password-reset/confirm", {
+    method: "POST",
+    body: JSON.stringify({ phone, resetToken, newPassword, confirmPassword }),
   });
 }
 
