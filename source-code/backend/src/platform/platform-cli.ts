@@ -1,88 +1,216 @@
 /**
- * Platform jobs — server only (Multi-Factory-Addendum §2). Run it on the server from a checkout of
- * the backend, the way migrations run: `npm run platform -- <command>`. There is no HTTP endpoint
- * and no factory's staff can do these jobs. Never point it at a hosted database from a laptop.
+ * Platform jobs — server only (Multi-Factory-Addendum §2). Same guards as break-glass recovery
+ * (`scripts/admin-recover.ts`):
  *
- * Usage: `npm run platform -- help`.
+ *   docker exec -it -e BREAK_GLASS=1 <backend-container> npm run platform -- <command> …
+ *
+ * - Compiled (`dist/`), so it runs inside the backend container against the database the
+ *   backend uses (`DATABASE_URL`). There is no HTTP endpoint; no factory's staff can do these.
+ * - Refuses unless BREAK_GLASS=1 is set, refuses inside CI (`CI` / `GITHUB_ACTIONS`), and needs
+ *   an interactive terminal. Every write asks the operator to re-type what it acts on.
+ * - Each job is one transaction that includes its audit row ("Platform script").
+ *
+ * `npm run platform -- help` lists the commands (no guard, no database).
  */
-import { AuditLogEntity } from '../audit/audit-log.entity';
-import { AuditService } from '../audit/audit.service';
-import dataSource from '../data-source';
+import 'dotenv/config';
+import * as bcrypt from 'bcrypt';
+import { Client } from 'pg';
+import { createInterface } from 'readline/promises';
+import { generateTemporaryPassword } from '../admin/system-users.service';
+import type { Queryable } from '../scripts/admin-recover';
+import {
+  addFactory,
+  findFactory,
+  findHolder,
+  PlatformRefusal,
+  releaseIdentity,
+  setFactoryStatus,
+  statusRefusal,
+} from './platform-jobs';
 import {
   parseCommand,
   type PlatformCommand,
   PlatformUsageError,
   USAGE,
 } from './platform-rules';
-import { PlatformRefusal, PlatformService } from './platform.service';
 
-async function main(): Promise<number> {
-  let cmd: PlatformCommand;
+const BCRYPT_COST = 10;
+
+export interface CliDeps {
+  argv: string[];
+  env: NodeJS.ProcessEnv;
+  isTTY: boolean;
+  /** Opens the database; `end` closes it. */
+  connect: () => Promise<Queryable & { end: () => Promise<void> }>;
+  ask: (question: string) => Promise<string>;
+  out: (line: string) => void;
+  err: (line: string) => void;
+  generatePassword?: () => string;
+  hash?: (plain: string) => Promise<string>;
+}
+
+/** A CI runner: these jobs must never run from a pipeline (logs keep what they print). */
+export function inCi(env: NodeJS.ProcessEnv): boolean {
+  const ci = (env.CI ?? '').trim().toLowerCase();
+  return (
+    (ci !== '' && ci !== 'false' && ci !== '0') ||
+    (env.GITHUB_ACTIONS ?? '').trim().toLowerCase() === 'true'
+  );
+}
+
+/** Returns the process exit code. Every refusal happens before anything is written. */
+export async function runCli(deps: CliDeps): Promise<number> {
+  let db: (Queryable & { end: () => Promise<void> }) | undefined;
   try {
-    cmd = parseCommand(process.argv.slice(2));
-  } catch (err) {
-    if (err instanceof PlatformUsageError) {
-      console.error(`${err.message}\n\n${USAGE}`);
-      return 2;
+    let cmd: PlatformCommand;
+    try {
+      cmd = parseCommand(deps.argv);
+    } catch (e) {
+      if (e instanceof PlatformUsageError) {
+        deps.err(`${e.message}\n\n${USAGE}`);
+        return 1;
+      }
+      throw e;
     }
-    throw err;
-  }
-  if (cmd.kind === 'help') {
-    console.log(USAGE);
-    return 0;
-  }
+    if (cmd.kind === 'help') {
+      deps.out(USAGE);
+      return 0;
+    }
 
-  await dataSource.initialize();
-  try {
-    const platform = new PlatformService(
-      dataSource,
-      new AuditService(dataSource.getRepository(AuditLogEntity)),
-    );
+    if (inCi(deps.env)) {
+      throw new PlatformRefusal(
+        'Refusing to run inside CI: platform jobs are run by hand on the server, never from a pipeline.',
+      );
+    }
+    if (deps.env.BREAK_GLASS !== '1') {
+      throw new PlatformRefusal(
+        'Refusing to run: set BREAK_GLASS=1 on this command to confirm a platform job.',
+      );
+    }
+    if (!deps.isTTY) {
+      throw new PlatformRefusal(
+        'Refusing to run: this needs an interactive terminal (use `docker exec -it`, not a pipe or a script).',
+      );
+    }
+
+    const confirm = async (prompt: string, expected: string) => {
+      const typed = (await deps.ask(prompt)).trim();
+      if (typed.toLowerCase() !== expected.trim().toLowerCase()) {
+        throw new PlatformRefusal('That does not match. Nothing was changed.');
+      }
+    };
+
+    db = await deps.connect();
     switch (cmd.kind) {
       case 'add-factory': {
-        const r = await platform.addFactory(cmd);
-        console.log(
-          [
-            `Added factory #${r.factoryId} "${cmd.name}" (inactive, not accepting new suppliers).`,
-            `Administrator login: ${cmd.adminPhone} (user #${r.adminUserId}).`,
-            `Temporary password (shown once; they must change it at first sign-in): ${r.temporaryPassword}`,
-            `Staff can sign in once the factory is opened: set-factory-status ${r.factoryId} active`,
-          ].join('\n'),
+        deps.out('This will add:');
+        deps.out(
+          `  Factory:       ${cmd.name} (${cmd.area}), ${cmd.phone}, ${cmd.email}`,
         );
-        break;
+        deps.out('                 inactive, not accepting new suppliers');
+        deps.out(`  Administrator: ${cmd.adminName}, ${cmd.adminPhone}`);
+        await confirm('Re-type the factory name to confirm: ', cmd.name);
+        const password = (deps.generatePassword ?? generateTemporaryPassword)();
+        const hash = await (deps.hash ?? ((p) => bcrypt.hash(p, BCRYPT_COST)))(
+          password,
+        );
+        const r = await addFactory(db, cmd, hash);
+        deps.out('');
+        deps.out(
+          `Done. Factory #${r.factoryId} added (inactive). Administrator login: ${cmd.adminPhone}. Audit ${r.auditId}.`,
+        );
+        deps.out(`Temporary password (shown once): ${password}`);
+        deps.out(
+          'Give it to them in person or by phone — never in chat, email or a ticket. They must change it at sign-in.',
+        );
+        deps.out(
+          `Its staff can sign in once it is opened: set-factory-status ${r.factoryId} active`,
+        );
+        return 0;
       }
-      case 'set-factory-status':
-        await platform.setFactoryStatus(cmd);
-        console.log(`Factory #${cmd.factoryId} is now ${cmd.status}.`);
-        break;
-      case 'release-identity': {
-        const { applied, summary: s } = await platform.releaseIdentity(cmd);
-        console.log(
-          [
-            `Login #${s.userId}: ${s.name} (${s.role}, ${s.status})`,
-            `  phone ${s.phone ?? '—'} · NIC ${s.nic ?? '—'} · ${s.estates} estate(s)`,
-            applied
-              ? 'Released: the phone number and NIC are free; this login is suspended and signed out.'
-              : 'Nothing changed. Add --apply to release this phone number and NIC.',
-          ].join('\n'),
+
+      case 'set-factory-status': {
+        const f = await findFactory(db, cmd.factoryId);
+        const refusal = await statusRefusal(db, cmd);
+        if (refusal) throw new PlatformRefusal(refusal);
+        deps.out(
+          `Factory #${f.id} ${f.name}: ${f.status} → ${cmd.status}${cmd.status === 'inactive' ? ' (its staff and agents will be signed out and refused)' : ''}`,
         );
-        break;
+        await confirm('Re-type the factory name to confirm: ', f.name);
+        const r = await setFactoryStatus(db, cmd);
+        deps.out(`Done. ${r.name} is now ${cmd.status}. Audit ${r.auditId}.`);
+        return 0;
+      }
+
+      case 'release-identity': {
+        const s = await findHolder(db, cmd);
+        deps.out(`Login #${s.userId}: ${s.name} (${s.role}, ${s.status})`);
+        deps.out(
+          `  phone ${s.phone ?? '—'} · NIC ${s.nic ?? '—'} · ${s.estates} estate(s)`,
+        );
+        if (!cmd.apply) {
+          deps.out(
+            'Nothing changed. Add --apply to release this phone number and NIC.',
+          );
+          return 0;
+        }
+        await confirm(
+          `Re-type the ${cmd.by === 'phone' ? 'phone number' : 'NIC'} to confirm: `,
+          cmd.value,
+        );
+        const r = await releaseIdentity(db, cmd);
+        deps.out(
+          `Done. The phone number and NIC are free; this login is suspended and signed out. Audit ${r.auditId}.`,
+        );
+        return 0;
       }
     }
-    return 0;
+    // every command is handled above; parseCommand never returns another kind
+    throw new Error('Unknown platform command.');
+  } catch (e) {
+    if (e instanceof PlatformRefusal) {
+      deps.err(e.message);
+      return 1;
+    }
+    deps.err(`The platform job failed; nothing was changed. ${String(e)}`);
+    return 2;
   } finally {
-    await dataSource.destroy();
+    await db?.end().catch(() => undefined);
   }
 }
 
-main().then(
-  (code) => process.exit(code),
-  (err: unknown) => {
-    console.error(
-      err instanceof PlatformRefusal
-        ? `Refused: ${err.message}`
-        : `Failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    process.exit(1);
-  },
-);
+/**
+ * Opens the terminal only when asking, so a line typed before the prompt appears isn't
+ * swallowed. Ctrl+D / Ctrl+C at the prompt cancels (a refusal, nothing changed).
+ */
+async function askOnce(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await rl.question(question);
+  } catch {
+    throw new PlatformRefusal('Cancelled. Nothing was changed.');
+  } finally {
+    rl.close();
+  }
+}
+
+if (require.main === module) {
+  void runCli({
+    argv: process.argv.slice(2),
+    env: process.env,
+    isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    connect: async () => {
+      const url = process.env.DATABASE_URL;
+      if (!url) throw new PlatformRefusal('DATABASE_URL is not set.');
+      const client = new Client({
+        connectionString: url,
+        ssl: url.includes('neon.tech') ? true : undefined,
+      });
+      await client.connect();
+      return client;
+    },
+    ask: askOnce,
+    out: (l) => console.log(l),
+    err: (l) => console.error(l),
+  }).then((code) => process.exit(code));
+}

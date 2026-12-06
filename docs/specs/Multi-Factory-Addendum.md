@@ -27,7 +27,10 @@ The owner-level verification drafted in #121 verified the wrong unit (the owner,
 - Any estate owner can sign up in the app and **is active at once**: sign-up returns a session, and the app keeps it.
 - The account alone gives **no factory data**. The owner can manage their own estates, see the factory directory, and ask to join a factory per estate.
 - Releasing a phone number or NIC that someone else registered with, and adding a factory, are **platform jobs**: a server-only script for now, a platform-admin role later. No factory's staff can do either.
-- **The script** (`npm run platform -- help`; `src/platform/`) is run on the server from a checkout of the backend, the way migrations run. There is no HTTP endpoint. Every job is audited as "Platform script" (role Platform) under Administration.
+- **The script** (`src/platform/`) has the same guards as break-glass recovery (Users-Roles-Addendum §10). It is run by hand in the backend container: `docker exec -it -e BREAK_GLASS=1 <backend-container> npm run platform -- <command> …` (`help` lists the commands).
+  - It is compiled (`dist/`) and uses the backend's `DATABASE_URL`. There is no HTTP endpoint.
+  - It refuses unless `BREAK_GLASS=1` is set, refuses inside CI (`CI` / `GITHUB_ACTIONS`), and needs an interactive terminal. Every write asks the operator to re-type what it acts on (the factory name, or the phone / NIC). Never put it in a pipeline.
+  - Each job is one transaction that includes its audit row ("Platform script", role Platform, under Administration). If any step fails, the audit row included, nothing changes.
   - `add-factory`: the factory starts **inactive** and not accepting new suppliers, with its first Administrator login (temporary password printed once, changed at first sign-in).
   - `set-factory-status <id> active|inactive`: an inactive factory's staff and agents can't sign in. **Until per-factory data isolation is built (§6 steps 5–7), only one factory can be active**; the script refuses a second.
   - `release-identity (--phone | --nic) --reason … [--apply]`: estate-owner logins only (staff identities are their factory's job). Without `--apply` it only shows the holder. With it, the login keeps a placeholder phone (`RELEASED-000123`) and no NIC, is suspended and signed out, and the owner profile loses its contact and NIC, so the real person can register.

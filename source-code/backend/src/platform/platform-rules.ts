@@ -6,18 +6,23 @@ import { NIC_PATTERN, normNic, PHONE_PATTERN } from './identity-rules';
  * validation and guards. No database here, so all of it is unit-tested.
  */
 
-export const USAGE = `Platform jobs (server only; see docs/specs/Multi-Factory-Addendum.md §2).
+export const USAGE = `Platform jobs — server only (docs/specs/Multi-Factory-Addendum.md §2).
+Run by hand in the backend container, never from CI:
 
-  npm run platform -- add-factory --name "<factory>" --area "<area>" --phone <0XXXXXXXXX>
-      --email <address> --admin-name "<name>" --admin-phone <0XXXXXXXXX> --admin-nic <NIC>
+  docker exec -it -e BREAK_GLASS=1 <backend-container> npm run platform -- <command> …
+
+Each write asks you to re-type what it acts on, and is audited as "Platform script".
+
+  add-factory --name "<factory>" --area "<area>" --phone <0XXXXXXXXX> --email <address>
+      --admin-name "<name>" --admin-phone <0XXXXXXXXX> --admin-nic <NIC>
     Adds a factory (inactive, not accepting new suppliers) and its first Administrator login.
     The Administrator's temporary password is printed once.
 
-  npm run platform -- set-factory-status <factoryId> active|inactive
+  set-factory-status <factoryId> active|inactive
     An inactive factory's staff and agents can't sign in. While data isolation between
     factories isn't built, a second factory can't be made active.
 
-  npm run platform -- release-identity (--phone <number> | --nic <NIC>) --reason "<why>" [--apply]
+  release-identity (--phone <number> | --nic <NIC>) --reason "<why>" [--apply]
     Frees a phone number / NIC held by an estate-owner login, so the real person can register.
     Without --apply it only shows what would change.`;
 

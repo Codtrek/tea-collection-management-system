@@ -13,11 +13,8 @@ import {
 /** Who performed the action. `sub` (users.id) is optional — name/role suffice. */
 export interface AuditActor {
   name: string;
-  /**
-   * 'System' for automatic events with no acting user (e.g. a login lockout); 'Platform' for the
-   * server-only platform script (Multi-Factory-Addendum §2).
-   */
-  role: AppRole | 'System' | 'Platform';
+  /** 'System' for automatic events with no acting user (e.g. a login lockout). */
+  role: AppRole | 'System';
   sub?: number | null;
 }
 
@@ -25,13 +22,6 @@ export interface AuditActor {
 export const SYSTEM_ACTOR: AuditActor = {
   name: 'System',
   role: 'System',
-  sub: null,
-};
-
-/** The actor for platform jobs run with the server-only script (no user row). */
-export const PLATFORM_ACTOR: AuditActor = {
-  name: 'Platform script',
-  role: 'Platform',
   sub: null,
 };
 
