@@ -252,6 +252,55 @@ describe('AuthService — shared mobile login for estate roles', () => {
       });
     },
   );
+
+  const ownerSetup = async (
+    status: User['status'],
+    profile: { name: string; estate?: string } | null,
+  ) => {
+    const user = {
+      id: 22,
+      name: 'New Owner',
+      phone: '0777000022',
+      role: 'estate_owner',
+      status,
+      must_change_password: false,
+      failed_login_count: 0,
+      locked_until: null,
+      password_hash: await bcrypt.hash('Owner-pass-1', 4),
+    } as User;
+    const usersService = {
+      findByPhone: jest.fn().mockResolvedValue(user),
+      markLogin: jest.fn().mockResolvedValue(undefined),
+      setLoginFailures: jest.fn().mockResolvedValue(undefined),
+      getEstateOwnerProfile: jest.fn().mockResolvedValue(profile),
+    };
+    const sign = jest.fn().mockReturnValue('owner-jwt');
+    const svc = new AuthService(
+      usersService as unknown as UsersService,
+      { sign } as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+    return { svc, sign };
+  };
+
+  it('signs in an estate owner who has not added an estate yet', async () => {
+    const { svc } = await ownerSetup('active', { name: 'New Owner' });
+    const result = await svc.mobileLogin('0777000022', 'Owner-pass-1');
+    expect(result.accessToken).toBe('owner-jwt');
+    expect(result.user).toMatchObject({ id: '22', role: 'Estate Owner' });
+  });
+
+  it('refuses a suspended estate owner even with the right password, and signs no token', async () => {
+    const { svc, sign } = await ownerSetup('suspended', {
+      name: 'New Owner',
+      estate: 'Green Valley Estate',
+    });
+    await expect(svc.mobileLogin('0777000022', 'Owner-pass-1')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(sign).not.toHaveBeenCalled();
+  });
 });
 
 describe('AuthService — Estate Owner sessions honor token versions', () => {

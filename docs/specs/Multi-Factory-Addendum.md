@@ -1,0 +1,110 @@
+# Multi-Factory — Addendum
+
+**Decided:** 2026-12-05
+**Status:** decided; built step by step (§6). Step 1 (account hardening) is the first PR.
+**Amends:**
+- estate-owner sign-up (replaces the owner-level verification drafted in #121);
+- estate registration (EST-02 route auto-assignment);
+- collection requests;
+- settlements, fertilizer and advances (per factory);
+- the permission matrix (a new key).
+
+## 1. Why
+
+The platform serves **many factories**. An estate owner may supply more than one factory, and each factory decides for itself whether it takes an estate. Today the code assumes one factory:
+
+| Today | Effect with a second factory |
+|---|---|
+| Only `routes`, `collection_agents` and `factory_employees` carry `factory_id`; no query filters by factory | A factory's staff would see every other factory's owners, settlements, payroll and settings |
+| An estate reaches a factory only through its single `route_id`; the app's "add estate" picks the least-loaded route of **any** factory | An estate can belong to one factory at most, and may land on another factory's route |
+| One global grade rate per effective date; one settlement per estate per month | No per-factory rates or settlements |
+| Creating agents and portal users falls back to "the first factory" | New staff go to the wrong factory |
+
+The owner-level verification drafted in #121 verified the wrong unit (the owner, not the estate–factory link), so it is replaced by this addendum. #121's factory-agnostic fixes ship on their own (§6, step 1).
+
+## 2. Accounts
+
+- Any estate owner can sign up in the app and **is active at once**: sign-up returns a session, and the app keeps it.
+- The account alone gives **no factory data**. The owner can manage their own estates, see the factory directory, and ask to join a factory per estate.
+- Releasing a phone number or NIC that someone else registered with, and adding a factory, are **platform jobs**: a server-only script for now, a platform-admin role later. No factory's staff can do either.
+
+## 3. The factory directory
+
+- **Who sees it:** signed-in estate owners only.
+- **What it lists:** **active** factories, with name, area, contact, and the current grade rates (Super, Normal and their effective date; nothing else).
+- **Accepting new suppliers:** each factory has an on/off setting for this, set by its Administrator. A join request to a factory that is off is refused.
+
+## 4. Estate–factory links (memberships)
+
+**Approval is per estate–factory link.** One estate may link to several factories, and each link has its own status:
+
+| Status | Meaning |
+|---|---|
+| Pending | the owner asked; the factory hasn't decided |
+| Approved | the factory took the estate: it has a route of **that** factory, a supplier number (unique within the factory) and a payout method |
+| Rejected | turned down, with a reason |
+| Left | the owner left the factory |
+| Suspended | the factory paused the link |
+
+- **Who decides:** **either** the Officer **or** the Manager approves or rejects, alone, in one step. A reason is required to reject. Every decision is audited (before / after).
+- **One request at a time:** at most one pending request per estate per factory.
+- **After a rejection** the estate can ask again only after a **waiting period**:
+  - one platform setting, **14 days**;
+  - the factory's approver can **allow an early re-request** (audited).
+- **Access:** only an **approved** link gives access to that factory's data for that estate. A factory never sees an owner's data from another factory.
+- **Collection requests** for an estate linked to several factories name the factory.
+- **Settlements, fertilizer and advances** are per factory.
+- **Leaving** a factory is blocked while money is owed to that factory (advances, fertilizer), unless the factory releases it.
+
+**Permission key `estateMemberships`** (a separation-of-duties key, like `grading`):
+
+| Role | Default |
+|---|---|
+| Officer | Approve |
+| Manager | Approve |
+| Administrator | View (capped at View: it audits this duty) |
+
+## 5. Data (planned)
+
+- **`factories`** gains `status` (active / inactive), `area`, `contact_phone`, `contact_email`, `accepting_new_suppliers`.
+- **`estate_factory_memberships`** (new):
+  - **Columns:**
+    - `estate_id`, `factory_id`, `status`;
+    - set on approval: `route_id` (must be a route of the same factory), `supplier_no`, `payout_method`;
+    - who / when / why for request, decision, leave, suspend and release;
+    - `reapply_after`.
+  - **Constraints:** at most one pending / approved / suspended row per estate and factory; `supplier_no` unique within a factory.
+  - **Backfill:** existing estates with a route become approved links of that route's factory.
+- **`factory_id`** is added to:
+  - collection requests and records;
+  - settlements (one per estate, factory and month);
+  - estate advances;
+  - fertilizer requests, charges, payments and stock;
+  - grade, transport and item rates;
+  - later, employees, payroll, holidays, expenses, settings and permissions.
+- **Portal users** keep their one factory (`factory_employees.factory_id`). The server resolves it on each request, and every portal query filters by it.
+- **New tables from now on carry `factory_id`**, so the later steps don't keep growing.
+
+## 6. Order of work (smallest safe step first; each its own PR)
+
+1. **Account hardening** (no factory change):
+   - only an `active` login gets in anywhere (allow-list, not "not suspended");
+   - collection requests re-check the login, so a suspended owner's old token stops working;
+   - an owner with no estate yet can sign in;
+   - the app keeps the session after sign-up.
+2. **Factory context:**
+   - the directory fields on `factories`;
+   - the actor's factory resolved on the server;
+   - no "first factory" fallbacks;
+   - the platform script (add a factory; release a phone / NIC).
+3. **Memberships:**
+   - the table and its backfill;
+   - the app's directory and join requests;
+   - the portal's "Membership requests" queue (`estateMemberships`);
+   - estate registration stops auto-assigning a route.
+4. **Owner data through an approved link only:**
+   - collection requests name the factory;
+   - the owner's settlements, fertilizer and advances are shown per factory.
+5. **Factory-side data scoped, module by module,** each with a test that one factory can't see another's rows.
+6. **Leaving and suspension,** with the money-owed block.
+7. **Per-factory back office:** settings, permissions, employees, payroll, holidays, expenses. Needed before a second factory goes live on the same deployment.

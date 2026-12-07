@@ -323,7 +323,7 @@ export class AuthService {
         'This account is not a collection agent.',
       );
     }
-    if (user.status === 'suspended') {
+    if (user.status !== 'active') {
       throw new ForbiddenException({
         code: 'AGENT_SESSION_INVALID',
         message: 'This login has been suspended. Contact your factory.',
@@ -371,9 +371,14 @@ export class AuthService {
   ): Promise<LoginResult> {
     await this.verifyPassword(user, password);
 
-    if (user.status === 'suspended') {
-      throw new UnauthorizedException(ESTATE_ACCOUNT_SUSPENDED_MESSAGE);
+    if (user.status !== 'active') {
+      throw new UnauthorizedException(
+        user.status === 'suspended'
+          ? ESTATE_ACCOUNT_SUSPENDED_MESSAGE
+          : 'This account is not active. Contact an administrator.',
+      );
     }
+    
 
     await this.usersService.markLogin(user.id);
 
@@ -456,7 +461,7 @@ export class AuthService {
   ): Promise<AgentLoginResult> {
     await this.verifyPassword(user, password);
 
-    if (user.status === 'suspended') {
+    if (user.status !== 'active') {
       throw new UnauthorizedException(
         COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
       );

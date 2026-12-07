@@ -229,11 +229,12 @@ export class UsersService {
       where: { userId },
     });
     if (!estateOwner) return null;
+    // a new owner has no estate yet — they add it in the app after signing up, so the profile
+    // must not require one (otherwise they could never sign in again)
     const estate = await this.estatesRepository.findOne({
       where: { ownerId: estateOwner.id },
     });
-    if (!estate) return null;
-    return { name: estateOwner.name, estate: estate.name };
+    return { name: estateOwner.name, estate: estate?.name };
   }
 
   async getPasswordResetNic(
