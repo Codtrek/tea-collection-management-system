@@ -2199,3 +2199,252 @@ investigation; this dated finding was appended to this note only.
 
 
 
+## MERGE CONFLICT ANALYSIS – 2026-12-08
+
+**Scope and repository state.** Reviewed the active merge on branch `Fix/ConflictRecentLatest1`.
+The index has three unresolved paths: `source-code/backend/src/app.module.ts`,
+`source-code/backend/src/auth/auth.service.ts`, and
+`source-code/backend/src/collections/collection-requests/collection-request.controller.ts`.
+“HEAD” below means the stage-2 index version; “origin/dev” means stage 3. Other staged/modified
+files were inspected but not changed. The working copies still contain conflict markers, so the
+backend is not currently in a compilable state. This is analysis only; no source files were
+modified, staged, or resolved.
+
+The requested repository-root `CurrentAuth.txt` does not exist in this checkout. At the user's
+direction, this report is appended to the existing `source-code/backend/src/auth/CurrentAuth.txt`.
+
+### 1. `source-code/backend/src/app.module.ts`
+
+#### Branch implementations and differences
+
+- **HEAD:** configures `short` (60 requests / 10 seconds), `medium` (120 / 60 seconds), `long`
+  (600 / 600 seconds), and `auth` (5 / 60 seconds) inline. Its `auth.skipIf` applies the auth
+  bucket to portal/mobile/agent login and registration and to the three mobile password-reset
+  routes (`request`, `verify`, `confirm`). There is no separate per-IP `register` bucket in this
+  inline list.
+- **origin/dev:** imports `APP_THROTTLERS` from `auth/throttlers.ts` and uses that shared list.
+  The list includes the same short/medium/long limits, an auth bucket for login and registration,
+  and a distinct `register` bucket (5 per client IP per hour).
+- **Important behavioral difference:** the incoming `auth/throttlers.ts` auth predicate excludes
+  password-reset paths, whereas HEAD explicitly includes them in the 5-per-minute auth bucket.
+  The OTP service has its own resend/attempt controls, but that is not equivalent to retaining
+  this request throttle. Keep the centralized configuration, but include password-reset paths in
+  its auth predicate.
+- **Current merged working copy:** imports `APP_THROTTLERS` but has conflict markers around both
+  `throttlers` values. It no longer imports `seconds`, although the HEAD side still calls
+  `seconds(...)`. The unresolved markers themselves are syntax errors; selecting the inline side
+  without restoring the import also leaves `seconds` undefined.
+
+#### Compatibility and functionality to preserve
+
+- `RedisModule` is imported at application level and is `@Global()`, providing/exporting the
+  single `RedisService`.
+- `ThrottlerModule.forRootAsync` imports `RedisModule`, injects `RedisService`, and passes
+  `redisService.client` to `ThrottlerStorageRedisService`. Do not instantiate another Redis
+  client or register another `RedisService` provider here.
+- `RedisService` requires `REDIS_URL`, uses lazy connection, explicitly connects during module
+  initialization with a readiness timeout, logs connection errors, and closes/disconnects on
+  module destruction. `main.ts` already calls `app.enableShutdownHooks()`; preserve it so Nest
+  invokes Redis lifecycle cleanup.
+- `dispatch/position-cache.service.ts` injects the same Redis client, uses Redis for latest
+  positions with a 12-hour TTL, and keeps its in-process fallback. Neither the Redis lifecycle nor
+  position cache is changed by this conflict.
+- Existing `IdentityThrottlerGuard` is the global `APP_GUARD`; it derives per-user/account/IP
+  tracker keys and uses named throttler buckets. Do not add a second throttler guard.
+- The centralized list and its `throttlers.spec.ts` are incoming changes. Keep the list as the
+  single source of truth and retain its per-IP `register` limit, while correcting the auth
+  predicate/test to cover password-reset routes as well.
+
+#### Recommended resolution
+
+Keep the incoming import of `APP_THROTTLERS` and replace the entire conflicted property with
+`throttlers: APP_THROTTLERS`. Remove the inline array and do not restore the `seconds` import.
+Keep both current RedisModule references (the application import and the async factory's import)
+as module wiring, but do not add duplicate providers. Update the incoming
+`auth/throttlers.ts` predicate and its tests so the 5-per-minute auth limit applies to the same
+password-reset endpoints HEAD covered; retain the distinct one-per-hour registration limit.
+Keep the existing `errorMessage`, Redis-backed storage, and global guard.
+
+### 2. `source-code/backend/src/auth/auth.service.ts`
+
+#### Branch implementations and differences
+
+- **At the direct conflict:** HEAD rejects the `suspended` state after password verification and
+  throws `ESTATE_ACCOUNT_SUSPENDED_MESSAGE`. origin/dev uses the safer allow-list
+  `user.status !== 'active'`, with the same current intent but a literal message. `UserStatus` is
+  presently `'active' | 'suspended'`, so these conditions behave the same with today's entity
+  type; the allow-list is more robust if additional states are introduced.
+- **Related stage-2/stage-3 difference outside the displayed hunk:** HEAD has
+  `requireEstateSession()`. It verifies JWT signature/expiry, a safe positive user id, Estate
+  Owner or Estate Manager claim, matching current database role, active account, and `tv` against
+  `users.token_version`; it returns the validated estate role and user id. origin/dev removes
+  this shared method and implements a narrower owner-only check in `requireEstateOwner()`.
+- HEAD includes `tv` in estate owner/manager access tokens, including owner registration; origin/dev
+  removes those `tv` claims. This would weaken estate-role session invalidation on password reset
+  or another token-version bump if adopted.
+- HEAD imports and uses role-specific suspension constants from `auth-messages.ts`; the incoming
+  stage removes those imports and hardcodes messages. `agentLoginWithUser()` still needs
+  `COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE`, so removing that import while keeping the current
+  call site would be a compile error.
+- origin/dev also changes agent-login account checks to reject every non-active status. Preserve
+  that allow-list behavior rather than reverting agent sign-in to a suspended-only check.
+
+The shared implementation that is already present and must remain includes bcrypt password
+verification/hashing; dummy bcrypt work and neutral unknown-phone/wrong-password failures;
+five-attempt/15-minute lockout; phone-based authentication; server-driven portal permissions;
+owner and manager mobile profiles; separate Collection Agent login/session tokens; and
+`must_change_password` behavior. `PasswordResetService` uses the shared Redis service for
+OTP/grant storage, cooldowns and atomic scripts, and calls `UsersService.setPassword()` with
+`bumpTokenVersion: true`. `auth-messages.ts` is also consumed by password recovery. Do not replace
+these mechanisms or create a second Redis path.
+
+#### Breaking/compatibility risks
+
+- Taking the incoming `requireEstateOwner()` replacement loses Estate Manager support in the
+  shared session helper and removes role-claim-vs-database validation and `tv` comparison. Any
+  caller needing both estate roles would either break or reimplement these checks.
+- Removing `tv` from owner/manager tokens makes the existing version comparison ineffective for
+  those newly issued tokens (`tv ?? 0`); a stale token may not be rejected after a version bump.
+- The incoming literal suspension response changes the existing stable message source and creates
+  avoidable divergence from password recovery. The status predicate may be adopted without
+  changing the established role-specific message.
+- The auto-merged `auth.service.spec.ts` adds tests for an owner with no estate and a suspended
+  owner. Existing tests also exercise `requireEstateSession()` and estate token-version checks.
+  Keep both sets of behavior and ensure test doubles provide the expected profile/JWT behavior.
+
+#### Recommended resolution
+
+Use the incoming `user.status !== 'active'` check in `loginWithUser()` and
+`agentLoginWithUser()` to preserve allow-list semantics, but keep the relevant constants from
+`auth-messages.ts` for role-specific errors. Keep HEAD's `requireEstateSession()` as the one
+shared estate-session validator and keep `requireEstateOwner()` as a thin wrapper over it.
+Preserve `tv` in owner/manager tokens issued by both registration and login. Do not remove any
+of the bcrypt, lockout, role-specific mobile-login, password-reset, or agent-session code.
+
+### 3. `source-code/backend/src/collections/collection-requests/collection-request.controller.ts`
+
+#### Branch implementations and routes
+
+- **HEAD:** injects `CollectionRequestService` and `AuthService`; `authenticate()` extracts the
+  bearer token and delegates to `AuthService.requireEstateSession()`.
+- **origin/dev:** injects `CollectionRequestService`, `JwtService`, and `UsersService`; it
+  verifies the JWT itself, parses `sub`, checks only that a matching user exists and is active,
+  and returns the token's role claim.
+- Both versions retain the same seven endpoints: `POST /collection-request/create`,
+  `GET /collection-request`, `GET /collection-request/estates`,
+  `GET /collection-request/:id`, `PUT /collection-request/:id`,
+  `PATCH /collection-request/:id`, and `DELETE /collection-request/:id`.
+  Their DTOs and service calls should remain unchanged.
+
+#### Risks and recommended resolution
+
+The incoming active-account check addresses the case of suspended/deleted users retaining an
+estate token, but the shared HEAD helper already checks account existence and active status.
+More importantly, the direct incoming implementation does not confirm that the token role matches
+the current database role and does not compare the token's `tv` to `users.token_version`.
+Consequently, a role change or password reset/token-version bump is not immediately enforced on
+these endpoints. Its `Number.isInteger` check also accepts unsafe integer ids, unlike HEAD's
+`Number.isSafeInteger`.
+
+Keep HEAD's `AuthService.requireEstateSession(token)` call. It preserves the incoming goal of
+refusing missing/suspended users while additionally validating Owner and Manager roles and
+session versions, and avoids duplicating authentication policy. The incoming `JwtService`,
+`JwtPayload`, and controller-level `UsersService` imports/constructor parameters are therefore
+unnecessary and should be removed. `CollectionsModule` already imports `AuthModule` and
+`UsersModule`; `AuthModule` exports `JwtModule`, but direct JWT access is not needed here.
+
+The collection-request service performs resource authorization using the returned role and user
+id (owner ownership, manager assignment/active employee checks, and owner-only mutation rules).
+Do not pass an unvalidated JWT role directly to it. Preserve all seven routes, DTOs and service
+methods.
+
+The existing `collection-request.controller.spec.ts` tests delegation to
+`requireEstateSession()`. The incoming `estate-access.spec.ts` was written for direct
+`JwtService`/`UsersService` injection; adapt its coverage to the shared helper rather than
+retaining duplicate controller authentication. Verify suspended/missing account, wrong role,
+stale token version, active Owner and active Manager behavior, and ensure rejected requests do not
+invoke the collection service.
+
+### 4. Automatically merged files and cross-file compatibility
+
+- **`source-code/backend/src/auth/auth.service.spec.ts`:** incoming additions verify that an
+  active new Estate Owner can sign in before adding an estate, and that a suspended owner cannot
+  receive a token. These align with merged `UsersService.getEstateOwnerProfile()` returning the
+  owner profile with an optional estate name. Retain them. Also retain existing
+  `requireEstateSession()` tests for Owner/Manager role and token-version behavior; they are
+  regression coverage for functionality the incoming stage removes.
+- **`source-code/backend/src/dispatch/agent-directory.service.ts`:** `credentials()` normalizes
+  any stored state other than `active` to `suspended` for agent-session enforcement, matching the
+  incoming allow-list intent. `byUserId()` and `roleByUserId()` remain active employee/job-role
+  filters for dispatch and login. `passwordResetNicByUserId()` intentionally reads the linked HR
+  identity without those filters for the existing recovery flow. Preserve these distinctions;
+  do not broaden dispatch eligibility as part of this merge.
+- **`source-code/backend/src/users/users.service.ts`:** `getEstateOwnerProfile()` now returns a
+  profile even when no estate exists, enabling the new-owner login covered above. This is
+  compatible with `AuthService.buildEstateOwnerPublicUser()` and prevents an owner from being
+  locked out before creating an estate. Password recovery separately reads the authoritative
+  profile NIC; do not make an estate prerequisite part of authentication.
+- **`source-code/backend/src/collections/collections.module.ts`:** imports `AuthModule` and
+  `UsersModule`, and registers `CollectionRequestController`. The recommended shared-helper
+  injection is already available through `AuthModule`; no new module/provider is needed.
+- **`source-code/backend/src/auth/auth.module.ts`:** registers `AuthService`,
+  `PasswordResetService`, both JWT strategies and agent session infrastructure. It binds
+  `UsersModule`, Redis-dependent services through their modules, and exports `AuthService` and
+  `JwtModule`. Avoid adding duplicate auth/JWT providers.
+- **`source-code/backend/src/auth/password-reset.service.ts` and
+  `source-code/backend/src/auth/auth-messages.ts`:** password reset uses Redis OTP state, profile
+  NIC verification, role-specific suspension messages, bcrypt and token-version bumping. Preserve
+  compatibility with messages and token versions retained in `AuthService`.
+- **`source-code/backend/src/auth/session-check.ts`,
+  `source-code/backend/src/auth/agent-session.ts`, `jwt.strategy.ts`, and
+  `agent-jwt.strategy.ts`:** portal and agent strategies re-read database state and enforce
+  `status === 'active'` plus `token_version`. Estate collection-request calls need equivalent
+  protections through `requireEstateSession()`, not the portal/agent strategies (whose audiences
+  intentionally exclude estate roles).
+- **`source-code/backend/src/main.ts`:** `app.enableShutdownHooks()` is present; preserve it for
+  Redis `OnModuleDestroy` cleanup. Its Redis/CORS/session headers are not part of this conflict.
+- **`source-code/backend/src/dispatch/position-cache.service.ts`:** consumes the same
+  `RedisService` and has its own documented memory fallback. It must not be migrated to a
+  separately constructed Redis client as a side effect of resolving the app module.
+
+### 5. Confirmed findings versus follow-up assumptions
+
+**Confirmed from the checked-in source and merge stages:** the Redis singleton/lifecycle and
+position-cache integration exist; `main.ts` enables shutdown hooks; the HEAD inline throttler
+covers mobile password-reset endpoints; the incoming centralized throttle list adds a
+registration-only per-IP bucket but omits those reset routes from its auth bucket; estate
+session-version validation exists on HEAD; the collection-request service expects validated
+estate roles; the incoming controller bypasses role/version validation; and the auto-merged
+owner-profile/agent-directory changes support the corresponding authentication/recovery paths.
+
+**Follow-up to verify during resolution:** the database currently types `users.status` as only
+`active | suspended`; the incoming `!== 'active'` predicate is forward-compatible but additional
+account states are not yet represented by that entity type. Confirm the final
+`auth/throttlers.spec.ts` tests password-reset paths after amending the shared predicate. No live
+Redis/OTP integration test or database migration was run as part of this read-only analysis.
+
+### 6. Recommended conflict resolution and verification sequence
+
+1. In `app.module.ts`, select centralized `APP_THROTTLERS` and remove the conflicted inline list.
+   Preserve Redis-backed storage, both module visibility paths, and the single
+   `IdentityThrottlerGuard`. Amend the auth path predicate in `auth/throttlers.ts` to retain HEAD's
+   password-reset coverage while retaining the incoming `register` bucket.
+2. In `auth.service.ts`, resolve the status guard to `status !== 'active'` while retaining the
+   role-specific message constants. Keep `requireEstateSession()`, its Owner/Manager role and `tv`
+   checks, `requireEstateOwner()` as its wrapper, and `tv` in estate-role token creation. Preserve
+   existing mobile, agent, password-reset, password-hash and lockout paths.
+3. In `collection-request.controller.ts`, keep the HEAD `AuthService` dependency and
+   `requireEstateSession()` call. Remove the incoming direct `JwtService`/`UsersService`/`JwtPayload`
+   authentication path and its duplicate user/status lookup.
+4. Update authentication/controller/throttler tests to reflect the shared session helper and
+   cover active/suspended/missing users, role mismatch, stale token versions, owner-without-estate
+   login, mobile Manager/Owner/Agent behavior, and reset/login/register rate limits. Preserve
+   recovery tests and the agent directory's recovery-specific lookup.
+5. From `source-code/backend`, run focused Jest specs for `auth/auth.service.spec.ts`,
+   `auth/password-reset.service.spec.ts`, `auth/throttlers.spec.ts`,
+   `collections/collection-requests/collection-request.controller.spec.ts`,
+   `collections/collection-requests/estate-access.spec.ts`, and
+   `dispatch/agent-directory.service.spec.ts`; then run `npm run build`.
+6. Review `git diff --check` and the final conflict-path diff. Confirm all conflict markers are
+   gone, the three intended paths are resolved, no unrelated source changes were introduced, and
+   no files were staged or committed unless the user separately requests that.
