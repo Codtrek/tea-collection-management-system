@@ -1,0 +1,44 @@
+{
+  "generatedAt": "2026-12-05T00:00:00Z",
+  "generatedOnPlatform": "win32",
+  "projectType": "webapp",
+  "assertions": [
+    {
+      "name": "mobile-typecheck",
+      "kind": "process",
+      "command": "pnpm",
+      "args": ["exec", "tsc", "--noEmit"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "tests-pass",
+      "kind": "process",
+      "command": "pnpm",
+      "args": ["test"],
+      "verificationMethod": "test-results",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "android-bundle-export",
+      "kind": "process",
+      "command": "pnpm",
+      "args": ["exec", "expo", "export", "--platform", "android"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "collection-agent-login-route",
+      "kind": "http-probe",
+      "startCommand": "pnpm",
+      "startArgs": ["run", "web", "--port", "19006", "--host", "localhost"],
+      "url": "http://127.0.0.1:19006/auth/login?userType=collection-agent",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 180
+    }
+  ]
+}

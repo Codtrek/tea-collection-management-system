@@ -5,10 +5,14 @@ import type { PasswordRecoveryUserType } from "@/utils/passwordRecovery";
 interface PasswordRecoveryContextValue {
   userType: PasswordRecoveryUserType | null;
   phoneNumber: string;
+  nic: string;
+  resetToken: string | null;
   startRecovery: (
     userType: PasswordRecoveryUserType,
     phoneNumber: string,
+    nic: string,
   ) => void;
+  setResetToken: (resetToken: string) => void;
   clearRecovery: () => void;
 }
 
@@ -24,23 +28,42 @@ export function PasswordRecoveryProvider({
     null,
   );
   const [phoneNumber, setPhoneNumber] = useState("");
+  const [nic, setNic] = useState("");
+  const [resetToken, setResetToken] = useState<string | null>(null);
 
   function startRecovery(
     nextUserType: PasswordRecoveryUserType,
     nextPhoneNumber: string,
+    nextNic: string,
   ) {
     setUserType(nextUserType);
     setPhoneNumber(nextPhoneNumber);
+    setNic(nextNic);
+    setResetToken(null);
+  }
+
+  function storeResetToken(nextResetToken: string) {
+    setResetToken(nextResetToken);
   }
 
   function clearRecovery() {
     setUserType(null);
     setPhoneNumber("");
+    setNic("");
+    setResetToken(null);
   }
 
   return (
     <PasswordRecoveryContext.Provider
-      value={{ userType, phoneNumber, startRecovery, clearRecovery }}
+      value={{
+        userType,
+        phoneNumber,
+        nic,
+        resetToken,
+        startRecovery,
+        setResetToken: storeResetToken,
+        clearRecovery,
+      }}
     >
       {children}
     </PasswordRecoveryContext.Provider>

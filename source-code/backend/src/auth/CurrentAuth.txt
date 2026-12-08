@@ -1585,3 +1585,866 @@ Relevant files/methods: `source-code/backend/src/auth/auth.controller.ts`
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Collector-Specific Login Screen – Usage Investigation
+
+Date: 2026-12-05
+
+### Verdict
+
+`collector-login.tsx` is **conditionally, indirectly reachable, but is not part of the current
+normal onboarding/login path**. The Collection Agent row in the role-selection screen and
+Collection-Agent-specific password-recovery return links point to it. However, the normal
+onboarding flow never opens that role-selection screen; it finishes at the shared `/auth/login`.
+That shared screen can already authenticate a Collection Agent and route the result to the
+Collector dashboard or required password-change screen. Therefore the Collector-specific screen
+is a secondary active entry point, not the only Agent login path and not completely unused.
+
+### Route registration versus in-app reachability
+
+- `src/app/_layout.tsx` registers `auth/collector-login` as a Stack screen. This makes the route
+  known to Expo Router, but by itself does not put a button or link to it in front of users.
+- `src/app/(onboarding)/select-role.tsx` renders buttons from `src/data/userRoles.ts`. The
+  Collection Agent item in that data has `route: '/auth/collector-login'`, and tapping it would
+  navigate to this screen.
+- There is no current in-app navigation reference to `select-role` outside that screen itself.
+  In particular, `src/app/(onboarding)/index.tsx`'s “Get Started” action calls
+  `router.push('/auth/login')`, not the role selector. `src/app/index.tsx` sends an unauthenticated
+  user to the onboarding group; it does not send them to `select-role`.
+- Thus the role-selector button is a real route target **if the selector is opened**, but the
+  selector is not linked from the normal onboarding path found in the current app. A user who
+  already knows the Expo Router path may be able to open the route directly; that is distinct from
+  a discoverable in-app entry point.
+
+### Other references that can navigate to the screen
+
+`src/utils/passwordRecovery.ts` returns `/auth/collector-login` from
+`getPasswordRecoveryLoginHref('collection-agent')`. That helper is used by:
+
+- `src/app/auth/forgot-password.tsx` for its “Back to login” action.
+- `src/app/auth/reset-password.tsx` after the demo reset flow returns to login.
+
+These are conditional return paths when the recovery context identifies the user type as
+Collection Agent. The Collector login form itself sets
+`forgotPasswordUserType="collection-agent"`, so a user who enters through that screen and opens
+Forgot Password can return here. The regular shared login screen normally defaults the recovery
+type to Estate Owner; it can receive a different `userType` route parameter, but no current
+in-app navigation reference was found that opens it with `collection-agent`.
+
+The only source references that name `/auth/collector-login` are the role data, the
+password-recovery helper, and the Stack registration. No other screen button/link or authentication
+redirect points to it.
+
+### Normal login and authentication redirects
+
+The current first-run path is:
+
+1. `src/app/index.tsx` restores any saved Collector session; if unauthenticated, it navigates to
+   the onboarding group.
+2. `src/app/(onboarding)/index.tsx` completes onboarding by navigating directly to
+   `/auth/login`.
+3. `src/app/auth/login.tsx` calls `login()` from `src/app/services/api/auth.api.ts`, which posts
+   to `/auth/mobile/login`. If the response contains an `agent`, the shared screen starts the
+   Agent session and routes to `/auth/collector-change-password` when required, or to the
+   Collector dashboard otherwise. The backend's shared endpoint supports Agent accounts.
+
+The Collector-specific screen follows a parallel route: it calls `loginAgent()` against
+`/auth/agent/login` and then routes to the same password-change screen or Collector dashboard.
+It is therefore still usable when reached, but is not necessary for a Collector to authenticate
+through the current normal flow.
+
+No current authentication/session redirect sends a user *to* `/auth/collector-login`:
+
+- `src/app/index.tsx` sends a restored Agent to the Collector dashboard, a pending password
+  change to the change-password screen, and an unauthenticated user to onboarding. Its
+  unavailable-session “Sign in” action opens `/auth/login`.
+- `src/app/teacollector/_layout.tsx` sends an unauthenticated user to `/auth/login` and a user
+  who must change a password to `/auth/collector-change-password`.
+- `src/app/auth/login.tsx` sends a successful Agent login directly to password change or the
+  Collector dashboard.
+- `src/app/auth/collector-change-password.tsx` returns to `/auth/login` or the Collector
+  dashboard, not to the Collector-specific login screen.
+
+### Would removal break anything?
+
+Deleting only `collector-login.tsx` would not remove the ability for a Collection Agent to sign
+in through the shared `/auth/login` → `/auth/mobile/login` flow. It would, however, leave existing
+references pointing at a missing route:
+
+- the Collection Agent entry in `userRoles.ts` (if/when the role selector is opened);
+- the Collection Agent branch of `getPasswordRecoveryLoginHref()`, used by the recovery screen's
+  back/return actions;
+- the explicit Stack registration in `src/app/_layout.tsx`.
+
+Those references should be migrated or removed together before deleting the screen. Also note
+that `loginAgent()` and `/auth/agent/login` currently support this screen; the server endpoint is
+separate and can remain for external/backward-compatible clients, but this repository's
+Collector-specific screen is its current mobile caller.
+
+### Conclusion
+
+The screen is **indirectly reachable and still functional**, but not exposed through the normal
+onboarding path. Its role-selector entry is attached to a selector screen that the current
+onboarding flow does not navigate to; conditional password-recovery paths can also return to it.
+Agents can nevertheless sign in using the shared login screen. Removing the screen alone would
+break those known route references, but would not eliminate the shared Agent authentication
+capability.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Duplicate Mobile Login Routes – Investigation
+
+Date: 2026-12-05
+
+### Verdict
+
+**The duplicate `POST /auth/mobile/login` route conflict is fully fixed in the current backend
+source.** There is one registered handler for that exact method/path, and it delegates to the
+role-aware `AuthService.mobileLogin()`. Estate Owners, Estate Managers, and Collection Agents are
+covered by that shared service. The separate `/auth/agent/login` route remains distinct and
+functional.
+
+The broader move to have every mobile screen use only the shared URL is **not complete**:
+`collector-login.tsx` still deliberately calls `/auth/agent/login`. That is not a route collision
+and is compatible with retaining the endpoint, but it means the Agent endpoint is still an active
+client path, not just unused backward compatibility. This current section supersedes the older
+duplicate-route findings earlier in this file, which describe the previous source state.
+
+### Route registration and conflicts
+
+Current controller metadata yields these separate routes:
+
+| Controller prefix | Method decorator | Effective route |
+|---|---|---|
+| `AuthController` (`@Controller('auth')`) | `@Post('login')` | `POST /auth/login` |
+| `AuthController` (`@Controller('auth')`) | `@Post('agent/login')` | `POST /auth/agent/login` |
+| `AuthMobileController` (`@Controller('auth/mobile')`) | `@Post('login')` | `POST /auth/mobile/login` |
+
+`AuthModule` registers `AuthController` and `AuthMobileController`. Searching the current backend
+source finds only one `@Post('login')` under the `auth/mobile` prefix. The prior collision was
+between a former `AuthController @Post('mobile/login')` and this `AuthMobileController
+@Post('login')`; the former declaration is no longer present. The remaining `/auth/login` and
+`/auth/agent/login` routes have different paths, so controller prefixes/decorators do not create a
+conflict.
+
+Evidence: `auth.controller.ts` declares `/login` and `/agent/login`;
+`auth.mobile.controller.ts` declares its one `/login`; `auth.module.ts` registers both
+controllers. `auth.mobile.controller.spec.ts` walks the controllers registered in `AuthModule`,
+combines controller and method metadata, and asserts exactly one `POST /auth/mobile/login` plus
+the retained `POST /auth/agent/login`.
+
+### Shared endpoint role flow
+
+`AuthMobileController.login()` passes the validated `{ phone, password }` DTO to
+`AuthService.mobileLogin()`. The service looks up the user by phone. For an unknown phone it does
+a dummy bcrypt comparison and returns the same generic sign-in failure used for an incorrect
+password.
+
+After lookup, the service permits only the three mobile roles:
+
+1. **Estate Owner:** falls through to `loginWithUser()`, which checks the password and lockout,
+   refuses a suspended account, records the login, and builds the estate-owner profile response.
+2. **Estate Manager:** follows the same standard login path and builds the manager profile.
+3. **Collection Agent:** delegates to `agentLoginWithUser()`, which checks password/lockout and
+   suspension, then requires a valid active Agent directory link and role. It records login and
+   issues the Agent-audience token with the current `token_version`; the response has the Agent
+   shape and `mustChangePassword` flag.
+
+A correct password for a supported non-mobile account gets “This account does not have a mobile
+dashboard.”; an incorrect password remains the neutral sign-in failure. Thus unsupported roles
+are not silently authenticated through the shared mobile URL.
+
+### Separate Agent endpoint and backward compatibility
+
+`AuthController.agentLogin()` still calls `AuthService.agentLogin()`, which routes through the
+same Agent-only `agentLoginWithUser()` logic. It does not become a general login endpoint: users
+without an eligible active Collection Agent profile are refused. Agent token audience, 30-day
+token signing, session validation, and temporary-password behavior remain separate from
+Estate Owner/Manager sessions. The shared mobile endpoint uses the same Agent result shape when
+the looked-up user is a Collection Agent.
+
+The endpoint is presently used by `mobile/src/app/auth/collector-login.tsx` through
+`loginAgent()` in `mobile/src/app/services/api/auth.api.ts`. It should therefore be described as
+an active supported path, not assumed to be called only by old clients. Removing it would break
+that screen unless the screen is migrated first.
+
+### Frontend compatibility
+
+`auth.api.ts` defines `MobileLoginResult = LoginResult | AgentLoginResult`; `login()` sends
+`POST /auth/mobile/login`, and `loginAgent()` sends `POST /auth/agent/login`. In
+`mobile/src/app/auth/login.tsx`, the shared login result is discriminated by the presence of
+`agent`: Agent results enter the Collector session/password-change flow, while Owner/Manager
+results persist the token and route based on the returned role. The Collector-specific login
+screen continues to consume the Agent-only response from the legacy/separate endpoint.
+
+Those current API calls and response shapes are compatible with the controllers. The shared
+endpoint can now authenticate all three roles, but the Collector-specific screen does not use it;
+this is an intentional compatibility seam unless the product requirement is to consolidate the
+screens as well.
+
+### Test coverage and validation
+
+The targeted command
+`npm test -- --runInBand auth.service.spec.ts auth.mobile.controller.spec.ts` passed **2 suites /
+24 tests**. The wider auth-spec run `npm test -- --runInBand auth` passed **11 suites / 106 tests**.
+`npm run build` also completed successfully.
+
+Relevant coverage in the current tests:
+
+- Controller test verifies delegation to `mobileLogin()` and inspects registered controller
+  metadata to assert exactly one `POST /auth/mobile/login` while retaining
+  `POST /auth/agent/login`.
+- Service tests exercise successful shared login for Estate Owner and Estate Manager, and
+  successful shared login for a Collection Agent, including Agent directory calls and signed
+  Agent token claims.
+- Agent service tests cover login rejection for suspended, deactivated/unlinked, or missing-role
+  Agent cases, plus wrong-password behavior. Other auth tests cover neutral unknown-phone/wrong-
+  password responses and lockout behavior.
+
+The tests are strong for the route-metadata and service-branch regression. They are unit/metadata
+tests, not an HTTP-level Nest application test against a real database; the mobile result
+discrimination is verified by source inspection rather than a frontend test. The Agent route is
+asserted present in metadata, while there is no dedicated test that invokes
+`AuthController.agentLogin()` and checks its delegation; its service behavior is tested directly.
+
+### Remaining considerations
+
+- The original duplicate handler is absent, so there is no current first-match/last-match route
+  registration ambiguity.
+- `/auth/agent/login` remains actively called by the Collector-specific mobile screen. Preserve
+  it for compatibility; if moving all clients to the shared route is desired, migrate that screen
+  before deprecating the endpoint.
+- Throttling differs slightly: the shared mobile login skips the `short`, `medium`, and `long`
+  throttler buckets but still receives the dedicated `auth` bucket. The Agent login route also
+  matches the dedicated `auth` path filter and receives that bucket, but does not declare the
+  same `SkipThrottle` decorator, so the broader buckets also apply there. Keep this distinction
+  intentional or align it in a separate rate-limit change.
+- No source change was made during this investigation. The evidence supports “fully fixed” for
+  the duplicate route conflict itself; it supports “not fully consolidated” only if the intended
+  scope was to make every mobile login screen call the shared URL.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Forgot Password – Redis Implementation Analysis
+
+Date: 2026-12-05
+
+### Summary
+
+The current Forgot Password experience is a **mobile-only UI demo**, not an implemented password
+recovery flow. No Forgot Password request, OTP verification, or reset endpoint exists in the
+backend. The mobile app does not call an API for any of these steps. No password-recovery OTP or
+reset grant is generated, stored, verified, expired, or deleted in Redis. Consequently, completing
+the current screens does not change any account password or invalidate any session.
+
+### Actual mobile execution, step by step
+
+1. **Opening the flow:** `MobileLoginForm` links to `/auth/forgot-password`; it may include a
+   `userType` route parameter for estate owner, estate manager, or collection agent. That value is
+   UI/navigation context, not a server-verified identity or authorization credential.
+2. **Entering identity details:** `forgot-password.tsx` validates the shape of the NIC and phone
+   locally, normalizes them, and calls `findRecoveryUserMatch()` in
+   `utils/passwordRecoveryMatch.ts`. This searches the bundled `RECOVERY_MOCK_USERS` array.
+   There is no backend lookup and no SMS request. A mismatch displays a local message saying the
+   NIC and phone do not match an account. A match stores the mock user's type and phone in
+   in-memory `PasswordRecoveryContext`, then navigates to `/auth/verify-otp`.
+3. **Entering an OTP:** `verify-otp.tsx` only checks that the entered value is six digits. Any
+   six-digit value passes; the screen then navigates to `/auth/reset-password`. The source comment
+   explicitly marks this as a temporary mock.
+4. **Resending:** the screen starts a local 60-second countdown. Once it reaches zero, Resend only
+   resets the local countdown. It sends no SMS and makes no API call. The timer is not an OTP
+   lifetime or server-enforced cooldown.
+5. **Choosing a password:** `reset-password.tsx` checks locally for a non-empty password of at
+   least eight characters and a matching confirmation. It does not submit either value to the
+   backend. It displays the demo completion state, waits about 900 ms, clears the in-memory
+   recovery context, and returns to the appropriate login screen.
+6. **Process restart/navigation:** recovery context is ordinary React state. It is not persisted;
+   restarting the app loses the selected mock user and phone. No server-side recovery session
+   exists to resume.
+
+The involved mobile files are:
+
+- `source-code/mobile/src/components/auth/MobileLoginForm.tsx` — Forgot Password link.
+- `source-code/mobile/src/app/auth/forgot-password.tsx` — local NIC/phone checks and navigation.
+- `source-code/mobile/src/utils/passwordRecoveryMatch.ts` — hard-coded mock identities and
+  normalization.
+- `source-code/mobile/src/context/PasswordRecoveryContext.tsx` — in-memory role and phone only.
+- `source-code/mobile/src/app/auth/verify-otp.tsx` — six-digit format check and local resend timer.
+- `source-code/mobile/src/app/auth/reset-password.tsx` — local password checks and demo success.
+- `source-code/mobile/src/app/services/api/auth.api.ts` — currently has login, registration,
+  agent session, and agent password-change calls, but no recovery API client.
+
+### Backend routes, services, DTOs, and Redis
+
+The current auth controllers expose login, registration, session/profile, and authenticated
+password-change operations. `AuthController` has portal and agent login/change-password routes;
+`AuthMobileController` has mobile login, registration, manager registration, and profile retrieval.
+Neither controller has a password-reset request, OTP verification, or reset-confirm route.
+`AuthModule` provides `AuthService`, strategies, and the agent session interceptor; it does not
+provide a password-reset service. The auth DTO directory has login, registration, and
+change-password DTOs, but no password-reset/OTP DTOs.
+
+Redis is configured, but it is not used for password recovery:
+
+- `RedisModule` is global and provides one `RedisService` client, configured from `REDIS_URL`.
+  The URL is required. Redis connects during application startup; failure to become ready within
+  10 seconds fails startup. Connection errors are logged, and the client is closed on module
+  destruction.
+- `AppModule` injects that client into the Nest Redis throttler. Redis-backed throttling is not
+  OTP storage, and the throttler's keys contain request counters/block state rather than OTP
+  proofs or reset grants.
+- There are **no password-reset Redis key names or TTLs** in the current implementation. There
+  are no OTP attempt counters, resend keys/cooldowns, reset-grant keys, or recovery-specific
+  deletion/consumption operations. OTPs are not hashed or logged by a recovery service because
+  none is implemented.
+- The mobile app's 60-second countdown is the only resend-related value; it is local UI state,
+  not a Redis TTL or enforced limit.
+
+For context, the global throttler currently configures `short` at 60 requests per 10 seconds,
+`medium` at 120 per 60 seconds, and `long` at 600 per 600 seconds. Its dedicated `auth` bucket is
+5 per 60 seconds and its path filter currently matches login and registration only. The identity
+guard builds Redis key prefixes such as `identity:auth:account:<ip>:<sha256-account>` (or
+`identity:auth:ip:<ip>` when there is no account identifier); short unauthenticated requests use
+`identity:short:account:<ip>:<sha256-account>` or `identity:short:ip:<ip>`. These are general
+throttling keys, **not** Forgot Password keys. Any future recovery endpoints would need deliberate
+request/resend/verify limits and inclusion in the appropriate policy; simply relying on the
+current login/register filter would not give them the dedicated auth bucket.
+
+### Password persistence and existing sessions
+
+The current mobile reset screen saves nothing, so it neither changes `users.password_hash` nor
+clears lockout state nor revokes existing sessions.
+
+There are existing password-change mechanisms, but they are not Forgot Password:
+
+- Authenticated portal password change and agent password change verify the current password,
+  bcrypt-hash the new password (cost 10), then call `UsersService.setPassword()`. That helper
+  writes `password_hash` and clears `must_change_password`; these call sites request a
+  `token_version` increment. The portal receives a newly signed portal token, and the agent
+  receives a newly signed agent token for the current device. Other tokens with the old version
+  are rejected by the corresponding session checks.
+- A separate Administrator-only system-user reset issues a generated temporary password. The
+  service bcrypt-hashes it (cost 10), sets `must_change_password`, increments `token_version`,
+  clears failed-login/lockout fields, audits the action, and returns the plaintext temporary
+  password once. This is a factory-admin workflow, not an OTP-based self-service mobile flow.
+
+There is therefore no answer in the current self-service flow to “how is the reset password
+saved?” or “what happens to existing sessions?”: neither operation is reached. The behavior of
+`UsersService.setPassword()` and the Admin reset must not be mistaken for behavior of the mobile
+Forgot Password screens.
+
+### Security and error-handling assessment
+
+- **No OTP proof exists:** any six digits advance the UI. There is no expiry, guess cap,
+  replay protection, one-time grant, or atomic Redis operation.
+- **No actual password change occurs:** the UI reports demo completion, which can mislead a user
+  into believing the account was recovered even though the old password remains active.
+- **Identity checking is client-side and based on public app code:** the bundled mock NIC/phone
+  pairs can be inspected, and local validation is bypassable. This is not a safe basis for
+  account recovery. The mismatch message also reveals whether the entered pair appears in the
+  mock list.
+- **No recovery abuse controls or recovery API error handling exist:** the screens have no
+  loading, network-error, server rejection, lockout, or service-unavailable path for recovery.
+  The client timer can be restarted freely after it reaches zero.
+- **No enumeration protections apply to a real recovery endpoint:** there is no backend response
+  to compare for known versus unknown accounts. A production implementation should use a
+  generic response and avoid logging OTPs, reset tokens, passwords, or sensitive account data.
+- **No recovery-specific tests exist in the current backend because the recovery endpoints and
+  service are absent.**
+
+### Conclusion
+
+As of 2026-12-05, the implementation consists of a front-end demonstration with hard-coded mock
+identity matching, arbitrary six-digit acceptance, and a non-persistent “success” state. Redis is
+available to the application for shared request throttling (and other non-recovery uses), but
+there is no Redis-backed Forgot Password implementation. The supported conclusion is not that an
+OTP has a particular Redis key, TTL, attempt limit, or resend rule: **none of those recovery
+controls currently exists in code**.
+
+## Password recovery NIC/phone mismatch investigation (2026-12-06)
+
+The reported mismatch has two independent causes:
+
+1. **The current mobile screen rejects real accounts locally before calling the backend.**
+   `mobile/src/app/auth/forgot-password.tsx` calls `findRecoveryUserMatch()` and, if there is no
+   match, displays “NIC number and phone number do not match any single account.” It never calls
+   `POST /auth/mobile/password-reset/request`. `mobile/src/utils/passwordRecoveryMatch.ts`
+   searches only the four bundled `RECOVERY_MOCK_USERS` entries. Any real account not equal to one
+   of those example pairs will get the mismatch regardless of what is stored in the database.
+   The mobile `PasswordRecoveryContext` only saves the matched mock user's phone/type for the
+   subsequent demo flow.
+
+2. **The backend recovery check reads `users.nic`, but some supported account-creation paths do
+   not put the NIC there.** The recovery service loads a user by phone, then does the exact
+   comparison `user?.nic === nic`; it does not join the account's profile table. `User` maps
+   nullable `users.nic` (`VARCHAR(12)`), and the backend baseline schema includes that column.
+   However, portal-created estate owners go through `EstatesService.create()` →
+   `UsersService.createUser(phone, role, name)`, which does not accept or set a NIC; the NIC is
+   saved to `tea_estate_owners.nic` instead. Collection-agent provisioning similarly creates a
+   `users` row without NIC and stores the NIC in `factory_employees.nic` (and the HR employee
+   record). The seed inserts users without NIC and stores estate-owner NICs on
+   `tea_estate_owners`. For these accounts `findByPhone()` can retrieve the correct unique user
+   row, but `user.nic` is null, so the valid NIC comparison always fails. Mobile self-registration
+   and estate-manager registration do write `users.nic`, which explains why this can vary by
+   account provenance.
+
+### Matching and schema details
+
+- `UsersService.findByPhone(phone)` is an exact TypeORM equality query on unique `users.phone`;
+  it does not normalize whitespace, punctuation, or `+94`/`94` versus local `0` forms. The reset
+  service also uses the submitted phone unchanged for lookup and OTP fingerprinting. The mobile
+  mock helper normalizes phone separators and country prefixes first, but this normalization is
+  not used by the backend endpoint. A formatting difference can therefore prevent the backend
+  from finding a row; the phone query itself is correctly keyed if the supplied string matches the
+  stored `users.phone`.
+- NIC comparison is also exact. The mobile helper removes spaces and uppercases NIC input; the
+  backend DTO accepts only uppercase `V`/`X` for old NICs and the service does not normalize or
+  equate old and new NIC representations. The existing `employees/advance-schedule.ts` contains
+  a tested old/new NIC normalizer, but password recovery does not use it.
+- `database/init.sql`'s `CREATE TABLE users` omits `nic`, although `users/user.entity.ts` and
+  `backend/src/migrations/baseline.sql` include `users.nic`. A database created from `init.sql`
+  alone is therefore inconsistent with the entity; deployments where the column is absent may
+  fail the TypeORM user query rather than reach the ordinary mismatch branch. No NIC-adding
+  migration was found in the backend migrations.
+- Backend hardcoded NIC values are test fixtures (`TEST_NIC`/`DIFFERENT_NIC` in
+  `auth/password-reset.service.spec.ts`) and synthetic seed records, not values used by the
+  production comparison. The service test always places `TEST_NIC` directly on the fake User, so
+  it misses the profile-only NIC case. The four mobile mock NIC/phone pairs are the hardcoded
+  values that directly cause the current UI error.
+
+### Files requiring correction
+
+- `source-code/mobile/src/app/auth/forgot-password.tsx` and
+  `source-code/mobile/src/utils/passwordRecoveryMatch.ts`: remove local mock identity gating and
+  submit the entered phone/NIC to the real request endpoint.
+- `source-code/backend/src/auth/password-reset.service.ts`: compare against the account's
+  authoritative NIC for each eligible role (or consistently populate `users.nic`) and normalize
+  equivalent NIC/phone formats before matching.
+- Keep account storage consistent in `source-code/backend/src/estates/estates.service.ts`,
+  `source-code/backend/src/users/users.service.ts`, and
+  `source-code/backend/src/dispatch/agent-provisioning.service.ts` if choosing to make
+  `users.nic` authoritative; update `source-code/backend/src/seed.ts` to match. Add coverage in
+  `source-code/backend/src/auth/password-reset.service.spec.ts` for profile-only NICs and
+  equivalent input formats.
+- `source-code/database/init.sql`: add the missing `users.nic` definition and matching uniqueness
+  constraint if this file remains a supported fresh-database bootstrap.
+
+**Conclusion:** the exact visible “do not match” message is currently produced by the mobile
+mock-list check, without any backend/database lookup. Once that UI gate is replaced, portal-created
+estate owners and provisioned agents would still fail backend matching because their NIC is stored
+on a related profile row while recovery checks only nullable `users.nic`; exact-format comparison
+is a further issue.
+
+## Password recovery NIC/phone verification fix (2026-12-06)
+
+The recovery flow now uses the real API end to end:
+
+- The mobile Forgot Password screen no longer contains or consults mock account identities. It
+  submits the entered phone and NIC to `POST /auth/mobile/password-reset/request`, retains both
+  values in the in-memory recovery context, and shows loading/API error states without changing
+  the existing navigation or screen layout.
+- OTP verification/resend and password confirmation use their existing backend endpoints through
+  the mobile API client. The confirmed password call includes the reset token and matching
+  confirmation; the success screen no longer describes the old demo behavior.
+- Backend matching first looks up the user by the exact submitted `users.phone`, then reads the NIC
+  from that same eligible account's authoritative record: `tea_estate_owners.nic` for owners,
+  `estate_employees.nic` through `tea_estate_managers.employee_id` for managers, and the linked
+  active HR `employees.nic` record for collection agents. It does not depend on `users.nic`.
+- NIC input is normalized with the existing old/new NIC equivalence helper: surrounding
+  whitespace is removed, case is normalized, and the 9-digit-plus-V/X and equivalent 12-digit
+  forms compare as the same NIC. Phone numbers remain exact-match values; no phone
+  canonicalization was added.
+- A valid request returns `accepted: true`; invalid/ineligible details return one generic 400
+  message, “The NIC number or mobile number is incorrect.” The invalid path does not access Redis
+  or create OTP records. If the matching eligible account is suspended, the service returns the
+  same role-specific suspension message as mobile login and does not access Redis. The Forgot
+  Password screen displays backend error messages through `getErrorMessages`.
+- Redis OTP digests, expiry, attempt limits, resend cooldown, single-use reset grants, password
+  hashing, and session-token invalidation remain in the existing reset service flow.
+
+Focused coverage includes all three eligible roles, profile-only NIC values, correct details,
+incorrect NIC, incorrect mobile number, both values incorrect, equivalent old/new NIC formats,
+suspended active-identity rows, no OTP creation for suspended or incorrect identities, DTO
+acceptance, and the mobile API client's request/verify/confirm HTTP payloads plus generic and
+suspended error messages. Production OTP delivery remains a separate infrastructure requirement;
+the existing service only logs codes in development.
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Suspended collection-agent recovery error investigation (2026-12-06)
+
+**Root cause: backend account-status detection order, not mobile error handling.**
+
+The mobile Forgot Password screen sends the entered phone and NIC to
+`POST /auth/mobile/password-reset/request`. It navigates to OTP only when the response is accepted,
+and on an HTTP error it displays the message from the `ApiError`. The API client preserves the
+backend's `message` field. Therefore, the generic “The NIC number or mobile number is incorrect.”
+shown for this case is the backend's generic mismatch response; the mobile client is not replacing
+a suspension message.
+
+In `PasswordResetService.requestOtp()`, the suspension check is reached only after
+`findUserByPhoneAndNic()` returns a user. That lookup calls `hasEligibleProfile()` before it reads
+and compares the authoritative NIC. For collection agents, `hasEligibleProfile()` asks
+`AgentDirectoryService` for an active agent identity and role. Both the directory and
+`nicByUserId()` require the linked `employees` row to have `status = 'Active'` and the collection
+agent job role. If the employee is inactive or has left that role, the directory returns no
+eligible profile/NIC, `findUserByPhoneAndNic()` returns `null`, and `requestOtp()` throws the
+generic mismatch error before checking `users.status`.
+
+This state is produced by real deprovisioning paths: employee deactivation first sets
+`employees.status = 'Inactive'`; leaving the collection-agent role changes the employee role.
+`AgentProvisioningService.deprovision()` then sets the associated `users.status = 'suspended'`.
+Thus a correctly entered phone and NIC for a deprovisioned agent are hidden by the active-profile
+filter before the suspended account can be recognized. For a suspended account whose linked HR
+employee is still Active and still a collection agent, the current recovery service does reach
+the role-specific suspension response.
+
+This differs from mobile agent login: `AuthService.agentLoginWithUser()` verifies the password,
+then checks `users.status` and returns the collection-agent suspension message **before** checking
+the current active directory link. That is why login can report suspension for a deprovisioned
+agent while Forgot Password reports an identity mismatch.
+
+**Files requiring correction if implementing the fix:**
+
+- `password-reset.service.ts`: preserve the privacy boundary by validating the submitted NIC against
+  the HR record linked to the exact phone-matched account, including when that account has been
+  deprovisioned; only after the NIC matches should a suspended status produce the existing
+  suspension message. Invalid phone/NIC pairs must remain generic and must not reach OTP/Redis.
+- `agent-directory.service.ts`: its current `nicByUserId()` is intentionally limited to active
+  dispatch agents. Recovery needs an account-linked HR-NIC lookup that does not apply the active
+  dispatch eligibility filter, without weakening the directory methods used for dispatch/login.
+- `password-reset.service.spec.ts`: add coverage for suspended agents whose linked employee is
+  inactive and whose role has changed, verifying correct NIC returns the suspension message,
+  incorrect NIC remains generic, and neither path creates an OTP.
+
+No mobile source change is indicated: the API client and Forgot Password screen already preserve
+and display the backend response message. No application source files were changed during this
+investigation; this dated finding was appended to this note only.
+
+### Fix applied (2026-12-06)
+
+- Added `AgentDirectoryService.passwordResetNicByUserId()`, which reads the NIC from the exact
+  `employees.user_id` link without requiring an active status or current agent job role. The
+  existing active-agent directory and NIC methods remain unchanged.
+- Password recovery now looks up the account by the exact submitted phone, verifies the submitted
+  NIC against its authoritative profile, then returns the existing suspension message for a
+  matching suspended account. Active accounts still have to pass the existing eligible-profile
+  checks. Suspended and mismatched requests return before any Redis/OTP operation.
+- Regression tests cover inactive and re-roled HR records, incorrect NIC, active eligible agents,
+  exact linked-record lookup, and absence of Redis OTP records for suspended/mismatched requests.
+
+
+
+
+
+## MERGE CONFLICT ANALYSIS – 2026-12-08
+
+**Scope and repository state.** Reviewed the active merge on branch `Fix/ConflictRecentLatest1`.
+The index has three unresolved paths: `source-code/backend/src/app.module.ts`,
+`source-code/backend/src/auth/auth.service.ts`, and
+`source-code/backend/src/collections/collection-requests/collection-request.controller.ts`.
+“HEAD” below means the stage-2 index version; “origin/dev” means stage 3. Other staged/modified
+files were inspected but not changed. The working copies still contain conflict markers, so the
+backend is not currently in a compilable state. This is analysis only; no source files were
+modified, staged, or resolved.
+
+The requested repository-root `CurrentAuth.txt` does not exist in this checkout. At the user's
+direction, this report is appended to the existing `source-code/backend/src/auth/CurrentAuth.txt`.
+
+### 1. `source-code/backend/src/app.module.ts`
+
+#### Branch implementations and differences
+
+- **HEAD:** configures `short` (60 requests / 10 seconds), `medium` (120 / 60 seconds), `long`
+  (600 / 600 seconds), and `auth` (5 / 60 seconds) inline. Its `auth.skipIf` applies the auth
+  bucket to portal/mobile/agent login and registration and to the three mobile password-reset
+  routes (`request`, `verify`, `confirm`). There is no separate per-IP `register` bucket in this
+  inline list.
+- **origin/dev:** imports `APP_THROTTLERS` from `auth/throttlers.ts` and uses that shared list.
+  The list includes the same short/medium/long limits, an auth bucket for login and registration,
+  and a distinct `register` bucket (5 per client IP per hour).
+- **Important behavioral difference:** the incoming `auth/throttlers.ts` auth predicate excludes
+  password-reset paths, whereas HEAD explicitly includes them in the 5-per-minute auth bucket.
+  The OTP service has its own resend/attempt controls, but that is not equivalent to retaining
+  this request throttle. Keep the centralized configuration, but include password-reset paths in
+  its auth predicate.
+- **Current merged working copy:** imports `APP_THROTTLERS` but has conflict markers around both
+  `throttlers` values. It no longer imports `seconds`, although the HEAD side still calls
+  `seconds(...)`. The unresolved markers themselves are syntax errors; selecting the inline side
+  without restoring the import also leaves `seconds` undefined.
+
+#### Compatibility and functionality to preserve
+
+- `RedisModule` is imported at application level and is `@Global()`, providing/exporting the
+  single `RedisService`.
+- `ThrottlerModule.forRootAsync` imports `RedisModule`, injects `RedisService`, and passes
+  `redisService.client` to `ThrottlerStorageRedisService`. Do not instantiate another Redis
+  client or register another `RedisService` provider here.
+- `RedisService` requires `REDIS_URL`, uses lazy connection, explicitly connects during module
+  initialization with a readiness timeout, logs connection errors, and closes/disconnects on
+  module destruction. `main.ts` already calls `app.enableShutdownHooks()`; preserve it so Nest
+  invokes Redis lifecycle cleanup.
+- `dispatch/position-cache.service.ts` injects the same Redis client, uses Redis for latest
+  positions with a 12-hour TTL, and keeps its in-process fallback. Neither the Redis lifecycle nor
+  position cache is changed by this conflict.
+- Existing `IdentityThrottlerGuard` is the global `APP_GUARD`; it derives per-user/account/IP
+  tracker keys and uses named throttler buckets. Do not add a second throttler guard.
+- The centralized list and its `throttlers.spec.ts` are incoming changes. Keep the list as the
+  single source of truth and retain its per-IP `register` limit, while correcting the auth
+  predicate/test to cover password-reset routes as well.
+
+#### Recommended resolution
+
+Keep the incoming import of `APP_THROTTLERS` and replace the entire conflicted property with
+`throttlers: APP_THROTTLERS`. Remove the inline array and do not restore the `seconds` import.
+Keep both current RedisModule references (the application import and the async factory's import)
+as module wiring, but do not add duplicate providers. Update the incoming
+`auth/throttlers.ts` predicate and its tests so the 5-per-minute auth limit applies to the same
+password-reset endpoints HEAD covered; retain the distinct one-per-hour registration limit.
+Keep the existing `errorMessage`, Redis-backed storage, and global guard.
+
+### 2. `source-code/backend/src/auth/auth.service.ts`
+
+#### Branch implementations and differences
+
+- **At the direct conflict:** HEAD rejects the `suspended` state after password verification and
+  throws `ESTATE_ACCOUNT_SUSPENDED_MESSAGE`. origin/dev uses the safer allow-list
+  `user.status !== 'active'`, with the same current intent but a literal message. `UserStatus` is
+  presently `'active' | 'suspended'`, so these conditions behave the same with today's entity
+  type; the allow-list is more robust if additional states are introduced.
+- **Related stage-2/stage-3 difference outside the displayed hunk:** HEAD has
+  `requireEstateSession()`. It verifies JWT signature/expiry, a safe positive user id, Estate
+  Owner or Estate Manager claim, matching current database role, active account, and `tv` against
+  `users.token_version`; it returns the validated estate role and user id. origin/dev removes
+  this shared method and implements a narrower owner-only check in `requireEstateOwner()`.
+- HEAD includes `tv` in estate owner/manager access tokens, including owner registration; origin/dev
+  removes those `tv` claims. This would weaken estate-role session invalidation on password reset
+  or another token-version bump if adopted.
+- HEAD imports and uses role-specific suspension constants from `auth-messages.ts`; the incoming
+  stage removes those imports and hardcodes messages. `agentLoginWithUser()` still needs
+  `COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE`, so removing that import while keeping the current
+  call site would be a compile error.
+- origin/dev also changes agent-login account checks to reject every non-active status. Preserve
+  that allow-list behavior rather than reverting agent sign-in to a suspended-only check.
+
+The shared implementation that is already present and must remain includes bcrypt password
+verification/hashing; dummy bcrypt work and neutral unknown-phone/wrong-password failures;
+five-attempt/15-minute lockout; phone-based authentication; server-driven portal permissions;
+owner and manager mobile profiles; separate Collection Agent login/session tokens; and
+`must_change_password` behavior. `PasswordResetService` uses the shared Redis service for
+OTP/grant storage, cooldowns and atomic scripts, and calls `UsersService.setPassword()` with
+`bumpTokenVersion: true`. `auth-messages.ts` is also consumed by password recovery. Do not replace
+these mechanisms or create a second Redis path.
+
+#### Breaking/compatibility risks
+
+- Taking the incoming `requireEstateOwner()` replacement loses Estate Manager support in the
+  shared session helper and removes role-claim-vs-database validation and `tv` comparison. Any
+  caller needing both estate roles would either break or reimplement these checks.
+- Removing `tv` from owner/manager tokens makes the existing version comparison ineffective for
+  those newly issued tokens (`tv ?? 0`); a stale token may not be rejected after a version bump.
+- The incoming literal suspension response changes the existing stable message source and creates
+  avoidable divergence from password recovery. The status predicate may be adopted without
+  changing the established role-specific message.
+- The auto-merged `auth.service.spec.ts` adds tests for an owner with no estate and a suspended
+  owner. Existing tests also exercise `requireEstateSession()` and estate token-version checks.
+  Keep both sets of behavior and ensure test doubles provide the expected profile/JWT behavior.
+
+#### Recommended resolution
+
+Use the incoming `user.status !== 'active'` check in `loginWithUser()` and
+`agentLoginWithUser()` to preserve allow-list semantics, but keep the relevant constants from
+`auth-messages.ts` for role-specific errors. Keep HEAD's `requireEstateSession()` as the one
+shared estate-session validator and keep `requireEstateOwner()` as a thin wrapper over it.
+Preserve `tv` in owner/manager tokens issued by both registration and login. Do not remove any
+of the bcrypt, lockout, role-specific mobile-login, password-reset, or agent-session code.
+
+### 3. `source-code/backend/src/collections/collection-requests/collection-request.controller.ts`
+
+#### Branch implementations and routes
+
+- **HEAD:** injects `CollectionRequestService` and `AuthService`; `authenticate()` extracts the
+  bearer token and delegates to `AuthService.requireEstateSession()`.
+- **origin/dev:** injects `CollectionRequestService`, `JwtService`, and `UsersService`; it
+  verifies the JWT itself, parses `sub`, checks only that a matching user exists and is active,
+  and returns the token's role claim.
+- Both versions retain the same seven endpoints: `POST /collection-request/create`,
+  `GET /collection-request`, `GET /collection-request/estates`,
+  `GET /collection-request/:id`, `PUT /collection-request/:id`,
+  `PATCH /collection-request/:id`, and `DELETE /collection-request/:id`.
+  Their DTOs and service calls should remain unchanged.
+
+#### Risks and recommended resolution
+
+The incoming active-account check addresses the case of suspended/deleted users retaining an
+estate token, but the shared HEAD helper already checks account existence and active status.
+More importantly, the direct incoming implementation does not confirm that the token role matches
+the current database role and does not compare the token's `tv` to `users.token_version`.
+Consequently, a role change or password reset/token-version bump is not immediately enforced on
+these endpoints. Its `Number.isInteger` check also accepts unsafe integer ids, unlike HEAD's
+`Number.isSafeInteger`.
+
+Keep HEAD's `AuthService.requireEstateSession(token)` call. It preserves the incoming goal of
+refusing missing/suspended users while additionally validating Owner and Manager roles and
+session versions, and avoids duplicating authentication policy. The incoming `JwtService`,
+`JwtPayload`, and controller-level `UsersService` imports/constructor parameters are therefore
+unnecessary and should be removed. `CollectionsModule` already imports `AuthModule` and
+`UsersModule`; `AuthModule` exports `JwtModule`, but direct JWT access is not needed here.
+
+The collection-request service performs resource authorization using the returned role and user
+id (owner ownership, manager assignment/active employee checks, and owner-only mutation rules).
+Do not pass an unvalidated JWT role directly to it. Preserve all seven routes, DTOs and service
+methods.
+
+The existing `collection-request.controller.spec.ts` tests delegation to
+`requireEstateSession()`. The incoming `estate-access.spec.ts` was written for direct
+`JwtService`/`UsersService` injection; adapt its coverage to the shared helper rather than
+retaining duplicate controller authentication. Verify suspended/missing account, wrong role,
+stale token version, active Owner and active Manager behavior, and ensure rejected requests do not
+invoke the collection service.
+
+### 4. Automatically merged files and cross-file compatibility
+
+- **`source-code/backend/src/auth/auth.service.spec.ts`:** incoming additions verify that an
+  active new Estate Owner can sign in before adding an estate, and that a suspended owner cannot
+  receive a token. These align with merged `UsersService.getEstateOwnerProfile()` returning the
+  owner profile with an optional estate name. Retain them. Also retain existing
+  `requireEstateSession()` tests for Owner/Manager role and token-version behavior; they are
+  regression coverage for functionality the incoming stage removes.
+- **`source-code/backend/src/dispatch/agent-directory.service.ts`:** `credentials()` normalizes
+  any stored state other than `active` to `suspended` for agent-session enforcement, matching the
+  incoming allow-list intent. `byUserId()` and `roleByUserId()` remain active employee/job-role
+  filters for dispatch and login. `passwordResetNicByUserId()` intentionally reads the linked HR
+  identity without those filters for the existing recovery flow. Preserve these distinctions;
+  do not broaden dispatch eligibility as part of this merge.
+- **`source-code/backend/src/users/users.service.ts`:** `getEstateOwnerProfile()` now returns a
+  profile even when no estate exists, enabling the new-owner login covered above. This is
+  compatible with `AuthService.buildEstateOwnerPublicUser()` and prevents an owner from being
+  locked out before creating an estate. Password recovery separately reads the authoritative
+  profile NIC; do not make an estate prerequisite part of authentication.
+- **`source-code/backend/src/collections/collections.module.ts`:** imports `AuthModule` and
+  `UsersModule`, and registers `CollectionRequestController`. The recommended shared-helper
+  injection is already available through `AuthModule`; no new module/provider is needed.
+- **`source-code/backend/src/auth/auth.module.ts`:** registers `AuthService`,
+  `PasswordResetService`, both JWT strategies and agent session infrastructure. It binds
+  `UsersModule`, Redis-dependent services through their modules, and exports `AuthService` and
+  `JwtModule`. Avoid adding duplicate auth/JWT providers.
+- **`source-code/backend/src/auth/password-reset.service.ts` and
+  `source-code/backend/src/auth/auth-messages.ts`:** password reset uses Redis OTP state, profile
+  NIC verification, role-specific suspension messages, bcrypt and token-version bumping. Preserve
+  compatibility with messages and token versions retained in `AuthService`.
+- **`source-code/backend/src/auth/session-check.ts`,
+  `source-code/backend/src/auth/agent-session.ts`, `jwt.strategy.ts`, and
+  `agent-jwt.strategy.ts`:** portal and agent strategies re-read database state and enforce
+  `status === 'active'` plus `token_version`. Estate collection-request calls need equivalent
+  protections through `requireEstateSession()`, not the portal/agent strategies (whose audiences
+  intentionally exclude estate roles).
+- **`source-code/backend/src/main.ts`:** `app.enableShutdownHooks()` is present; preserve it for
+  Redis `OnModuleDestroy` cleanup. Its Redis/CORS/session headers are not part of this conflict.
+- **`source-code/backend/src/dispatch/position-cache.service.ts`:** consumes the same
+  `RedisService` and has its own documented memory fallback. It must not be migrated to a
+  separately constructed Redis client as a side effect of resolving the app module.
+
+### 5. Confirmed findings versus follow-up assumptions
+
+**Confirmed from the checked-in source and merge stages:** the Redis singleton/lifecycle and
+position-cache integration exist; `main.ts` enables shutdown hooks; the HEAD inline throttler
+covers mobile password-reset endpoints; the incoming centralized throttle list adds a
+registration-only per-IP bucket but omits those reset routes from its auth bucket; estate
+session-version validation exists on HEAD; the collection-request service expects validated
+estate roles; the incoming controller bypasses role/version validation; and the auto-merged
+owner-profile/agent-directory changes support the corresponding authentication/recovery paths.
+
+**Follow-up to verify during resolution:** the database currently types `users.status` as only
+`active | suspended`; the incoming `!== 'active'` predicate is forward-compatible but additional
+account states are not yet represented by that entity type. Confirm the final
+`auth/throttlers.spec.ts` tests password-reset paths after amending the shared predicate. No live
+Redis/OTP integration test or database migration was run as part of this read-only analysis.
+
+### 6. Recommended conflict resolution and verification sequence
+
+1. In `app.module.ts`, select centralized `APP_THROTTLERS` and remove the conflicted inline list.
+   Preserve Redis-backed storage, both module visibility paths, and the single
+   `IdentityThrottlerGuard`. Amend the auth path predicate in `auth/throttlers.ts` to retain HEAD's
+   password-reset coverage while retaining the incoming `register` bucket.
+2. In `auth.service.ts`, resolve the status guard to `status !== 'active'` while retaining the
+   role-specific message constants. Keep `requireEstateSession()`, its Owner/Manager role and `tv`
+   checks, `requireEstateOwner()` as its wrapper, and `tv` in estate-role token creation. Preserve
+   existing mobile, agent, password-reset, password-hash and lockout paths.
+3. In `collection-request.controller.ts`, keep the HEAD `AuthService` dependency and
+   `requireEstateSession()` call. Remove the incoming direct `JwtService`/`UsersService`/`JwtPayload`
+   authentication path and its duplicate user/status lookup.
+4. Update authentication/controller/throttler tests to reflect the shared session helper and
+   cover active/suspended/missing users, role mismatch, stale token versions, owner-without-estate
+   login, mobile Manager/Owner/Agent behavior, and reset/login/register rate limits. Preserve
+   recovery tests and the agent directory's recovery-specific lookup.
+5. From `source-code/backend`, run focused Jest specs for `auth/auth.service.spec.ts`,
+   `auth/password-reset.service.spec.ts`, `auth/throttlers.spec.ts`,
+   `collections/collection-requests/collection-request.controller.spec.ts`,
+   `collections/collection-requests/estate-access.spec.ts`, and
+   `dispatch/agent-directory.service.spec.ts`; then run `npm run build`.
+6. Review `git diff --check` and the final conflict-path diff. Confirm all conflict markers are
+   gone, the three intended paths are resolved, no unrelated source changes were introduced, and
+   no files were staged or committed unless the user separately requests that.

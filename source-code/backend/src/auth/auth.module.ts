@@ -17,6 +17,7 @@ import { AgentSessionInterceptor } from './agent-session.interceptor';
 import { AuthController } from './auth.controller';
 import { AuthMobileController } from './auth.mobile.controller';
 import { AuthService } from './auth.service';
+import { PasswordResetService } from './password-reset.service';
 import { JwtStrategy } from './jwt.strategy';
 
 @Module({
@@ -50,6 +51,7 @@ import { JwtStrategy } from './jwt.strategy';
   controllers: [AuthController, AuthMobileController],
   providers: [
     AuthService,
+    PasswordResetService,
     JwtStrategy,
     AgentJwtStrategy,
     AgentDirectoryService,

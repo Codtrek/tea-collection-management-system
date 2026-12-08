@@ -18,10 +18,6 @@ export function isPasswordRecoveryUserType(
 export function getPasswordRecoveryLoginHref(
   userType: PasswordRecoveryUserType,
 ): Href {
-  if (userType === "collection-agent") {
-    return "/auth/collector-login";
-  }
-
   return {
     pathname: "/auth/login",
     params: { userType },

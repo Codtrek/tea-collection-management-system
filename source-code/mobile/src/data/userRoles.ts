@@ -17,6 +17,6 @@ export const userRoles: UserRole[] = [
     id: '3',
     role: 'Collection Agent',
     description: 'Collect tea leaves from the fields.',
-    route: '/auth/collector-login'
+    route: { pathname: '/auth/login', params: { userType: 'collection-agent' } }
   }
 ];

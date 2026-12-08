@@ -7,21 +7,19 @@ import MobileLoginScreen from "@/components/auth/MobileLoginScreen";
 import { useTheme } from "@/hooks/use-theme";
 import { spacing } from "@/theme";
 
-export default function PasswordRecoveryConfirmation({ status, onBackToLogin }: {
-  status: "demo" | "updated";
+export default function PasswordRecoveryConfirmation({
+  onBackToLogin,
+}: {
   onBackToLogin: () => void;
 }) {
   const { isDark } = useTheme();
   const palette = getAuthPalette(isDark);
-  const updated = status === "updated";
 
   return (
     <MobileLoginScreen
       headerAlignment="top-left"
-      title={updated ? "Password updated" : "Password reset preview"}
-      subtitle={updated
-        ? "Your password has been changed. You can now sign in with it."
-        : "The demo is complete. Use your current password to sign in."}
+      title="Password updated"
+      subtitle="Your password has been changed. You can now sign in with it."
     >
       <View
         aria-hidden

@@ -202,6 +202,7 @@ describe('AuthService — shared mobile login for estate roles', () => {
         phone: '0777000021',
         role: dbRole,
         status: 'active',
+        token_version: 6,
         must_change_password: false,
         failed_login_count: 0,
         locked_until: null,
@@ -222,9 +223,10 @@ describe('AuthService — shared mobile login for estate roles', () => {
           estate: 'Green Valley Estate',
         }),
       };
+      const sign = jest.fn().mockReturnValue('mobile-jwt');
       const svc = new AuthService(
         usersService as unknown as UsersService,
-        { sign: jest.fn().mockReturnValue('mobile-jwt') } as unknown as JwtService,
+        { sign } as unknown as JwtService,
         {} as Repository<RolePermissionEntity>,
         {} as AgentDirectoryService,
       );
@@ -243,6 +245,11 @@ describe('AuthService — shared mobile login for estate roles', () => {
       });
       expect(usersService.findByPhone).toHaveBeenCalledWith('0777000021');
       expect(usersService.markLogin).toHaveBeenCalledWith(21);
+      expect(sign).toHaveBeenCalledWith({
+        sub: '21',
+        role: appRole,
+        tv: 6,
+      });
     },
   );
 
@@ -293,6 +300,99 @@ describe('AuthService — shared mobile login for estate roles', () => {
       UnauthorizedException,
     );
     expect(sign).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService — Estate Owner sessions honor token versions', () => {
+  it('rejects an estate-owner access token after the database version changes', async () => {
+    const user = {
+      id: 21,
+      role: 'estate_owner',
+      status: 'active',
+      token_version: 4,
+    } as User;
+    const usersService = {
+      findById: jest.fn().mockResolvedValue(user),
+    };
+    const jwt = {
+      verifyAsync: jest.fn().mockResolvedValue({
+        sub: '21',
+        role: 'Estate Owner',
+        tv: 3,
+      }),
+    };
+    const svc = new AuthService(
+      usersService as unknown as UsersService,
+      jwt as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+
+    await expect(svc.requireEstateOwner('stale-token')).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('accepts a current-version estate-owner access token', async () => {
+    const user = {
+      id: 21,
+      role: 'estate_owner',
+      status: 'active',
+      token_version: 4,
+    } as User;
+    const usersService = {
+      findById: jest.fn().mockResolvedValue(user),
+    };
+    const jwt = {
+      verifyAsync: jest.fn().mockResolvedValue({
+        sub: '21',
+        role: 'Estate Owner',
+        tv: 4,
+      }),
+    };
+    const svc = new AuthService(
+      usersService as unknown as UsersService,
+      jwt as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+
+    await expect(svc.requireEstateOwner('current-token')).resolves.toBe(21);
+  });
+
+  it('accepts a current Estate Manager session and rejects it after token_version changes', async () => {
+    const user = {
+      id: 21,
+      role: 'estate_manager',
+      status: 'active',
+      token_version: 4,
+    } as User;
+    const usersService = {
+      findById: jest.fn().mockResolvedValue(user),
+    };
+    const jwt = {
+      verifyAsync: jest.fn().mockResolvedValue({
+        sub: '21',
+        role: 'Estate Manager',
+        tv: 4,
+      }),
+    };
+    const svc = new AuthService(
+      usersService as unknown as UsersService,
+      jwt as unknown as JwtService,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
+
+    await expect(svc.requireEstateSession('current-token')).resolves.toEqual({
+      userId: 21,
+      role: 'Estate Manager',
+    });
+
+    user.token_version = 5;
+    await expect(
+      svc.requireEstateSession('previous-token'),
+    ).rejects.toThrow(UnauthorizedException);
   });
 });
 
