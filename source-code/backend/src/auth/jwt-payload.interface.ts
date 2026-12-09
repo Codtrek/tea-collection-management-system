@@ -1,11 +1,11 @@
 import type { AppRole } from './role-map';
 
-/** Portal (factory staff) token. */
+/** Factory portal and Estate Owner/Manager token. */
 export interface JwtPayload {
   /** users.id, as a string (JWT `sub` convention). */
   sub: string;
   role: AppRole;
-  /** `users.token_version` when the token was issued; a mismatch ends the session (portal only). */
+  /** `users.token_version` when the token was issued; a mismatch ends the session. */
   tv?: number;
 }
 
