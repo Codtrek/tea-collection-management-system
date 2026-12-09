@@ -21,6 +21,7 @@ export default function CollectorLayout() {
   if (status === "authenticated") {
     return (
       <Stack
+        initialRouteName="teacollectorMobile"
         screenOptions={{
           headerShown: false,
           animation: "none",

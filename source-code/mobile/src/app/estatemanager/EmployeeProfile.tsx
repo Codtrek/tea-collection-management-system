@@ -17,6 +17,7 @@ import { useRouter } from "expo-router";
 
 import AppText from "@/components/ui/AppText";
 import GeneralHeader from "@/components/ui/GeneralHeader";
+import { useCollectorAuth } from "@/context/CollectorAuthContext";
 
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
@@ -26,6 +27,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 export default function EmployeeProfile() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { logout } = useCollectorAuth();
 
   // Replace these sample values with the logged-in user's data.
   const user = {
@@ -47,7 +49,10 @@ export default function EmployeeProfile() {
         {
           text: "Log Out",
           style: "destructive",
-          onPress: () => router.replace("/auth/login"),
+          onPress: async () => {
+            await logout();
+            router.replace("/auth/login");
+          },
         },
       ],
       { cancelable: true }

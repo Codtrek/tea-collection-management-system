@@ -42,7 +42,7 @@ export default function OnboardingScreen() {
   const flatListRef = useRef<FlatList<(typeof slides)[number]>>(null);
   const contentWidth = Math.min(width, 393);
 
-  const finishOnboarding = () => router.push("/auth/login");
+  const finishOnboarding = () => router.replace("/auth/login");
   const advance = () => {
     if (currentIndex === slides.length - 1) {
       finishOnboarding();
