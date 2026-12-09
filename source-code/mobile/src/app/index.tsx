@@ -11,7 +11,7 @@ import {
 
 export default function SplashScreen() {
   const router = useRouter();
-  const { status, restoreSession } = useCollectorAuth();
+  const { status, loggedOut, restoreSession } = useCollectorAuth();
 
   useEffect(() => {
     if (status === "authenticated") {
@@ -19,9 +19,9 @@ export default function SplashScreen() {
     } else if (status === "password-change") {
       router.replace("/auth/collector-change-password");
     } else if (status === "unauthenticated") {
-      router.replace("./(onboarding)");
+      router.replace(loggedOut ? "/auth/login" : "./(onboarding)");
     }
-  }, [router, status]);
+  }, [loggedOut, router, status]);
 
   if (status === "unavailable") {
     return (
