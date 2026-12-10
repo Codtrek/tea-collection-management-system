@@ -70,6 +70,8 @@ export interface Factory {
   estates: number
   userCounts: UserCounts
   suspendReason?: string
+  temporaryPassword?: string
+  mustChangePassword?: boolean
 }
 
 export const DISTRICTS = [

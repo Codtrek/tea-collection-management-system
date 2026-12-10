@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
+import { ToastProvider } from '@/components/ui/Toast'
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext'
 import { AdminStoreProvider } from './data/AdminStore'
 import { AdminLayout } from './layout/AdminLayout'
@@ -33,25 +34,27 @@ function RedirectIfAuthenticated() {
 
 export default function AdminApp() {
   return (
-    <AdminAuthProvider>
-      <AdminStoreProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<RedirectIfAuthenticated />} />
-            <Route element={<RequireAdminAuth />}>
-              <Route element={<AdminLayout />}>
-                <Route index element={<DashboardPage />} />
-                <Route path="requests" element={<RegistrationRequestsPage />} />
-                <Route path="requests/:id" element={<RequestReviewPage />} />
-                <Route path="factories" element={<FactoriesPage />} />
-                <Route path="factories/new" element={<RegisterFactoryPage />} />
-                <Route path="factories/:id" element={<FactoryDetailPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
+    <ToastProvider>
+      <AdminAuthProvider>
+        <AdminStoreProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/login" element={<RedirectIfAuthenticated />} />
+              <Route element={<RequireAdminAuth />}>
+                <Route element={<AdminLayout />}>
+                  <Route index element={<DashboardPage />} />
+                  <Route path="requests" element={<RegistrationRequestsPage />} />
+                  <Route path="requests/:id" element={<RequestReviewPage />} />
+                  <Route path="factories" element={<FactoriesPage />} />
+                  <Route path="factories/new" element={<RegisterFactoryPage />} />
+                  <Route path="factories/:id" element={<FactoryDetailPage />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
               </Route>
-            </Route>
-          </Routes>
-        </BrowserRouter>
-      </AdminStoreProvider>
-    </AdminAuthProvider>
+            </Routes>
+          </BrowserRouter>
+        </AdminStoreProvider>
+      </AdminAuthProvider>
+    </ToastProvider>
   )
 }

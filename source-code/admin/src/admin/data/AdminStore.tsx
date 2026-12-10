@@ -15,7 +15,11 @@ const emptyCounts = (): Factory['userCounts'] => ({
 })
 
 let nextFactoryNo = 1100
-const newFactory = (profile: FactoryProfile, admin: ContactPerson): Factory => ({
+const newFactory = (
+  profile: FactoryProfile,
+  admin: ContactPerson,
+  options?: { temporaryPassword?: string },
+): Factory => ({
   id: `F-${nextFactoryNo++}`,
   profile,
   admin,
@@ -24,16 +28,22 @@ const newFactory = (profile: FactoryProfile, admin: ContactPerson): Factory => (
   routes: 0,
   estates: 0,
   userCounts: emptyCounts(),
+  ...(options?.temporaryPassword
+    ? { temporaryPassword: options.temporaryPassword, mustChangePassword: true }
+    : {}),
 })
 
 interface AdminStore {
   factories: Factory[]
   requests: RegistrationRequest[]
+  draftFactory: FactoryProfile | null
+  saveDraftFactory: (profile: FactoryProfile) => void
+  clearDraftFactory: () => void
   approveRequest: (id: string, note?: string) => Factory | undefined
   rejectRequest: (id: string, reason: string) => void
   suspendFactory: (id: string, reason: string) => void
   reactivateFactory: (id: string) => void
-  registerFactory: (profile: FactoryProfile, admin: ContactPerson) => Factory
+  registerFactory: (profile: FactoryProfile, admin: ContactPerson, temporaryPassword?: string) => Factory
 }
 
 const AdminStoreContext = createContext<AdminStore | null>(null)
@@ -41,11 +51,15 @@ const AdminStoreContext = createContext<AdminStore | null>(null)
 export function AdminStoreProvider({ children }: { children: ReactNode }) {
   const [factories, setFactories] = useState<Factory[]>(MOCK_FACTORIES)
   const [requests, setRequests] = useState<RegistrationRequest[]>(MOCK_REQUESTS)
+  const [draftFactory, setDraftFactory] = useState<FactoryProfile | null>(null)
 
   const store = useMemo<AdminStore>(
     () => ({
       factories,
       requests,
+      draftFactory,
+      saveDraftFactory: (profile) => setDraftFactory(profile),
+      clearDraftFactory: () => setDraftFactory(null),
       approveRequest: (id, note) => {
         const req = requests.find((r) => r.id === id)
         if (!req || req.status !== 'pending') return undefined
@@ -68,13 +82,14 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
         setFactories((prev) =>
           prev.map((f) => (f.id === id ? { ...f, status: 'active', suspendReason: undefined } : f)),
         ),
-      registerFactory: (profile, admin) => {
-        const factory = newFactory(profile, admin)
+      registerFactory: (profile, admin, temporaryPassword) => {
+        const factory = newFactory(profile, admin, { temporaryPassword })
         setFactories((prev) => [factory, ...prev])
+        setDraftFactory(null)
         return factory
       },
     }),
-    [factories, requests],
+    [factories, requests, draftFactory],
   )
 
   return <AdminStoreContext.Provider value={store}>{children}</AdminStoreContext.Provider>
