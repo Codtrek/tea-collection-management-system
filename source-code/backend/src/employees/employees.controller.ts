@@ -22,7 +22,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AgentHistoryService } from '../dispatch/agent-history.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { AgentFertilizerHistoryService } from '../fertilizer/agent-fertilizer-history.service';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { UsersService } from '../users/users.service';
 import { AGENT_JOB_ROLE, EMPLOYEE_ROLES } from './employee-roles';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
@@ -91,7 +91,7 @@ import {
   ServiceChecked,
 } from '../auth/permissions';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 const ADVANCE_TABS: readonly string[] = [
   'decide',
@@ -616,6 +616,12 @@ export class EmployeesController {
       this.usersService.getProfile(sub),
       this.usersService.getNic(sub),
     ]);
-    return { name: profile?.name ?? 'Unknown', role: req.user.role, sub, nic };
+    return {
+      name: profile?.name ?? 'Unknown',
+      role: req.user.role,
+      sub,
+      nic,
+      factoryId: req.user.factoryId,
+    };
   }
 }

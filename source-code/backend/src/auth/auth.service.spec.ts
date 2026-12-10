@@ -28,6 +28,11 @@ async function setup(userPatch: Partial<User> = {}) {
     findById: jest.fn().mockResolvedValue(user),
     markLogin: jest.fn().mockResolvedValue(undefined),
     setPassword: jest.fn().mockResolvedValue(1),
+    getProfile: jest.fn().mockResolvedValue({
+      name: 'P. Fernando',
+      factory: 'F',
+      factoryRef: { id: 1, status: 'active' },
+    }),
     setLoginFailures: jest.fn(
       (id: number, count: number, until: Date | null) => {
         user.failed_login_count = count;
@@ -143,6 +148,24 @@ describe('AuthService — agent sign-in & first password change', () => {
     await expect(svc.agentLogin('0777000016', 'Temp-pass-1')).rejects.toThrow(
       /not a collection agent/,
     );
+  });
+
+  it("refuses an agent whose factory isn't open, or who has no factory, and signs no token (Multi-Factory step 2)", async () => {
+    const { svc, usersService, sign } = await setup();
+    usersService.getProfile.mockResolvedValueOnce({
+      name: 'P. Fernando',
+      factory: 'F',
+      factoryRef: { id: 2, status: 'inactive' },
+    });
+    await expect(svc.agentLogin('0777000016', 'Temp-pass-1')).rejects.toThrow(
+      /isn't open on the platform/,
+    );
+    usersService.getProfile.mockResolvedValueOnce(null);
+    await expect(svc.agentLogin('0777000016', 'Temp-pass-1')).rejects.toThrow(
+      /isn't linked to a factory/,
+    );
+    expect(sign).not.toHaveBeenCalled();
+    expect(usersService.markLogin).not.toHaveBeenCalled();
   });
 
   it('refuses a suspended login and a wrong password', async () => {
@@ -316,9 +339,11 @@ describe('AuthService — lockout after 5 wrong passwords (Users-Roles-Addendum 
       findById: jest.fn().mockResolvedValue(user),
       markLogin: jest.fn().mockResolvedValue(undefined),
       setPassword: jest.fn().mockResolvedValue(4),
-      getProfile: jest
-        .fn()
-        .mockResolvedValue({ name: 'S. Fernando', factory: 'F' }),
+      getProfile: jest.fn().mockResolvedValue({
+        name: 'S. Fernando',
+        factory: 'F',
+        factoryRef: { id: 1, status: 'active' },
+      }),
       setLoginFailures: jest.fn(
         (id: number, count: number, until: Date | null) => {
           user.failed_login_count = count;
@@ -378,6 +403,26 @@ describe('AuthService — lockout after 5 wrong passwords (Users-Roles-Addendum 
     const res = await svc.login('0771234568', 'Right-pass-1');
     expect(sign).toHaveBeenCalledWith({ sub: '2', role: 'Officer', tv: 3 });
     expect(res.mustChangePassword).toBe(true);
+  });
+
+  it("refuses staff whose factory isn't open, or who have no factory, and signs no token (Multi-Factory step 2)", async () => {
+    const { svc, usersService, sign } = await portal();
+    usersService.getProfile.mockResolvedValueOnce({
+      name: 'S. Fernando',
+      factory: 'F',
+      factoryRef: { id: 2, status: 'inactive' },
+    });
+    await expect(svc.login('0771234568', 'Right-pass-1')).rejects.toThrow(
+      /isn't open on the platform/,
+    );
+    usersService.getProfile.mockResolvedValueOnce({
+      name: 'S. Fernando',
+      factory: 'F',
+    });
+    await expect(svc.login('0771234568', 'Right-pass-1')).rejects.toThrow(
+      /isn't linked to a factory/,
+    );
+    expect(sign).not.toHaveBeenCalled();
   });
 
   it('changing the portal password bumps the token version and returns a fresh token', async () => {

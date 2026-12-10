@@ -51,6 +51,8 @@ Both seeds refuse any database that isn't on this machine: they check the URL an
 
 **Linting:** don't run `npm run lint` here. It runs `eslint --fix` over every file. Lint the files you changed with `npx eslint <files>`.
 
+**Platform jobs** (adding a factory, opening / closing one, releasing a phone number or NIC; `docs/specs/Multi-Factory-Addendum.md` §2): run them by hand in the backend container, `docker exec -it -e BREAK_GLASS=1 <backend-container> npm run platform -- <command> …`; `npm run platform -- help` lists the commands. Like `admin:recover`, the script is compiled (`npm run build` first when running locally), refuses without `BREAK_GLASS=1`, inside CI or without a terminal, and asks you to re-type what each write acts on. Never run it from a pipeline, or from a laptop against the hosted database. Locally, try it on a throwaway copy of `tea_dev`.
+
 ## Description
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.

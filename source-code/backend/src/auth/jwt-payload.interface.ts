@@ -10,6 +10,15 @@ export interface JwtPayload {
 }
 
 /**
+ * What a portal request carries as `req.user` after the session check: the token's claims as
+ * re-read from the database, plus the user's factory. Never read from the token itself.
+ */
+export interface PortalPrincipal extends JwtPayload {
+  /** `factory_employees.factory_id` of the signed-in user. */
+  factoryId: number;
+}
+
+/**
  * Mobile collection-agent token. Same signing secret, different `role` — the portal
  * strategy refuses it and the agent strategy refuses portal tokens, so neither
  * audience can call the other's API.

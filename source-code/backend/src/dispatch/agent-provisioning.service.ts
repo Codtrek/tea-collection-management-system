@@ -3,7 +3,6 @@ import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { DataSource } from 'typeorm';
 import { EmployeeEntity } from '../employees/employee.entity';
-import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 import { CollectionAgentEntity } from './collection-agent.entity';
 import { localDate } from './dispatch-map';
@@ -39,6 +38,8 @@ export class AgentProvisioningService {
    */
   async provision(
     employee: EmployeeEntity,
+    /** the acting portal user's factory: the agent joins it (never "the first factory") */
+    factoryId: number,
   ): Promise<{ initialPassword: string | null }> {
     return this.dataSource.transaction(async (m) => {
       const existing = await m
@@ -56,10 +57,6 @@ export class AgentProvisioningService {
       }
 
       await this.assertContactFreeIn(m, employee.contact ?? '');
-      const factory = await m
-        .getRepository(Factory)
-        .find({ take: 1, order: { id: 'ASC' } });
-      if (!factory[0]) throw new ConflictException('No factory is set up yet.');
 
       const initialPassword = randomBytes(9).toString('base64url');
       const user = await m.getRepository(User).save(
@@ -77,12 +74,12 @@ export class AgentProvisioningService {
       const fe = await m.query<{ id: number }[]>(
         `INSERT INTO factory_employees (user_id, factory_id, name, nic, role)
          VALUES ($1, $2, $3, $4, 'collection_agent') RETURNING id`,
-        [user.id, factory[0].id, employee.name, employee.nic],
+        [user.id, factoryId, employee.name, employee.nic],
       );
       await m.getRepository(CollectionAgentEntity).save(
         m.getRepository(CollectionAgentEntity).create({
           employeeId: fe[0].id,
-          factoryId: factory[0].id,
+          factoryId,
           hrEmployeeId: employee.id,
           isAvailable: true,
         }),

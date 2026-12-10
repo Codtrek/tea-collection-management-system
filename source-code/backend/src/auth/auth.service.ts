@@ -24,6 +24,7 @@ import { signAgentToken } from './agent-session';
 import type { JwtPayload } from './jwt-payload.interface';
 import type { RegisterEstateManagerDto } from './dto/register-estate-manager.dto';
 import { toAppRole, toPortalRole, type AppRole } from './role-map';
+import { assertFactoryOpen } from './session-check';
 
 export interface PublicUser {
   id: string;
@@ -447,6 +448,10 @@ export class AuthService {
         'This account is not a collection agent.',
       );
     }
+    // no token for an agent whose factory is missing or not open (Multi-Factory step 2)
+    assertFactoryOpen(
+      (await this.usersService.getProfile(user.id))?.factoryRef ?? null,
+    );
 
     await this.usersService.markLogin(user.id);
 
@@ -636,6 +641,8 @@ export class AuthService {
         'No employee profile found for this account.',
       );
     }
+    // no token for staff whose factory is missing or not open (Multi-Factory step 2)
+    assertFactoryOpen(profile.factoryRef ?? null);
     // Server-driven permissions: the role's map from `role_permissions`. Empty
     // if unseeded — the portal falls back to its DEFAULT_PERMISSIONS constant.
     const permRows = await this.permissionRepo.find({ where: { role } });

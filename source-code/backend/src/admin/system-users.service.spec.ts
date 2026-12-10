@@ -10,12 +10,16 @@ import { FakeManager, FakeRepo } from '../collections/testing/fake-repo';
 import { EmployeeEntity } from '../employees/employee.entity';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 import { FactoryEmployee } from '../users/factory-employee.entity';
-import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 import type { Actor } from './admin.service';
 import { SystemUsersService } from './system-users.service';
 
-const admin: Actor = { name: 'A. Bandara', role: 'Administrator', sub: 1 };
+const admin: Actor = {
+  name: 'A. Bandara',
+  role: 'Administrator',
+  sub: 1,
+  factoryId: 1,
+};
 
 function user(p: Partial<User>): User {
   return {
@@ -53,13 +57,10 @@ function build() {
   const users = new FakeRepo<User>();
   const fes = new FakeRepo<FactoryEmployee>();
   const employees = new FakeRepo<EmployeeEntity>();
-  const factories = new FakeRepo<Factory>();
   const m = new FakeManager();
   m.register(User, users as unknown as FakeRepo<object>);
   m.register(FactoryEmployee, fes as unknown as FakeRepo<object>);
   m.register(EmployeeEntity, employees as unknown as FakeRepo<object>);
-  m.register(Factory, factories as unknown as FakeRepo<object>);
-  factories.seed({ id: 1, name: 'Factory', location: null });
 
   users.seed(
     user({
@@ -297,6 +298,31 @@ describe('SystemUsersService — Add user (picks an HR employee)', () => {
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain(
       res.temporaryPassword,
     );
+  });
+
+  it("the login joins the Administrator's own factory, never the first factory (Multi-Factory step 2)", async () => {
+    const { svc, users, fes, employees } = build();
+    employees.seed(
+      employee({ id: 61, nic: '200112345678', contact: '0712345679' }),
+      employee({ id: 62, nic: '200212345678', contact: '0712345670' }),
+    );
+    // an Administrator of factory 2 (from the session check)
+    await svc.create(
+      { employeeId: 61, role: 'Officer' },
+      { ...admin, factoryId: 2 },
+    );
+    const u = users.rows.find((x) => x.phone === '0712345679')!;
+    expect(fes.rows.find((x) => x.user_id === u.id)!.factory_id).toBe(2);
+
+    // no factory on the actor: refused before anything is written
+    const before = users.rows.length;
+    await expect(
+      svc.create(
+        { employeeId: 62, role: 'Officer' },
+        { ...admin, factoryId: undefined },
+      ),
+    ).rejects.toThrow(/isn't linked to a factory/);
+    expect(users.rows).toHaveLength(before);
   });
 
   it('only lists active, unlinked, non-agent employees without a login', async () => {
