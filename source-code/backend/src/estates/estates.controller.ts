@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  NotFoundException,
   Get,
   Param,
   ParseIntPipe,
@@ -13,7 +14,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import type { PublicCollection } from '../collections/collection-map';
 import { UsersService } from '../users/users.service';
 import type {
@@ -61,6 +62,8 @@ import type {
 } from './estate-lifetime-map';
 import { EstateLifetimeService } from './estate-lifetime.service';
 import { type Actor, EstatesService } from './estates.service';
+import { EstateMembershipService } from './estate-membership.service';
+import { parseEstateId } from './estate-map';
 import { TransportStatusService } from './transport-status.service';
 import type { TransportStatus } from '../admin/transport-rules';
 import {
@@ -74,8 +77,9 @@ import {
   type UnsettledOwner,
 } from './settlement-view.service';
 import { RequirePermission, RequirePermissionLevel } from '../auth/permissions';
+import { actorFactoryId } from '../auth/session-check';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 const SETTLEMENT_SORTS: readonly string[] = [
   'period',
@@ -103,6 +107,7 @@ export class EstatesController {
     private readonly usersService: UsersService,
     private readonly transport: TransportStatusService,
     private readonly generator: SettlementGeneratorService,
+    private readonly memberships: EstateMembershipService,
   ) {}
 
   // Static segments (advances/settlements) are registered before the `:id`
@@ -319,8 +324,10 @@ export class EstatesController {
     'fertilizer',
   )
   @Get('directory')
-  directory(): Promise<EstateDirectoryRow[]> {
-    return this.lifetimeService.directory();
+  async directory(@Req() req: AuthedRequest): Promise<EstateDirectoryRow[]> {
+    const linked = await this.linkedEstates(req);
+    const rows = await this.lifetimeService.directory();
+    return rows.filter((r) => linked.has(parseEstateId(r.id)));
   }
 
   /** Processes the month's ready drafts in one run — freezing each calculation. */
@@ -345,8 +352,10 @@ export class EstatesController {
     'fertilizer',
   )
   @Get()
-  findAll(): Promise<PublicEstate[]> {
-    return this.estatesService.findAll();
+  async findAll(@Req() req: AuthedRequest): Promise<PublicEstate[]> {
+    const linked = await this.linkedEstates(req);
+    const estates = await this.estatesService.findAll();
+    return estates.filter((e) => linked.has(parseEstateId(e.id)));
   }
 
   @RequirePermissionLevel('approve', 'estateOwners')
@@ -360,7 +369,14 @@ export class EstatesController {
 
   @RequirePermission('estateOwners')
   @Get(':id')
-  findOne(@Param('id') id: string): Promise<PublicEstate> {
+  async findOne(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicEstate> {
+    const linked = await this.linkedEstates(req);
+    if (!linked.has(parseEstateId(id))) {
+      throw new NotFoundException(`No estate "${id}".`);
+    }
     return this.estatesService.findById(id);
   }
 
@@ -512,6 +528,16 @@ export class EstatesController {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
       sub: Number(req.user.sub),
+      factoryId: req.user.factoryId,
     };
+  }
+
+  /**
+   * The estates this portal user's factory works with (an approved or suspended link). The
+   * estate list, directory and detail show only these (Multi-Factory-Addendum §4); the other
+   * estate pages are scoped module by module in step 5.
+   */
+  private linkedEstates(req: AuthedRequest): Promise<Set<number>> {
+    return this.memberships.linkedEstateIds(actorFactoryId(req.user));
   }
 }

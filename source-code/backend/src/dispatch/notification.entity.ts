@@ -22,7 +22,8 @@ export type NotificationType =
   | 'fertilizer_update'
   | 'holiday_declared'
   | 'holiday_request'
-  | 'holiday_cancelled';
+  | 'holiday_cancelled'
+  | 'membership_decision';
 
 /** In-app notification row (the `notifications` table). Dispatch is its first writer. */
 /**
@@ -32,7 +33,7 @@ export type NotificationType =
 @Entity('notifications')
 @Check(
   'notifications_type_check',
-  `"type" IN ('delivery_confirmation', 'otp', 'complaint', 'fertilizer_approval', 'payment_update', 'collection_complete', 'no_agents', 'cover_request', 'cover_response', 'missed_checkin', 'route_reassigned', 'exception_request', 'delivery_graded', 'grade_correction')`,
+  `"type" IN ('delivery_confirmation', 'otp', 'complaint', 'fertilizer_approval', 'payment_update', 'collection_complete', 'no_agents', 'cover_request', 'cover_response', 'missed_checkin', 'route_reassigned', 'exception_request', 'delivery_graded', 'grade_correction', 'fertilizer_update', 'holiday_declared', 'holiday_request', 'holiday_cancelled', 'membership_decision')`,
 )
 @Index('idx_notifications_is_read', ['isRead'])
 @Index('idx_notifications_user', ['userId'])

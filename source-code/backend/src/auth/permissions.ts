@@ -74,6 +74,7 @@ export const KEY_LABELS: Record<ModuleKey, string> = {
   fertilizer: 'Fertilizer stock and requests',
   estateOwners: 'Estate owners and settlements',
   estateAdvances: 'Estate owner advances',
+  estateMemberships: 'Estate membership requests',
   holidayCalendar: 'Holiday calendar',
   holidayStatutory: 'Poya and public holidays',
   payroll: 'Payroll',

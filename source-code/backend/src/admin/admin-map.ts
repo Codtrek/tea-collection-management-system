@@ -17,6 +17,7 @@ export type ModuleKey =
   | 'fertilizer'
   | 'estateOwners'
   | 'estateAdvances'
+  | 'estateMemberships'
   | 'holidayCalendar'
   | 'holidayStatutory'
   | 'payroll'
@@ -47,6 +48,7 @@ export const MODULE_KEYS: ModuleKey[] = [
   'fertilizer',
   'estateOwners',
   'estateAdvances',
+  'estateMemberships',
   'holidayCalendar',
   'holidayStatutory',
   'payroll',
@@ -74,6 +76,7 @@ export const MODULE_KEYS: ModuleKey[] = [
  * - fertilizerApproval / fertilizerManagerApproval: Officer, then Manager above the limit
  *   (Fertilizer-Delivery-Addendum §4)
  * - expenses: Officers log, the Manager corrects (Finance-Reports-Addendum §7)
+ * - estateMemberships: the Officer or Manager takes an estate on (Multi-Factory-Addendum §4)
  */
 export const SEPARATED_KEYS: ModuleKey[] = [
   'grading',
@@ -81,6 +84,7 @@ export const SEPARATED_KEYS: ModuleKey[] = [
   'fertilizerApproval',
   'fertilizerManagerApproval',
   'expenses',
+  'estateMemberships',
 ];
 
 /** Levels the Administrator may hold on a separated key. */

@@ -1,3 +1,5 @@
+import { Factory } from '../users/factory.entity';
+import { FactoryIntakeService } from './factory-intake.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from '../audit/audit.module';
@@ -36,6 +38,8 @@ import { SystemUsersService } from './system-users.service';
       SettlementEntity,
       CollectionRecordEntity,
       EstateEntity,
+      // Factory Setup's "Accepting new suppliers" switch (Multi-Factory-Addendum §3)
+      Factory,
     ]),
     UsersModule,
     AuditModule,
@@ -47,6 +51,7 @@ import { SystemUsersService } from './system-users.service';
     SystemUsersService,
     // the matrix-driven read gate (administration:view), same check every module uses
     DispatchAccessService,
+    FactoryIntakeService,
   ],
 })
 export class AdminModule {}
