@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { LightConfirmModal } from '@/components/patterns/LightConfirmModal'
 import { Textarea } from '@/components/ui/Textarea'
 
@@ -29,10 +29,10 @@ export function ActionDialog({
   const min = reason?.required ? (reason.minLength ?? 10) : 0
   const invalid = text.trim().length < min
 
-  const close = () => {
+  const close = useCallback(() => {
     setText('')
     onClose()
-  }
+  }, [onClose])
 
   return (
     <LightConfirmModal

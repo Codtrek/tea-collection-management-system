@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, CircleCheck, Pause, Play } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
@@ -17,6 +17,7 @@ export default function FactoryDetailPage() {
   const { factories, suspendFactory, reactivateFactory } = useAdminStore()
   const factory = factories.find((f) => f.id === id)
   const [dialog, setDialog] = useState<'suspend' | 'reactivate' | null>(null)
+  const closeDialog = useCallback(() => setDialog(null), [])
 
   if (!factory) {
     return (
@@ -151,7 +152,7 @@ export default function FactoryDetailPage() {
 
       <ActionDialog
         open={dialog === 'suspend'}
-        onClose={() => setDialog(null)}
+        onClose={closeDialog}
         title={`Suspend ${profile.name}?`}
         description="All users of this factory are signed out and blocked from signing in. No data is deleted, and you can reactivate at any time."
         confirmLabel="Suspend factory"
@@ -161,7 +162,7 @@ export default function FactoryDetailPage() {
       />
       <ActionDialog
         open={dialog === 'reactivate'}
-        onClose={() => setDialog(null)}
+        onClose={closeDialog}
         title={`Reactivate ${profile.name}?`}
         description="Users of this factory will be able to sign in again immediately."
         confirmLabel="Reactivate"
