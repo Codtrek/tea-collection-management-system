@@ -18,7 +18,7 @@ const variants: Record<Variant, string> = {
   primary:
     'bg-primary text-white shadow-[var(--shadow-1)] hover:bg-primary-hover hover:shadow-[var(--shadow-2)] active:bg-primary-active disabled:bg-primary-disabled disabled:shadow-none',
   secondary:
-    'bg-surface text-text border border-border hover:bg-surface-hover active:bg-[#edf0ea] disabled:text-text-disabled',
+    'bg-surface text-text border border-border hover:bg-surface-hover active:bg-surface-sunken disabled:text-text-disabled',
   ghost:
     'bg-transparent text-text-muted hover:bg-surface-hover hover:text-text disabled:text-text-disabled',
   danger:

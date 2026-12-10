@@ -6,6 +6,7 @@ import './index.css'
 import { router } from './App.tsx'
 import { ToastProvider } from './components/ui/Toast.tsx'
 import { AuthProvider } from './context/AuthContext.tsx'
+import { ThemeProvider } from './context/ThemeContext.tsx'
 import { isAdminHost } from './lib/host.ts'
 
 // Super admin panel (admin.<domain>) — lazy so factory users never download it.
@@ -19,18 +20,20 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {isAdminHost() ? (
-      <Suspense fallback={null}>
-        <AdminApp />
-      </Suspense>
-    ) : (
-      <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <ToastProvider>
-            <RouterProvider router={router} />
-          </ToastProvider>
-        </AuthProvider>
-      </QueryClientProvider>
-    )}
+    <ThemeProvider>
+      {isAdminHost() ? (
+        <Suspense fallback={null}>
+          <AdminApp />
+        </Suspense>
+      ) : (
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <ToastProvider>
+              <RouterProvider router={router} />
+            </ToastProvider>
+          </AuthProvider>
+        </QueryClientProvider>
+      )}
+    </ThemeProvider>
   </StrictMode>,
 )

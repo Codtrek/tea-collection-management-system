@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { Building2, ClipboardCheck, LayoutDashboard, LogOut, Menu, ShieldCheck, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
+import { ThemeToggle } from '@/components/ui/ThemeToggle'
 import { cn } from '@/lib/cn'
 import fullLogo from '@/assets/brand/fullLogoGreen.svg'
 import { useAdminAuth } from '../context/AdminAuthContext'
@@ -87,6 +88,10 @@ export function AdminLayout() {
             <p className="truncate text-sm font-medium text-text-heading">{adminUser?.name ?? 'Platform Admin'}</p>
             <p className="truncate text-xs text-text-muted">{adminUser?.email ?? 'admin@harboost.lk'}</p>
           </div>
+          <div className="mb-3 flex items-center justify-between px-2">
+            <span className="text-xs font-medium text-text-muted">Theme</span>
+            <ThemeToggle />
+          </div>
           <Button variant="ghost" size="sm" className="w-full justify-start" onClick={handleSignOut}>
             <LogOut className="size-4" />
             Sign out
@@ -96,9 +101,12 @@ export function AdminLayout() {
 
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-surface px-4 md:hidden">
         <Brand />
-        <Button variant="ghost" iconOnly aria-label="Toggle menu" onClick={() => setMobileOpen((o) => !o)}>
-          {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
-        </Button>
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <Button variant="ghost" iconOnly aria-label="Toggle menu" onClick={() => setMobileOpen((o) => !o)}>
+            {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          </Button>
+        </div>
       </header>
       {mobileOpen && (
         <div className="border-b border-border bg-surface p-3 md:hidden">
