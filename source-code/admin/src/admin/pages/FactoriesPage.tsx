@@ -88,7 +88,7 @@ export default function FactoriesPage() {
         }
       />
 
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <div className="mb-4 flex flex-col gap-3">
         <Tabs
           tabs={(['all', 'active', 'suspended'] as Tab[]).map((t) => ({
             id: t,
@@ -96,9 +96,9 @@ export default function FactoriesPage() {
           }))}
           active={tab}
           onChange={(v) => setTab(v as Tab)}
-          className="overflow-x-auto"
+          className="w-full overflow-x-auto overflow-y-hidden"
         />
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
           <div className="sm:w-72">
             <Input
               value={query}
