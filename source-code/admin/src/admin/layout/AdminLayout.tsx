@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { Building2, ClipboardCheck, LayoutDashboard, LogOut, Menu, ShieldCheck, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
 import fullLogo from '@/assets/brand/fullLogoGreen.svg'
+import { useAdminAuth } from '../context/AdminAuthContext'
 import { useAdminStore } from '../data/AdminStore'
 
 const NAV = [
@@ -16,7 +17,7 @@ function Brand() {
   return (
     <div className="flex items-center gap-2 px-2">
       <img src={fullLogo} alt="Harboost" className="h-7 shrink-0" />
-      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-primary">
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-brand-soft px-2 py-0.5 text-[9px] font-medium text-primary">
         <ShieldCheck className="size-3" />
         Super Admin
       </span>
@@ -66,6 +67,13 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
 
 export function AdminLayout() {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const { adminUser, logout } = useAdminAuth()
+  const navigate = useNavigate()
+
+  const handleSignOut = () => {
+    logout()
+    navigate('/login', { replace: true })
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -76,10 +84,10 @@ export function AdminLayout() {
         </div>
         <div className="border-t border-border pt-4">
           <div className="px-2 pb-3">
-            <p className="text-sm font-medium text-text-heading">Platform Admin</p>
-            <p className="text-xs text-text-muted">admin@harboost.lk</p>
+            <p className="truncate text-sm font-medium text-text-heading">{adminUser?.name ?? 'Platform Admin'}</p>
+            <p className="truncate text-xs text-text-muted">{adminUser?.email ?? 'admin@harboost.lk'}</p>
           </div>
-          <Button variant="ghost" size="sm" className="w-full justify-start">
+          <Button variant="ghost" size="sm" className="w-full justify-start" onClick={handleSignOut}>
             <LogOut className="size-4" />
             Sign out
           </Button>
@@ -95,6 +103,16 @@ export function AdminLayout() {
       {mobileOpen && (
         <div className="border-b border-border bg-surface p-3 md:hidden">
           <NavItems onNavigate={() => setMobileOpen(false)} />
+          <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
+            <div className="min-w-0 px-2">
+              <p className="truncate text-sm font-medium text-text-heading">{adminUser?.name ?? 'Platform Admin'}</p>
+              <p className="truncate text-xs text-text-muted">{adminUser?.email ?? 'admin@harboost.lk'}</p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={handleSignOut}>
+              <LogOut className="size-4" />
+              Sign out
+            </Button>
+          </div>
         </div>
       )}
 

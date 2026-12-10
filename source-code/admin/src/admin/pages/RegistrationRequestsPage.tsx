@@ -95,15 +95,15 @@ export default function RegistrationRequestsPage() {
         description="Factories that applied to join Harboost. Approving creates the factory and its administrator account."
       />
 
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <div className="mb-4 flex flex-col gap-3">
         <Tabs
           tabs={TABS.map((t) => ({ id: t.value, label: `${t.label} (${counts[t.value]})` }))}
           active={tab}
           onChange={(v) => setParams(v === 'pending' ? {} : { status: v })}
-          className="overflow-x-auto"
+          className="w-full overflow-x-auto overflow-y-hidden"
         />
 
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
           <div className="sm:w-72">
             <Input
               value={query}
