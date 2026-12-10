@@ -1,26 +1,29 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Building2, ClipboardCheck, LayoutDashboard, LogOut, Menu, ShieldCheck, X } from 'lucide-react'
+import { Building2, ClipboardCheck, LayoutDashboard, LogOut, Menu, ShieldCheck, UserCog, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { ThemeToggle } from '@/components/ui/ThemeToggle'
 import { cn } from '@/lib/cn'
 import fullLogo from '@/assets/brand/fullLogoGreen.svg'
 import { useAdminAuth } from '../context/AdminAuthContext'
 import { useAdminStore } from '../data/AdminStore'
+import type { AdminPortalRole } from '../data/types'
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/requests', label: 'Registration requests', icon: ClipboardCheck, end: false, badge: 'pending' as const },
   { to: '/factories', label: 'Factories', icon: Building2, end: false },
+  { to: '/platform-admins', label: 'Platform admins', icon: UserCog, end: false },
 ]
 
-function Brand() {
+function Brand({ role }: { role?: AdminPortalRole }) {
+  const roleLabel = role === 'PLATFORM_ADMIN' ? 'Platform Admin' : 'Super Admin'
   return (
     <div className="flex items-center gap-2 px-2">
       <img src={fullLogo} alt="Harboost" className="h-7 shrink-0" />
       <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-brand-soft px-2 py-0.5 text-[9px] font-medium text-primary">
         <ShieldCheck className="size-3" />
-        Super Admin
+        {roleLabel}
       </span>
     </div>
   )
@@ -79,7 +82,7 @@ export function AdminLayout() {
   return (
     <div className="min-h-screen bg-background">
       <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-border bg-surface p-4 md:flex">
-        <Brand />
+        <Brand role={adminUser?.role} />
         <div className="mt-8 flex-1">
           <NavItems />
         </div>
@@ -100,7 +103,7 @@ export function AdminLayout() {
       </aside>
 
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-surface px-4 md:hidden">
-        <Brand />
+        <Brand role={adminUser?.role} />
         <div className="flex items-center gap-2">
           <ThemeToggle />
           <Button variant="ghost" iconOnly aria-label="Toggle menu" onClick={() => setMobileOpen((o) => !o)}>

@@ -16,9 +16,10 @@ function readStoredSession(): SuperAdminUser | null {
       'role' in parsed &&
       typeof parsed.email === 'string' &&
       typeof parsed.name === 'string' &&
-      parsed.role === 'SUPER_ADMIN'
+      (parsed.role === 'SUPER_ADMIN' || parsed.role === 'PLATFORM_ADMIN')
     ) {
       return {
+        id: 'id' in parsed && typeof parsed.id === 'string' ? parsed.id : 'ADM-1001',
         email: parsed.email,
         name: parsed.name,
         role: parsed.role,

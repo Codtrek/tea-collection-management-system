@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
-import { MOCK_FACTORIES, MOCK_REQUESTS } from './mock'
-import type { ContactPerson, Factory, FactoryProfile, RegistrationRequest } from './types'
+import { MOCK_FACTORIES, MOCK_PLATFORM_ADMINS, MOCK_REQUESTS } from './mock'
+import type { ContactPerson, Factory, FactoryProfile, PlatformAdmin, RegistrationRequest } from './types'
 
 const today = () => new Date().toISOString().slice(0, 10)
 
@@ -33,9 +33,20 @@ const newFactory = (
     : {}),
 })
 
+let nextAdminNo = 1005
+export interface CreatePlatformAdminInput {
+  name: string
+  email: string
+  phone: string
+  nic: string
+  role: 'PLATFORM_ADMIN'
+  temporaryPassword: string
+}
+
 interface AdminStore {
   factories: Factory[]
   requests: RegistrationRequest[]
+  platformAdmins: PlatformAdmin[]
   draftFactory: FactoryProfile | null
   saveDraftFactory: (profile: FactoryProfile) => void
   clearDraftFactory: () => void
@@ -44,6 +55,10 @@ interface AdminStore {
   suspendFactory: (id: string, reason: string) => void
   reactivateFactory: (id: string) => void
   registerFactory: (profile: FactoryProfile, admin: ContactPerson, temporaryPassword?: string) => Factory
+  createPlatformAdmin: (input: CreatePlatformAdminInput) => PlatformAdmin
+  suspendPlatformAdmin: (id: string, reason: string) => void
+  reactivatePlatformAdmin: (id: string) => void
+  resetPlatformAdminPassword: (id: string, temporaryPassword: string) => void
 }
 
 const AdminStoreContext = createContext<AdminStore | null>(null)
@@ -51,12 +66,14 @@ const AdminStoreContext = createContext<AdminStore | null>(null)
 export function AdminStoreProvider({ children }: { children: ReactNode }) {
   const [factories, setFactories] = useState<Factory[]>(MOCK_FACTORIES)
   const [requests, setRequests] = useState<RegistrationRequest[]>(MOCK_REQUESTS)
+  const [platformAdmins, setPlatformAdmins] = useState<PlatformAdmin[]>(MOCK_PLATFORM_ADMINS)
   const [draftFactory, setDraftFactory] = useState<FactoryProfile | null>(null)
 
   const store = useMemo<AdminStore>(
     () => ({
       factories,
       requests,
+      platformAdmins,
       draftFactory,
       saveDraftFactory: (profile) => setDraftFactory(profile),
       clearDraftFactory: () => setDraftFactory(null),
@@ -88,8 +105,36 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
         setDraftFactory(null)
         return factory
       },
+      createPlatformAdmin: (input) => {
+        const created: PlatformAdmin = {
+          id: `ADM-${nextAdminNo++}`,
+          name: input.name.trim(),
+          email: input.email.trim().toLowerCase(),
+          phone: input.phone.trim(),
+          nic: input.nic.trim(),
+          role: input.role,
+          status: 'active',
+          createdAt: today(),
+          mustChangePassword: true,
+          temporaryPassword: input.temporaryPassword,
+        }
+        setPlatformAdmins((prev) => [created, ...prev])
+        return created
+      },
+      suspendPlatformAdmin: (id, reason) =>
+        setPlatformAdmins((prev) =>
+          prev.map((a) => (a.id === id ? { ...a, status: 'suspended', suspendReason: reason } : a)),
+        ),
+      reactivatePlatformAdmin: (id) =>
+        setPlatformAdmins((prev) =>
+          prev.map((a) => (a.id === id ? { ...a, status: 'active', suspendReason: undefined } : a)),
+        ),
+      resetPlatformAdminPassword: (id, temporaryPassword) =>
+        setPlatformAdmins((prev) =>
+          prev.map((a) => (a.id === id ? { ...a, temporaryPassword, mustChangePassword: true } : a)),
+        ),
     }),
-    [factories, requests, draftFactory],
+    [factories, requests, platformAdmins, draftFactory],
   )
 
   return <AdminStoreContext.Provider value={store}>{children}</AdminStoreContext.Provider>

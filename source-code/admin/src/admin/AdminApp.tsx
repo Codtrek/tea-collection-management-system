@@ -7,6 +7,7 @@ import AdminLoginPage from './pages/AdminLoginPage'
 import DashboardPage from './pages/DashboardPage'
 import FactoriesPage from './pages/FactoriesPage'
 import FactoryDetailPage from './pages/FactoryDetailPage'
+import PlatformAdminsPage from './pages/PlatformAdminsPage'
 import RegisterFactoryPage from './pages/RegisterFactoryPage'
 import RegistrationRequestsPage from './pages/RegistrationRequestsPage'
 import RequestReviewPage from './pages/RequestReviewPage'
@@ -48,6 +49,7 @@ export default function AdminApp() {
                   <Route path="factories" element={<FactoriesPage />} />
                   <Route path="factories/new" element={<RegisterFactoryPage />} />
                   <Route path="factories/:id" element={<FactoryDetailPage />} />
+                  <Route path="platform-admins" element={<PlatformAdminsPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Route>
               </Route>

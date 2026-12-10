@@ -1,4 +1,4 @@
-import type { Factory, RegistrationRequest, UserCounts } from './types'
+import type { Factory, PlatformAdmin, RegistrationRequest, UserCounts } from './types'
 
 const counts = (
   admins: number,
@@ -327,4 +327,52 @@ export const MOCK_REQUESTS: RegistrationRequest[] = [
   },
 ]
 
-export const PLATFORM_STAFF_COUNT = 3
+export const MOCK_PLATFORM_ADMINS: PlatformAdmin[] = [
+  {
+    id: 'ADM-1001',
+    name: 'Platform Owner',
+    email: 'admin@harboost.lk',
+    phone: '077 100 0001',
+    nic: '198412304567',
+    role: 'SUPER_ADMIN',
+    status: 'active',
+    createdAt: '2026-04-01',
+    lastLoginAt: '2026-12-15',
+  },
+  {
+    id: 'ADM-1002',
+    name: 'Operations Admin',
+    email: 'ops@harboost.lk',
+    phone: '077 100 0002',
+    nic: '199123405678',
+    role: 'PLATFORM_ADMIN',
+    status: 'active',
+    createdAt: '2026-05-12',
+    lastLoginAt: '2026-12-14',
+  },
+  {
+    id: 'ADM-1003',
+    name: 'Kasun Jayawardena',
+    email: 'kasun@harboost.lk',
+    phone: '071 445 8820',
+    nic: '199356701122',
+    role: 'PLATFORM_ADMIN',
+    status: 'active',
+    createdAt: '2026-07-03',
+    lastLoginAt: '2026-12-10',
+  },
+  {
+    id: 'ADM-1004',
+    name: 'Tharushi Fernando',
+    email: 'tharushi@harboost.lk',
+    phone: '076 998 3314',
+    nic: '199567809901',
+    role: 'PLATFORM_ADMIN',
+    status: 'suspended',
+    suspendReason: 'Extended leave of absence',
+    createdAt: '2026-06-18',
+    lastLoginAt: '2026-10-22',
+  },
+]
+
+export const PLATFORM_STAFF_COUNT = MOCK_PLATFORM_ADMINS.length

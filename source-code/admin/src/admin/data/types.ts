@@ -1,3 +1,21 @@
+export type AdminPortalRole = 'SUPER_ADMIN' | 'PLATFORM_ADMIN'
+export type PlatformAdminStatus = 'active' | 'suspended'
+
+export interface PlatformAdmin {
+  id: string
+  name: string
+  email: string
+  phone: string
+  nic: string
+  role: AdminPortalRole
+  status: PlatformAdminStatus
+  createdAt: string
+  lastLoginAt?: string
+  suspendReason?: string
+  mustChangePassword?: boolean
+  temporaryPassword?: string
+}
+
 export type RequestStatus = 'pending' | 'approved' | 'rejected'
 export type FactoryStatus = 'active' | 'suspended'
 

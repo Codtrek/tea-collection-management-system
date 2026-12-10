@@ -5,6 +5,7 @@ import logoWhite from '@/assets/brand/fullLogoWhite.svg'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { useAdminAuth } from '../context/AdminAuthContext'
+import { SUPER_ADMIN_CREDENTIALS } from '../data/superAdminCredentials'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -137,6 +138,39 @@ export default function AdminLoginPage() {
               Sign in
             </Button>
           </form>
+
+          <div className="mt-6 rounded-[var(--radius-sm)] border border-border bg-surface-sunken p-3">
+            <span className="text-xs font-medium text-text-muted">Demo accounts</span>
+            <div className="mt-2 space-y-2">
+              {SUPER_ADMIN_CREDENTIALS.map((account) => (
+                <div key={account.id} className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-medium text-text">
+                      {account.name}{' '}
+                      <span className="font-mono text-[11px] text-text-muted">({account.role})</span>
+                    </p>
+                    <p className="truncate text-text-muted">
+                      <span className="id text-text">{account.email}</span> ·{' '}
+                      <span className="id text-text">{account.password}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail(account.email)
+                      setPassword(account.password)
+                      setEmailError(undefined)
+                      setPasswordError(undefined)
+                      setAuthError(undefined)
+                    }}
+                    className="shrink-0 font-medium text-primary hover:underline"
+                  >
+                    Fill
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
 
         <p className="mt-4 text-center text-xs text-surface/75">Harboost Platform Administration · v1.0</p>
