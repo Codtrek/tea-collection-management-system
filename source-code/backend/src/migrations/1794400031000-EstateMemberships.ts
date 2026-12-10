@@ -35,9 +35,10 @@ ALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN
  *   row per estate and factory (`uq_membership_live`); a supplier number is never reused within a
  *   factory (`uq_membership_supplier_no`); the route must be a route of the SAME factory (the
  *   composite FK onto `routes (id, factory_id)`, which is why `routes` gains that unique key).
- * - Backfill: every estate that has a route today becomes an APPROVED link of its route's factory,
- *   with the same route and payout, and its estate number as supplier number (EST-0007 → 0007),
- *   so nothing changes for current owners. Estates with no route get no link.
+ * - Backfill: every estate that has a route today becomes a link of its route's factory, with the
+ *   same route and payout, and its estate number as supplier number (EST-0007 → 0007), so nothing
+ *   changes for current owners: APPROVED if the estate is active, SUSPENDED if it was deactivated.
+ *   Estates with no route get no link (they ask to join like a new estate).
  * - `estateMemberships` permission (Officer / Manager approve, Administrator view: a separated
  *   duty), the 14-day waiting period after a rejection (`system_settings`), and the owner's
  *   `membership_decision` notification type.
@@ -103,13 +104,18 @@ CREATE INDEX IF NOT EXISTS idx_membership_estate
 `);
 
     // Today's estates keep working exactly as they do: each routed estate is an approved link.
+    // An inactive (deactivated) estate keeps its route, number and history but is a SUSPENDED link:
+    // still listed in the portal, never able to request collection or to ask the factory again.
     await queryRunner.query(`
 INSERT INTO estate_factory_memberships
     (estate_id, factory_id, status, route_id, supplier_no, payout_method,
      requested_at, decided_at, decided_by_name)
-SELECT e.id, r.factory_id, 'approved', e.route_id, LPAD(e.id::text, 4, '0'), e.payment_method,
+SELECT e.id, r.factory_id,
+       CASE WHEN e.status = 'active' THEN 'approved' ELSE 'suspended' END,
+       e.route_id, LPAD(e.id::text, 4, '0'), e.payment_method,
        COALESCE(e.registered_on::timestamptz, e.created_at, now()), now(),
-       'Migration (existing supplier)'
+       CASE WHEN e.status = 'active' THEN 'Migration (existing supplier)'
+            ELSE 'Migration (inactive estate)' END
   FROM estates e
   JOIN routes r ON r.id = e.route_id
  WHERE NOT EXISTS (

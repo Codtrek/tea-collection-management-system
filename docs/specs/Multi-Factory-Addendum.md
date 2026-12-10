@@ -86,7 +86,8 @@ The owner-level verification drafted in #121 verified the wrong unit (the owner,
     - who / when / why for request, decision, leave, suspend and release;
     - `reapply_after`.
   - **Constraints:** at most one pending / approved / suspended row per estate and factory; `supplier_no` unique within a factory (never reused); the route FK is on `(route_id, factory_id)`, so a link's route is always its factory's.
-  - **Backfill:** existing estates with a route become approved links of that route's factory, with the same route and payout and their estate number as supplier number (EST-0007 → 0007). Estates without a route get no link and can ask to join.
+  - **Backfill:** existing estates with a route become approved links of that route's factory, with the same route and payout and their estate number as supplier number (EST-0007 → 0007). An **inactive** estate with a route becomes a **suspended** link (not unlinked, so the portal still shows it and its history; it can't request collection or re-apply). Estates without a route get no link and can ask to join. An owner login's status doesn't change links; links follow the estate.
+  - **Deactivating** an estate in the portal suspends that factory's approved link.
   - The leave / suspend / release columns come with step 6.
 - **`factory_id`** is added to:
   - collection requests and records;

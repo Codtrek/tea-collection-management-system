@@ -456,6 +456,33 @@ describe('EstateMembershipService (Multi-Factory-Addendum §4)', () => {
       expect([...(await service.linkedEstateIds(2))]).toEqual([]);
     });
 
+    it("a deactivated estate's approved link becomes suspended: listed, but it can't ask again", async () => {
+      const { id } = await ask(5, 1);
+      await service.approve(
+        officerA,
+        id,
+        { routeId: 10, supplierNo: '0043', payoutMethod: 'cash' },
+        T0,
+      );
+      await expect(
+        service.suspendForInactiveEstate(5, 2, { name: 'B admin' }, T0),
+      ).resolves.toBe(false); // another factory's link is untouched
+      await expect(
+        service.suspendForInactiveEstate(
+          5,
+          1,
+          { name: 'A. Bandara', sub: 1 },
+          T0,
+        ),
+      ).resolves.toBe(true);
+      expect(links.rows[0]).toMatchObject({
+        status: 'suspended',
+        decidedByName: 'A. Bandara',
+      });
+      expect([...(await service.linkedEstateIds(1))]).toEqual([5]);
+      await expect(ask(5, 1)).rejects.toThrow('has paused this estate');
+    });
+
     it("the portal's own registration links the estate with the next number", async () => {
       const e = { ...estate(9, 1, 'Portal Estate'), routeId: 11 };
       estates.seed(e);

@@ -2622,7 +2622,8 @@ async function seed() {
 
     // ── Estate–factory links (Multi-Factory-Addendum §4) ──
     // The demo owner's estate gets the first route, then every routed estate is an approved
-    // supplier of its route's factory (supplier number = estate number), as the migration does.
+    // supplier of its route's factory (supplier number = estate number; an inactive estate's link is
+    // suspended), as the migration does.
     await client.query(
       `UPDATE estates SET route_id = $2, route_name = $3
         WHERE name = 'Sandaru Tea Estate' AND route_id IS NULL
@@ -2638,7 +2639,9 @@ async function seed() {
       `INSERT INTO estate_factory_memberships
            (estate_id, factory_id, status, route_id, supplier_no, payout_method,
             requested_at, decided_at, decided_by_name)
-       SELECT e.id, r.factory_id, 'approved', e.route_id, LPAD(e.id::text, 4, '0'),
+       SELECT e.id, r.factory_id,
+              CASE WHEN e.status = 'active' THEN 'approved' ELSE 'suspended' END,
+              e.route_id, LPAD(e.id::text, 4, '0'),
               e.payment_method, COALESCE(e.registered_on::timestamptz, now()), now(), 'Seed'
          FROM estates e JOIN routes r ON r.id = e.route_id
         WHERE NOT EXISTS (SELECT 1 FROM estate_factory_memberships m

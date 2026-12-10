@@ -534,6 +534,30 @@ export class EstateMembershipService {
     }
   }
 
+  /**
+   * A deactivated estate's approved link with this factory becomes suspended: it stays listed in
+   * the portal with its history, but can't request collection or ask again. Returns whether a link
+   * was suspended.
+   */
+  async suspendForInactiveEstate(
+    estateId: number,
+    factoryId: number,
+    actor: { name: string; sub?: number },
+    now = new Date(),
+  ): Promise<boolean> {
+    const repo = this.db.getRepository(EstateMembershipEntity);
+    const link = await repo.findOne({
+      where: { estateId, factoryId, status: 'approved' },
+    });
+    if (!link) return false;
+    link.status = 'suspended';
+    link.decidedBy = actor.sub ?? null;
+    link.decidedByName = actor.name;
+    link.decidedAt = now;
+    await repo.save(link);
+    return true;
+  }
+
   // ── internals ────────────────────────────────────────────────────────
 
   private async reapplyWaitDays(): Promise<number> {

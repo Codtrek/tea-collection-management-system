@@ -223,18 +223,31 @@ export class EstatesService {
     return this.toPublicOne(saved);
   }
 
-  /** Administrator only (portal: `estateOwners: 'approve'`). */
+  /**
+   * Administrator only (portal: `estateOwners: 'approve'`). The estate's approved link with the
+   * Administrator's factory becomes suspended (Multi-Factory-Addendum §4).
+   */
   async deactivate(id: string, actor: Actor): Promise<PublicEstate> {
+    const factoryId = actorFactoryId(actor);
     const estate = await this.findEntity(id);
+    const now = new Date();
     estate.status = 'inactive';
     estate.lastUpdatedBy = actor.name;
-    estate.lastUpdatedOn = new Date();
+    estate.lastUpdatedOn = now;
     const saved = await this.estateRepo.save(estate);
+    // its link with this factory is suspended: listed, but no collections or new requests
+    const suspended = await this.memberships.suspendForInactiveEstate(
+      saved.id,
+      factoryId,
+      actor,
+      now,
+    );
     await this.audit.record(actor, {
       action: 'Deactivated estate',
       module: 'Estate Owner',
       record: formatEstateId(saved.id),
       recordHref: `/estates/${formatEstateId(saved.id)}`,
+      ...(suspended ? { details: 'Supplier link suspended' } : {}),
     });
     return this.toPublicOne(saved);
   }

@@ -117,9 +117,14 @@ describe('EstatesService', () => {
   let recoveryRepo: FakeRepository<EstateAdvanceRecoveryEntity>;
   let service: EstatesService;
   let linkOnRegistration: jest.Mock;
+  let suspendForInactiveEstate: jest.Mock;
   let createUser: jest.Mock;
 
-  const admin: Actor = { name: 'A. Bandara', role: 'Administrator' };
+  const admin: Actor = {
+    name: 'A. Bandara',
+    role: 'Administrator',
+    factoryId: 1,
+  };
   const officer: Actor = { name: 'S. Fernando', role: 'Officer' };
   // one monthly transport charge covering every month unless a test changes it
   const monthly = (o: Partial<TransportVersion> = {}): TransportVersion => ({
@@ -149,6 +154,7 @@ describe('EstatesService', () => {
     ownerRepo.seed(makeOwner());
     routeRepo.seed({ id: 3, factoryId: 1, name: 'Route 3' });
     linkOnRegistration = jest.fn().mockResolvedValue('0043');
+    suspendForInactiveEstate = jest.fn().mockResolvedValue(true);
     createUser = jest.fn().mockResolvedValue({ id: 77 });
 
     service = new EstatesService(
@@ -173,7 +179,10 @@ describe('EstatesService', () => {
       {
         versions: () => Promise.resolve(transportVersions),
       } as unknown as TransportStatusService,
-      { linkOnRegistration } as unknown as EstateMembershipService,
+      {
+        linkOnRegistration,
+        suspendForInactiveEstate,
+      } as unknown as EstateMembershipService,
     );
   });
 
@@ -226,10 +235,21 @@ describe('EstatesService', () => {
       expect(linkOnRegistration).not.toHaveBeenCalled();
     });
 
-    it("refuses a login that isn't linked to a factory", async () => {
-      await expect(service.create(registration, admin)).rejects.toThrow(
-        "Your login isn't linked to a factory.",
+    it("deactivating an estate suspends its link with the Administrator's factory", async () => {
+      estateRepo.seed(makeEstate());
+      await service.deactivate('EST-0001', admin);
+      expect(suspendForInactiveEstate).toHaveBeenCalledWith(
+        1,
+        1,
+        admin,
+        expect.any(Date),
       );
+    });
+
+    it("refuses a login that isn't linked to a factory", async () => {
+      await expect(
+        service.create(registration, { ...admin, factoryId: undefined }),
+      ).rejects.toThrow("Your login isn't linked to a factory.");
       expect(createUser).not.toHaveBeenCalled();
     });
   });
