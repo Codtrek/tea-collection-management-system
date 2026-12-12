@@ -2129,6 +2129,7 @@ const PERMISSION_MATRIX: Record<
     payRates: 'approve',
     grading: 'view', gradingApproval: 'view',
     fertilizerApproval: 'view', fertilizerManagerApproval: 'view',
+    estateMemberships: 'view',
   },
   Officer: {
     dashboard: 'view', collection: 'edit', fertilizer: 'edit',
@@ -2142,6 +2143,7 @@ const PERMISSION_MATRIX: Record<
     payRates: 'none',
     grading: 'edit', gradingApproval: 'view',
     fertilizerApproval: 'approve', fertilizerManagerApproval: 'view',
+    estateMemberships: 'approve',
   },
   Manager: {
     dashboard: 'view', collection: 'view', fertilizer: 'view',
@@ -2155,6 +2157,7 @@ const PERMISSION_MATRIX: Record<
     payRates: 'edit',
     grading: 'view', gradingApproval: 'approve',
     fertilizerApproval: 'view', fertilizerManagerApproval: 'approve',
+    estateMemberships: 'approve',
   },
 };
 
@@ -2446,7 +2449,8 @@ async function seed() {
       client,
       `SELECT id FROM factories WHERE name = $1`,
       [FACTORY_NAME],
-      `INSERT INTO factories (name, location) VALUES ($1, $2) RETURNING id`,
+      // a new factory starts not accepting (platform script); the seeded one takes new estates
+      `INSERT INTO factories (name, location, accepting_new_suppliers) VALUES ($1, $2, true) RETURNING id`,
       [FACTORY_NAME, 'Nuwara Eliya'],
     );
 
@@ -2615,6 +2619,35 @@ async function seed() {
     console.log(
       `Seeded ${ESTATE_SEEDS.length} estates (with owners, documents)`,
     );
+
+    // ── Estate–factory links (Multi-Factory-Addendum §4) ──
+    // The demo owner's estate gets the first route, then every routed estate is an approved
+    // supplier of its route's factory (supplier number = estate number; an inactive estate's link is
+    // suspended), as the migration does.
+    await client.query(
+      `UPDATE estates SET route_id = $2, route_name = $3
+        WHERE name = 'Sandaru Tea Estate' AND route_id IS NULL
+          AND owner_id IN (SELECT o.id FROM tea_estate_owners o JOIN users u ON u.id = o.user_id
+                            WHERE u.phone = $1)`,
+      [
+        SEED_USERS.find((u) => u.role === 'estate_owner')?.phone ?? '',
+        routeIds[ROUTE_NAMES[0]],
+        ROUTE_NAMES[0],
+      ],
+    );
+    const links = await client.query(
+      `INSERT INTO estate_factory_memberships
+           (estate_id, factory_id, status, route_id, supplier_no, payout_method,
+            requested_at, decided_at, decided_by_name)
+       SELECT e.id, r.factory_id,
+              CASE WHEN e.status = 'active' THEN 'approved' ELSE 'suspended' END,
+              e.route_id, LPAD(e.id::text, 4, '0'),
+              e.payment_method, COALESCE(e.registered_on::timestamptz, now()), now(), 'Seed'
+         FROM estates e JOIN routes r ON r.id = e.route_id
+        WHERE NOT EXISTS (SELECT 1 FROM estate_factory_memberships m
+                           WHERE m.estate_id = e.id AND m.factory_id = r.factory_id)`,
+    );
+    console.log(`Seeded ${links.rowCount ?? 0} estate–factory links`);
 
     for (const a of ADVANCE_SEEDS) {
       await client.query(

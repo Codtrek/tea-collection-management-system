@@ -1,3 +1,4 @@
+import type { EstateMembershipService } from './estate-membership.service';
 import {
   DEFAULT_ESTATE_ADVANCE_SETTINGS,
   type EstateAdvanceSettingsService,
@@ -45,6 +46,10 @@ class FakeRepository<T extends { id: string | number }> {
     return Promise.resolve(
       [...this.store.values()].find((r) => r[key] === value) ?? null,
     );
+  }
+
+  findOneBy(where: Partial<T>): Promise<T | null> {
+    return this.findOne({ where });
   }
 
   create(partial: Partial<T>): T {
@@ -111,8 +116,15 @@ describe('EstatesService', () => {
   let adjustmentRepo: FakeRepository<SettlementAdjustmentEntity>;
   let recoveryRepo: FakeRepository<EstateAdvanceRecoveryEntity>;
   let service: EstatesService;
+  let linkOnRegistration: jest.Mock;
+  let suspendForInactiveEstate: jest.Mock;
+  let createUser: jest.Mock;
 
-  const admin: Actor = { name: 'A. Bandara', role: 'Administrator' };
+  const admin: Actor = {
+    name: 'A. Bandara',
+    role: 'Administrator',
+    factoryId: 1,
+  };
   const officer: Actor = { name: 'S. Fernando', role: 'Officer' };
   // one monthly transport charge covering every month unless a test changes it
   const monthly = (o: Partial<TransportVersion> = {}): TransportVersion => ({
@@ -141,6 +153,9 @@ describe('EstatesService', () => {
     recoveryRepo = new FakeRepository();
     ownerRepo.seed(makeOwner());
     routeRepo.seed({ id: 3, factoryId: 1, name: 'Route 3' });
+    linkOnRegistration = jest.fn().mockResolvedValue('0043');
+    suspendForInactiveEstate = jest.fn().mockResolvedValue(true);
+    createUser = jest.fn().mockResolvedValue({ id: 77 });
 
     service = new EstatesService(
       estateRepo as unknown as Repository<EstateEntity>,
@@ -152,7 +167,7 @@ describe('EstatesService', () => {
       collectionRepo as unknown as Repository<CollectionRecordEntity>,
       adjustmentRepo as unknown as Repository<SettlementAdjustmentEntity>,
       recoveryRepo as unknown as Repository<EstateAdvanceRecoveryEntity>,
-      {} as UsersService,
+      { createUser } as unknown as UsersService,
       {
         record: jest.fn().mockResolvedValue(undefined),
       } as unknown as import('../audit/audit.service').AuditService,
@@ -164,7 +179,79 @@ describe('EstatesService', () => {
       {
         versions: () => Promise.resolve(transportVersions),
       } as unknown as TransportStatusService,
+      {
+        linkOnRegistration,
+        suspendForInactiveEstate,
+      } as unknown as EstateMembershipService,
     );
+  });
+
+  describe('registration and factories (Multi-Factory-Addendum §4)', () => {
+    const registration = {
+      ownerName: 'N. Silva',
+      nic: '198012345678',
+      contact: '0771234567',
+      estateName: 'Hill Top Estate',
+      location: 'Kandy',
+      address: 'Hill Rd',
+      selfDelivery: false,
+      bank: '',
+      branch: '',
+      account: '',
+      paymentMethod: 'cash' as const,
+    };
+
+    it('an estate added in the owner app gets no route until a factory approves it', async () => {
+      const added = await service.registerForOwner(1, {
+        name: 'New Estate',
+        address: 'Main Rd',
+        areaAcres: 2,
+      });
+      const saved = await estateRepo.findOne({ where: { id: added.id } });
+      expect(saved?.routeId).toBeNull();
+      expect(saved?.routeName).toBeNull();
+      expect(linkOnRegistration).not.toHaveBeenCalled();
+    });
+
+    it("the portal's registration routes the estate on the Administrator's own factory and links it", async () => {
+      routeRepo.seed({ id: 9, factoryId: 2, name: 'Route 9' });
+      const result = await service.create(registration, {
+        ...admin,
+        factoryId: 2,
+      });
+      expect(result.route).toBe('Route 9');
+      expect(linkOnRegistration).toHaveBeenCalledWith(
+        expect.objectContaining({ routeId: 9 }),
+        2,
+        expect.objectContaining({ name: admin.name }),
+        expect.any(Date),
+      );
+    });
+
+    it('refuses when the factory has no routes, without picking another factory’s', async () => {
+      await expect(
+        service.create(registration, { ...admin, factoryId: 5 }),
+      ).rejects.toThrow('No collection routes are configured');
+      expect(linkOnRegistration).not.toHaveBeenCalled();
+    });
+
+    it("deactivating an estate suspends its link with the Administrator's factory", async () => {
+      estateRepo.seed(makeEstate());
+      await service.deactivate('EST-0001', admin);
+      expect(suspendForInactiveEstate).toHaveBeenCalledWith(
+        1,
+        1,
+        admin,
+        expect.any(Date),
+      );
+    });
+
+    it("refuses a login that isn't linked to a factory", async () => {
+      await expect(
+        service.create(registration, { ...admin, factoryId: undefined }),
+      ).rejects.toThrow("Your login isn't linked to a factory.");
+      expect(createUser).not.toHaveBeenCalled();
+    });
   });
 
   describe('register/deactivate — Administrator only', () => {

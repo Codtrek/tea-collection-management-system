@@ -1,7 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import type { AppRole } from '../../auth/role-map';
+import { EstateMembershipEntity } from '../../estates/estate-membership.entity';
 import { EstateOwnerEntity } from '../../estates/estate-owner.entity';
 import { EstateEntity } from '../../estates/estate.entity';
 import { EstateManager } from '../../users/estate-manager.entity';
@@ -17,19 +18,32 @@ export class CollectionRequestService {
     private readonly requests: Repository<CollectionRequestEntity>,
     @InjectRepository(EstateEntity)
     private readonly estates: Repository<EstateEntity>,
+    @InjectRepository(EstateMembershipEntity)
+    private readonly memberships: Repository<EstateMembershipEntity>,
   ) {}
 
   async listOwnerEstates(userId: number, role: AppRole) {
     if (role !== 'Estate Owner') {
       throw new ForbiddenException('Only estate owners can view this list.');
     }
-    return this.estates.createQueryBuilder('estate')
+    const estates = await this.estates.createQueryBuilder('estate')
       .select(['estate.id', 'estate.name', 'estate.location', 'estate.ytdDeliveriesKg'])
       .innerJoin(EstateOwnerEntity, 'owner', 'owner.id = estate.ownerId')
       .where('owner.userId = :userId', { userId })
       .orderBy('estate.name', 'ASC')
       .addOrderBy('estate.id', 'ASC')
       .getMany();
+    const linked = await this.approvedEstateIds(estates.map((e) => e.id));
+    // `linked`: a factory has taken the estate on, so it can request collection
+    return estates.map((e) => ({ ...e, linked: linked.has(e.id) }));
+  }
+
+  private async approvedEstateIds(ids: number[]): Promise<Set<number>> {
+    if (ids.length === 0) return new Set();
+    const rows = await this.memberships.find({
+      where: { estateId: In(ids), status: 'approved' },
+    });
+    return new Set(rows.map((r) => r.estateId));
   }
 
   async listForOwner(userId: number, role: AppRole) {
@@ -165,6 +179,12 @@ export class CollectionRequestService {
     if (!hasAccess) {
       throw new ForbiddenException(
         'You cannot request collection for this estate.',
+      );
+    }
+    // Multi-Factory-Addendum §4: only an approved link gives a factory to collect for
+    if (!(await this.approvedEstateIds([dto.estateId])).has(dto.estateId)) {
+      throw new ConflictException(
+        "This estate isn't linked to a factory yet. Ask a factory to take it first.",
       );
     }
 
