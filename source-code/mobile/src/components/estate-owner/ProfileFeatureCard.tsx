@@ -15,7 +15,7 @@ export default function ProfileFeatureCard({
 }: ProfileFeatureCardProps) {
     return(
         <>
-            <Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={feature} onPress={featurePressed} disabled={!featurePressed}>
                 <AppCard>
                     <View style={styles.content}>
                         <Ionicons name={iconName} size={18}/>

@@ -9,9 +9,17 @@ import { defineConfig, devices } from '@playwright/test'
   The backend is not started here — it needs the database and its own .env. E2E_APP_DIR serves
   another checkout of the portal instead (e.g. a git worktree of an earlier commit, for
   before/after screenshots).
+
+  E2E_MOBILE_WEB=1 also exports the owner app (source-code/mobile) for the web, pointed at the same
+  API, serves it on E2E_MOBILE_PORT (8099) and adds the `mobile-web` project (e2e/owner-journey):
+
+    E2E_MOBILE_WEB=1 E2E_API_URL=http://localhost:3099 E2E_USER=… E2E_PASS=… \
+      npx playwright test --project=mobile-web
 */
 const PORT = Number(process.env.E2E_PORT ?? 5199)
 const API = process.env.E2E_API_URL ?? 'http://localhost:3001'
+const MOBILE = process.env.E2E_MOBILE_WEB === '1'
+const MOBILE_PORT = Number(process.env.E2E_MOBILE_PORT ?? 8099)
 
 export default defineConfig({
   testDir: './e2e',
@@ -31,13 +39,45 @@ export default defineConfig({
     // the full Chromium build in new headless mode (no separate headless-shell download)
     channel: 'chromium',
   },
-  projects: [{ name: 'chromium' }],
-  webServer: {
-    command: `npx vite --port ${PORT} --strictPort`,
-    cwd: process.env.E2E_APP_DIR ?? '.',
-    url: `http://localhost:${PORT}`,
-    env: { VITE_API_URL: API },
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  projects: [
+    { name: 'chromium', testIgnore: /owner-journey/ },
+    ...(MOBILE
+      ? [
+          {
+            name: 'mobile-web',
+            testMatch: /owner-journey/,
+            use: {
+              baseURL: `http://localhost:${MOBILE_PORT}`,
+              // the owner signs up in the app: no portal sign-in carried over
+              storageState: { cookies: [], origins: [] },
+              viewport: { width: 390, height: 844 },
+              hasTouch: true,
+            },
+          },
+        ]
+      : []),
+  ],
+  webServer: [
+    {
+      command: `npx vite --port ${PORT} --strictPort`,
+      cwd: process.env.E2E_APP_DIR ?? '.',
+      url: `http://localhost:${PORT}`,
+      env: { VITE_API_URL: API },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    ...(MOBILE
+      ? [
+          {
+            // a production web build of the owner app, served with dynamic routes mapped
+            command: `npx expo export --platform web --output-dir dist && node ../admin/e2e/serve-mobile.mjs dist ${MOBILE_PORT}`,
+            cwd: '../mobile',
+            url: `http://localhost:${MOBILE_PORT}`,
+            env: { EXPO_PUBLIC_API_URL: API, CI: '1' },
+            reuseExistingServer: false,
+            timeout: 300_000,
+          },
+        ]
+      : []),
+  ],
 })

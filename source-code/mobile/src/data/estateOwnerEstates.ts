@@ -13,10 +13,6 @@ export const estateProfiles: EstateProfile[] = [
     grade: "Super",
     managerName: "Kumara Silva",
     managerPhone: "0765674677",
-    factories: [
-      { name: "Tea King Factory", address: "3, Hector Road, Kandy" },
-      { name: "Ceylon Tea", address: "45-A, Ceylon Road, Kadugama, Kandy" },
-    ],
     workersActive: 24,
     workersTotal: 30,
     workers: [
@@ -56,10 +52,6 @@ export const estateProfiles: EstateProfile[] = [
     grade: "Normal",
     managerName: "K.P. Kumara",
     managerPhone: "0712345678",
-    factories: [
-      { name: "Tea King Factory", address: "3, Hector Road, Kandy" },
-      { name: "Ceylon Tea", address: "45-A, Ceylon Road, Kadugama, Kandy" },
-    ],
     workersActive: 18,
     workersTotal: 24,
     workers: [
@@ -92,10 +84,6 @@ export const estateProfiles: EstateProfile[] = [
     grade: "Mixed",
     managerName: "K.P. Silva",
     managerPhone: "0771234567",
-    factories: [
-      { name: "Tea King Factory", address: "3, Hector Road, Kandy" },
-      { name: "Ceylon Tea", address: "45-A, Ceylon Road, Kadugama, Kandy" },
-    ],
     workersActive: 21,
     workersTotal: 28,
     workers: [

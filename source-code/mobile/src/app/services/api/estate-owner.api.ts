@@ -6,7 +6,11 @@ export interface OwnedEstate {
   id: number;
   name: string;
   location: string;
+  /** As registered (numeric text), or null when not on file. */
+  areaAcres: string | null;
   ytdDeliveriesKg: string;
+  /** A factory has approved the estate, so it can request collection. */
+  linked: boolean;
 }
 
 export async function getOwnedEstates() {

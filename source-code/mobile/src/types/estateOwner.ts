@@ -18,10 +18,6 @@ export interface EstateProfile extends Estate {
   imageSrc: string;
   managerName: string;
   managerPhone: string;
-  factories: {
-    name: string;
-    address: string;
-  }[];
   workersActive: number;
   workersTotal: number;
   workers: {

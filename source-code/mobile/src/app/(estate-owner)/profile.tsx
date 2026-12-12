@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { router } from "expo-router";
 
 import { Screen, AppText, SearchBar, GeneralHeader, Avatar, AppCard, Stat} from "@/components/ui";
 import { ProfileFeatureCard } from "@/components/estate-owner";
 import { colors, spacing } from "@/theme";
+import { signOutOwner } from "@/utils/ownerSession";
 
 export default function Profile() {
     return(
@@ -49,6 +51,16 @@ export default function Profile() {
                         <ProfileFeatureCard iconName="help-outline" feature="Help & Support"/>
                         <ProfileFeatureCard iconName="information-circle-outline" feature="About"/>
                     </View>
+                </View>
+
+                <View>
+                    <ProfileFeatureCard
+                        iconName="log-out-outline"
+                        feature="Sign out"
+                        featurePressed={() => {
+                            void signOutOwner().finally(() => router.replace("/auth/login"));
+                        }}
+                    />
                 </View>
                 
             </Screen>

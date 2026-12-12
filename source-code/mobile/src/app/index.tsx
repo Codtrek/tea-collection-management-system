@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { StyleSheet, Image } from "react-native";
 
 import Screen from "@/components/ui/Screen";
+import { hasSavedOwnerSession } from "@/utils/ownerSession";
 import BrandLogo from "@/assets/brand/logo&wordmark/png/FullLogoGreen.png";
 import {
   CollectorAuthNotice,
@@ -19,7 +20,17 @@ export default function SplashScreen() {
     } else if (status === "password-change") {
       router.replace("/auth/collector-change-password");
     } else if (status === "unauthenticated") {
-      router.replace("./(onboarding)");
+      // a saved owner sign-in opens the owner app without the network, so the last known
+      // status of each estate is there even with no signal
+      let active = true;
+      void hasSavedOwnerSession()
+        .catch(() => false)
+        .then((owner) => {
+          if (active) router.replace(owner ? "/(estate-owner)/home" : "./(onboarding)");
+        });
+      return () => {
+        active = false;
+      };
     }
   }, [router, status]);
 

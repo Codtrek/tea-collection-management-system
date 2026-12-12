@@ -16,7 +16,7 @@ export const useEstateStore = create<{
   estates: EstateProfile[];
   pluckingByEstate: Record<string, PluckingRecord[]>;
   addEstate: (estate: NewEstate) => void;
-  updateEstate: (id: string, changes: Partial<Pick<EstateProfile, "name" | "location" | "areaAcres" | "factories">>) => void;
+  updateEstate: (id: string, changes: Partial<Pick<EstateProfile, "name" | "location" | "areaAcres">>) => void;
   addPluckingRecord: (id: string, record: Omit<PluckingRecord, "id">) => void;
   updatePluckingWeight: (id: string, recordId: number, weightKg: number) => void;
 }>((set) => ({
@@ -27,7 +27,6 @@ export const useEstateStore = create<{
       ...estate,
       id: estate.id ?? String(Date.now()),
       grade: "Not graded",
-      factories: [],
       workersActive: 0,
       workersTotal: 0,
       workers: [],
