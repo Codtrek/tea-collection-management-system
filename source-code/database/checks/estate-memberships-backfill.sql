@@ -72,10 +72,13 @@ SELECT
                           GROUP BY factory_id, supplier_no HAVING count(*) > 1) d)
     AS duplicate_supplier_numbers,
   (SELECT count(*) FROM estate_factory_memberships m JOIN estates e ON e.id = m.estate_id
-     WHERE e.route_id IS NULL)
-    AS unrouted_estate_with_link,
-  (SELECT count(*) FROM estate_factory_memberships WHERE status = 'pending')
-    AS pending_links;
+     WHERE m.status IN ('approved', 'suspended') AND e.route_id IS NULL)
+    AS unrouted_estate_with_link;
+
+\echo '== Join requests made since (0 straight after the migration; real requests later) =='
+SELECT count(*) FILTER (WHERE status = 'pending')  AS pending_links,
+       count(*) FILTER (WHERE status = 'rejected') AS rejected_links
+  FROM estate_factory_memberships;
 
 \echo '== Permission rows (Administrator view, Manager approve, Officer approve, ReceivingOfficer none) =='
 SELECT role, level FROM role_permissions WHERE module = 'estateMemberships' ORDER BY role;

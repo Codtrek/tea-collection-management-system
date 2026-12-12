@@ -100,6 +100,25 @@ export function updateFactoryProfile(input: UpdateFactoryProfileInput): Promise<
   return apiFetch<FactoryProfile>('/admin/factory-profile', { method: 'PUT', body: JSON.stringify(input) })
 }
 
+/** Factory Setup's "Accepting new suppliers" switch (Multi-Factory-Addendum §3). */
+export interface FactoryIntake {
+  factoryId: number
+  name: string
+  acceptingNewSuppliers: boolean
+}
+
+export function getAccepting(): Promise<FactoryIntake> {
+  return apiFetch<FactoryIntake>('/admin/factory-profile/accepting')
+}
+
+/** Administrator only; audited by the server. */
+export function setAccepting(accepting: boolean): Promise<FactoryIntake> {
+  return apiFetch<FactoryIntake>('/admin/factory-profile/accepting', {
+    method: 'PUT',
+    body: JSON.stringify({ accepting }),
+  })
+}
+
 /* ── ADM-02 permission matrix ───────────────────────────────────── */
 
 export function getPermissionMatrix(): Promise<PermissionMatrix> {

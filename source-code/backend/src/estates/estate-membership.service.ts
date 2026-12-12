@@ -67,7 +67,14 @@ export interface MembershipRequestRow {
   ownerName: string;
   ownerPhone: string;
   location: string;
+  /** the estate's address as registered (owner-added estates: the same text as location) */
+  address: string | null;
   areaAcres: number | null;
+  /** map pin; owner-added estates usually have none */
+  lat: number | null;
+  lng: number | null;
+  /** the estate's registration date (YYYY-MM-DD) */
+  registeredOn: string | null;
   status: MembershipStatus;
   statusLabel: string;
   requestedAt: string;
@@ -93,6 +100,8 @@ export interface MembershipRequestDetail extends MembershipRequestRow {
 export interface ApprovalOptions {
   routes: { id: number; name: string }[];
   nextSupplierNo: string;
+  /** days a rejected estate waits before it can ask again (system setting) */
+  reapplyWaitDays: number;
 }
 
 export interface ApproveInput {
@@ -245,14 +254,7 @@ export class EstateMembershipService {
       where: status ? { factoryId, status } : { factoryId },
     });
     const rows = await this.toRows(this.db, links, now);
-    // pending: oldest first (first come, first decided); decided: newest decision first
-    return rows.sort((a, b) =>
-      a.status === 'pending' && b.status === 'pending'
-        ? a.requestedAt.localeCompare(b.requestedAt)
-        : (b.decidedAt ?? b.requestedAt).localeCompare(
-            a.decidedAt ?? a.requestedAt,
-          ),
-    );
+    return rows.sort(queueOrder);
   }
 
   async detail(
@@ -290,6 +292,7 @@ export class EstateMembershipService {
         .map((r) => ({ id: r.id, name: r.name ?? `Route ${r.id}` }))
         .sort((a, b) => a.name.localeCompare(b.name)),
       nextSupplierNo: nextSupplierNo(numbers.map((n) => n.supplierNo)),
+      reapplyWaitDays: await this.reapplyWaitDays(),
     };
   }
 
@@ -698,7 +701,11 @@ export class EstateMembershipService {
         ownerName: owner?.name ?? '',
         ownerPhone: owner?.contact ?? '',
         location: estate?.location ?? '',
+        address: estate?.address ?? null,
         areaAcres: estate?.areaAcres != null ? Number(estate.areaAcres) : null,
+        lat: estate?.lat != null ? Number(estate.lat) : null,
+        lng: estate?.lng != null ? Number(estate.lng) : null,
+        registeredOn: estate?.registeredOn ?? null,
         status: l.status,
         statusLabel: STATUS_LABELS[l.status],
         requestedAt: l.requestedAt.toISOString(),
@@ -716,6 +723,23 @@ export class EstateMembershipService {
       };
     });
   }
+}
+
+/**
+ * The queue's order: every pending request first, oldest first (first come, first decided);
+ * then decided links, newest decision first.
+ */
+export function queueOrder(
+  a: MembershipRequestRow,
+  b: MembershipRequestRow,
+): number {
+  const ap = a.status === 'pending';
+  const bp = b.status === 'pending';
+  if (ap !== bp) return ap ? -1 : 1;
+  if (ap) return a.requestedAt.localeCompare(b.requestedAt);
+  return (b.decidedAt ?? b.requestedAt).localeCompare(
+    a.decidedAt ?? a.requestedAt,
+  );
 }
 
 function notFound() {
