@@ -9,6 +9,7 @@ import { useToast } from '@/components/ui/Toast'
 import { ApiError } from '@/lib/api'
 import * as adminService from '@/services/admin'
 import { parseFactoryLocation, sameDraft } from './factory-setup-model'
+import { NewSuppliersCard } from './NewSuppliersCard'
 
 // Leaflet is heavy — loaded only once both coordinates are entered
 const FactoryLocationPreview = lazy(() =>
@@ -188,6 +189,9 @@ export function GeneralInfoTab({ draft, onDraft }: { draft: ProfileDraft | null;
           Save General Info
         </Button>
       </div>
+
+      {/* its own switch, saved on its own: not part of the form above */}
+      <NewSuppliersCard />
     </div>
   )
 }
