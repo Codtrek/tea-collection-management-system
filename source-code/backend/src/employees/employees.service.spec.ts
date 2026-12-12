@@ -210,8 +210,12 @@ describe('EmployeesService', () => {
     syncContact: jest.Mock;
   };
 
-  const admin: Actor = { name: 'A. Bandara', role: 'Administrator' };
-  const officer: Actor = { name: 'S. Fernando', role: 'Officer' };
+  const admin: Actor = {
+    name: 'A. Bandara',
+    role: 'Administrator',
+    factoryId: 1,
+  };
+  const officer: Actor = { name: 'S. Fernando', role: 'Officer', factoryId: 1 };
 
   beforeEach(() => {
     employeeRepo = new FakeRepository();
@@ -303,6 +307,8 @@ describe('EmployeesService', () => {
       const result = await service.create(agentDto, admin);
       expect(provisioning.assertContactFree).toHaveBeenCalledWith('0777000016');
       expect(provisioning.provision).toHaveBeenCalledTimes(1);
+      // the agent joins the acting user's factory (Multi-Factory step 2)
+      expect(provisioning.provision).toHaveBeenCalledWith(expect.anything(), 1);
       expect(result.role).toBe(AGENT_JOB_ROLE);
       expect(result.initialPassword).toBe('Temp-pass-1');
     });
@@ -320,6 +326,14 @@ describe('EmployeesService', () => {
       await expect(service.create(agentDto, admin)).rejects.toThrow(
         ConflictException,
       );
+      expect(employeeRepo.size).toBe(0);
+    });
+
+    it("an actor with no factory can't register an agent — and nothing is saved", async () => {
+      await expect(
+        service.create(agentDto, { ...admin, factoryId: undefined }),
+      ).rejects.toThrow(/isn't linked to a factory/);
+      expect(provisioning.provision).not.toHaveBeenCalled();
       expect(employeeRepo.size).toBe(0);
     });
 

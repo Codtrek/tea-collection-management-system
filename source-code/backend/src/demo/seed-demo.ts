@@ -261,8 +261,8 @@ async function seed(db: Client): Promise<void> {
   await perm(route7.id as number, SIL, '2026-10-20', null);
 
   // 2. about 6 demo estates on every route, owned by the existing owners
-  const routes = await all<{ id: number; name: string }>(
-    'SELECT id, name FROM routes ORDER BY id',
+  const routes = await all<{ id: number; name: string; factory_id: number }>(
+    'SELECT id, name, factory_id FROM routes ORDER BY id',
   );
   const estates: DemoContext['estates'] = [];
   let n = 0;
@@ -283,6 +283,17 @@ async function seed(db: Client): Promise<void> {
         // along the route's road (demo-estate-points.ts); a route without a corridor: near town
         lat: demoEstatePoint(r.name, i)?.[0] ?? 6.95 + rng() * 0.1,
         lng: demoEstatePoint(r.name, i)?.[1] ?? 80.75 + rng() * 0.1,
+      });
+      // an approved supplier of the route's factory (Multi-Factory-Addendum §4)
+      await insert(db, 'estate_factory_memberships', {
+        estate_id: row.id,
+        factory_id: r.factory_id,
+        status: 'approved',
+        route_id: r.id,
+        supplier_no: String(row.id).padStart(4, '0'),
+        payout_method: 'bank',
+        decided_at: new Date(),
+        decided_by_name: DEMO_ACTOR,
       });
       estates.push({
         id: row.id as number,
@@ -612,6 +623,16 @@ async function reset(db: Client): Promise<void> {
     console.log('No demo data to remove.');
     return;
   }
+  // Demo estates seeded before memberships existed were linked by the migration, outside the
+  // registry: those links are only demo data, so they go with their estates.
+  await db.query(
+    `DELETE FROM estate_factory_memberships m
+      USING demo_seed_rows r
+      WHERE r.table_name = 'estates' AND (r.row_key->>'id')::int = m.estate_id
+        AND NOT EXISTS (SELECT 1 FROM demo_seed_rows x
+                         WHERE x.table_name = 'estate_factory_memberships'
+                           AND (x.row_key->>'id')::int = m.id)`,
+  );
   const refs = await foreignReferences(db);
   if (refs.length > 0) {
     throw new Error(

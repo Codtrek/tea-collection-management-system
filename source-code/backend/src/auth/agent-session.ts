@@ -2,6 +2,7 @@ import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import type { JwtService } from '@nestjs/jwt';
 import type { User } from '../users/user.entity';
 import { AGENT_ROLE, type AgentJwtPayload } from './jwt-payload.interface';
+import { assertFactoryOpen, type PortalFactory } from './session-check';
 
 /**
  * Mobile collection-agent sessions (Users-Roles-Addendum §4a).
@@ -14,6 +15,7 @@ import { AGENT_ROLE, type AgentJwtPayload } from './jwt-payload.interface';
  *   A suspended login, or a token whose `tv` differs from `users.token_version`, is refused. The
  *   version is bumped on password change, deactivation and logout, so those end the session at
  *   once.
+ * - The agent's factory must be on file and active (Multi-Factory-Addendum §6 step 2).
  * - Tokens issued before `tv` existed carry none; it counts as 0 (the column's default), so
  *   nobody is signed out by the deploy, and their first response upgrades them.
  */
@@ -35,6 +37,7 @@ export function checkAgentSession(
   > | null,
   payload: AgentJwtPayload,
   path: string,
+  factory: PortalFactory | null,
 ): AgentJwtPayload {
   if (payload.role !== AGENT_ROLE) {
     throw new UnauthorizedException(
@@ -54,6 +57,7 @@ export function checkAgentSession(
       'Your session has ended. Please sign in again.',
     );
   }
+  assertFactoryOpen(factory);
   if (user.must_change_password) {
     const p = path.split('?')[0].replace(/\/+$/, '').toLowerCase();
     if (!AGENT_PASSWORD_CHANGE_PATHS.includes(p)) {

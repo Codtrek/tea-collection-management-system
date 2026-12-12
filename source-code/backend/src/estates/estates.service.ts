@@ -7,6 +7,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { actorFactoryId } from '../auth/session-check';
+import { EstateMembershipService } from './estate-membership.service';
 import type { RegisterOwnedEstateDto } from './dto/register-owned-estate.dto';
 import { TransportStatusService } from './transport-status.service';
 import type { AppRole } from '../auth/role-map';
@@ -70,6 +72,8 @@ export interface Actor {
   role: AppRole;
   /** users.id — for the no-self-approval check on reschedules */
   sub?: number;
+  /** the portal user's factory, from the session check (never from the token) */
+  factoryId?: number;
 }
 
 @Injectable()
@@ -97,6 +101,7 @@ export class EstatesService {
     private readonly audit: AuditService,
     private readonly advanceSettings: EstateAdvanceSettingsService,
     private readonly transport: TransportStatusService,
+    private readonly memberships: EstateMembershipService,
   ) {}
 
   async findAll(): Promise<PublicEstate[]> {
@@ -109,8 +114,13 @@ export class EstatesService {
     return this.toPublicOne(estate);
   }
 
-  /** EST-02 — Administrator only. Route is system-assigned, never submitted by the caller. */
+  /**
+   * EST-02 — Administrator only. Route is system-assigned, never submitted by the caller: one of
+   * the Administrator's OWN factory's routes, and the estate is an approved supplier of that factory
+   * at once (Multi-Factory-Addendum §4: the factory registering it has taken it on).
+   */
   async create(dto: CreateEstateDto, actor: Actor): Promise<PublicEstate> {
+    const factoryId = actorFactoryId(actor);
     const ownerUser = await this.usersService.createUser(
       dto.contact,
       'estate_owner',
@@ -135,7 +145,7 @@ export class EstatesService {
     }
     owner = await this.ownerRepo.save(owner);
 
-    const route = await this.assignRoute();
+    const route = await this.assignRoute(factoryId);
     const now = new Date();
 
     const estate = this.estateRepo.create({
@@ -157,12 +167,18 @@ export class EstatesService {
     });
 
     const saved = await this.estateRepo.save(estate);
+    const supplierNo = await this.memberships.linkOnRegistration(
+      saved,
+      factoryId,
+      actor,
+      now,
+    );
     await this.audit.record(actor, {
       action: 'Registered estate',
       module: 'Estate Owner',
       record: formatEstateId(saved.id),
       recordHref: `/estates/${formatEstateId(saved.id)}`,
-      details: `${dto.estateName} — ${dto.ownerName}`,
+      details: `${dto.estateName} — ${dto.ownerName} · supplier ${supplierNo}`,
     });
     return this.toPublicOne(saved);
   }
@@ -207,18 +223,31 @@ export class EstatesService {
     return this.toPublicOne(saved);
   }
 
-  /** Administrator only (portal: `estateOwners: 'approve'`). */
+  /**
+   * Administrator only (portal: `estateOwners: 'approve'`). The estate's approved link with the
+   * Administrator's factory becomes suspended (Multi-Factory-Addendum §4).
+   */
   async deactivate(id: string, actor: Actor): Promise<PublicEstate> {
+    const factoryId = actorFactoryId(actor);
     const estate = await this.findEntity(id);
+    const now = new Date();
     estate.status = 'inactive';
     estate.lastUpdatedBy = actor.name;
-    estate.lastUpdatedOn = new Date();
+    estate.lastUpdatedOn = now;
     const saved = await this.estateRepo.save(estate);
+    // its link with this factory is suspended: listed, but no collections or new requests
+    const suspended = await this.memberships.suspendForInactiveEstate(
+      saved.id,
+      factoryId,
+      actor,
+      now,
+    );
     await this.audit.record(actor, {
       action: 'Deactivated estate',
       module: 'Estate Owner',
       record: formatEstateId(saved.id),
       recordHref: `/estates/${formatEstateId(saved.id)}`,
+      ...(suspended ? { details: 'Supplier link suspended' } : {}),
     });
     return this.toPublicOne(saved);
   }
@@ -380,18 +409,21 @@ export class EstatesService {
     return estate;
   }
 
+  /**
+   * The owner app's "add estate". No route and no factory: the estate gets a route only when a
+   * factory approves its request to join (Multi-Factory-Addendum §4).
+   */
   async registerForOwner(userId: number, dto: RegisterOwnedEstateDto) {
     const owner = await this.ownerRepo.findOneBy({ userId });
     if (!owner) throw new NotFoundException('Estate owner profile not found.');
-    const route = await this.assignRoute();
     const saved = await this.estateRepo.save(this.estateRepo.create({
       ownerId: owner.id,
       name: dto.name.trim(),
       address: dto.address.trim(),
       location: dto.address.trim(),
       areaAcres: String(dto.areaAcres),
-      routeId: route.id,
-      routeName: route.name,
+      routeId: null,
+      routeName: null,
       paymentMethod: 'cash',
       lastUpdatedBy: owner.name,
       lastUpdatedOn: new Date(),
@@ -402,10 +434,10 @@ export class EstatesService {
   /**
    * System route assignment (EST-02: "auto-assigned by the system", never
    * manually picked). No geo data exists to route by location yet, so this
-   * picks the least-loaded route - deterministic and keeps routes balanced.
+   * picks the least-loaded route of the given factory - deterministic and keeps routes balanced.
    */
-  private async assignRoute(): Promise<RouteEntity> {
-    const routes = await this.routeRepo.find();
+  private async assignRoute(factoryId: number): Promise<RouteEntity> {
+    const routes = await this.routeRepo.find({ where: { factoryId } });
     if (routes.length === 0) {
       throw new NotFoundException(
         'No collection routes are configured — cannot register an estate yet.',
