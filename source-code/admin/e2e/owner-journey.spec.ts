@@ -189,6 +189,9 @@ test.describe.serial('owner journey', () => {
     await page.getByLabel('Plucker name').filter({ visible: true }).fill('Kamala')
     await page.getByLabel('Weight in kilograms').filter({ visible: true }).fill('42.5')
     await page.getByRole('button', { name: '+ Add', exact: true }).filter({ visible: true }).click()
+    // the shot must show the request screen, not the record dialog closing
+    await expect(page.getByLabel('Plucker name').filter({ visible: true })).toHaveCount(0)
+    await expect(page.getByText(/42\.5 kg/).filter({ visible: true }).first()).toBeVisible()
     await shot(page, '07-request-collection')
     await page.getByRole('button', { name: 'Request pickup' }).filter({ visible: true }).click()
     await expect(page).toHaveURL(/\/estate\/\d+$/)
