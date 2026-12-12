@@ -440,7 +440,49 @@ describe('EstateMembershipService (Multi-Factory-Addendum §4)', () => {
           { id: 11, name: 'South' },
         ],
         nextSupplierNo: '0043',
+        reapplyWaitDays: 14,
       });
+    });
+
+    it('a queue row carries what the reviewer checks: address, area, map pin, registration date', async () => {
+      estates.seed({
+        ...estate(8, 1, 'Pinned Estate'),
+        lat: '7.290572',
+        lng: '80.633728',
+      });
+      await ask(5, 1);
+      await ask(8, 1, new Date(T0.getTime() + 1000));
+      const [unpinned, pinned] = await service.queue(officerA, 'pending', T0);
+      expect(unpinned).toMatchObject({
+        estateName: 'Green Valley',
+        address: 'Main Rd',
+        areaAcres: 2.5,
+        lat: null,
+        lng: null,
+        registeredOn: '2026-12-01',
+      });
+      expect(pinned).toMatchObject({ lat: 7.290572, lng: 80.633728 });
+    });
+
+    it('the queue lists every pending request first (oldest first), then decisions (newest first)', async () => {
+      estates.seed(estate(8, 1, 'Eight'), estate(9, 1, 'Nine'));
+      const first = await ask(5, 1, T0);
+      const second = await ask(8, 1, new Date(T0.getTime() + DAY));
+      const third = await ask(9, 1, new Date(T0.getTime() + 2 * DAY));
+      // decided after the later requests were made: still listed after every pending one
+      await service.reject(
+        officerA,
+        first.id,
+        'Too far',
+        new Date(T0.getTime() + 3 * DAY),
+      );
+      const rows = await service.queue(officerA, undefined, T0);
+      expect(rows.map((r) => [r.estateName, r.status])).toEqual([
+        ['Eight', 'pending'],
+        ['Nine', 'pending'],
+        ['Green Valley', 'rejected'],
+      ]);
+      expect(second.id).toBeLessThan(third.id);
     });
 
     it('linked estates: approved or suspended links of the factory only', async () => {

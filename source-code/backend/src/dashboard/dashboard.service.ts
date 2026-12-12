@@ -12,6 +12,7 @@ import { AdvanceViewService } from '../employees/advance-view.service';
 import { PayAdjustmentService } from '../employees/pay-adjustment.service';
 import type { MonthReadiness } from '../employees/payroll-view';
 import { PayrollViewService } from '../employees/payroll-view.service';
+import { EstateMembershipService } from '../estates/estate-membership.service';
 import { ALL_PERIODS } from '../estates/settlement-view';
 import { SettlementViewService } from '../estates/settlement-view.service';
 import { TransportStatusService } from '../estates/transport-status.service';
@@ -55,6 +56,8 @@ export interface DashboardActor {
   name: string;
   role: 'Administrator' | 'Officer' | 'Manager';
   sub?: number;
+  /** the signed-in user's factory (estate requests are counted for it only) */
+  factoryId?: number;
 }
 
 const OLD_UNGRADED_DAYS = 7;
@@ -228,6 +231,7 @@ export class DashboardService {
     private readonly settlements: SettlementViewService,
     private readonly transport: TransportStatusService,
     private readonly audit: AuditService,
+    private readonly memberships: EstateMembershipService,
   ) {}
 
   async perms(role: string): Promise<Perms> {
@@ -567,6 +571,7 @@ export class DashboardService {
       holidays,
       alerts,
       corrections,
+      estateRequests,
     ] = await Promise.all([
       can('payrollDue')
         ? this.payroll.month({ month: lastMonth, limit: 1 }, now)
@@ -593,6 +598,20 @@ export class DashboardService {
       can('expiredStock') ? this.fertilizer.expiryAlerts(now) : null,
       can('gradingCorrections')
         ? this.grading.pendingCorrectionDeliveryIds()
+        : null,
+      can('estateRequests') &&
+      actor.sub !== undefined &&
+      actor.factoryId !== undefined
+        ? this.memberships.queue(
+            {
+              name: actor.name,
+              role: actor.role,
+              sub: actor.sub,
+              factoryId: actor.factoryId,
+            },
+            'pending',
+            now,
+          )
         : null,
     ]);
 
@@ -734,6 +753,19 @@ export class DashboardService {
         label: `${plural(n, 'holiday request')} to decide`,
         reason: d ? `Earliest starts ${formatDay(d)}` : null,
         href: '/holidays',
+      });
+    }
+    if (estateRequests) {
+      const n = estateRequests.length;
+      const d = oldest(
+        estateRequests.map((r) => localDate(new Date(r.requestedAt))),
+      );
+      out.push({
+        key: 'estateRequests',
+        count: n,
+        label: `${plural(n, 'estate request')} waiting`,
+        reason: d ? `Oldest asked ${formatDay(d)}` : null,
+        href: `/estates/memberships?${q({ status: 'pending' })}`,
       });
     }
     if (alerts) {

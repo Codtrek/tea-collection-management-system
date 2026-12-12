@@ -116,6 +116,12 @@ export const PERMISSION_CATALOG: PermissionKeyInfo[] = [
   },
   // People
   {
+    key: 'estateMemberships',
+    section: 'People',
+    label: 'Estate membership requests',
+    description: 'See estates asking to supply this factory; Approve accepts them (route, supplier number, payout) or turns them down.',
+  },
+  {
     key: 'employees',
     section: 'People',
     label: 'Employee records',
@@ -180,6 +186,7 @@ export const SEPARATED_KEYS: ModuleKey[] = [
   'fertilizerApproval',
   'fertilizerManagerApproval',
   'expenses',
+  'estateMemberships',
 ]
 
 export const SEPARATED_ADMIN_LEVELS: PermissionLevel[] = ['none', 'view']

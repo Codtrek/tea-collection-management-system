@@ -75,7 +75,8 @@ export type ActionKey =
   | 'staleAllocations'
   | 'ungradedOld'
   | 'employeesNoBank'
-  | 'estatesNoBank';
+  | 'estatesNoBank'
+  | 'estateRequests';
 
 /**
  * urgent: blocks money moving, or is overdue · dueSoon: due this cycle · toDecide: someone is
@@ -189,6 +190,14 @@ export const ACTION_RULES: Record<
     level: 'approve',
     group: 'toDecide',
     urgency: 35,
+    action: 'Review',
+  },
+  // Multi-Factory-Addendum §4: estates asking to supply this factory
+  estateRequests: {
+    module: 'estateMemberships',
+    level: 'approve',
+    group: 'toDecide',
+    urgency: 36,
     action: 'Review',
   },
 };

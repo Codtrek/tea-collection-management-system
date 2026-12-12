@@ -1,7 +1,7 @@
 import { Controller, Get, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { UsersService } from '../users/users.service';
 import {
   type DashboardActor,
@@ -10,7 +10,7 @@ import {
 } from './dashboard.service';
 import { RequirePermission } from '../auth/permissions';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 @Controller('dashboard')
 @UseGuards(JwtAuthGuard)
@@ -34,6 +34,7 @@ export class DashboardController {
       name: profile?.name ?? 'Unknown',
       role: req.user.role as DashboardActor['role'],
       sub: Number.isFinite(sub) ? sub : undefined,
+      factoryId: req.user.factoryId,
     };
     return this.dashboard.summary(actor);
   }
