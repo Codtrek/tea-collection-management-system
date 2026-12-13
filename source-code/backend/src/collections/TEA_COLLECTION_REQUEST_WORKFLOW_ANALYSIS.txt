@@ -1312,3 +1312,1278 @@ Collector app. The exact blocker is an absent end-to-end assignment/query bridge
 estate creation -> persisted request -> estate-to-agent/route assignment -> agent-scoped API
 -> Collector API state and navigation.
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Estate Owner Collection Request Creation Workflow Analysis - 2026-12-13
+
+Scope and evidence
+------------------
+This appended section was traced from the present TypeScript/SQL source only. No live
+PostgreSQL database was queried, and this repository does not prove which TypeORM
+migrations have been applied to a particular database. It therefore distinguishes:
+
+- CURRENT IMPLEMENTED: code and entity/migration definitions present in this repository.
+- MOBILE-DISCONNECTED: backend support exists, but the Estate Owner screen does not invoke
+  the supporting API.
+- NOT EVIDENCED: behavior or database links that could not be confirmed in source.
+
+1. Executive conclusion
+-----------------------
+The backend has a complete ownership-checked create endpoint for an open
+`tea_collection_requests` row:
+
+`POST /collection-request/create`
+
+The request submission accepts only `estateId` and optional `notes`. It derives
+`requested_by_user_id` from the authenticated user's JWT/database identity. It also
+requires an approved row in `estate_factory_memberships` for the selected estate.
+
+However, the current mobile Estate Owner collection-request screen does not call
+`POST /collection-request/create`. It validates and totals records locally, then
+navigates to the Estate Details page with factory, weight and timestamp query parameters.
+Those parameters are used only to synthesize a local `pending` display object; they do
+not create a database request.
+
+As a result:
+
+- A real request can be created by calling the backend endpoint from another client or
+  from code that does not currently exist in the mobile form.
+- The implemented mobile form cannot create a row in `tea_collection_requests`.
+- No collector assignment is created during request creation.
+- There is no collection-point table/field in this request creation path.
+- The factory selected by the mobile UI is not sent to the backend and is not stored on
+  `tea_collection_requests`.
+
+2. Mobile frontend flow
+-----------------------
+2.1 Entry to the request screen
+
+The Estate Details screen
+`source-code/mobile/src/app/(estate-owner)/estate/[estateId].tsx`
+contains the "Request collection" action. It routes to:
+
+`/(shared)/collectionRequest`
+
+with `{ estateId }`. The route is therefore selected in the URL by estate ID, not by
+the backend creation operation.
+
+2.2 Estate and factory selection
+
+The request screen is
+`source-code/mobile/src/app/(shared)/collectionRequest.tsx`.
+
+It obtains estate profiles from the Zustand store
+`source-code/mobile/src/store/estateStore.ts`.
+It chooses:
+
+- the estate profile matching `estateIdParam`, or
+- the first estate profile if no matching ID exists.
+
+Factory choices are local UI data:
+
+- if `estateIdParam` exists and the local estate profile has `factories`, it maps those
+  factory names into dropdown `{ label, value }` entries;
+- otherwise it uses `factoryOptions` from
+  `source-code/mobile/src/data/collectionRequest.ts`, containing
+  `Tea King Factory` and `Ceylon Tea`.
+
+This factory selection is UI-only for the currently implemented submission handoff.
+No factory ID exists in `CollectionRequestDto` and no factory ID, name or route ID is
+sent in the request creation call.
+
+2.3 Collection records and validation
+
+`source-code/mobile/src/hooks/useCollectionRequest.ts` stores the collection records in
+React state. `CollectionRecord` is
+
+- `id: string`
+- `pluckerName: string`
+- `weightKg: number`
+- optional `image: string`
+
+The form component
+`source-code/mobile/src/components/collection-request/CollectionRequestFormModal.tsx`
+collects:
+
+- `Plucker name`
+- `Weight in kilograms`
+
+The hook rejects a record when:
+
+- the plucker name trims to empty;
+- the weight is not a finite JavaScript number;
+- the weight is `<= 0`.
+
+The user-facing validation message is
+"Enter the plucker's name and a weight greater than zero."
+
+The total weight is calculated only in the mobile hook by summing
+`record.weightKg`. It is not sent to the backend POST DTO by the current screen.
+
+2.4 Current "Request pickup" action
+
+Pressing "Request pickup" in `collectionRequest.tsx` checks:
+
+1. a factory has been selected;
+2. `totalWeight > 0`.
+
+If either check fails, it shows an alert and does not navigate.
+
+If both checks pass, it calls `router.push(...)` to the Estate Details screen and passes:
+
+- `estateId`
+- `collectionFactory`
+- `collectionWeightKg`
+- `collectionRequestedAt` (`new Date().toISOString()`)
+
+It does not call `apiRequest`, it does not call a create function, and it does not issue
+an HTTP POST.
+
+The Estate Details screen parses those parameters and creates a synthetic display object:
+
+- `id: requestedAt.toISOString()`
+- `estateName`
+- `factory`
+- `estimatedWeightKg`
+- `requestedAt`
+- `status: "pending"`
+
+That object is passed to `RequestListItem` as a highlighted local pending item. It is not
+backed by a `tea_collection_requests` row and is not evidence that a backend request was
+created.
+
+3. Mobile API module
+--------------------
+`source-code/mobile/src/app/services/api/collection-request.api.ts` currently exposes:
+
+- `GET /collection-request/:id`
+- `GET /collection-request`
+- `PUT /collection-request/:id`
+- `PATCH /collection-request/:id`
+- `DELETE /collection-request/:id`
+- `GET /collection-request/estates`
+
+It does not define or export a function that sends
+`POST /collection-request/create`.
+
+The API client
+`source-code/mobile/src/app/services/api/client.ts`
+uses `EXPO_PUBLIC_API_URL` if set; otherwise it derives the Expo host and uses port
+3001. Estate request calls attach `Authorization: Bearer <accessToken>` explicitly.
+
+The mobile Estate Dashboard
+`source-code/mobile/src/app/(estate-owner)/estate/[estateId]/dashboard.tsx`
+reads real request rows using `getOwnerCollectionRequests()` from
+`GET /collection-request` and filters them by estate ID. It can display the
+`tea_weight_kg`, notes and status of rows created through the backend, but it is separate
+from the currently non-posting shared request form.
+
+4. Login and logged-in Estate Owner identification
+--------------------------------------------------
+The mobile login endpoint is `POST /auth/mobile/login`.
+
+It is implemented by `AuthMobileController.login(...)` and
+`AuthService.mobileLogin(...)`. The mobile login UI sends `{ phone, password }`.
+
+`AuthService.mobileLogin(...)`:
+
+- loads `users` by phone;
+- allows `estate_owner`, `estate_manager`, and `collection_agent`;
+- verifies the password and active-status rules;
+- calls `usersService.markLogin(user.id)` for an estate login;
+- maps `estate_owner` to app role `Estate Owner`;
+- signs a JWT containing:
+  - `sub: String(user.id)`
+  - `role: "Estate Owner"` or `"Estate Manager"`
+  - `tv: user.token_version`.
+
+The mobile login UI persists `accessToken` and `user` in:
+
+- `localStorage` on web;
+- Expo SecureStore on native.
+
+Every collection-request endpoint extracts the Bearer token and calls
+`AuthService.requireEstateSession(token)`.
+
+That method verifies:
+
+- the JWT;
+- a safe positive integer `sub`;
+- app role is `Estate Owner` or `Estate Manager`;
+- `users.id` still exists;
+- `users.role` matches the JWT role;
+- `users.status === active`;
+- JWT `tv` matches `users.token_version`.
+
+For a successful Estate Owner request, the backend passes `{ userId, role }` to
+`CollectionRequestService.create(...)`. `userId` is therefore `users.id`, not a manually
+supplied requester ID from the DTO.
+
+The owner profile link is:
+
+`users.id -> tea_estate_owners.user_id -> tea_estate_owners.id`
+
+The estate link is:
+
+`tea_estate_owners.id -> estates.owner_id`
+
+The create operation uses this chain by joining `estates.owner_id` to
+`tea_estate_owners.id` and then requiring `tea_estate_owners.user_id = :userId`.
+
+Owner registration
+`UsersService.createEstateOwner(...)` creates the `users` row and
+`tea_estate_owners` row in one database transaction:
+
+- `users.role = estate_owner`
+- `tea_estate_owners.user_id = savedUser.id`
+- `tea_estate_owners.name = name`
+- `tea_estate_owners.contact = phone`
+- `tea_estate_owners.nic = nic`
+
+Adding an estate uses `EstatesService.registerForOwner(...)`, which sets
+`estates.ownerId` to the owner profile ID. In that method the new estate also defaults
+to `routeId: null`, `routeName: null`, and `paymentMethod: "cash"` at the service/entity
+level. It receives no route and no membership at estate creation.
+
+5. Backend API and DTO validation
+---------------------------------
+`source-code/backend/src/collections/collection-requests/collection-request.controller.ts`
+defines `@Controller("collection-request")`.
+
+Create endpoint:
+
+- HTTP: `POST`
+- Path: `/collection-request/create`
+- Controller method: `create(dto, req)`
+
+Before calling the service, the controller extracts the Bearer token and calls
+`AuthService.requireEstateSession(token)`. It passes the returned
+`userId` and app role to `CollectionRequestService.create(dto, userId, role)`.
+
+The global Nest `ValidationPipe` has `whitelist: true`
+(`source-code/backend/src/main.ts`). Unknown properties are removed rather than passing
+through as DTO fields.
+
+Create DTO
+`source-code/backend/src/collections/collection-requests/dto/create-collection-request.dto.ts`:
+
+- `estateId`
+  - required;
+  - `@IsInt`;
+  - minimum 1;
+  - maximum 2147483647.
+- `notes`
+  - optional;
+  - `@IsString`;
+  - may be `null`;
+  - no `MaxLength` decorator and no other length rule in this DTO.
+
+The DTO has no factory, route, collector, collection point, requested date, tea weight,
+or plucker fields.
+
+Patch DTO
+`source-code/backend/src/collections/collection-requests/dto/patch-collection-request.dto.ts`
+supports later editing of an open request:
+
+- `teaWeightKg`: number, 2 decimal places maximum, minimum 0.01, maximum 99999999.99;
+- `estateId`: integer, 1 through 2147483647;
+- `notes`: optional string.
+
+That patch weight is the only weight field accepted in the request API. It is not sent
+by the current mobile "Request pickup" action.
+
+Patch/PUT behavior is not creation. It updates only `status = open` requests owned by
+the caller. It does not create an assignment or evidence row.
+
+6. Collection request service workflow
+--------------------------------------
+`source-code/backend/src/collections/collection-requests/collection-request.service.ts`
+implements `create(dto, userId, role)`.
+
+Step 1: role gate
+
+- `Estate Owner`: allowed.
+- `Estate Manager`: allowed.
+- `Administrator`, `Officer`, `Manager`, or other app role: `403 Forbidden`.
+
+Step 2: estate access
+
+For Estate Owner:
+
+- starts a query builder on `estates`;
+- inner joins `tea_estate_owners` using `owner.id = estate.ownerId`;
+- requires `owner.userId = :userId`;
+- requires `estate.id = dto.estateId`;
+- executes `getExists()`.
+
+For Estate Manager:
+
+- inner joins `EstateManager` on `manager.estate_id = estate.id`;
+- inner joins the manager's `EstateEmployee`;
+- requires `employee.user_id = :userId`;
+- requires `employee.is_active = true`;
+- requires estate `managerId` to be null or equal to the manager record.
+
+If no matching estate exists, or it belongs to another owner/manager, the service throws
+`403 "You cannot request collection for this estate."`.
+
+Step 3: approved estate-factory membership
+
+The service queries `estate_factory_memberships` for the selected estate ID and
+`status = approved`.
+
+If no approved membership exists, it throws `409 Conflict`:
+
+"This estate isn't linked to a factory yet. Ask a factory to take it first."
+
+This check is therefore the backend's estate-to-factory link gate. It does not prove
+which factory is linked if multiple approved memberships exist: the creation insert
+stores no factory ID.
+
+Step 4: insert request
+
+The service calls:
+
+`this.requests.save({ estateId, requestedByUserId: userId,
+                    notes: dto.notes?.trim() || null,
+                    status: 'open' })`
+
+It does not set:
+
+- `teaWeightKg`; it remains `null`;
+- `cancelledAt`; it remains `null`;
+- `createdAt`; database default is `NOW()`;
+- `updatedAt`; entity/database default is `NOW()`;
+- collector/agent;
+- assignment;
+- route;
+- collection point;
+- factory;
+- source;
+- requested collection date.
+
+The source migration originally had `source`, `requested_weight_kg`, and
+`requested_collection_date`, but `1794204118594-UpdateTeaCollectionWorkflow.ts` dropped
+those columns. The current entity and service use the simplified shape.
+
+7. Exact insert values and database operations
+---------------------------------------------
+The exact service-side save object is:
+
+- `estate_id = dto.estateId`
+- `requested_by_user_id = authenticated userId`
+- `notes = dto.notes?.trim() || null`
+- `status = "open"`
+
+Database defaults/nullable values when TypeORM inserts the entity:
+
+- `id`: generated by the PostgreSQL `SERIAL` sequence;
+- `tea_weight_kg`: `null`;
+- `cancelled_at`: `null`;
+- `created_at`: `NOW()`;
+- `updated_at`: `NOW()`.
+
+No SQL transaction is implemented in `CollectionRequestService.create(...)`; it performs
+the ownership exists query, membership repository read, and one `Repository.save(...)`
+insert.
+
+No duplicate-request check exists in the create service. The repository defines no
+unique constraint or partial index requiring one open request per estate or one open
+request per estate per day. It also does not schedule a requested date.
+
+No assignment row is inserted in the create operation. No verified, evidence,
+discrepancy, audit, notification, or collection-record row is inserted. Those workflows
+are separate and not connected to the current mobile form.
+
+8. TypeORM entities and exact database columns
+---------------------------------------------
+8.1 `tea_collection_requests`
+
+Entity:
+`source-code/backend/src/collections/collection-requests/tea-collection-request.entity.ts`
+
+Table: `tea_collection_requests`
+
+Columns:
+
+- `id` - integer, primary key, increment/SERIAL
+- `estate_id` - integer, NOT NULL
+- `requested_by_user_id` - integer, NOT NULL
+- `tea_weight_kg` - numeric(10,2), nullable
+- `notes` - text, nullable
+- `status` - varchar(20), NOT NULL, default `open`
+- `created_at` - timestamptz, NOT NULL, default `NOW()`
+- `updated_at` - timestamptz, NOT NULL, default `NOW()`
+- `cancelled_at` - timestamptz, nullable
+
+Relationships:
+
+- `estate_id -> estates.id`
+  - FK name `fk_collection_requests_estate`
+  - delete behavior `RESTRICT`
+- `requested_by_user_id -> users.id`
+  - FK name `fk_collection_requests_requested_by`
+  - delete behavior `RESTRICT`
+
+Constraints:
+
+- `chk_collection_requests_tea_weight_kg`:
+  `tea_weight_kg > 0 AND tea_weight_kg <> 'NaN'`
+- `chk_collection_requests_status` allows:
+  `open`, `accepted`, `collected`, `delivered`, `cancelled`
+- `chk_collection_requests_cancelled_at` requires:
+  - status cancelled -> cancelled_at NOT NULL;
+  - status not cancelled -> cancelled_at NULL.
+
+Indexes:
+
+- `idx_collection_requests_estate_created` `(estate_id, created_at DESC)`
+- `idx_collection_requests_status_created` `(status, created_at DESC)`
+- `idx_collection_requests_requested_by` `(requested_by_user_id)`
+
+8.2 `estate_factory_memberships`
+
+Entity:
+`source-code/backend/src/estates/estate-membership.entity.ts`
+
+Table: `estate_factory_memberships`
+
+Columns:
+
+- `id`
+- `estate_id`
+- `factory_id`
+- `status`
+- `route_id`
+- `supplier_no`
+- `payout_method`
+- `requested_by`
+- `requested_at`
+- `decided_by`
+- `decided_by_name`
+- `decided_at`
+- `decision_reason`
+- `reapply_after`
+
+Relationships:
+
+- `estate_id -> estates.id`
+  - constraint `estate_factory_memberships_estate_id_fkey`
+- `factory_id -> factories.id`
+  - constraint `estate_factory_memberships_factory_id_fkey`
+- `(route_id, factory_id) -> routes(id, factory_id)`
+  - constraint `estate_factory_memberships_route_fkey`
+- `requested_by -> users.id`
+- `decided_by -> users.id`
+
+The service's create check uses `estate_id` and `status = approved`. It does not store
+the selected factory on `tea_collection_requests`.
+
+Relevant status values:
+
+- `pending`
+- `approved`
+- `rejected`
+- `left`
+- `suspended`
+
+Approved/suspended membership rows require route, supplier number and payout. A rejected
+row requires a decision reason.
+
+8.3 Estate and owner tables
+
+`tea_estate_owners`
+Entity: `source-code/backend/src/estates/estate-owner.entity.ts`
+
+Columns:
+
+- `id`
+- `user_id`
+- `name`
+- `nic`
+- `contact`
+- `email`
+
+Relationship:
+
+- `tea_estate_owners.user_id -> users.id`
+- unique constraint `tea_estate_owners_user_id_key`
+
+`estates`
+Entity: `source-code/backend/src/estates/estate.entity.ts`
+
+Relevant columns:
+
+- `id`
+- `owner_id`
+- `manager_id`
+- `name`
+- `area_acres`
+- `location`
+- `address`
+- `route_id`
+- `route_name`
+- `self_delivery`
+- `status`
+- `ytd_deliveries_kg`
+- `bank_name`
+- `bank_branch`
+- `bank_account`
+- `payment_method`
+- `last_updated_by`
+- `last_updated_on`
+- `registered_on`
+- `lat`
+- `lng`
+- `created_at`
+
+Relationships:
+
+- `owner_id -> tea_estate_owners.id`
+- `manager_id -> estate_managers.id`, nullable, delete `SET NULL`
+- `route_id -> routes.id`, nullable
+
+Estate status values are `active` and `inactive`.
+
+The creation service joins owner and estate only. It does not require `estates.status`
+or `estates.route_id` during the request insert. Its membership check separately requires
+an approved factory membership.
+
+8.4 `users`
+
+Entity: `source-code/backend/src/users/user.entity.ts`
+Table: `users`
+
+Relevant columns used by this flow:
+
+- `id`
+- `phone`
+- `name`
+- `password_hash`
+- `password_changed_at`
+- `temp_password_expires_at`
+- `temp_password_requested_at`
+- `role`
+- `status`
+- `must_change_password`
+- `last_login_at`
+- `created_at`
+- `nic`
+- `email`
+- `token_version`
+- `failed_login_count`
+- `locked_until`
+
+An Estate Owner account uses:
+
+- `role = estate_owner`
+- `status = active`
+- `token_version` matching JWT `tv`
+
+The mobile request checks do not accept a user ID in the create body.
+
+8.5 Assignment and collector tables
+
+`tea_collection_request_assignments`
+Entity:
+`source-code/backend/src/collections/collection-requests/tea-collection-request-assignment.entity.ts`
+
+Columns:
+
+- `id`
+- `request_id`
+- `agent_id`
+- `status`
+- `accepted_at`
+- `collected_at`
+- `collected_weight_kg`
+- `delivered_at`
+- `received_weight_kg`
+- `cancelled_at`
+- `cancellation_reason`
+- `created_at`
+- `updated_at`
+
+Relationships:
+
+- `request_id -> tea_collection_requests.id`
+  - FK `fk_request_assignments_request`, `ON DELETE CASCADE`
+- `agent_id -> collection_agents.id`
+  - FK `fk_request_assignments_agent`, `ON DELETE RESTRICT`
+
+Assignment status values:
+
+- `accepted`
+- `collected`
+- `delivered`
+- `cancelled`
+
+Default status is `accepted`.
+
+Creation does not insert this table and the service contains no assignment algorithm.
+
+`collection_agents`
+Entity:
+`source-code/backend/src/dispatch/collection-agent.entity.ts`
+
+Columns:
+
+- `id`
+- `employee_id`
+- `factory_id`
+- `hr_employee_id`
+- `is_available`
+
+Relationships:
+
+- `employee_id -> factory_employees.id`
+- `factory_id -> factories.id`
+- `hr_employee_id -> employees.id`
+
+It is a possible destination for `tea_collection_request_assignments.agent_id`, but
+there is no creation-time join or assignment in the Estate Owner request service.
+
+`routes`
+Entity:
+`source-code/backend/src/estates/route.entity.ts`
+
+Columns:
+
+- `id`
+- `factory_id`
+- `name`
+
+Relationships:
+
+- `factory_id -> factories.id`
+
+It is related to an estate through `estates.route_id` and to an estate-factory link
+through `estate_factory_memberships.route_id`. It is not copied onto
+`tea_collection_requests` and is not used to insert a request assignment.
+
+8.6 Downstream verification/evidence/discrepancy tables
+
+These tables exist in the migration/entity layer but are not written during request
+creation:
+
+`tea_collection_verifications`
+
+- `id`
+- `assignment_id`
+- `verification_stage`
+- `verification_method`
+- `verified_by_user_id`
+- `verified_weight_kg`
+- `verified_at`
+- `created_at`
+- stages: `collection`, `delivery`
+- methods: `in_app`, `qr`
+- unique `(assignment_id, verification_stage)`
+
+Foreign keys:
+
+- `assignment_id -> tea_collection_request_assignments.id`
+- `verified_by_user_id -> users.id`
+
+`tea_collection_evidence`
+
+- `id`
+- `assignment_id`
+- `uploaded_by_user_id`
+- `evidence_type`
+- `file_path`
+- `created_at`
+- evidence types: `agent_collection_photo`, `manager_collection_photo`,
+  `delivery_photo`
+
+Foreign keys:
+
+- `assignment_id -> tea_collection_request_assignments.id`
+- `uploaded_by_user_id -> users.id`
+
+`tea_collection_discrepancies`
+
+- `id`
+- `assignment_id`
+- `status`
+- `reported_at`
+- `resolution_notes`
+- `resolved_by_user_id`
+- `resolved_at`
+- statuses: `open`, `under_review`, `resolved`
+- one row per assignment via unique index
+
+Foreign keys:
+
+- `assignment_id -> tea_collection_request_assignments.id`
+- `resolved_by_user_id -> users.id`
+
+9. Relationships and connection chain
+-------------------------------------
+Confirmed request creation chain:
+
+`users`
+  -> `tea_estate_owners.user_id`
+  -> `estates.owner_id`
+  -> `tea_collection_requests.estate_id`
+  -> `tea_collection_requests.requested_by_user_id -> users.id`
+
+Factory link chain:
+
+`estates.id`
+  -> `estate_factory_memberships.estate_id`
+  -> `estate_factory_memberships.factory_id -> factories.id`
+  -> optional `estate_factory_memberships.route_id -> routes.id`
+  -> optional `routes.factory_id -> factories.id`
+
+Post-create/later-workflow chain:
+
+`tea_collection_requests.id`
+  -> `tea_collection_request_assignments.request_id`
+  -> `tea_collection_request_assignments.agent_id`
+  -> `collection_agents.id`
+  -> `collection_agents.hr_employee_id -> employees.id`
+  -> `collection_agents.factory_id -> factories.id`
+
+`tea_collection_request_assignments.id`
+  -> `tea_collection_verifications.assignment_id`
+  -> `tea_collection_evidence.assignment_id`
+  -> `tea_collection_discrepancies.assignment_id`
+
+There is no direct `factory_id`, `route_id`, `collector_id`, or collection-point
+column/relationship on `tea_collection_requests`.
+
+Collection point
+----------------
+No collection-point entity, table, column or join is used by this request creation
+workflow in the inspected source.
+
+The repository has a demo comment for a "collection point" coordinate only; that does
+not define a database collection-point table or a field on a request. It cannot be
+confirmed that a real collection point is part of the implemented workflow.
+
+Estate-factory and route behavior
+---------------------------------
+The request service checks membership status but does not choose or validate a particular
+approved factory. It only tests whether at least one row with
+`estateId` and `status = approved` exists.
+
+The estate itself may hold `route_id` and `route_name`. Those fields are not set in
+`CollectionRequestService.create(...)` and are not written to the request row.
+
+The mobile UI's selected factory name is a local dropdown value and is never included in
+the DTO or router params as an actual database ID.
+
+10. Relevant status and default values
+--------------------------------------
+At backend creation:
+
+- request `status = open`
+- `notes = trim(notes)`, or `null`
+- `tea_weight_kg = null`
+- `cancelled_at = null`
+- `requested_by_user_id = authenticated users.id`
+- `estate_id = DTO estateId`
+
+Request status lifecycle in the current entity/migration:
+
+- `open`
+- `accepted`
+- `collected`
+- `delivered`
+- `cancelled`
+
+The initial status is `open`, not `pending`.
+
+Historical migration context:
+
+- the original `1793030191149` migration created a `pending` status and
+  `requested_weight_kg/requested_collection_date/source/created_by_user_id`;
+- `1794204118594` removed those fields and changed the lifecycle to the current
+  `open/accepted/collected/delivered/cancelled` shape;
+- `1794400027000` later added nullable `tea_weight_kg`.
+
+Assignment status lifecycle:
+
+- `accepted`
+- `collected`
+- `delivered`
+- `cancelled`
+
+The assignment default is `accepted`.
+
+Membership status values are `pending`, `approved`, `rejected`, `left`, and
+`suspended`.
+
+11. Confirmed gaps and not-evidenced items
+------------------------------------------
+The following cannot be confirmed or are definitively absent:
+
+1. The mobile shared request screen is not connected to backend creation. It only
+   navigates to a local display state.
+2. The mobile API module has no create method.
+3. The mobile form does not send tea weight, plucker names, notes, or factory to the
+   backend.
+4. No mobile `CollectionRecord` row is persisted. The plucker name and per-record list
+   exist only in hook state.
+5. The backend create endpoint does not create a collector assignment.
+6. It does not create an assignment offer or require a factory/collector response.
+7. It does not create or validate a collection point.
+8. It does not store a requested collection date.
+9. It does not enforce one open request per estate or one open request per estate per
+   day.
+10. No live database migration ledger or applied-schema state was inspected.
+11. `tea_collection_requests` and the TypeORM migrations for it are not shown in
+    `source-code/database/init.sql` by this source inspection. Whether they exist in a
+    given environment must be established from that environment's migration ledger.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Factory Route Creation and Estate Assignment Analysis – 2026-12-13
+
+Scope
+-----
+This section traces the implemented factory route, estate-link, and collector-allocation
+workflow in the current codebase. It does not assume an application feature that is not
+present.
+
+1. How a factory creates a route
+--------------------------------
+
+There is no factory-facing "Create Route" screen or route-creation API found in the
+portal or backend.
+
+- Portal route UI: the Agent Dispatch board is
+  `source-code/admin/src/features/dispatch/DispatchBoardPage.tsx`, registered at
+  `/collections/dispatch` in
+  `source-code/admin/src/App.tsx`.
+- The existing routes are shown and their schedules are edited in
+  `source-code/admin/src/features/dispatch/RouteScheduleModal.tsx`.
+- This modal only edits a selected existing route's weekly weekdays and date
+  overrides; it does not create a route.
+- Portal schedule calls are in
+  `source-code/admin/src/services/dispatch.ts`.
+- Backend schedule endpoints are in
+  `source-code/backend/src/dispatch/dispatch.controller.ts`:
+  - `GET /dispatch/routes/:id/schedule`
+  - `PUT /dispatch/routes/:id/schedule/weekdays`
+  - `POST /dispatch/routes/:id/schedule/overrides`
+  - `POST /dispatch/routes/:id/schedule/move`
+  - `DELETE /dispatch/routes/:id/schedule/overrides/:overrideId`
+- Schedule DTOs are in
+  `source-code/backend/src/dispatch/dto/dispatch.dto.ts`
+  (`SetWeekdaysDto`, `ScheduleOverrideDto`, `MoveScheduleDateDto`).
+- Schedule interpretation and writes are in
+  `source-code/backend/src/dispatch/route-schedule.service.ts`.
+- The schedule entities are
+  `RouteScheduleWeekdayEntity` and `RouteScheduleOverrideEntity` in
+  `source-code/backend/src/dispatch/route-schedule.entity.ts`.
+
+Existing routes are database/reference data. The seed script inserts route names and
+their `factory_id`:
+
+- Seed implementation:
+  `source-code/backend/src/seed.ts`, around the route insert loop.
+- It calls `INSERT INTO routes (factory_id, name) VALUES ($1, $2)`.
+- Seed route names are `Route 2`, `Route 3`, `Route 4`, and `Route 5`.
+- No general route POST/controller/service/DTO was found.
+
+Route table:
+
+- `routes`
+- Important columns:
+  - `id` - serial primary key
+  - `factory_id` - foreign key to `factories(id)`
+  - `name` - varchar(100)
+- Entity:
+  `source-code/backend/src/estates/route.entity.ts`
+- Schema:
+  `source-code/database/init.sql`, `routes` section.
+- Migration for route schedules:
+  `source-code/backend/src/migrations/1794400001000-RouteSchedule.ts`.
+
+Route weekly schedule tables:
+
+- `route_schedule_weekdays`
+  - composite primary key `(route_id, weekday)`
+  - `route_id` FK to `routes(id)`
+  - `weekday` is 0 (Sunday) through 6 (Saturday)
+- `route_schedule_overrides`
+  - `id`, `route_id`, `date`, `kind`, `reason`, `move_group`,
+    `created_by`, `created_at`
+  - unique `(route_id, date)`
+  - `kind` is `ADD` or `CANCEL`
+
+2. How the factory selects and assigns estates to a route
+---------------------------------------------------------
+
+There are two implemented estate-to-route paths.
+
+A. Portal registration of an estate
+
+UI:
+
+- Route: `/estates/new`
+- Screen:
+  `source-code/admin/src/features/estates/EstateRegistrationPage.tsx`
+- The screen explicitly says route assignment is system-assigned and does not present
+  a route picker.
+- It submits `POST /estates` through
+  `source-code/admin/src/services/estates.ts`.
+
+Backend:
+
+- Controller:
+  `source-code/backend/src/estates/estates.controller.ts`
+- Endpoint:
+  `POST /estates`
+- DTO:
+  `source-code/backend/src/estates/dto/create-estate.dto.ts`
+  (`CreateEstateDto`)
+- Service:
+  `EstatesService.create(...)` in
+  `source-code/backend/src/estates/estates.service.ts`
+
+The service:
+
+1. Resolves the acting portal user's factory from the authenticated principal.
+2. Creates or finds the estate owner and owner login.
+3. Calls `EstatesService.assignRoute(factoryId)`.
+4. Counts estates already assigned to each route of that factory.
+5. Picks the route with the lowest estate count.
+6. Creates the estate with `routeId` and `routeName`.
+7. Creates an approved `estate_factory_memberships` row for that factory.
+
+Because the code has no estate geographic routing data, the UI text saying assignment
+is based on estate location is not what the current backend implements: the backend
+uses least-loaded balancing among the actor factory's routes.
+
+B. Owner request, factory approval, route selection
+
+Owner app:
+
+- `GET /mobile/factories`
+- `GET /mobile/memberships`
+- `POST /mobile/estates/:estateId/memberships`
+- Implemented by
+  `source-code/backend/src/estates/owner-membership.controller.ts`
+- Request DTO:
+  `source-code/backend/src/estates/dto/membership.dto.ts`
+  (`RequestMembershipDto`)
+
+Factory portal:
+
+- Screen:
+  `source-code/admin/src/features/estates/memberships/MembershipQueuePage.tsx`
+- Route:
+  `/estates/memberships`
+- API service:
+  `source-code/admin/src/services/estate-memberships.ts`
+- Controller:
+  `source-code/backend/src/estates/membership.controller.ts`
+- Queue/read endpoints:
+  - `GET /estate-memberships`
+  - `GET /estate-memberships/approval-options`
+  - `GET /estate-memberships/:id`
+- Approve/reject endpoints:
+  - `POST /estate-memberships/:id/approve`
+  - `POST /estate-memberships/:id/reject`
+  - `POST /estate-memberships/:id/allow-early-request`
+- Approval DTO:
+  `ApproveMembershipDto` - `routeId`, `supplierNo`, `payoutMethod`.
+
+When a factory approves the request,
+`EstateMembershipService.approve(...)` in
+`source-code/backend/src/estates/estate-membership.service.ts`:
+
+1. Finds the selected route and verifies it belongs to the actor's factory.
+2. Verifies the supplier number is not already used by that factory.
+3. Refuses the approval if the estate is already assigned to another factory.
+4. Saves the membership as `approved` with `routeId`, `supplierNo`, and payout.
+5. Updates the estate's legacy/current fields:
+   `estates.route_id`, `estates.route_name`, and `estates.payment_method`.
+
+3. Estate/factory relationship validation
+----------------------------------------
+
+The relationship is modeled by `estate_factory_memberships`, with entity:
+`source-code/backend/src/estates/estate-membership.entity.ts`.
+
+Important membership columns:
+
+- `estate_id` FK to `estates(id)`
+- `factory_id` FK to `factories(id)`
+- `status`: `pending`, `approved`, `rejected`, `left`, `suspended`
+- `route_id`
+- `supplier_no`
+- `payout_method`
+- `requested_by`, `requested_at`
+- `decided_by`, `decided_by_name`, `decided_at`
+- `decision_reason`, `reapply_after`
+
+Important constraints:
+
+- Composite FK:
+  `(route_id, factory_id)` references `(routes.id, routes.factory_id)`.
+  A membership route must belong to the same factory.
+- Unique partial index `uq_membership_live`:
+  at most one live (`pending`, `approved`, or `suspended`) membership per
+  `(estate_id, factory_id)`.
+- Unique partial index `uq_membership_supplier_no`:
+  supplier number is unique within a factory.
+- Approved/suspended membership rows require a route, supplier number, and payout.
+- Rejected membership rows require a decision reason.
+- Portal queue and detail queries are filtered by the signed-in user's
+  `factoryId`.
+
+The migration that creates this table is
+`source-code/backend/src/migrations/1794400031000-EstateMemberships.ts`.
+
+Collection requests add another relationship check:
+
+- `CollectionRequestService.create(...)` in
+  `source-code/backend/src/collections/collection-requests/collection-request.service.ts`
+- It requires estate ownership/manager access.
+- It then requires at least one membership of status `approved` for the estate.
+- Thus, an estate without an approved factory link cannot create a collection
+  request.
+
+4. Route and estate assignment storage/update
+---------------------------------------------
+
+Route-to-estate assignment is stored in two places:
+
+- Legacy/current estate route fields:
+  `estates.route_id` and `estates.route_name`.
+  Entity:
+  `source-code/backend/src/estates/estate.entity.ts`.
+- Multi-factory membership route:
+  `estate_factory_memberships.route_id`.
+
+Important foreign keys and relationships:
+
+- `routes.factory_id -> factories.id`
+- `estates.owner_id -> tea_estate_owners.id`
+- `estates.route_id -> routes.id`
+- `estate_factory_memberships.estate_id -> estates.id`
+- `estate_factory_memberships.factory_id -> factories.id`
+- `estate_factory_memberships.route_id + factory_id ->
+  routes.id + routes.factory_id`
+- `tea_collection_records.route_id -> routes.id`
+- `tea_collection_records.estate_id -> estates.id`
+
+Estate update does not change route assignment:
+
+- `EstatesService.update(...)` does not update `estate.routeId` or `estate.routeName`.
+- `UpdateEstateDto` in
+  `source-code/backend/src/estates/dto/update-estate.dto.ts` has no route field.
+- The route is therefore not a normal editable field in the estate edit screen.
+
+Membership approval currently writes the route assignment. It also keeps
+`estates.route_id` and `estates.route_name` synchronized for the legacy/current
+dispatch and collection code.
+
+Route-to-collector assignment is separate from estate-to-route assignment:
+
+- Table: `route_assignments`
+- Entity:
+  `source-code/backend/src/dispatch/route-assignment.entity.ts`
+- Columns:
+  `route_id`, `agent_id`, `type`, `status`, `valid_from`, `valid_to`,
+  `created_by`, `accepted_at`, `responded_at`, `expires_at`,
+  `covers_assignment_id`, `stop_scope`.
+- `type`: `PERMANENT` or `COVER`.
+- `status`: `PENDING`, `ACTIVE`, `DECLINED`, `EXPIRED`, `CANCELLED`.
+- FKs:
+  `route_assignments.route_id -> routes.id`
+  `route_assignments.agent_id -> collection_agents.id`
+  `covers_assignment_id -> route_assignments.id`.
+- Partial unique index `uq_route_one_open_permanent` guarantees only one open
+  permanent assignment per route.
+
+The assignment is changed by:
+
+- `POST /dispatch/routes/:id/reassign`
+- `POST /dispatch/cover-requests`
+- Agent accept/decline endpoints in
+  `source-code/backend/src/dispatch/dispatch-agent.controller.ts`
+
+Permanent reassignment closes the old permanent assignment with `valid_to` or
+cancels it, then creates a new `PERMANENT` row. Today's-only reassignment creates
+an `ACTIVE COVER` row. Code:
+`source-code/backend/src/dispatch/dispatch.service.ts`.
+
+5. Multiple-route/factory restrictions
+--------------------------------------
+
+Estate to route:
+
+- An estate has one scalar `estates.route_id`, so it is not modeled as assigned
+  to several routes at once.
+- A membership row has one `route_id`, so one estate/factory membership also
+  points to one route.
+- Factory approval of a second factory is explicitly refused in the current
+  implementation if `estates.route_id` already belongs to another factory.
+- Therefore, under the current code, an estate is intended to supply at most one
+  factory; it may ask for a second factory in request history, but approval is
+  blocked while another factory owns the current route.
+
+Estate to factory:
+
+- `estate_factory_memberships` can contain historical rows for multiple factories
+  because it stores a row per estate/factory request.
+- However, only one live approved/suspended relationship is intended per
+  `(estate_id, factory_id)`, and the approval service prevents re-routing from
+  another factory while per-factory records are incomplete.
+- This is the implemented multi-factory boundary; full simultaneous
+  estate-factory route records are not present.
+
+Collector to route:
+
+- One route can have one open permanent collector assignment.
+- One collector may hold multiple permanent routes, but the schedule service
+  prevents two routes from being assigned to the same collector on the same date.
+- A cover is one-day or date-windowed and the resolver gives `COVER` priority over
+  `PERMANENT` for a date.
+- Today's reassignment is refused once the route has started collecting.
+
+Routes/factory:
+
+- `routes.factory_id` ties a route to one factory.
+- Route scheduling and estate membership approval verify that a route belongs to
+  the actor factory.
+
+6. Use in collection requests and collector allocation
+----------------------------------------------------
+
+Estate-to-route is used by collection requests and exception deliveries.
+
+- An estate owner or manager calls
+  `POST /collection-request/create` in
+  `source-code/backend/src/collections/collection-requests/collection-request.controller.ts`.
+- The DTO is
+  `source-code/backend/src/collections/collection-requests/dto/create-collection-request.dto.ts`.
+- The backend verifies estate ownership/access and an approved membership, but the
+  created request currently stores only `estateId`, `requestedByUserId`, notes,
+  status, and timestamps.
+- It does not store a factory ID or assigned route/collector on the request.
+- There is no route assignment/collector assignment created by this request
+  endpoint in the code inspected.
+
+The portal estate-first exception entry
+`source-code/admin/src/features/collections/CollectionExceptionEntryPage.tsx`:
+
+- sends only estate ID, weight, date, and reason;
+- calls `GET /dispatch/estates/:id/route-agent?date=...`;
+- derives the estate's `routeId` and `routeName` from `estates`;
+- derives the responsible collector through `RouteResolverService`;
+- creates a `tea_collection_records` row with that route and a nullable stamped
+  agent until collection occurs.
+
+The exception endpoint is in
+`source-code/backend/src/collections/collections.service.ts`
+`CollectionsService.createException(...)`.
+
+Collector resolution:
+
+- `RouteResolverService.getAgentForRoute(routeId, date)` in
+  `source-code/backend/src/dispatch/route-resolver.service.ts`
+- It first selects an active `COVER` assignment in the date window.
+- Otherwise it selects the active `PERMANENT` assignment in the date window.
+- PENDING, DECLINED, EXPIRED, and CANCELLED assignments do not resolve.
+
+This resolver is used for:
+
+- the dispatch board;
+- estate-first route/agent lookup;
+- exception collection records;
+- collection records not yet collected, whose displayed agent is resolved at read
+  time until `agentId` is stamped.
+
+The collection record table
+`tea_collection_records` stores the resulting route snapshot:
+
+- `estate_id`, `estate_ref`, `estate_name`
+- `route_id`, `route_name`
+- `agent_id`, `agent_name`
+- `collection_date`, weight, status, photos, timeline
+
+Entity:
+`source-code/backend/src/collections/collection-record.entity.ts`.
+
+The separate `tea_collection_request_assignments` table exists in the request
+implementation and represents collector assignment after/within collection
+request handling, but no route/estate assignment or automatic collector creation
+was found in `CollectionRequestService.create(...)`. Entity:
+`source-code/backend/src/collections/collection-requests/tea-collection-request-assignment.entity.ts`.
+
+Short verified summary
+----------------------
+
+- Factory creates routes: no implemented portal/API route-create workflow found.
+  Routes are reference rows (`routes.factory_id`, `routes.name`), seeded with SQL
+  in `source-code/backend/src/seed.ts`.
+- Factory route schedules: existing routes are managed from
+  `/collections/dispatch` via
+  `GET/PUT/POST/DELETE /dispatch/routes/:id/schedule...`.
+- Portal estate registration: `POST /estates` assigns the least-loaded route of
+  the acting factory in `EstatesService.assignRoute(...)`.
+- Estate joining: owner `POST /mobile/estates/:estateId/memberships`, then factory
+  `POST /estate-memberships/:id/approve` with `routeId`, supplier number, and payout.
+- Relationship table:
+  `estate_factory_memberships`; it connects estate, factory, and route.
+- Estate legacy route fields:
+  `estates.route_id` and `estates.route_name`.
+- Collector assignment table:
+  `route_assignments`; permanent and cover assignments resolve a collector per
+  route and date.
+- Current restriction:
+  an estate has one `estates.route_id` and the approve flow refuses routing an
+  already routed estate to another factory. A route belongs to one factory.
+- Collection requests require an approved membership, but the request endpoint
+  does not currently create or store an explicit route/collector assignment.
+- Exception collection entries derive the route from the estate and the responsible
+  collector from the route resolver; collection records store `route_id` and
+  `agent_id` when collected.
+
