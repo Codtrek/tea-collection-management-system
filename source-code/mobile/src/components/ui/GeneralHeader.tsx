@@ -42,6 +42,8 @@ export default function GeneralHeader({
                     )}
                 </View>
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={notificationCount > 0 ? `Notifications, ${notificationCount} unread` : "Notifications"}
                     style={styles.notificationButton}
                     onPress={onNotificationPress}
                     hitSlop={8}

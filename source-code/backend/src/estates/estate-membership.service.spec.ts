@@ -521,6 +521,14 @@ describe('EstateMembershipService (Multi-Factory-Addendum §4)', () => {
         status: 'suspended',
         decidedByName: 'A. Bandara',
       });
+      // the owner is told, like any other decision on the link
+      expect(notifications.rows.at(-1)).toMatchObject({
+        userId: OWNER,
+        type: 'membership_decision',
+        referenceId: 5,
+        isRead: false,
+      });
+      expect(notifications.rows.at(-1)?.title).toMatch(/paused/);
       expect([...(await service.linkedEstateIds(1))]).toEqual([5]);
       await expect(ask(5, 1)).rejects.toThrow('has paused this estate');
     });

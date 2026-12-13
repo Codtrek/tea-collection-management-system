@@ -1,0 +1,46 @@
+name: Mobile Install
+
+# Install-only check for the Expo app: the lockfile must install as committed.
+# Typecheck and lint join this job once the existing mobile errors are fixed (issue #101).
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - source-code/mobile/**
+      - .github/workflows/mobile-install.yml
+  push:
+    branches: [dev]
+    paths:
+      - source-code/mobile/**
+      - .github/workflows/mobile-install.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: source-code/mobile
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from "packageManager" in source-code/mobile/package.json.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: source-code/mobile/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: source-code/mobile/pnpm-lock.yaml
+
+      - name: Install dependencies (lockfile must match)
+        run: pnpm install --frozen-lockfile
