@@ -838,3 +838,477 @@ Exact next entity files:
 - source-code/backend/src/collections/collection-request.entity.ts
 - source-code/backend/src/collections/collection-request-assignment.entity.ts
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Collection Request Workflow Analysis – 2026-12-13
+================================================
+
+Scope and method
+----------------
+This section updates and supersedes the earlier "Request and assignment tables ... no
+entities" statements in this file where they are now stale. The implementation was traced
+at the 2026-12-13 code state across the NestJS backend, TypeORM migrations/entities,
+PostgreSQL schema definitions, and Expo/React Native mobile app. No source code was changed.
+
+1. Backend entity and database model
+-----------------------------------
+
+The primary request entity is:
+
+- source-code/backend/src/collections/collection-requests/tea-collection-request.entity.ts
+- Maps to `tea_collection_requests`.
+- Fields:
+  - `id`
+  - `estateId` / `estate_id`
+  - `requestedByUserId` / `requested_by_user_id`
+  - `teaWeightKg` / `tea_weight_kg`
+  - `notes`
+  - `status`
+  - `createdAt`, `updatedAt`, `cancelledAt`
+- Relationships:
+  - `ManyToOne` Estate through `estate_id`; deletion is RESTRICT.
+  - `ManyToOne` User through `requested_by_user_id`; deletion is RESTRICT.
+  - `OneToMany` assignment entities through `request.assignments`.
+
+The assignment entity is:
+
+- source-code/backend/src/collections/collection-requests/tea-collection-request-assignment.entity.ts
+- Maps to `tea_collection_request_assignments`.
+- Fields include `requestId`, `agentId`, `status`, `acceptedAt`, collection/delivery timestamps
+  and weights, cancellation fields, and timestamps.
+- Relationships:
+  - `ManyToOne` request, with CASCADE deletion.
+  - `ManyToOne` `CollectionAgentEntity`, with RESTRICT deletion.
+- Database constraints enforce:
+  - assignment status is `accepted`, `collected`, `delivered`, or `cancelled`;
+  - collected/delivered timestamps and weights exist for the corresponding status;
+  - cancelled status and `cancelled_at` occur together;
+  - at most one active assignment per request for statuses accepted/collected/delivered.
+
+Related entities, already registered with TypeORM:
+
+- source-code/backend/src/collections/collection-requests/tea-collection-verification.entity.ts
+- source-code/backend/src/collections/collection-requests/tea-collection-evidence.entity.ts
+- source-code/backend/src/collections/collection-requests/tea-collection-discrepency.entity.ts
+
+These add one-stage verification records, photo evidence metadata, and weight discrepancy
+records for assignments. None has a complete collection-request mobile workflow/API in the
+analyzed app surface.
+
+The entity family is registered in:
+
+- source-code/backend/src/collections/collections.module.ts
+
+It registers `CollectionRequestEntity`, `CollectionRequestAssignmentEntity`,
+`TeaCollectionVerificationEntity`, `TeaCollectionEvidenceEntity`, and
+`TeaCollectionDiscrepancyEntity`, and provides `CollectionRequestService`.
+
+Schema history
+--------------
+
+- source-code/backend/src/migrations/1793030191149-CreateTeaCollectionRequestTables.ts
+  originally created the request and assignment tables using an older lifecycle:
+  `pending/assigned/accepted/cancelled/collected/delivered` and request fields for source,
+  weight, and collection date.
+- source-code/backend/src/migrations/1794204118594-UpdateTeaCollectionWorkflow.ts replaced
+  that schema with the current simpler lifecycle: `open/accepted/collected/delivered/cancelled`.
+  It made `requested_by_user_id` required, removed creator/source/scheduling fields, changed
+  assignment statuses to accepted/collected/delivered/cancelled, and added verification,
+  evidence, and discrepancy tables.
+- source-code/backend/src/migrations/1794400027000-AddTeaWeightToCollectionRequests.ts adds
+  `tea_weight_kg` to `tea_collection_requests`.
+
+The migration evidence and current entities are not mirrored by
+`source-code/database/init.sql`: no `tea_collection_requests` or
+`tea_collection_request_assignments` definitions were found in that file. Fresh databases
+must therefore rely on the migration ledger; adding or validating these tables in init.sql
+is separate schema work.
+
+2. Backend DTO, controller, service, and API
+--------------------------------------------
+
+DTOs:
+
+- source-code/backend/src/collections/collection-requests/dto/create-collection-request.dto.ts
+  - `estateId` required integer 1..2147483647.
+  - `notes` optional string.
+- source-code/backend/src/collections/collection-requests/dto/patch-collection-request.dto.ts
+  - optional `teaWeightKg` number from 0.01 to 99999999.99 with at most two decimals;
+  - optional `estateId`;
+  - optional `notes`.
+
+Controller:
+
+- source-code/backend/src/collections/collection-requests/collection-request.controller.ts
+
+Estate/manager endpoints:
+
+- `POST /collection-request/create`
+- `GET /collection-request`
+- `GET /collection-request/estates`
+- `GET /collection-request/:id`
+- `PUT /collection-request/:id`
+- `PATCH /collection-request/:id`
+- `DELETE /collection-request/:id`
+
+Every endpoint extracts a bearer token and calls `AuthService.requireEstateSession(token)`.
+The service therefore receives a verified user ID and app role.
+
+Service:
+
+- source-code/backend/src/collections/collection-requests/collection-request.service.ts
+
+Creation behavior:
+
+- Only `Estate Owner` or `Estate Manager` roles are allowed.
+- Estate Owner is checked by a join from Estate -> `EstateOwnerEntity` on the owner's user ID.
+- Estate Manager is checked against `EstateManager`/active `EstateEmployee`, the estate relation,
+  and optional `estate.managerId` current-manager constraint.
+- The estate must have an approved `EstateMembershipEntity` row for at least one factory.
+- A successful save writes `{ estateId, requestedByUserId: userId, notes, status: 'open' }`.
+- It does not save an initial weight, source, factory ID, route ID, requested date, or assignment.
+- `teaWeightKg` is added later by PATCH.
+
+Retrieval behavior:
+
+- Estate Owner sees requests belonging to estates owned by that user.
+- Estate Manager can retrieve a request when the manager belongs to the estate and is active.
+- The owner list returns estate and requester display names.
+- The estate dropdown returns estate ID/name/location/YTD weight plus `linked` as true only
+  when at least one approved membership exists.
+
+Edit/delete behavior:
+
+- Only Estate Owner can edit or delete.
+- Update and delete operations require `status = 'open'`.
+- PUT replaces estate and notes fields; PATCH supports estate, notes, and tea weight.
+- DELETE removes the open request.
+- Editing an estate is limited to another estate owned by the same owner.
+
+Authentication:
+
+- source-code/backend/src/auth/auth.service.ts `requireEstateSession()` allows only
+  `Estate Owner` and `Estate Manager`, validates the database user, role, active status, and
+  JWT token version.
+- Factory Administrator/Officer/Manager roles are rejected by these collection-request
+  endpoints even though they may manage collections on other portal APIs.
+- Collection Agent JWTs are not accepted: the collection-request controller is designed for
+  estate-side bearer tokens, not the `/dispatch/me` agent audience.
+
+Tests confirm controller role forwarding and active/suspended estate-session behavior:
+
+- collection-request.controller.spec.ts
+- collection-requests.service.spec.ts
+- estate-access.spec.ts
+
+3. Collection Agent association and existing assignment logic
+-------------------------------------------------------------
+
+Collection agents are represented by:
+
+- source-code/backend/src/dispatch/collection-agent.entity.ts
+- source-code/backend/src/dispatch/agent-directory.service.ts
+
+`CollectionAgentEntity` is linked to:
+
+- a factory employee `employeeId`;
+- a factory `factoryId`;
+- an HR employee `hrEmployeeId`;
+- availability data.
+
+Request assignments are linked to an agent through
+`tea_collection_request_assignments.agent_id -> collection_agents.id`. However, no service
+currently creates, offers, accepts, declines, collects, delivers, or cancels a request
+assignment. No endpoint in `CollectionRequestController` exposes assignment actions.
+
+The database defines request assignment status transitions and data constraints, but the
+backend has no implementation equivalent to moving `open -> accepted -> collected -> delivered`
+or `open/cancelled` transitions for collection requests.
+
+Existing route/agent assignment logic is separate from this request system:
+
+- source-code/backend/src/dispatch/route-resolver.service.ts
+- source-code/backend/src/dispatch/agent-self.service.ts
+- source-code/backend/src/dispatch/dispatch-agent.controller.ts
+
+The agent API at `GET /dispatch/me/stops` returns today's route stops and fertilizer tasks.
+Its tea stops come from `tea_collection_records` matched to the agent's scheduled route, not
+from `tea_collection_requests` or `tea_collection_request_assignments`.
+Its agent resolution uses active cover assignments before permanent assignments, and route
+schedule data determines whether a route runs on the date. This is a separate dispatch
+workflow and is not populated by POSTing a collection request.
+
+Consequently:
+
+- Creating an estate request currently does not place or assign it on a route.
+- It does not choose or offer an agent.
+- It does not create a route assignment or collection-agent assignment.
+- It does not create a today stop in `GET /dispatch/me/stops`.
+
+4. Mobile estate-owner creation and retrieval
+---------------------------------------------
+
+The estate Owner collection-request API client is:
+
+- source-code/mobile/src/app/services/api/collection-request.api.ts
+
+It currently implements:
+
+- `GET /collection-request/:id`
+- `GET /collection-request`
+- `PUT/PATCH /collection-request/:id`
+- `DELETE /collection-request/:id`
+- estate/session bearer token handling
+
+It has no create function. In particular, it does not call
+`POST /collection-request/create`.
+
+The collection request UI:
+
+- source-code/mobile/src/app/(shared)/collectionRequest.tsx
+- source-code/mobile/src/hooks/useCollectionRequest.ts
+
+is a local/demo workflow:
+
+- factory is selected in local React state;
+- plucker records and weights exist only in local component state;
+- `Request pickup` validates at least one positive total;
+- it does not call the API;
+- it navigates to `/(estate-owner)/estate/[estateId]` and passes
+  `collectionFactory`, `collectionWeightKg`, and `collectionRequestedAt` route parameters.
+
+The estate details page:
+
+- source-code/mobile/src/app/(estate-owner)/estate/[estateId].tsx
+
+reads those URL parameters and constructs a synthetic in-memory `pending` object. It does not
+call `POST /collection-request/create`, and it does not receive or save an entity ID.
+
+The estate dashboard:
+
+- source-code/mobile/src/app/(estate-owner)/estate/[estateId]/dashboard.tsx
+
+does call `GET /collection-request` and filter the owner's requests for the estate. It can
+display a request that was created through the backend API and supports opening a details
+modal. It is therefore real read/list UI for already persisted requests.
+
+The details modal:
+
+- source-code/mobile/src/components/collection-request/CollectionRequestDetailsModal.tsx
+
+supports PATCHing only the tea weight and DELETE/PENDING-edit behavior for open requests
+through the API. Estate owner navigation is provided by the estate owner's bottom tab.
+
+Estate navigation entry:
+
+- source-code/mobile/src/app/(estate-owner)/_layout.tsx routes the Requests tab to
+  `/(shared)/collectionRequest`.
+
+Only viewing has been wired to real API retrieval. Creation and real weight entry are still
+split: the shared creation screen does not create a backend row, while the dashboard details
+modal can PATCH a persisted row's weight.
+
+5. Mobile Collector page and API integration
+--------------------------------------------
+
+The Collector shell and page:
+
+- source-code/mobile/src/app/teacollector/teacollectorMobile.tsx
+- source-code/mobile/src/app/teacollector/demo-teacollector-collect.tsx
+- source-code/mobile/src/app/teacollector/teacollectorMobileSheets.tsx
+
+The Collector "Collect"/"Pickup Requests" page is initialized from `INITIAL_STOPS`, a static
+array in `teacollectorMobile.tsx`. The state is held in React:
+
+- `stops` starts as mock/preset pickup stops;
+- accept changes mock status to `accepted`;
+- decline/cancel changes mock status to `cancelled`;
+- collection, loading, and delivery transitions are local state updates;
+- request notifications are generated from the mock state.
+
+The page does not:
+
+- call `agentApiRequest`;
+- call `/dispatch/me/stops`;
+- call any collection-request list API;
+- call `GET /collection-request`;
+- call any assignment accept/decline endpoints;
+- refresh or poll the backend;
+- persist changes across app restart.
+
+The agent layout authenticates through:
+
+- source-code/mobile/src/context/CollectorAuthContext.tsx
+- source-code/mobile/src/app/teacollector/_layout.tsx
+
+It validates an agent audience session and stores the agent profile. The existing mobile API
+client provides `agentApiRequest`, but `teacollectorMobile.tsx` never uses it.
+
+The backend has `GET /dispatch/me/stops` and agent bearer auth, yet the Collector UI does not
+consume it. Even if it did today, `myStops()` reads collection records and fertilizer tasks;
+it does not include newly created `tea_collection_requests`.
+
+Navigation:
+
+- Bottom tab item `Collect` switches local React state to
+  `DemoTeaCollectorCollect`;
+- Detail actions open mock sheets (`PickupSheet`, `ArrivedSheet`, `CollectSheet`, etc.);
+- no Expo route to a real collection-request API screen exists.
+
+6. End-to-end workflow that exists today
+----------------------------------------
+
+Estate Owner/Manager side:
+
+1. Estate-side user signs in with a mobile login token carrying `Estate Owner` or
+   `Estate Manager`.
+2. Backend session validation confirms the user exists, has the matching DB role, is active,
+   and has a current token version.
+3. The owner/manager has an estate approved by membership.
+4. The mobile shared request form could submit if a create API call were added, targeting
+   `POST /collection-request/create`.
+5. `CollectionRequestController` validates and forwards the estate ID and notes.
+6. `CollectionRequestService` verifies estate ownership/manager access and approved membership.
+7. `tea_collection_requests` stores an `open` row with estate and requesting user.
+8. The estate dashboard calls `GET /collection-request`, receives real persisted requests,
+   and can open the details modal.
+9. An owner can PATCH tea weight or delete the open row.
+
+Collector side today:
+
+1. A Collection Agent signs in through the separate agent audience.
+2. The Collector shell validates the session.
+3. The Collector Collect page renders static `INITIAL_STOPS`.
+4. Accept/decline/cancel/collect/load/deliver actions update only in-memory mock state.
+5. There is no retrieval of `tea_collection_requests`, no assignment from a request to an
+   agent, and no API-backed status update.
+
+Database reality:
+
+- Request creation is implemented only in the backend owner/manager service.
+- Request rows can be persisted.
+- Request assignment tables, verification, evidence, and discrepancy entities exist.
+- Request-to-agent assignment logic and request lifecycle action APIs do not exist.
+- The Collector app has no real request/assignment integration.
+
+7. Missing implementation required to display newly created requests in Collector app
+-----------------------------------------------------------------------------------
+
+Minimum exact backend changes:
+
+1. Add a real assignment flow for `tea_collection_requests`.
+   - Add request assignment repository/service methods.
+   - Assign a request to the responsible Collection Agent based on the estate route and active
+     route/cover resolution. Do not assign by owner-selected factory/collector text.
+   - Persist a `tea_collection_request_assignments` row with `requestId`, `agentId`, and
+     `acceptedAt`/initial status.
+   - Move the request and assignment lifecycle using transactional updates.
+2. Add collector-scoped APIs guarded by `AgentJwtGuard`, for example:
+   - `GET /dispatch/me/collection-requests`
+   - `POST /dispatch/me/collection-requests/:id/accept`
+   - `POST /dispatch/me/collection-requests/:id/decline`
+   - optional later `.../collect` and `.../deliver`.
+   A new request API on the estate controller must not accept Collector JWTs; add a separate
+   agent controller/service surface.
+3. Scope request retrieval to the agent actually assigned to the request or responsible for
+   today's estate route. Include estate name/location/owner/phone/notes/requested weight and
+   timestamps in the response. Do not expose all open requests for all estates.
+4. Implement assignment status transitions and authorization:
+   - open request -> assigned by assignment creation;
+   - assigned/accepted actions by the assigned agent;
+   - decline/cancel behavior must update the assignment and request atomically;
+   - collected/delivered transitions need their existing weight, timestamp, verification,
+     evidence, and discrepancy constraints enforced.
+5. Ensure route and membership context is included. The estate currently has route data, but
+   request creation does not persist which factory/route should receive the request. The
+   assignment logic must resolve estate membership/route/cover consistently instead of
+   relying on the mobile form's factory label.
+6. Reconcile and test migrations against a fresh database and hosted migration state. The
+   request tables must be in init.sql or all fresh databases must run the three relevant
+   migrations. Existing stale migration/down behavior should be reviewed before adding data.
+
+Minimum exact mobile estate-owner changes:
+
+1. Add `createCollectionRequest(estateId, notes, optional weight)` to
+   `source-code/mobile/src/app/services/api/collection-request.api.ts`.
+   - Call `POST /collection-request/create` with the estate owner/manager bearer token.
+   - Read session token through the estate-session storage rather than an agent token.
+2. Replace `handleRequestPickup()` in
+   `source-code/mobile/src/app/(shared)/collectionRequest.tsx`:
+   - call the create API;
+   - send the real estate ID and notes;
+   - PATCH or include tea weight only through a matching DTO if weight is to be created in
+     the same workflow;
+   - refresh or navigate to the real dashboard request list.
+3. Remove the synthetic route-param pending request in
+   `source-code/mobile/src/app/(estate-owner)/estate/[estateId].tsx`.
+   Use `GET /collection-request` as the source of truth.
+4. Decide and implement UI behavior for assigning a factory. The current factory dropdown
+   is a display name/local selection and is not sent as `factoryId`. It is not enough to
+   persist or assign a factory request.
+
+Minimum exact mobile Collector changes:
+
+1. Replace or augment `INITIAL_STOPS` in `teacollectorMobile.tsx` with API-backed data.
+2. Fetch `GET /dispatch/me/collection-requests` or a correctly designed agent request endpoint
+   with `agentApiRequest`, on screen focus, refresh, and app session restore.
+3. Map the returned request DTO to `DemoTeaCollectorCollect` stop/card fields:
+   estate name, owner, phone, location, requested/estimated weight, notes, requested time,
+   status, route, and assignment ID.
+4. Replace accept/decline/cancel local handlers with backend mutation calls and update only
+   from the API success response. Do not mutate mock status solely in component state.
+5. Add loading, empty, error, and stale/offline states.
+6. Add refresh or focus triggers so a request created while another mobile session is open
+   appears without restarting the Collector app.
+7. Align route stop cards with assigned request status. Current static/mock statuses are
+   not the database request/assignment statuses and cannot be treated as source data.
+
+Conclusion
+----------
+
+The backend can persist estate/manager-created open collection requests and list/edit/delete
+them for estate owners. It has database entities for request assignments and downstream
+verification/evidence/discrepancy records, but it has no assignment service or agent mutation
+API. The mobile estate request form does not create a backend row, and the Collector app does
+not read backend requests. Therefore, a newly created request cannot currently appear in the
+Collector app. The exact blocker is an absent end-to-end assignment/query bridge: mobile
+estate creation -> persisted request -> estate-to-agent/route assignment -> agent-scoped API
+-> Collector API state and navigation.
+
