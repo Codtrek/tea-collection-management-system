@@ -5,6 +5,7 @@ import { DesignFoundationsPage } from './pages/design-foundations/DesignFoundati
 import { LoginPage } from './features/auth/LoginPage'
 import { ChangePasswordPage } from './features/auth/ChangePasswordPage'
 import { DashboardPage } from './features/dashboard/DashboardPage'
+import { MembershipQueuePage } from './features/estates/memberships/MembershipQueuePage'
 import { NotificationCenterPage } from './features/notifications/NotificationCenterPage'
 import { SearchResultsPage } from './features/search/SearchResultsPage'
 import { ProfilePage } from './features/profile/ProfilePage'
@@ -105,6 +106,8 @@ export const router = createBrowserRouter([
       { path: 'estates/settlements/unsettled', element: <AccessGuard module={'estateOwners'}><UnsettledOwnersPage /></AccessGuard> },
       { path: 'estates/settlements/:id', element: <AccessGuard module={'estateOwners'}><SettlementDetailPage /></AccessGuard> },
       { path: 'estates/analytics', element: <AccessGuard module={'estateOwners'}><EstateAnalyticsPage /></AccessGuard> },
+      // Estate join requests (Multi-Factory-Addendum §4) — before estates/:id; audit rows link here
+      { path: 'estates/memberships', element: <AccessGuard module={'estateMemberships'}><MembershipQueuePage /></AccessGuard> },
       { path: 'estates/:id', element: <AccessGuard module={'estateOwners'}><EstateDetailPage /></AccessGuard> },
       { path: 'estates/:id/edit', element: <AccessGuard module={'estateOwners'}><EstateEditPage /></AccessGuard> },
 

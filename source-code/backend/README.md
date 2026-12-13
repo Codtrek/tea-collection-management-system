@@ -53,6 +53,8 @@ Both seeds refuse any database that isn't on this machine: they check the URL an
 
 **Platform jobs** (adding a factory, opening / closing one, releasing a phone number or NIC; `docs/specs/Multi-Factory-Addendum.md` §2): run them by hand in the backend container, `docker exec -it -e BREAK_GLASS=1 <backend-container> npm run platform -- <command> …`; `npm run platform -- help` lists the commands. Like `admin:recover`, the script is compiled (`npm run build` first when running locally), refuses without `BREAK_GLASS=1`, inside CI or without a terminal, and asks you to re-type what each write acts on. Never run it from a pipeline, or from a laptop against the hosted database. Locally, try it on a throwaway copy of `tea_dev`.
 
+**Estate–factory links** (`docs/specs/Multi-Factory-Addendum.md` §4): owners ask per estate in the app; the factory's Officer or Manager decides in the portal (`estateMemberships`). Migration 1794400031000 backfills every routed estate as a link (active → approved, inactive → suspended); `source-code/database/checks/estate-memberships-backfill.sql` is the read-only check to run on a copy before and after it. `npm run seed` links the seeded estates and opens factory 1 to new suppliers.
+
 ## Description
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.

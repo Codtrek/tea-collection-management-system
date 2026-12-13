@@ -29,6 +29,7 @@ const DEFAULTS: Record<string, Record<string, string>> = {
     holidayCalendar: 'view',
     payRates: 'none',
     administration: 'none',
+    estateMemberships: 'approve',
   },
   Manager: {
     dashboard: 'view',
@@ -48,6 +49,7 @@ const DEFAULTS: Record<string, Record<string, string>> = {
     holidayCalendar: 'edit',
     payRates: 'edit',
     administration: 'none',
+    estateMemberships: 'approve',
   },
   Administrator: new Proxy<Record<string, string>>(
     {},
@@ -57,7 +59,8 @@ const DEFAULTS: Record<string, Record<string, string>> = {
         k === 'gradingApproval' ||
         k === 'fertilizerApproval' ||
         k === 'fertilizerManagerApproval' ||
-        k === 'expenses'
+        k === 'expenses' ||
+        k === 'estateMemberships' // a separated duty: the Administrator only views
           ? 'view'
           : 'approve',
     },
@@ -278,6 +281,13 @@ function build(
     transport: {
       forPeriod: spy('transport', { configured: opts.transport ?? true }),
     },
+    memberships: {
+      // this factory's pending requests, oldest first (the queue page's own read)
+      queue: spy('memberships', [
+        { requestedAt: '2026-11-04T20:00:00.000Z' }, // 05 Nov in Colombo
+        { requestedAt: '2026-11-12T04:00:00.000Z' },
+      ]),
+    },
     audit: {
       list: opts.failAudit
         ? () => Promise.reject(new Error('audit down'))
@@ -307,8 +317,9 @@ function build(
     s.settlements,
     s.transport,
     s.audit,
+    s.memberships,
   );
-  const actor: DashboardActor = { name: 'T', role, sub: 1 };
+  const actor: DashboardActor = { name: 'T', role, sub: 1, factoryId: 7 };
   return { service, actor, calls };
 }
 
@@ -393,6 +404,7 @@ describe('DashboardService.summary', () => {
         2,
         '/fertilizer/requests?status=Requested',
       ],
+      ['toDecide', 'estateRequests', 2, '/estates/memberships?status=pending'],
     ]);
     const reason = (k: string) => s.actions.find((a) => a.key === k)?.reason;
     expect(reason('estatesNoBank')).toBe('Blocks 1 of 3 pending settlements');
@@ -410,7 +422,7 @@ describe('DashboardService.summary', () => {
       href: '/estates/settlements?month=all&status=Pending&bank=missing',
       key: 'estatesNoBank',
     });
-    expect(s.toDecide).toBe(2);
+    expect(s.toDecide).toBe(3);
     // nothing decides money on the dashboard
     expect(s.actions.find((a) => a.key === 'salaryAdvances')?.action).toBe(
       'Review',
@@ -453,9 +465,10 @@ describe('DashboardService.summary', () => {
     expect(s.actions.map((a) => [a.key, a.count])).toEqual([
       ['fertilizerManager', 1],
       ['gradingCorrections', 3],
+      ['estateRequests', 2],
     ]);
     expect(s.primaryAction?.key).toBe('fertilizerManager');
-    expect(s.toDecide).toBe(2);
+    expect(s.toDecide).toBe(3);
     expect(s.actions[0].reason).toBe('Oldest requested 15 Nov 2026');
   });
 
@@ -473,6 +486,33 @@ describe('DashboardService.summary', () => {
       href: '/employees/payroll?month=2026-10&issues=noBank',
     });
     expect(keys).not.toContain('gradingCorrections');
+  });
+
+  it("estate requests: this factory's pending requests; the Administrator only views them", async () => {
+    const officer = build('Officer');
+    const s = await officer.service.summary(officer.actor, NOW);
+    expect(s.actions.find((a) => a.key === 'estateRequests')).toMatchObject({
+      count: 2,
+      label: '2 estate requests waiting',
+      reason: 'Oldest asked 05 Nov 2026',
+      action: 'Review',
+    });
+    // the queue is read for the signed-in user's factory, pending only
+    expect(officer.calls).toContain(
+      'memberships([{"name":"T","role":"Officer","sub":1,"factoryId":7},"pending"])',
+    );
+    const admin = build('Administrator');
+    const a = await admin.service.summary(admin.actor, NOW);
+    expect(a.actions.map((x) => x.key)).not.toContain('estateRequests');
+    expect(admin.calls.some((c) => c.startsWith('memberships'))).toBe(false);
+    // a login without a factory never reads another factory's queue
+    const lost = build('Officer');
+    const l = await lost.service.summary(
+      { ...lost.actor, factoryId: undefined },
+      NOW,
+    );
+    expect(l.actions.map((x) => x.key)).not.toContain('estateRequests');
+    expect(lost.calls.some((c) => c.startsWith('memberships'))).toBe(false);
   });
 
   it('charts: this month by day with last month aligned, and by route', async () => {

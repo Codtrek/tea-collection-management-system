@@ -7,6 +7,7 @@ export const PAGES = [
   { name: 'payroll', path: '/employees/payroll' },
   { name: 'attendance', path: '/employees/attendance' },
   { name: 'holidays', path: '/holidays' },
+  { name: 'estate-requests', path: '/estates/memberships' },
   // no breadcrumb on the home page (Dashboard-Addendum)
   { name: 'dashboard', path: '/dashboard' },
 ] as const

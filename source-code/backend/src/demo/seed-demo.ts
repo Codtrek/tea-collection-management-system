@@ -261,8 +261,8 @@ async function seed(db: Client): Promise<void> {
   await perm(route7.id as number, SIL, '2026-10-20', null);
 
   // 2. about 6 demo estates on every route, owned by the existing owners
-  const routes = await all<{ id: number; name: string }>(
-    'SELECT id, name FROM routes ORDER BY id',
+  const routes = await all<{ id: number; name: string; factory_id: number }>(
+    'SELECT id, name, factory_id FROM routes ORDER BY id',
   );
   const estates: DemoContext['estates'] = [];
   let n = 0;
@@ -284,6 +284,17 @@ async function seed(db: Client): Promise<void> {
         lat: demoEstatePoint(r.name, i)?.[0] ?? 6.95 + rng() * 0.1,
         lng: demoEstatePoint(r.name, i)?.[1] ?? 80.75 + rng() * 0.1,
       });
+      // an approved supplier of the route's factory (Multi-Factory-Addendum §4)
+      await insert(db, 'estate_factory_memberships', {
+        estate_id: row.id,
+        factory_id: r.factory_id,
+        status: 'approved',
+        route_id: r.id,
+        supplier_no: String(row.id).padStart(4, '0'),
+        payout_method: 'bank',
+        decided_at: new Date(),
+        decided_by_name: DEMO_ACTOR,
+      });
       estates.push({
         id: row.id as number,
         name,
@@ -292,6 +303,76 @@ async function seed(db: Client): Promise<void> {
       });
       n += 1;
     }
+  }
+
+  // 2b. three estates owners added in the app, asking to join (the portal's Estate Requests):
+  // no route until approved; two waiting, one rejected and still inside its waiting period
+  const ownerUsers = await all<{ id: number; user_id: number | null }>(
+    'SELECT id, user_id FROM tea_estate_owners ORDER BY id',
+  );
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const asking: {
+    name: string;
+    acres: string;
+    point: [number, number] | null;
+    askedDaysAgo: number;
+    rejected?: { daysAgo: number; reason: string };
+  }[] = [
+    {
+      name: 'Kirigala Estate (demo)',
+      acres: '3.20',
+      point: [6.9712, 80.7841],
+      askedDaysAgo: 5,
+    },
+    {
+      name: 'Dunhinda Estate (demo)',
+      acres: '1.75',
+      point: null,
+      askedDaysAgo: 2,
+    },
+    {
+      name: 'Pattipola Estate (demo)',
+      acres: '0.80',
+      point: null,
+      askedDaysAgo: 9,
+      rejected: {
+        daysAgo: 3,
+        reason: 'Outside our collection area for now (demo)',
+      },
+    },
+  ];
+  for (const [i, a] of asking.entries()) {
+    const owner = ownerUsers[i % ownerUsers.length];
+    const row = await insert(db, 'estates', {
+      owner_id: owner.id,
+      name: a.name,
+      location: 'Nuwara Eliya',
+      address: `${a.name.replace(' (demo)', '')}, Nuwara Eliya`,
+      area_acres: a.acres,
+      route_id: null,
+      route_name: null,
+      status: 'active',
+      registered_on: isoDate(new Date(now - (a.askedDaysAgo + 1) * DAY)),
+      last_updated_by: DEMO_ACTOR,
+      payment_method: 'bank',
+      lat: a.point?.[0] ?? null,
+      lng: a.point?.[1] ?? null,
+    });
+    const decided = a.rejected
+      ? new Date(now - a.rejected.daysAgo * DAY)
+      : null;
+    await insert(db, 'estate_factory_memberships', {
+      estate_id: row.id,
+      factory_id: factory.id,
+      status: a.rejected ? 'rejected' : 'pending',
+      requested_by: owner.user_id,
+      requested_at: new Date(now - a.askedDaysAgo * DAY),
+      decided_at: decided,
+      decided_by_name: decided ? DEMO_ACTOR : null,
+      decision_reason: a.rejected?.reason ?? null,
+      reapply_after: decided ? new Date(decided.getTime() + 14 * DAY) : null,
+    });
   }
 
   // 3. the plan, checked against the rules
@@ -533,7 +614,7 @@ async function seed(db: Client): Promise<void> {
   const count = await registryCount(db);
   console.log(
     `Seeded ${count} rows: ${plan.collections.length} collections (${plan.collections.filter((c) => !c.visited).length} missed), ` +
-      `${plan.attendance.length} attendance marks, ${plan.covers.length} cover requests, ${plan.fertilizer.length} fertilizer requests, ${estates.length} estates, 2 routes.\n`,
+      `${plan.attendance.length} attendance marks, ${plan.covers.length} cover requests, ${plan.fertilizer.length} fertilizer requests, ${estates.length} estates, 2 routes, ${asking.length} estates asking to join.\n`,
   );
 }
 
@@ -612,6 +693,16 @@ async function reset(db: Client): Promise<void> {
     console.log('No demo data to remove.');
     return;
   }
+  // Demo estates seeded before memberships existed were linked by the migration, outside the
+  // registry: those links are only demo data, so they go with their estates.
+  await db.query(
+    `DELETE FROM estate_factory_memberships m
+      USING demo_seed_rows r
+      WHERE r.table_name = 'estates' AND (r.row_key->>'id')::int = m.estate_id
+        AND NOT EXISTS (SELECT 1 FROM demo_seed_rows x
+                         WHERE x.table_name = 'estate_factory_memberships'
+                           AND (x.row_key->>'id')::int = m.id)`,
+  );
   const refs = await foreignReferences(db);
   if (refs.length > 0) {
     throw new Error(

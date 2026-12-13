@@ -12,11 +12,19 @@ function Recentre({ lat, lng }: { lat: number; lng: number }) {
 }
 
 /*
-  A small map with a pin at the coordinates being typed, so the person entering them can see the
-  spot is the factory before saving. Loaded lazily (Leaflet is heavy); `isolate` keeps the map's
+  A small map with one labelled pin: the factory's coordinates as they're typed (Factory Setup), or
+  an estate asking to join (Estate Requests). Loaded lazily (Leaflet is heavy); `isolate` keeps the map's
   layers under every dialog and menu.
 */
-export function FactoryLocationPreview({ point }: { point: { lat: number; lng: number } }) {
+export function FactoryLocationPreview({
+  point,
+  label = 'Factory',
+  ariaLabel = 'Map preview of the factory location',
+}: {
+  point: { lat: number; lng: number }
+  label?: string
+  ariaLabel?: string
+}) {
   const primary = tokenColor('primary')
   const surface = tokenColor('surface')
   return (
@@ -25,7 +33,7 @@ export function FactoryLocationPreview({ point }: { point: { lat: number; lng: n
       zoom={14}
       scrollWheelZoom={false}
       className="isolate h-48 w-full rounded-[var(--radius-md)]"
-      aria-label="Map preview of the factory location"
+      aria-label={ariaLabel}
     >
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -34,7 +42,7 @@ export function FactoryLocationPreview({ point }: { point: { lat: number; lng: n
       <Recentre lat={point.lat} lng={point.lng} />
       <CircleMarker center={[point.lat, point.lng]} radius={9} pathOptions={{ color: surface, weight: 3, fillColor: primary, fillOpacity: 1 }}>
         <Tooltip permanent direction="top" offset={[0, -10]}>
-          Factory
+          {label}
         </Tooltip>
       </CircleMarker>
     </MapContainer>

@@ -44,6 +44,11 @@ import {
 } from './dto/system-user.dto';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import {
+  type FactoryIntake,
+  FactoryIntakeService,
+} from './factory-intake.service';
+import { SetAcceptingDto } from './dto/set-accepting.dto';
+import {
   type EligibleEmployee,
   type IssuedPassword,
   type LinkSuggestion,
@@ -67,6 +72,7 @@ export class AdminController {
     private readonly transportRates: TransportRatesService,
     private readonly systemUsers: SystemUsersService,
     private readonly access: DispatchAccessService,
+    private readonly intake: FactoryIntakeService,
   ) {}
 
   // ── ADM-01 grade rates ──
@@ -158,6 +164,22 @@ export class AdminController {
       dto,
       await this.resolveActor(req),
     );
+  }
+
+  /** Factory Setup's "Accepting new suppliers" switch (Multi-Factory-Addendum §3). */
+  @RequirePermission('administration')
+  @Get('factory-profile/accepting')
+  async getAccepting(@Req() req: AuthedRequest): Promise<FactoryIntake> {
+    return this.intake.get(await this.resolveActor(req));
+  }
+
+  @RequirePermissionLevel('edit', 'administration')
+  @Put('factory-profile/accepting')
+  async setAccepting(
+    @Body() dto: SetAcceptingDto,
+    @Req() req: AuthedRequest,
+  ): Promise<FactoryIntake> {
+    return this.intake.set(await this.resolveActor(req), dto.accepting);
   }
 
   // ── ADM-02 permission matrix ──

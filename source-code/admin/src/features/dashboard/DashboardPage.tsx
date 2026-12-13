@@ -18,6 +18,7 @@ import {
   Scale,
   Tag,
   Truck,
+  UserPlus,
   Users,
   Wallet,
   type LucideIcon,
@@ -326,6 +327,7 @@ const ITEM_ICON: Record<string, LucideIcon> = {
   ungradedOld: Scale,
   payChanges: Tag,
   holidayRequests: CalendarDays,
+  estateRequests: UserPlus,
 }
 
 function NeedsAction({ items }: { items: ActionItem[] }) {
