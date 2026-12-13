@@ -518,7 +518,7 @@ export class AuthService {
    */
   async changeAgentPassword(
     userId: number,
-    currentPassword: string,
+    currentPassword: string | undefined,
     newPassword: string,
   ): Promise<{ accessToken: string }> {
     const user = await this.usersService.findById(userId);
@@ -527,13 +527,22 @@ export class AuthService {
         'This account is not a collection agent.',
       );
     }
-    if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
-      throw new UnauthorizedException('The current password is incorrect.');
-    }
-    if (currentPassword === newPassword) {
-      throw new ConflictException(
-        'Choose a new password different from the current one.',
-      );
+    if (user.must_change_password) {
+      if (await bcrypt.compare(newPassword, user.password_hash)) {
+        throw new ConflictException(
+          'Choose a new password different from the current one.',
+        );
+      }
+    } else {
+      if (!currentPassword ||
+          !(await bcrypt.compare(currentPassword, user.password_hash))) {
+        throw new UnauthorizedException('The current password is incorrect.');
+      }
+      if (currentPassword === newPassword) {
+        throw new ConflictException(
+          'Choose a new password different from the current one.',
+        );
+      }
     }
     const tv = await this.usersService.setPassword(
       userId,
@@ -554,12 +563,13 @@ export class AuthService {
    */
   async changePortalPassword(
     userId: number,
-    currentPassword: string,
+    currentPassword: string | undefined,
     newPassword: string,
   ): Promise<LoginResult> {
     const user = await this.usersService.findById(userId);
     if (!user) throw new UnauthorizedException('Account no longer exists.');
-    if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
+    if (!currentPassword ||
+        !(await bcrypt.compare(currentPassword, user.password_hash))) {
       throw new UnauthorizedException('The current password is incorrect.');
     }
     if (currentPassword === newPassword) {

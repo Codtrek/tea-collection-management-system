@@ -19,7 +19,6 @@ import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
 
 type PasswordFieldErrors = {
-  currentPassword?: string;
   newPassword?: string;
   confirmPassword?: string;
 };
@@ -29,7 +28,6 @@ export default function CollectorChangePasswordScreen() {
   const { authenticate, logout } = useCollectorAuth();
   const [session, setSession] = useState<CollectorSession>();
   const [loadingSession, setLoadingSession] = useState(true);
-  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<PasswordFieldErrors>({});
@@ -68,14 +66,8 @@ export default function CollectorChangePasswordScreen() {
   async function handleSubmit() {
     setFormError("");
     const nextFieldErrors: PasswordFieldErrors = {};
-    if (!currentPassword) {
-      nextFieldErrors.currentPassword = "Enter your current password.";
-    }
     if (!newPassword) {
       nextFieldErrors.newPassword = "Enter a new password.";
-    } else if (newPassword === currentPassword) {
-      nextFieldErrors.newPassword =
-        "Choose a new password different from the current one.";
     } else if (newPassword.length < 8) {
       nextFieldErrors.newPassword =
         "The new password must be at least 8 characters.";
@@ -95,12 +87,13 @@ export default function CollectorChangePasswordScreen() {
     }
 
     setLoading(true);
+    let updatedSession = session;
     try {
-      await changeAgentPassword(
+      const result = await changeAgentPassword(
         session.accessToken,
-        currentPassword,
         newPassword,
       );
+      updatedSession = { ...session, accessToken: result.accessToken };
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         await logout();
@@ -113,9 +106,7 @@ export default function CollectorChangePasswordScreen() {
       const formMessages: string[] = [];
 
       messages.forEach((message) => {
-        if (/current password/i.test(message)) {
-          fieldMessages.currentPassword = message;
-        } else if (/new password/i.test(message)) {
+        if (/new password/i.test(message)) {
           fieldMessages.newPassword = message;
         } else {
           formMessages.push(message);
@@ -129,7 +120,7 @@ export default function CollectorChangePasswordScreen() {
     }
 
     try {
-      await authenticate(session);
+      await authenticate(updatedSession);
       router.replace("/teacollector/teacollectorMobile");
     } catch {
       setFormError(
@@ -158,20 +149,7 @@ export default function CollectorChangePasswordScreen() {
       ) : session ? (
         <View style={styles.form}>
           <PasswordInput
-            label="Temporary password"
-            placeholder="Enter Temporary password"
-            value={currentPassword}
-            error={fieldErrors.currentPassword}
-            onChangeText={(value) => {
-              setCurrentPassword(value);
-              setFieldErrors((current) => ({
-                ...current,
-                currentPassword: undefined,
-              }));
-            }}
-          />
-          <PasswordInput
-            label="New password"
+            label="New Password"
             placeholder="Enter new password"
             value={newPassword}
             error={fieldErrors.newPassword}
@@ -185,7 +163,7 @@ export default function CollectorChangePasswordScreen() {
             }}
           />
           <PasswordInput
-            label="Confirm new password"
+            label="Confirm New Password"
             placeholder="Confirm new password"
             value={confirmPassword}
             error={fieldErrors.confirmPassword}
