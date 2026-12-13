@@ -26,7 +26,7 @@ import {
 export const PASSWORD_RESET_OTP_TTL_SECONDS = 5 * 60;
 export const PASSWORD_RESET_RESEND_COOLDOWN_SECONDS = 60;
 export const PASSWORD_RESET_MAX_ATTEMPTS = 5;
-export const PASSWORD_RESET_GRANT_TTL_SECONDS = 10 * 60;
+export const PASSWORD_RESET_GRANT_TTL_SECONDS =5 * 60;
 export const PASSWORD_RESET_REQUEST_MESSAGE =
   'If an eligible account exists, password reset instructions will be available shortly.';
 export const PASSWORD_RESET_INVALID_DETAILS_MESSAGE =
