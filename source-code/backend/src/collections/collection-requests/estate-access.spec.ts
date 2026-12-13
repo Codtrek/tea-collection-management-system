@@ -1,4 +1,4 @@
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
 import type { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import type { Repository } from 'typeorm';
@@ -31,6 +31,13 @@ describe('estate-side access needs an active login', () => {
           status ? ({ id: 30, role: 'estate_owner', status } as User) : null,
         ),
     }) as unknown as UsersService;
+  const authWith = (status: User['status'] | null) =>
+    new AuthService(
+      usersWith(status),
+      jwt,
+      {} as Repository<RolePermissionEntity>,
+      {} as AgentDirectoryService,
+    );
 
   it.each(['suspended', null] as const)(
     'collection requests refuse a %s login',
@@ -38,11 +45,10 @@ describe('estate-side access needs an active login', () => {
       const service = { listForOwner: jest.fn().mockResolvedValue([]) };
       const ctl = new CollectionRequestController(
         service as unknown as CollectionRequestService,
-        jwt,
-        usersWith(status),
+        authWith(status),
       );
       await expect(ctl.listForOwner(req)).rejects.toBeInstanceOf(
-        UnauthorizedException,
+        ForbiddenException,
       );
       expect(service.listForOwner).not.toHaveBeenCalled();
     },
@@ -52,20 +58,14 @@ describe('estate-side access needs an active login', () => {
     const service = { listForOwner: jest.fn().mockResolvedValue([]) };
     const ctl = new CollectionRequestController(
       service as unknown as CollectionRequestService,
-      jwt,
-      usersWith('active'),
+      authWith('active'),
     );
     await expect(ctl.listForOwner(req)).resolves.toEqual([]);
     expect(service.listForOwner).toHaveBeenCalledWith(30, 'Estate Owner');
   });
 
   it('owned estates and manager creation refuse a suspended owner (requireEstateOwner)', async () => {
-    const auth = new AuthService(
-      usersWith('suspended'),
-      jwt,
-      {} as Repository<RolePermissionEntity>,
-      {} as AgentDirectoryService,
-    );
+    const auth = authWith('suspended');
     await expect(auth.requireEstateOwner('t')).rejects.toBeInstanceOf(
       ForbiddenException,
     );
