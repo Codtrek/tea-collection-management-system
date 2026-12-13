@@ -30,24 +30,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Read the pinned pnpm version
-        id: pin
-        run: echo "package_manager=$(jq -r '.packageManager // empty' package.json)" >> "$GITHUB_OUTPUT"
-
       # The version comes from "packageManager" in source-code/mobile/package.json.
-      - name: Set up pnpm (pinned)
-        if: steps.pin.outputs.package_manager != ''
+      - name: Set up pnpm
         uses: pnpm/action-setup@v6
         with:
           package_json_file: source-code/mobile/package.json
-
-      # TEMPORARY until package.json pins pnpm: 11.9.0 is the version the lockfile
-      # was last verified with. Remove this step in the pin commit.
-      - name: Set up pnpm (no pin yet)
-        if: steps.pin.outputs.package_manager == ''
-        uses: pnpm/action-setup@v6
-        with:
-          version: 11.9.0
 
       - uses: actions/setup-node@v4
         with:
