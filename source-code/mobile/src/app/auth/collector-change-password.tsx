@@ -6,6 +6,7 @@ import {
   AppButton,
   AppText,
   PasswordInput,
+  PasswordStrengthMeter,
   Screen,
 } from "@/components/ui";
 import { changeAgentPassword } from "../services/api/auth.api";
@@ -29,6 +30,7 @@ export default function CollectorChangePasswordScreen() {
   const [session, setSession] = useState<CollectorSession>();
   const [loadingSession, setLoadingSession] = useState(true);
   const [newPassword, setNewPassword] = useState("");
+  const [newPasswordFocused, setNewPasswordFocused] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<PasswordFieldErrors>({});
   const [formError, setFormError] = useState("");
@@ -161,7 +163,12 @@ export default function CollectorChangePasswordScreen() {
                 confirmPassword: undefined,
               }));
             }}
+            onFocus={() => setNewPasswordFocused(true)}
+            onBlur={() => setNewPasswordFocused(false)}
           />
+          {newPasswordFocused ? (
+            <PasswordStrengthMeter password={newPassword} />
+          ) : null}
           <PasswordInput
             label="Confirm New Password"
             placeholder="Confirm new password"
