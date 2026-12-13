@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeftRight,
@@ -7,8 +7,9 @@ import {
   History,
   ListChecks,
   Loader2,
-  MapPin,
+  Map as MapIcon,
   RefreshCw,
+  Table as TableIcon,
   UserCheck,
   UserX,
   Users,
@@ -23,16 +24,27 @@ import { Input } from '@/components/ui/Input'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import { cn } from '@/lib/cn'
-import * as collectionsService from '@/services/collections'
 import * as dispatchService from '@/services/dispatch'
 import { agentHistoryHref } from '@/features/employees/links'
 import { type AgentAction, AgentCardList } from './AgentCardList'
 import { agentColumns } from './board-columns'
 import { CoverModal } from './CoverModal'
+import { DispatchSummary } from './DispatchSummary'
+import { FilterBar } from './FilterBar'
+import {
+  readFilters,
+  routeColourIndex,
+  summaryCounts,
+  visibleAgents,
+  visibleRoutes,
+  writeFilters,
+  type DispatchFilters,
+} from './dispatch-view'
+import { MapLegend } from './MapLegend'
 import { ReassignRouteModal } from './ReassignRouteModal'
 import { RouteScheduleModal } from './RouteScheduleModal'
 import { factoryToday } from './status'
-import { TodayStopsModal } from './TodayStopsModal'
+import { AgentDetailsPanel } from './AgentDetailsPanel'
 import type { BoardAgent } from './types'
 
 // Leaflet is the heaviest dependency on this page — load it only when the board opens.
@@ -43,7 +55,6 @@ const POLL_MS = 30_000
 type Dialog =
   | { kind: 'reassign'; agent: BoardAgent | null; routeId: number | null }
   | { kind: 'cover'; agent: BoardAgent }
-  | { kind: 'stops'; agent: BoardAgent }
   | { kind: 'schedule'; routeId: number | null }
   | null
 
@@ -70,10 +81,19 @@ export function DispatchBoardPage() {
 
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [dialog, setDialog] = useState<Dialog>(null)
-  // below 1440px the map sits under the table and can be hidden to save space
-  const [showMap, setShowMap] = useState(true)
+  // the date, the Table/Map view and every filter live in the URL (shareable, kept across views)
+  const [params, setParams] = useSearchParams()
+  // react-router keeps `params` stable until the URL changes, so this is too
+  const filters = useMemo(() => readFilters(params), [params])
+  const setFilters = (f: Partial<DispatchFilters>) => setParams(writeFilters(params, f), { replace: true })
   const today = factoryToday()
-  const [date, setDate] = useState(today)
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(params.get('date') ?? '') ? (params.get('date') as string) : today
+  const setDate = (d: string) => {
+    const next = new URLSearchParams(params)
+    if (d && d !== today) next.set('date', d)
+    else next.delete('date')
+    setParams(next, { replace: true })
+  }
   const isToday = date === today
 
   const board = useQuery({
@@ -81,12 +101,6 @@ export function DispatchBoardPage() {
     queryFn: () => dispatchService.getBoard(date),
     // only today's board is live; another day's plan doesn't need polling
     refetchInterval: isToday ? POLL_MS : false,
-  })
-  // only needed for "View today's stops" — fetched lazily when that dialog opens
-  const records = useQuery({
-    queryKey: ['collections'],
-    queryFn: collectionsService.list,
-    enabled: dialog?.kind === 'stops',
   })
 
   const availableMutation = useMutation({
@@ -101,6 +115,25 @@ export function DispatchBoardPage() {
 
   const data = board.data
   const columns = useMemo(() => agentColumns(), [])
+  const counts = useMemo(() => (data ? summaryCounts(data) : null), [data])
+  const shownAgents = useMemo(() => (data ? visibleAgents(data, filters) : []), [data, filters])
+  // the board, narrowed to what the filters show — the map draws exactly this
+  const hiddenKey = filters.hidden.join(',')
+  const layers = useMemo(
+    () => ({
+      stops: !hiddenKey.includes('stops'),
+      paths: !hiddenKey.includes('paths'),
+      positions: !hiddenKey.includes('positions'),
+    }),
+    [hiddenKey],
+  )
+  const colourOf = useMemo(() => (routeId: number) => (data ? routeColourIndex(data, routeId) : 1), [data])
+  // agents with a route that day but no fix that day: listed, never placed on the map
+  const noLocation = shownAgents.filter((a) => !a.position && a.scheduledRoutes.length > 0 && !a.absent)
+  const shownBoard = useMemo(
+    () => (data ? { ...data, agents: shownAgents, routes: visibleRoutes(data, filters) } : null),
+    [data, shownAgents, filters],
+  )
 
   const alerts = useMemo<AlertListItem[]>(() => {
     if (!data || !isToday) return []
@@ -165,7 +198,7 @@ export function DispatchBoardPage() {
         key: 'stops',
         icon: <ListChecks className="size-4" />,
         label: isToday ? 'View today’s stops' : 'View stops',
-        onClick: () => setDialog({ kind: 'stops', agent: a }),
+        onClick: () => setSelectedId(a.agentId),
       },
     ]
     if (canSeeHistory)
@@ -201,7 +234,13 @@ export function DispatchBoardPage() {
       description="Agents appear here once they are registered with the factory."
     />
   )
-  const routeNamesFor = (agent: BoardAgent) => (data?.routes ?? []).filter((r) => r.agentId === agent.agentId).map((r) => r.name)
+  const noMatch = (
+    <EmptyState
+      icon={<Users className="size-6" strokeWidth={1.5} />}
+      title="No agents match these filters"
+      description="Clear a filter or pick another card to see more."
+    />
+  )
 
   return (
     <div>
@@ -215,6 +254,23 @@ export function DispatchBoardPage() {
         description="Where each collection agent is, which route they run on the chosen day, and who is covering for whom. Locations are last-known fixes from agents on shift — check the age beside each."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="View" className="inline-flex rounded-[var(--radius-sm)] border border-border bg-surface p-0.5">
+              {(['table', 'map'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={filters.view === v}
+                  onClick={() => setFilters({ view: v })}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] px-3 text-sm font-medium',
+                    filters.view === v ? 'bg-primary text-white' : 'text-text-muted hover:bg-surface-hover hover:text-text',
+                  )}
+                >
+                  {v === 'table' ? <TableIcon className="size-4" aria-hidden /> : <MapIcon className="size-4" aria-hidden />}
+                  {v === 'table' ? 'Table' : 'Map'}
+                </button>
+              ))}
+            </div>
             {data && isToday && (
               <span className="tabular hidden text-xs text-text-muted sm:inline">
                 Updated {fmtTime(data.generatedAt)} · refreshes every 30 s
@@ -273,52 +329,51 @@ export function DispatchBoardPage() {
             </p>
           )}
 
-          {/* Page-Layout-Addendum: table + map side by side from 1440px (`wide:`); below that the map
-              stacks under the table at full width and can be hidden; below 768px agents are cards. */}
-          <div className="grid gap-4 wide:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          {counts && <DispatchSummary counts={counts} active={filters.card} onSelect={(card) => setFilters({ card })} />}
+          <FilterBar board={data} filters={filters} onChange={setFilters} />
+
+          {/* Dispatch-Map addendum: one view at a time (Table / Map), chosen in the header and kept in
+              the URL with the filters. Below 768px the table becomes cards. */}
+          {/* `relative`: below 1536px the details panel sits over the top-right of this area */}
+          {/* on a phone the panel is a bottom sheet (half the screen): pad the page so its end can scroll clear of it */}
+          <div className={cn('relative grid gap-4', selectedAgent && 'max-md:pb-[50dvh] 2xl:grid-cols-[minmax(0,1fr)_360px]')}>
             <div className="min-w-0">
-              <div data-testid="dispatch-table" className="hidden md:block">
-                <DataTable
-                  columns={columns}
-                  rows={data.agents}
-                  rowKey={(a) => String(a.agentId)}
-                  pageSize={8}
-                  onRowClick={(a) => setSelectedId(a.agentId)}
-                  highlightRowKey={selectedId !== null ? String(selectedId) : undefined}
-                  valign="top"
-                  stickyFirstColumn
-                  emptyState={noAgents}
-                  actions={(a) => (
-                    <>
-                      {actionsFor(a).map((act) => (
-                        <RowAction key={act.key} icon={act.icon} label={act.label} tone={act.tone} onClick={act.onClick} />
-                      ))}
-                    </>
-                  )}
+            {filters.view === 'table' ? (
+              <div className="min-w-0">
+                <div data-testid="dispatch-table" className="hidden md:block">
+                  <DataTable
+                    columns={columns}
+                    rows={shownAgents}
+                    rowKey={(a) => String(a.agentId)}
+                    pageSize={10}
+                    onRowClick={(a) => setSelectedId(a.agentId)}
+                    highlightRowKey={selectedId !== null ? String(selectedId) : undefined}
+                    valign="top"
+                    stickyFirstColumn
+                    emptyState={data.agents.length === 0 ? noAgents : noMatch}
+                    actions={(a) => (
+                      <>
+                        {actionsFor(a).map((act) => (
+                          <RowAction key={act.key} icon={act.icon} label={act.label} tone={act.tone} onClick={act.onClick} />
+                        ))}
+                      </>
+                    )}
+                  />
+                </div>
+                <AgentCardList
+                  agents={shownAgents}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                  actionsFor={actionsFor}
+                  empty={<div className="md:hidden">{data.agents.length === 0 ? noAgents : noMatch}</div>}
                 />
               </div>
-              <AgentCardList
-                agents={data.agents}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-                actionsFor={actionsFor}
-                empty={<div className="md:hidden">{noAgents}</div>}
-              />
-            </div>
-
-            <div className="flex min-w-0 flex-col gap-2">
-              <div className="flex justify-end wide:hidden">
-                <Button size="sm" variant="ghost" onClick={() => setShowMap((v) => !v)} aria-expanded={showMap}>
-                  <MapPin className="size-4" /> {showMap ? 'Hide map' : 'Show map'}
-                </Button>
-              </div>
+            ) : (
               <section
                 data-testid="dispatch-map"
-                aria-label="Agent locations map"
-                className={cn(
-                  'relative h-[360px] overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface xl:h-[420px] wide:sticky wide:top-4 wide:block wide:h-[560px]',
-                  !showMap && 'hidden',
-                )}
+                aria-label="Map of the day’s stops and agent locations"
+                // `isolate`: Leaflet's panes (z 400–1000) stay inside the map, under every overlay
+                className="relative isolate h-[420px] overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface md:h-[560px]"
               >
                 <Suspense
                   fallback={
@@ -327,16 +382,43 @@ export function DispatchBoardPage() {
                     </div>
                   }
                 >
-                  <DispatchMap board={data} selectedAgentId={selectedId} onSelectAgent={setSelectedId} />
+                  {shownBoard && (
+                    <DispatchMap
+                      board={shownBoard}
+                      colourOf={colourOf}
+                      layers={layers}
+                      // an agent picked in the filters is highlighted and zoomed to, like a click
+                      selectedAgentId={selectedId ?? filters.agent}
+                      selectedRouteId={filters.route}
+                      onSelectAgent={setSelectedId}
+                    />
+                  )}
                 </Suspense>
-                {!data.agents.some((a) => a.position) && (
-                  <p className="pointer-events-none absolute inset-x-4 top-4 z-[500] flex items-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface/95 px-3 py-2 text-sm text-text-muted shadow-[var(--shadow-1)]">
-                    <MapPin className="size-4 shrink-0" aria-hidden />
-                    No agent has shared a location yet — pins appear once agents start their shift.
+              </section>
+            )}
+            {filters.view === 'map' && shownBoard && (
+              <div className="mt-3 flex flex-col gap-3">
+                <MapLegend routes={shownBoard.routes} colourOf={colourOf} />
+                {noLocation.length > 0 && (
+                  <p className="text-sm text-text-muted">
+                    <span className="font-medium text-text">No location {isToday ? 'today' : 'that day'}:</span>{' '}
+                    {noLocation.map((a) => a.name).join(', ')}. They get a marker once their phone sends a location during a
+                    shift; no position is ever estimated.
                   </p>
                 )}
-              </section>
+              </div>
+            )}
             </div>
+            {selectedAgent && (
+              <AgentDetailsPanel
+                key={selectedAgent.agentId}
+                board={data}
+                agent={selectedAgent}
+                isToday={isToday}
+                actions={actionsFor(selectedAgent).filter((act) => act.key !== 'stops')}
+                onClose={() => setSelectedId(null)}
+              />
+            )}
           </div>
 
           {dialog?.kind === 'reassign' && (
@@ -369,22 +451,7 @@ export function DispatchBoardPage() {
               onClose={() => setDialog(null)}
             />
           )}
-          {dialog?.kind === 'stops' && (
-            <TodayStopsModal
-              open
-              agent={dialog.agent}
-              routeNames={routeNamesFor(dialog.agent)}
-              date={data.date}
-              records={records.data ?? []}
-              onClose={() => setDialog(null)}
-            />
-          )}
 
-          {selectedAgent && (
-            <p className="mt-3 text-xs text-text-muted">
-              Showing {selectedAgent.name}’s route on the map. Click another agent, or a pin, to switch.
-            </p>
-          )}
         </>
       )}
     </div>

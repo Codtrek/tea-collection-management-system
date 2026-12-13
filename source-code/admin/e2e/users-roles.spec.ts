@@ -181,7 +181,7 @@ test.describe('System users', () => {
     await page.getByRole('button', { name: 'Add user' }).click()
     const dialog = page.getByRole('dialog', { name: 'Add user' })
     await dialog.getByRole('combobox', { name: 'Employee', exact: true }).click()
-    await dialog.getByRole('option').first().click()
+    await dialog.getByRole('listbox').getByRole('option').first().click()
     await dialog.getByLabel('Role').selectOption('Officer')
     const phone = `07${String(Date.now()).slice(-8)}`
     await dialog.getByLabel('Phone (sign-in)').fill(phone)

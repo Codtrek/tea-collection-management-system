@@ -43,6 +43,9 @@ import {
   RouteScheduleWeekdayEntity,
 } from './route-schedule.entity';
 import { RouteScheduleService } from './route-schedule.service';
+import { DayStopsService } from './day-stops.service';
+import { FertilizerDeliveryEntity } from '../fertilizer/fertilizer-delivery.entity';
+import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
 
 @Module({
   imports: [
@@ -67,6 +70,9 @@ import { RouteScheduleService } from './route-schedule.service';
       EstateEntity,
       CollectionRecordEntity,
       DeliveryGradeLineEntity,
+      // the date's fertilizer stops on the board (DayStopsService)
+      FertilizerDeliveryEntity,
+      FertilizerRequestEntity,
       RolePermissionEntity,
       SystemSettingEntity,
     ]),
@@ -76,6 +82,7 @@ import { RouteScheduleService } from './route-schedule.service';
   controllers: [DispatchController, DispatchAgentController],
   providers: [
     AgentAttendanceLink,
+    DayStopsService,
     RouteResolverService,
     RouteScheduleService,
     RouteLoadService,

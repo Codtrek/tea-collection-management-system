@@ -1,7 +1,7 @@
-﻿import { useState } from "react";
+﻿import { useCallback, useState } from "react";
 import { Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Image } from "expo-image";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { isToday } from "date-fns";
 
@@ -11,6 +11,8 @@ import { AppButton, AppInput, AppText, Avatar } from "@/components/ui";
 import { colors } from "@/theme";
 import { getAttendanceSavedAt, useSavedEstateWorkers } from "@/data/estateWorkers";
 import { useEstateStore } from "@/store/estateStore";
+import { getOwnedEstates, type OwnedEstate } from "@/app/services/api/estate-owner.api";
+import { getOwnerCollectionRequests, type OwnerCollectionRequest } from "@/app/services/api/collection-request.api";
 
 const formatTime = (time: number) => new Date(time).toLocaleTimeString("en-LK", { hour: "numeric", minute: "2-digit" });
 
@@ -21,7 +23,33 @@ export default function EstateDetails() {
     collectionWeightKg?: string;
     collectionRequestedAt?: string;
   }>();
-  const estate = useEstateStore((state) => state.estates.find((profile) => profile.id === estateId));
+  const localEstate = useEstateStore((state) => state.estates.find((profile) => profile.id === estateId));
+  const [ownedEstate, setOwnedEstate] = useState<OwnedEstate | null>(null);
+  const [estateLoading, setEstateLoading] = useState(true);
+  const [estateLoadError, setEstateLoadError] = useState("");
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setEstateLoading(true);
+    setEstateLoadError("");
+    void getOwnedEstates().then((estates) => {
+      if (!active) return;
+      const selected = estates.find((item) => String(item.id) === estateId);
+      setOwnedEstate(selected ?? null);
+      if (!selected) setEstateLoadError("This estate is unavailable.");
+    }).catch((cause: unknown) => {
+      if (active) setEstateLoadError(cause instanceof Error ? cause.message : "Could not load the estate.");
+    }).finally(() => { if (active) setEstateLoading(false); });
+    return () => { active = false; };
+  }, [estateId]));
+  // Use database-backed name/location; the local store supplies extra fields not returned by this API yet.
+  const estate = ownedEstate ? {
+    ...(localEstate ?? {
+      id: String(ownedEstate.id), imageSrc: "", areaAcres: 0, grade: "Not graded" as const,
+      managerName: "Estate manager", managerPhone: "", factories: [], workersActive: 0,
+      workersTotal: 0, workers: [], weeklyPluckedWeightsKg: [], recentActivities: [],
+    }),
+    id: String(ownedEstate.id), name: ownedEstate.name, location: ownedEstate.location,
+  } : null;
   const records = useEstateStore((state) => state.pluckingByEstate[estateId]);
   const updateEstate = useEstateStore((state) => state.updateEstate);
   const workers = useSavedEstateWorkers(estate?.id);
@@ -31,8 +59,12 @@ export default function EstateDetails() {
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
 
+  if (!estate && estateLoading) {
+    return <EstatePage title="Estate details"><AppText>Loading estate…</AppText></EstatePage>;
+  }
+
   if (!estate) {
-    return <EstatePage title="Estate details"><AppText>Estate not found.</AppText></EstatePage>;
+    return <EstatePage title="Estate details"><AppText accessibilityRole="alert">{estateLoadError || "Estate not found."}</AppText></EstatePage>;
   }
 
   const presentCount = workers?.filter((worker) => worker.present).length ?? 0;
@@ -145,7 +177,7 @@ export default function EstateDetails() {
           </Pressable>
         </View>
         <Pressable accessibilityRole="button" style={[ui.card, ui.row]} onPress={() => router.push({
-          pathname: "/(estate-owner)/workers/[estateId]", params: { estateId: estate.id },
+          pathname: "../(estate-owner)/workers/[estateId]", params: { estateId: estate.id },
         })}>
           <EstateIcon name="people-outline" size={26} />
           <View style={ui.grow}>

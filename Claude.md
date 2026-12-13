@@ -1322,6 +1322,30 @@ Settlements are calculated from the deliveries now, not typed into the seed.
 
 **PR #100 merged 2026-11-25** (`0d8ac99`; Azure dev at 33 migrations). After-merge list: issue #101. **Break-glass** `npm run admin:recover -- --phone … [--promote]` (`src/scripts/admin-recover.ts`, addendum §10) on `feat/admin-recover`: server-only, compiled (`dist/`), `BREAK_GLASS=1` + TTY + re-typed phone, one transaction incl. the audit row (not the best-effort `AuditService.record`). Next: read-endpoint permission checks + the 5 row-less keys + rate limits (short 60/10s per user, medium/long per user when signed in, auth 5/min).
 
+**Dispatch Table / Map (2026-12-02, `feat/dispatch-map`; Collection-Agent-Dispatch-Addendum §12).**
+- Board stops = the date's records + fertilizer deliveries per route (`day-stops.ts`, `DayStopsService`), one per estate, ordered done-by-time then "suggested" nearest-neighbour. Progress counts fertilizer-only visits.
+- Positions are only fixes from the board's date (`positionOn`), never older.
+- Portal state (date, view, filters, layers) lives in the URL (`dispatch-view.ts`).
+- **Script-only CSS tokens go in `:root`, not `@theme`**: Tailwind v4 drops unused @theme vars, which made the Leaflet markers colourless.
+- The mobile app sends no GPS yet; `npm run seed:today-pings` fakes today's fixes locally. Better: **`npm run seed:demo:today`** (after `seed:demo`) builds a whole day: one route on route, one covered, one not started, with stops, deliveries and 2-minute GPS trails; rerunnable (registry `batch = 'today'`); demo estates sit on real roads (`demo/demo-estate-points.ts`). Addendum §12.3.
+- **Overlays:** one z-scale in `:root` (`--z-sticky 10 … --z-header 30 · dropdown 40 · overlay 45 · drawer 50 · modal 60 · modal-dropdown 65 · toast 70 · tooltip 80`); use `z-[var(--z-…)]`, never a raw z number. A Leaflet map must sit in an `isolate` box. Popover/Combobox render through a portal into their dialog (else the body; `components/ui/anchored.ts`) — never leave a transform on a dialog (fixed children would break). Modals cap at `100dvh − 2rem` with a scrolling body. `e2e/overlays.spec.ts` checks it. §12.1.
+- **Factory location** (Factory Setup → General Info lat/lng, Sri Lanka bounds, audited) → board `mapCentre`; the map centres there at zoom 11 when it has nothing to show, else on the estates' middle. §12.2.
+- `seed:demo` used to crash when the DB had an agent outside its five stories (e.g. one made in the app); those agents now get no demo attendance.
+
+**Honesty and security (2026-12-03, `feat/honesty-security`; Users-Roles-Addendum §11).**
+- **Sign-in:** one neutral failure, "Incorrect phone number or password.", for an unknown phone and a wrong password (portal, mobile, agent; `SIGN_IN_FAILED` in `auth.service.ts`).
+  - The unknown-phone path runs a dummy bcrypt compare, so the timing matches. **Never add an early return before the compare.**
+  - The lockout message stays.
+- **Global search** = `GET /search` (`backend/src/search/`): per-group permission filter; names / ids / references only, **never NIC, phone or bank**.
+  - Portal: `components/layout/GlobalSearch.tsx` (debounced type-ahead) and `features/search/`.
+  - Employees and Estates keep their search box in `?q=` (`hooks/useUrlSearch.ts`).
+- **Estate Analytics** Export downloads a real CSV (`features/estates/analytics-csv.ts`).
+  - The revenue trend is now in date order with years (`estates/estate-revenue-trend.ts`); it used to sort "Month YYYY" labels as text.
+- **Register:** `/auth/mobile/register` is limited to 5 per hour per client IP (`auth/register-throttle.ts`), and a registered phone or NIC gets one neutral 409.
+  - New owners are still **active immediately**; the next PR adds "pending + Officer verifies".
+  - `/auth/mobile/me` is unused by the app.
+- **Client IP:** `http/trust-proxy.ts` trusts `X-Forwarded-For` from loopback and private proxies only. Before, `req.ip` was nginx for everyone, so per-IP limits were shared.
+
 **Read permissions, rate limits, agent sessions (2026-11-25, `feat/read-permissions`; addendum §4a).**
 - Every portal GET carries `@RequirePermission(...keys)` (any of) or `@PortalOnly()` (`src/auth/permissions.ts`). `JwtAuthGuard` checks `role_permissions` live after authentication. `permissions.coverage.spec.ts` fails on an unlabelled GET, so **label every new portal GET**.
 - The portal's `AccessGuard` wraps every route with the same keys.
@@ -1504,3 +1528,57 @@ on the Timeline tab stays a demo toast, same deferred-export pattern as every ot
 **factory-average window is a fixed trailing 6 months**, not user-configurable; and **ADM-01's
 General Info / Transport / Beneficiary Items tabs still have no backing table** (unchanged from
 the Administration slice — this slice didn't touch that gap).
+
+## Multi-factory decision + account hardening (2026-12-05, `fix/account-hardening`, #127; `docs/specs/Multi-Factory-Addendum.md`)
+
+**Product decision:** the platform serves many factories.
+- Estate owners are **active as soon as they sign up**.
+- Approval is **per estate–factory link**: Pending / Approved / Rejected / Left / Suspended. On approval the factory assigns its own route, a supplier number and a payout method.
+- **Either** the Officer **or** the Manager decides: new key `estateMemberships` (Officer approve, Manager approve, Administrator view, separated).
+- After a rejection: a 14-day platform waiting period, which the approver can waive.
+- The factory directory is for signed-in owners only and lists active factories, each with "accepting new suppliers" on/off.
+- Phone / NIC release and adding factories are platform jobs (a server-only script first).
+- The owner-level verification drafted in #121 is superseded.
+
+**Readiness today:**
+- Only `routes`, `collection_agents` and `factory_employees` carry `factory_id`.
+- No query filters by factory.
+- `EstatesService.assignRoute()` picks the least-loaded route across all factories.
+- Agents and portal users fall back to the first factory.
+
+**Order of work** is in the addendum §6. New tables should carry `factory_id` from now on.
+
+**Step 1 (#127, no migration):**
+- status checks are allow-lists (`status !== 'active'`) on the portal session, agent session, agent directory and every sign-in;
+- collection-request endpoints re-read the user and require active (a suspended owner's token used to keep working there);
+- `getEstateOwnerProfile` no longer requires an estate (a new owner who left before adding one could never sign in again);
+- mobile `register.tsx` now stores the session it gets back (`persistSession` was never called).
+
+**Step 2 (`feat/factory-context`, migration 1794400030000):**
+- `factories` gains `status`, `contact_phone`, `contact_email`, `accepting_new_suppliers`; the area is `location`. The entity mirrors it (`@Check factories_status_check`).
+- **The actor's factory comes from the database:** `JwtStrategy` / `AgentJwtStrategy` read it with `factoryOf()` (`auth/factory-of.ts`); `checkPortalSession` / `checkAgentSession` refuse no factory or an inactive one (`assertFactoryOpen`) and the portal principal carries `factoryId` (`PortalPrincipal`). Sign-in (portal and agent) refuses the same before signing a token.
+- **No "first factory" fallbacks:** `SystemUsersService.create` and `AgentProvisioningService.provision(employee, factoryId)` use the actor's factory (`actorFactoryId(actor)`, fails closed). Only the admin and employees controllers pass `factoryId` on the actor so far; the rest get it when their queries are scoped (step 5).
+- **Platform script** (`src/platform/`): `add-factory` (inactive + first Administrator), `set-factory-status` (refuses a second active factory until isolation is built), `release-identity` (owners only; dry run unless `--apply`).
+  - Same pattern as `scripts/admin-recover.ts`: compiled (`node dist/platform/platform-cli.js`), run by hand as `docker exec -it -e BREAK_GLASS=1 <backend-container> npm run platform -- …`.
+  - `runCli` guards before connecting: `BREAK_GLASS=1`, not in CI (`CI` / `GITHUB_ACTIONS`), TTY. Every write is re-typed.
+  - Jobs (`platform-jobs.ts`) are raw SQL over `Queryable`, one transaction each, with the audit row inside it (`insertPlatformAudit`: user "Platform script", role `Platform`, module Administration). admin-recover's own `insertAudit` was left alone (its spec reads positional params).
+  - Tests use `platform/testing/fake-platform-db.ts` (BEGIN snapshot / ROLLBACK restore).
+
+**Step 3 (`feat/estate-memberships`, migration 1794400031000; backend only — portal queue and app screens are separate PRs):**
+- **`estate_factory_memberships`** (`estates/estate-membership.entity.ts`): one row per request and decision. `uq_membership_live` = one pending / approved / suspended row per estate and factory; `uq_membership_supplier_no` = a supplier number is never reused in a factory; the route FK is composite `(route_id, factory_id) → routes(id, factory_id)` (hence `routes_id_factory_id_key`, added only if missing so a re-run doesn't trip over the FK).
+- **Backfill:** every routed estate = a link of its route's factory (active → `approved`, inactive → `suspended`, `decided_by_name` 'Migration (inactive estate)'), supplier number = estate number (`0007`), payout = `estates.payment_method`. Route-less estates get no link (locally only the seed's "Sandaru Tea Estate"). `EstatesService.deactivate()` suspends the factory's approved link (`suspendForInactiveEstate`); there is no reactivate path. Check script: `source-code/database/checks/estate-memberships-backfill.sql` (read-only; run on the Azure copy before / after / after revert / after re-run).
+- **Rules** are pure functions in `estates/membership-rules.ts` (`requestRefusal`, `waitingUntil`, `nextSupplierNo`, `normaliseSupplierNo`, `readReapplyWaitDays`); the waiting period is `system_settings.estateMemberships.reapplyWaitDays` (14, platform-wide, no factory UI).
+- **`EstateMembershipService`** works through `repo.manager` only (`getRepository` + `transaction`), so the spec fakes one manager. Approve / reject / allow-early lock the row (`pessimistic_write`), require `pending` (409 otherwise), write the owner's `membership_decision` notification in the same transaction, then audit with before / after (module Estate Owner). Unique-index races map to the same 409s.
+- **Until steps 4–5, approval mirrors route, route name and payout onto `estates`** (dispatch, collections and settlements still read them) and refuses an estate another factory already routes.
+- **Endpoints:** owner app `GET /mobile/factories` (active factories + today's grade rate; rates have no `factory_id` yet), `GET /mobile/memberships`, `POST /mobile/estates/:id/memberships`, `GET /mobile/notifications`, `PATCH /mobile/notifications/:id/read`. Portal `GET /estate-memberships[?status]`, `GET /estate-memberships/:id`, `GET …/approval-options`, `POST …/:id/approve|reject|allow-early-request` (`estateMemberships`; another factory's id → 404). Factory Setup switch: `GET|PUT /admin/factory-profile/accepting` (`FactoryIntakeService`, Administrator only, audited).
+- **Behaviour changes:** the owner app's "add estate" no longer routes (`registerForOwner`); a collection request needs an approved link (409 otherwise; `GET /collection-request/estates` adds `linked`); the portal's `create` routes on the Administrator's own factory (`assignRoute(factoryId)`) and links at once (`linkOnRegistration`); `GET /estates`, `/estates/directory`, `/estates/:id` show only estates linked to the user's factory (the other estate routes are scoped in step 5).
+- **Seeds:** `seed.ts` creates factory 1 accepting, gives the demo owner's estate the first route and links every routed estate; `seed-demo.ts` inserts a registered link per demo estate, and `--reset` first removes links the migration backfilled for demo estates (otherwise they'd block the reset).
+
+**Step 3 PR 2 (`feat/membership-queue`, no migration): the portal's approval queue.**
+- **Page `/estates/memberships` "Estate Requests"** (`features/estates/memberships/`; nav People → after Estate Owners; `AccessGuard module="estateMemberships"`; the route sits before `estates/:id`). Tabs Pending (default) / Approved / Rejected / Suspended / All with counts, search (estate, number, owner, phone digits), "Still waiting only" on Rejected; all in the URL (`membership-filters.ts`), and `?request=<id>` opens the side panel — the audit rows' `recordHref` and the dashboard item land here. The panel follows `AgentDetailsPanel`'s layout (bottom sheet on phones, overlay at md, column at 2xl): estate details, a map pin (`FactoryLocationPreview`, now with `label` / `ariaLabel` props) or "No location on file", the decision, and this factory's history.
+- **Decisions** (`MembershipDecisionModals.tsx`, `LightConfirmModal`): Approve = route (this factory's, from `approval-options`), supplier number prefilled with `nextSupplierNo`, payout (cash by default when no bank details on file, with a warning if bank is picked); Reject = required reason + "They can ask again on …" from `approval-options.reapplyWaitDays`; Allow early re-request = required reason. Server 400/409 messages show as toasts. Viewers (the Administrator) get no buttons.
+- **Backend additions:** rows carry `address`, `lat`, `lng`, `registeredOn`; `queue()` sorts with `queueOrder` (every pending first, oldest first; then newest decision); `ApprovalOptions.reapplyWaitDays`. Dashboard item `estateRequests` ("N estate requests waiting", toDecide, `estateMemberships` approve, href `/estates/memberships?status=pending`); `DashboardActor.factoryId` comes from the token, and no factory = not computed. Audit rows stay module `Estate Owner`.
+- **Factory Setup → General Info → "New suppliers"** (`NewSuppliersCard.tsx`): its own Toggle, saved at once (not part of the tab's Save); turning it off asks first.
+- **Permissions (portal):** `estateMemberships` in `ModuleKey`, `DEFAULT_PERMISSIONS` (Admin view, Officer/Manager approve), the catalog (People, "Estate membership requests") and `SEPARATED_KEYS`.
+- **Seeds:** `seed-demo.ts` adds three app-registered demo estates with no route: two pending requests (one with a map pin) and one rejected inside its wait.
+- **e2e:** `admin/e2e/estate-requests.spec.ts` creates estates and decisions it can't undo, so run it against a **throwaway copy** of tea_dev (`tea_e2e`), not tea_dev. `dashboard.spec.ts` checks the new item's count against the queue; its "missing section" test now pins the level-2 "Today" heading (Recent activity adds its own "Today" group whenever anything happened today).

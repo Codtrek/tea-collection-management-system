@@ -9,6 +9,7 @@ export type ModuleKey =
   | 'fertilizer'
   | 'estateOwners'
   | 'estateAdvances'
+  | 'estateMemberships'
   | 'holidayCalendar'
   | 'holidayStatutory'
   | 'payroll'

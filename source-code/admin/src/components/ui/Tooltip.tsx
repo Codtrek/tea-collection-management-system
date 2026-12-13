@@ -77,7 +77,7 @@ export function Tooltip({ content, children, className }: TooltipProps) {
               top: spot.top,
             }}
             className={cn(
-              'pointer-events-none fixed z-[60] w-max max-w-[300px] -translate-x-1/2 rounded-[var(--radius-md)] bg-text-heading px-3 py-2 text-xs leading-5 text-surface shadow-[var(--shadow-3)]',
+              'pointer-events-none fixed z-[var(--z-tooltip)] w-max max-w-[300px] -translate-x-1/2 rounded-[var(--radius-md)] bg-text-heading px-3 py-2 text-xs leading-5 text-surface shadow-[var(--shadow-3)]',
               spot.below ? '' : '-translate-y-full',
               className,
             )}

@@ -1,6 +1,8 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, Search, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { useAnchoredStyle } from './anchored'
 import { comboboxKey, filterOptions } from './combobox-logic'
 
 export interface ComboboxProps<T> {
@@ -61,6 +63,12 @@ export function Combobox<T>({
   const id = useId()
   const listId = `${id}-list`
   const [open, setOpen] = useState(false)
+  const boxRef = useRef<HTMLDivElement>(null)
+  const { style: listStyle, container: listContainer } = useAnchoredStyle(boxRef, open, {
+    matchWidth: true,
+    gap: 4,
+    estimatedHeight: 288,
+  })
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(-1)
   const [shown, setShown] = useState(pageSize)
@@ -89,7 +97,7 @@ export function Combobox<T>({
       <label htmlFor={id} className="text-xs font-medium uppercase tracking-wide text-text-muted">
         {label}
       </label>
-      <div className="relative">
+      <div ref={boxRef} className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-muted" aria-hidden />
         <input
           id={id}
@@ -151,12 +159,16 @@ export function Combobox<T>({
           <ChevronDown className="size-4 text-text-muted" aria-hidden />
         </span>
 
-        {open && (
+        {open &&
+          listContainer &&
+          createPortal(
           <ul
             id={listId}
             role="listbox"
             aria-label={label}
-            className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-[var(--radius-md)] border border-border bg-surface py-1 shadow-[var(--shadow-2)]"
+            // through a portal (anchored.ts): never clipped by a dialog's scrolling body, still inside the dialog
+            style={{ ...listStyle, maxHeight: Math.min(288, Number(listStyle.maxHeight ?? 288)) }}
+            className="overflow-y-auto rounded-[var(--radius-md)] border border-border bg-surface py-1 shadow-[var(--shadow-2)]"
           >
             {visible.length === 0 ? (
               <li className="px-3 py-2.5 text-sm text-text-muted" role="presentation">
@@ -214,7 +226,8 @@ export function Combobox<T>({
                 </button>
               </li>
             )}
-          </ul>
+          </ul>,
+          listContainer,
         )}
       </div>
       {error ? (

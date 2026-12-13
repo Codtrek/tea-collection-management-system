@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError, getToken, PASSWORD_CHANGE_REQUIRED, setForbiddenHandler, setToken, setUnauthorizedHandler } from '@/lib/api'
 import * as authService from '@/services/auth'
+import { nextHydrationStep } from '@/lib/session-retry'
 import type { ModuleKey, PermissionLevel, User } from '@/types'
 import { DEFAULT_PERMISSIONS, meets } from './permissions'
 
@@ -8,6 +9,8 @@ interface AuthContextValue {
   user: User | null
   /** True until the initial session hydration (token → /auth/me) settles. */
   loading: boolean
+  /** While the server answers 429 during hydration: when the next try happens (else null). */
+  busyUntil: Date | null
   login: (phone: string, password: string) => Promise<User>
   logout: () => void
   /** Adopt a fresh session (e.g. after a password change returns a new token). */
@@ -22,17 +25,23 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null)
 
 /**
- * Session hydration survives a transient failure (rate limit, network blip, server restart):
- * it retries, and only a real 401 ends the session. Before, any error here signed the user out.
+ * Session hydration survives a transient failure and only a real 401 ends the session.
+ * A 429 ("busy") waits for the server's Retry-After and tries again for as long as it takes —
+ * it never lands on the sign-in page (lib/session-retry.ts). Network errors and 5xx retry a few
+ * times.
  */
-async function meWithRetry(): Promise<User> {
-  for (let attempt = 0; ; attempt++) {
+async function meWithRetry(onBusy: (until: Date | null) => void, cancelled: () => boolean): Promise<User> {
+  for (let transient = 0; ; ) {
     try {
-      return await authService.me()
+      const u = await authService.me()
+      onBusy(null)
+      return u
     } catch (err) {
-      const transient = err instanceof ApiError && (err.status === 0 || err.status === 429 || err.status >= 500)
-      if (!transient || attempt >= 3) throw err
-      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)))
+      const step = nextHydrationStep(err, transient)
+      if (step.kind === 'give-up' || cancelled()) throw err
+      if (step.kind === 'busy') onBusy(new Date(Date.now() + step.waitMs))
+      else transient++
+      await new Promise((r) => setTimeout(r, step.waitMs))
     }
   }
 }
@@ -44,6 +53,7 @@ const avatarKey = (userId: string) => `harboost.avatar.${userId}`
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(() => !!getToken())
+  const [busyUntil, setBusyUntil] = useState<Date | null>(null)
 
   const withAvatar = useCallback((u: User): User => {
     const avatarUrl = localStorage.getItem(avatarKey(u.id)) ?? undefined
@@ -53,7 +63,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!getToken()) return
     let cancelled = false
-    meWithRetry()
+    meWithRetry(
+      (until) => {
+        if (!cancelled) setBusyUntil(until)
+      },
+      () => cancelled,
+    )
       .then((u) => {
         if (!cancelled) setUser(withAvatar(u))
       })
@@ -154,8 +169,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const value = useMemo(
-    () => ({ user, loading, login, logout, setSession, updateAvatar, can, level }),
-    [user, loading, login, logout, setSession, updateAvatar, can, level],
+    () => ({ user, loading, busyUntil, login, logout, setSession, updateAvatar, can, level }),
+    [user, loading, busyUntil, login, logout, setSession, updateAvatar, can, level],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

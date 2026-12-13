@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import {
   AuthService,
   type AgentLoginResult,
+  type AgentSessionResult,
   type LoginResult,
   type PublicUser,
 } from './auth.service';
@@ -30,15 +31,12 @@ export class AuthController {
     return this.authService.agentLogin(dto.phone, dto.password);
   }
 
-
-
-  
-  @SkipThrottle({ short: true, medium: true, long: true })
-  @Post('mobile/login')
-  mobileLogin(
-    @Body() dto: LoginDto,
-  ): Promise<LoginResult | AgentLoginResult> {
-    return this.authService.mobileLogin(dto.phone, dto.password);
+  @UseGuards(AgentJwtGuard)
+  @Get('agent/session')
+  agentSession(
+    @Req() req: Request & { user: AgentJwtPayload },
+  ): Promise<AgentSessionResult> {
+    return this.authService.agentSession(Number(req.user.sub));
   }
 
   /** The temporary password a newly registered agent was given must be changed before anything else works. */

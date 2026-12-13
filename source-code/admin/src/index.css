@@ -113,6 +113,34 @@
 
 /* Layout vars + motion durations (plain CSS custom props). */
 :root {
+  /* One z-index scale for everything that floats (sticky table parts keep small local values
+     that only order them inside their own table). A map gets its own stacking context
+     (`isolate`), so Leaflet's 400–1000 stay inside it. Lowest → highest: */
+  --z-sticky: 10;
+  --z-header: 30;
+  --z-dropdown: 40;
+  /* a non-modal side panel over the page (the dispatch agent details) */
+  --z-overlay: 45;
+  --z-drawer: 50;
+  --z-modal: 60;
+  /* a dropdown opened inside a dialog must sit above the dialog */
+  --z-modal-dropdown: 65;
+  --z-toast: 70;
+  --z-tooltip: 80;
+  /* Read only from script (Leaflet draws markers and lines itself), so they live outside
+     @theme, which Tailwind v4 emits only for tokens some class uses. */
+  /* Dispatch map route colours (Dispatch-Map addendum): the Okabe–Ito colour-blind-safe set,
+     each distinct under deuteranopia/protanopia; always drawn with a route label, never alone. */
+  --color-route-1: #0072b2;
+  --color-route-2: #d55e00;
+  --color-route-3: #009e73;
+  --color-route-4: #cc79a7;
+  --color-route-5: #e69f00;
+  --color-route-6: #56b4e9;
+  --color-route-7: #7a5a00;
+  --color-route-8: #000000;
+  /* Map markers sit on busy map tiles: a neutral, firmer shadow keeps them readable. */
+  --shadow-map-marker: 0 1px 3px rgba(0, 0, 0, 0.35);
   --sidebar-w: 248px;
   --sidebar-w-collapsed: 72px;
   --content-max: 1440px;
@@ -205,7 +233,9 @@ body {
   }
 }
 .animate-fade-up {
-  animation: fade-up var(--duration-slow) var(--ease-entrance) both;
+  /* backwards, not both: once it has played nothing stays on the element — a leftover transform
+     would make it the containing block for `position: fixed` children (dropdowns in a dialog) */
+  animation: fade-up var(--duration-slow) var(--ease-entrance) backwards;
 }
 
 /* EST-10's Tenure Ribbon (§6.4/§6.5) — draws once on first mount, bottom to
@@ -262,3 +292,19 @@ body {
     break-inside: avoid;
   }
 }
+
+/* Dispatch map clusters (leaflet.markercluster): the portal's tokens instead of the plugin's
+   green / yellow / orange, so a cluster never reads as a status colour. */
+.marker-cluster-small,
+.marker-cluster-medium,
+.marker-cluster-large {
+  background-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
+}
+.marker-cluster-small div,
+.marker-cluster-medium div,
+.marker-cluster-large div {
+  background-color: var(--color-primary);
+  color: var(--color-surface);
+  font-weight: 600;
+}
+

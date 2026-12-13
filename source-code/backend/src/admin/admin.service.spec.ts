@@ -312,6 +312,40 @@ describe('AdminService — factory profile (Administration-Addendum §2)', () =>
       service.updateFactoryProfile({ ...profile, accountNumber: 'abc' }, admin),
     ).rejects.toThrow(/6 to 20 digits/);
   });
+  it('the factory location: both or neither, inside Sri Lanka, kept when omitted, cleared with null, audited', async () => {
+    const { service, audit } = build();
+    const saved = await service.updateFactoryProfile(
+      { ...profile, lat: 6.9697, lng: 80.7891 },
+      admin,
+    );
+    expect(saved).toMatchObject({ lat: 6.9697, lng: 80.7891 });
+    expect(JSON.stringify(audit.record.mock.calls.at(-1))).toContain(
+      'location: — → 6.9697, 80.7891',
+    );
+    // omitted → kept
+    expect(
+      await service.updateFactoryProfile(
+        { ...profile, branch: 'Kandy' },
+        admin,
+      ),
+    ).toMatchObject({ lat: 6.9697, lng: 80.7891 });
+    await expect(
+      service.updateFactoryProfile({ ...profile, lat: 6.97, lng: null }, admin),
+    ).rejects.toThrow(/both latitude and longitude/);
+    await expect(
+      service.updateFactoryProfile(
+        { ...profile, lat: 51.5, lng: -0.12 },
+        admin,
+      ),
+    ).rejects.toThrow(/outside Sri Lanka/);
+    // null clears both
+    expect(
+      await service.updateFactoryProfile(
+        { ...profile, lat: null, lng: null },
+        admin,
+      ),
+    ).toMatchObject({ lat: null, lng: null });
+  });
 });
 
 describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)', () => {

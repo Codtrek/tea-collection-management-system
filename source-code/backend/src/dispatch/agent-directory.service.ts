@@ -86,7 +86,11 @@ export class AgentDirectoryService {
   } | null> {
     const user = await this.userRepo.findOne({ where: { id: userId } });
     return user
-      ? { status: user.status, mustChangePassword: user.must_change_password }
+      ? {
+          // allow-list: any state other than active (suspended, pending, rejected) is refused
+          status: user.status === 'active' ? 'active' : 'suspended',
+          mustChangePassword: user.must_change_password,
+        }
       : null;
   }
 }

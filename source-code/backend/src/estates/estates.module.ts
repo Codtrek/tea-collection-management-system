@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module';
+import { OwnedEstatesController } from './owned-estates.controller';
+import { OwnerEmployeesService } from './owner-employees.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditLogEntity } from '../audit/audit-log.entity';
 import { AuditModule } from '../audit/audit.module';
@@ -31,6 +34,14 @@ import { SettlementViewService } from './settlement-view.service';
 import { SettlementGeneratorService } from './settlement-generator.service';
 import { SettlementDeliveryExclusionEntity } from './settlement-delivery-exclusion.entity';
 import { GradeRateEntity } from '../admin/grade-rate.entity';
+import { NotificationEntity } from '../dispatch/notification.entity';
+import { Factory } from '../users/factory.entity';
+import { EstateMembershipEntity } from './estate-membership.entity';
+import { EstateMembershipService } from './estate-membership.service';
+import { FactoryDirectoryService } from './factory-directory.service';
+import { MembershipController } from './membership.controller';
+import { OwnerInboxService } from './owner-inbox.service';
+import { OwnerMembershipController } from './owner-membership.controller';
 
 @Module({
   imports: [
@@ -61,12 +72,23 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
       FertilizerBatchEntity,
       FertilizerPaymentEntity,
       AuditLogEntity,
+      // estate–factory links (Multi-Factory-Addendum §4)
+      EstateMembershipEntity,
+      Factory,
+      NotificationEntity,
     ]),
     UsersModule,
+    AuthModule,
     AuditModule,
   ],
-  controllers: [EstatesController],
+  controllers: [
+    EstatesController,
+    OwnedEstatesController,
+    MembershipController,
+    OwnerMembershipController,
+  ],
   providers: [
+    OwnerEmployeesService,
     EstatesService,
     TransportStatusService,
     EstateLifetimeService,
@@ -75,8 +97,15 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
     EstateAdvanceViewService,
     EstateAdvancePlanService,
     EstateAdvanceSettingsService,
+    EstateMembershipService,
+    FactoryDirectoryService,
+    OwnerInboxService,
   ],
   // the Dashboard's settlement counts (Dashboard-Addendum)
-  exports: [SettlementViewService, TransportStatusService],
+  exports: [
+    SettlementViewService,
+    TransportStatusService,
+    EstateMembershipService,
+  ],
 })
 export class EstatesModule {}

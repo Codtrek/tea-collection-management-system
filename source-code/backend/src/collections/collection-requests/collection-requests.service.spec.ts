@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
+import type { EstateMembershipEntity } from '../../estates/estate-membership.entity';
 import type { EstateEntity } from '../../estates/estate.entity';
 import { CollectionRequestService } from './collection-request.service';
 import type { CollectionRequestEntity } from './tea-collection-request.entity';
@@ -11,14 +12,20 @@ describe('CollectionRequestService', () => {
     getExists: jest.fn(),
   };
   const save = jest.fn();
+  /** estate 7 is an approved supplier of a factory unless a test says otherwise */
+  const findLinks = jest.fn();
   const service = new CollectionRequestService(
     { save } as unknown as Repository<CollectionRequestEntity>,
     {
       createQueryBuilder: jest.fn().mockReturnValue(estateQuery),
     } as unknown as Repository<EstateEntity>,
+    { find: findLinks } as unknown as Repository<EstateMembershipEntity>,
   );
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    findLinks.mockResolvedValue([{ estateId: 7, status: 'approved' }]);
+  });
 
   it('creates an open request for the owner of the estate', async () => {
     estateQuery.getExists.mockResolvedValueOnce(true);
@@ -61,6 +68,16 @@ describe('CollectionRequestService', () => {
     await expect(
       service.create({ estateId: 7 }, 12, 'Estate Owner'),
     ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('refuses an estate no factory has approved yet (Multi-Factory-Addendum §4)', async () => {
+    estateQuery.getExists.mockResolvedValueOnce(true);
+    findLinks.mockResolvedValueOnce([]);
+
+    await expect(
+      service.create({ estateId: 7 }, 12, 'Estate Owner'),
+    ).rejects.toThrow("This estate isn't linked to a factory yet.");
     expect(save).not.toHaveBeenCalled();
   });
 

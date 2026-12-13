@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { monthLabel, openOnCompleteMonth, openReport, previousMonth } from './report-period'
 
 /* RPT-03 Expense report in the browser (Finance-Reports-Addendum): default period, empty state, recoveries, entries. */
 
@@ -12,12 +13,15 @@ async function ready(page: Page) {
 test.use({ viewport: { width: 1440, height: 900 } })
 
 test('opens on the last complete month — never "latest with data"', async ({ page }) => {
-  await page.goto('/reports/expenses')
+  // the month before the server's today, whether or not it has data
+  const p = await openReport(page, '/reports/expenses')
   await ready(page)
-  await expect(page.getByText('Showing October 2026')).toBeVisible()
+  expect(p.month).toBe(previousMonth(p.today.slice(0, 7)))
+  expect(p.label).toBe(monthLabel(p.month))
+  await expect(page.getByText(`Showing ${p.label}`)).toBeVisible()
   await expect(page.getByLabel('Report month')).toBeVisible()
   await expect(page.locator('main')).not.toContainText('Latest with data')
-  await expect(page.getByText('Expenses by month — the 12 months to October 2026')).toBeVisible()
+  await expect(page.getByText(`Expenses by month — the 12 months to ${p.label}`)).toBeVisible()
 })
 
 test('an empty period says why, and draws no Rs. 0 chart', async ({ page }) => {
@@ -100,14 +104,14 @@ test('Export Excel downloads the table as computed, the totals row equal to the 
 })
 
 test('print hides the controls and says what it shows; PDF, scheduling and sharing say "Coming soon"', async ({ page }) => {
-  await page.goto('/reports/expenses')
+  const { label } = await openOnCompleteMonth(page, '/reports/expenses')
   await ready(page)
   for (const name of ['Export PDF', 'Schedule Report', 'Share Report']) {
     await expect(page.getByRole('button', { name: `${name} (coming soon)` })).toBeDisabled()
   }
   await page.emulateMedia({ media: 'print' })
   await expect(page.getByRole('button', { name: 'Export Excel' })).toBeHidden()
-  await expect(page.getByText(/October 2026 · All categories · printed/)).toBeVisible()
+  await expect(page.getByText(`${label} · All categories · printed`, { exact: false })).toBeVisible()
   // what isn't counted is printed with the report
   await expect(page.locator('#recoveries-body')).toBeVisible()
 })

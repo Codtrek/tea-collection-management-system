@@ -17,6 +17,7 @@ export type ModuleKey =
   | 'fertilizer'
   | 'estateOwners'
   | 'estateAdvances'
+  | 'estateMemberships'
   | 'holidayCalendar'
   | 'holidayStatutory'
   | 'payroll'
@@ -47,6 +48,7 @@ export const MODULE_KEYS: ModuleKey[] = [
   'fertilizer',
   'estateOwners',
   'estateAdvances',
+  'estateMemberships',
   'holidayCalendar',
   'holidayStatutory',
   'payroll',
@@ -74,6 +76,7 @@ export const MODULE_KEYS: ModuleKey[] = [
  * - fertilizerApproval / fertilizerManagerApproval: Officer, then Manager above the limit
  *   (Fertilizer-Delivery-Addendum §4)
  * - expenses: Officers log, the Manager corrects (Finance-Reports-Addendum §7)
+ * - estateMemberships: the Officer or Manager takes an estate on (Multi-Factory-Addendum §4)
  */
 export const SEPARATED_KEYS: ModuleKey[] = [
   'grading',
@@ -81,6 +84,7 @@ export const SEPARATED_KEYS: ModuleKey[] = [
   'fertilizerApproval',
   'fertilizerManagerApproval',
   'expenses',
+  'estateMemberships',
 ];
 
 /** Levels the Administrator may hold on a separated key. */
@@ -217,12 +221,42 @@ export interface FactoryProfile {
   address: string;
   contact: string;
   email: string;
+  /** where the factory is (decimal degrees); the dispatch map centres here when it has nothing to show */
+  lat: number | null;
+  lng: number | null;
   bank: {
     bank: string;
     branch: string;
     accountName: string;
     accountNumber: string;
   };
+}
+
+/** Sri Lanka's bounding box, with a small margin (decimal degrees). */
+export const SRI_LANKA_BOUNDS = {
+  latMin: 5.85,
+  latMax: 9.9,
+  lngMin: 79.5,
+  lngMax: 81.95,
+};
+
+/** null when the factory location is acceptable (both empty, or both set inside Sri Lanka). */
+export function factoryLocationRefusal(
+  lat: number | null,
+  lng: number | null,
+): string | null {
+  if (lat === null && lng === null) return null;
+  if (lat === null || lng === null) {
+    return 'Enter both latitude and longitude, or leave both empty.';
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return 'Latitude and longitude must be numbers.';
+  }
+  const b = SRI_LANKA_BOUNDS;
+  if (lat < b.latMin || lat > b.latMax || lng < b.lngMin || lng > b.lngMax) {
+    return `That point is outside Sri Lanka (latitude ${b.latMin}–${b.latMax}, longitude ${b.lngMin}–${b.lngMax}).`;
+  }
+  return null;
 }
 
 /** What the portal gets: the account number masked to its last 4 digits. */

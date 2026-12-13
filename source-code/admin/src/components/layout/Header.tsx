@@ -1,11 +1,11 @@
-import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Bell, BellOff, LogOut, User as UserIcon, ChevronDown } from 'lucide-react'
+import { Bell, BellOff, LogOut, User as UserIcon, ChevronDown } from 'lucide-react'
 import { Popover } from '@/components/ui/Popover'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Avatar } from '@/components/ui/Avatar'
 import { useAuth } from '@/context/AuthContext'
 import type { Role } from '@/types'
+import { GlobalSearch } from './GlobalSearch'
 
 const roleTone: Record<Role, Parameters<typeof StatusBadge>[0]['tone']> = {
   Administrator: 'gradeNormal',
@@ -16,27 +16,11 @@ const roleTone: Record<Role, Parameters<typeof StatusBadge>[0]['tone']> = {
 export function Header() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const [query, setQuery] = useState('')
-
-  const submitSearch = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (query.trim()) navigate(`/search?q=${encodeURIComponent(query.trim())}`)
-  }
-
   if (!user) return null
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 print:hidden items-center gap-4 border-b border-border bg-surface px-6">
-      <form onSubmit={submitSearch} className="relative max-w-md flex-1">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-muted" />
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search employees, estates, collections…"
-          aria-label="Global search"
-          className="h-10 w-full rounded-[var(--radius-sm)] border border-border bg-surface-sunken pl-9 pr-3 text-sm text-text placeholder:text-text-muted focus:border-primary focus:bg-surface focus:outline-none"
-        />
-      </form>
+    <header className="sticky top-0 z-[var(--z-header)] flex h-16 print:hidden items-center gap-4 border-b border-border bg-surface px-6">
+      <GlobalSearch />
 
       <div className="ml-auto flex items-center gap-1">
         {/* Notifications */}

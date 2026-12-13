@@ -1,8 +1,15 @@
 import { Body, Controller, Get, Post, Req, UseGuards , HttpCode } from '@nestjs/common';
 import type { Request } from 'express';
-import { AuthService, type LoginResult, type PublicUser } from './auth.service';
+import {
+  AuthService,
+  type AgentLoginResult,
+  type LoginResult,
+  type PublicUser,
+} from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
+import { RegisterEstateManagerDto } from './dto/register-estate-manager.dto';
+import { ExtractJwt } from 'passport-jwt';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import type { JwtPayload } from './jwt-payload.interface';
 import { SkipThrottle } from '@nestjs/throttler';
@@ -14,8 +21,8 @@ export class AuthMobileController {
 
   @SkipThrottle({short: true , medium:true , long:true})
   @Post('login')
-  login(@Body() dto: LoginDto): Promise<LoginResult> {
-    return this.authService.login(dto.phone, dto.password);
+  login(@Body() dto: LoginDto): Promise<LoginResult | AgentLoginResult> {
+    return this.authService.mobileLogin(dto.phone, dto.password);
   }
 
   @SkipThrottle({short: true , medium:true , long:true})
@@ -27,6 +34,11 @@ export class AuthMobileController {
       dto.nic,
       dto.password,
     );
+  }
+
+  @Post('estate-managers')
+  registerManager(@Req() req: Request, @Body() dto: RegisterEstateManagerDto) {
+    return this.authService.registerEstateManager(ExtractJwt.fromAuthHeaderAsBearerToken()(req), dto);
   }
 
   @PortalOnly()

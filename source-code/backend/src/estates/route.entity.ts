@@ -1,4 +1,10 @@
-import { Column, Entity, ForeignKey, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  Entity,
+  ForeignKey,
+  PrimaryGeneratedColumn,
+  Unique,
+} from 'typeorm';
 import { Factory } from '../users/factory.entity';
 
 /**
@@ -10,6 +16,8 @@ import { Factory } from '../users/factory.entity';
  * exactly, since TypeORM drops any foreign key it does not know about.
  */
 @Entity('routes')
+// the target of estate_factory_memberships' (route_id, factory_id) FK: a link's route is its factory's
+@Unique('routes_id_factory_id_key', ['id', 'factoryId'])
 export class RouteEntity {
   @PrimaryGeneratedColumn()
   id: number;

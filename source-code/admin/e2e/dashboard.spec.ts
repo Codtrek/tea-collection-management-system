@@ -85,6 +85,11 @@ async function listCount(token: string, href: string, today: string): Promise<nu
     const rows = await get<{ status: string; approval: { canDecide: boolean } }[]>(token, '/employees/pay-adjustments')
     return rows.filter((a) => a.status === 'pending' && a.approval.canDecide).length
   }
+  if (pathPart === '/estates/memberships') {
+    // the queue page's own list, filtered as its ?status= tab
+    const rows = await get<{ status: string }[]>(token, '/estate-memberships')
+    return rows.filter((r) => r.status === (p.get('status') ?? 'pending')).length
+  }
   if (pathPart === '/holidays') return (await get<{ pending: unknown[] }>(token, `/holidays?year=${today.slice(0, 4)}`)).pending.length
   throw new Error(`no list check for ${href}`)
 }
@@ -175,6 +180,7 @@ test.describe('one bad block never takes down the page (real browser)', () => {
     const main = page.locator('main')
     await expect(main.getByText("Couldn't show the intake charts")).toBeVisible()
     await expect(main.getByRole('heading', { name: 'Needs your action' })).toBeVisible()
-    await expect(main.getByRole('heading', { name: 'Today', exact: true })).toBeVisible()
+    // the section heading; Recent activity has its own "Today" day group once anything happened today
+    await expect(main.getByRole('heading', { name: 'Today', exact: true, level: 2 })).toBeVisible()
   })
 })

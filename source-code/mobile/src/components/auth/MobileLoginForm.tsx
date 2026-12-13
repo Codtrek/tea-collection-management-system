@@ -1,19 +1,23 @@
-import { useState } from "react";
-import { Link } from "expo-router";
-import { Pressable, StyleSheet, View } from "react-native";
+import { useRef, useState } from "react";
+import { StyleSheet, type TextInput, View } from "react-native";
 
+import { getAuthPalette } from "@/components/auth/authTheme";
 import {
-  AppButton,
-  AppInput,
-  AppText,
-  PasswordInput,
-} from "@/components/ui";
-import { colors } from "@/theme/colors";
+  MobileAuthError,
+  MobileAuthField,
+  MobileAuthLink,
+  MobileAuthPasswordField,
+  MobileAuthSubmit,
+} from "@/components/auth/MobileAuthControls";
+import AppText from "@/components/ui/AppText";
+import { useTheme } from "@/hooks/use-theme";
+import { spacing } from "@/theme";
 import {
   getPhoneNumberError,
   getPhoneNumberResponseError,
 } from "@/utils/phoneValidation";
 import { getErrorMessages } from "@/app/services/api/client";
+import type { PasswordRecoveryUserType } from "@/utils/passwordRecovery";
 
 type LoginFieldErrors = {
   phoneNumber?: string;
@@ -22,19 +26,22 @@ type LoginFieldErrors = {
 
 interface MobileLoginFormProps {
   onSubmit: (phoneNumber: string, password: string) => Promise<void>;
-  portalStyle?: boolean;
   submitTitle?: string;
   showForgotPassword?: boolean;
   showRegistration?: boolean;
+  forgotPasswordUserType?: PasswordRecoveryUserType;
 }
 
 export default function MobileLoginForm({
   onSubmit,
-  portalStyle = false,
   submitTitle = "Sign in",
   showForgotPassword = true,
   showRegistration = true,
+  forgotPasswordUserType,
 }: MobileLoginFormProps) {
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
+  const passwordRef = useRef<TextInput>(null);
   const [phoneNumber, setPhoneNumber] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -42,6 +49,8 @@ export default function MobileLoginForm({
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
 
   async function handleSubmit() {
+    if (loading) return;
+
     setFormError("");
     setFieldErrors({});
 
@@ -68,7 +77,11 @@ export default function MobileLoginForm({
       const formMessages: string[] = [];
 
       messages.forEach((message) => {
-        if (/phone number|account found/i.test(message)) {
+        // the server gives one answer for an unknown phone and a wrong password (so it never
+        // reveals which numbers have an account): show it for the form, not on either field
+        if (/incorrect phone number or password/i.test(message)) {
+          formMessages.push(message);
+        } else if (/phone number/i.test(message)) {
           const phoneMessage = getPhoneNumberResponseError(message, "login");
           nextFieldErrors.phoneNumber = [nextFieldErrors.phoneNumber, phoneMessage]
             .filter(Boolean)
@@ -92,75 +105,66 @@ export default function MobileLoginForm({
 
   return (
     <View style={styles.form}>
-      <AppInput
-        floatingLabel={portalStyle}
-        compact={portalStyle}
-        containerStyle={portalStyle && styles.phoneSpacing}
-        autoComplete="username"
-        label="Phone number"
-        placeholder="077 123 4567"
-        placeholderTextColor={colors.text.tertiary}
-        keyboardType="phone-pad"
-        value={phoneNumber}
-        error={fieldErrors.phoneNumber}
-        onChangeText={(value) => {
-          setPhoneNumber(value);
-          setFieldErrors((current) => ({ ...current, phoneNumber: undefined }));
-        }}
-      />
+      <View style={styles.fields}>
+        <MobileAuthField
+          label="Phone number"
+          icon="phone-outline"
+          placeholder="Enter phone number"
+          keyboardType="phone-pad"
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => passwordRef.current?.focus()}
+          value={phoneNumber}
+          error={fieldErrors.phoneNumber}
+          onChangeText={(value) => {
+            setPhoneNumber(value);
+            setFieldErrors((current) => ({ ...current, phoneNumber: undefined }));
+          }}
+        />
 
-      <PasswordInput
-        floatingLabel={portalStyle}
-        compact={portalStyle}
-        autoComplete="current-password"
-        label="Password"
-        placeholder="Enter your password"
-        placeholderTextColor={colors.text.tertiary}
-        showLockIcon={false}
-        value={password}
-        visibilityButtonStyle={styles.visibilityButton}
-        containerStyle={showForgotPassword ? styles.passwordWithRecovery : undefined}
-        error={fieldErrors.password}
-        onChangeText={(value) => {
-          setPassword(value);
-          setFieldErrors((current) => ({ ...current, password: undefined }));
-        }}
-      />
+        <MobileAuthPasswordField
+          ref={passwordRef}
+          label="Password"
+          icon="lock-outline"
+          placeholder="Enter password"
+          returnKeyType="done"
+          submitBehavior="submit"
+          onSubmitEditing={handleSubmit}
+          value={password}
+          error={fieldErrors.password}
+          onChangeText={(value) => {
+            setPassword(value);
+            setFieldErrors((current) => ({ ...current, password: undefined }));
+          }}
+        />
+      </View>
 
       {showForgotPassword ? (
-        <Link href="/auth/change-password" asChild>
-          <Pressable style={StyleSheet.flatten([styles.linkTarget, styles.forgotPassword])}>
-            <AppText variant="bodySmall" style={styles.link}>
-              Forgot password?
-            </AppText>
-          </Pressable>
-        </Link>
+        <MobileAuthLink
+          href={
+            forgotPasswordUserType
+              ? {
+                  pathname: "/auth/forgot-password",
+                  params: { userType: forgotPasswordUserType },
+                }
+              : "/auth/forgot-password"
+          }
+          alignRight
+        >
+          Forgot password?
+        </MobileAuthLink>
       ) : null}
 
-      {formError ? (
-        <View style={styles.errorBox}>
-          <AppText variant="bodySmall" style={styles.error}>
-            {formError}
-          </AppText>
-        </View>
-      ) : null}
-
-      <AppButton
-        title={submitTitle}
-        onPress={handleSubmit}
-        loading={loading}
-        style={portalStyle ? styles.portalButton : undefined}
-        labelStyle={portalStyle ? styles.portalButtonLabel : styles.submitLabel}
-      />
+      <MobileAuthError message={formError} />
+      <MobileAuthSubmit title={submitTitle} loading={loading} onPress={handleSubmit} />
 
       {showRegistration ? (
-        <Link href="/auth/register" asChild>
-          <Pressable style={StyleSheet.flatten([styles.linkTarget, styles.register])}>
-            <AppText variant="bodySmall" style={styles.link}>
-              Register as an estate owner
-            </AppText>
-          </Pressable>
-        </Link>
+        <View style={styles.registerContainer}>
+          <AppText variant="bodySmall" style={[styles.registrationText, { color: palette.textSecondary }]}>
+            Estate Owner Registration?
+          </AppText>
+          <MobileAuthLink href="/auth/register">Create an account</MobileAuthLink>
+        </View>
       ) : null}
     </View>
   );
@@ -170,67 +174,9 @@ const styles = StyleSheet.create({
   form: {
     width: "100%",
   },
-
-  passwordWithRecovery: {
-    marginBottom: 0,
+  fields: { gap: spacing.md },
+  registerContainer: {
+    marginTop: spacing.sm,
   },
-
-  phoneSpacing: {
-    marginBottom: 12,
-  },
-
-  forgotPassword: {
-    alignSelf: "flex-end",
-    marginBottom: 8,
-  },
-
-  visibilityButton: {
-    width: 44,
-    height: 44,
-  },
-
-  portalButton: {
-    backgroundColor: "#1D6839",
-    borderRadius: 9,
-  },
-
-  portalButtonLabel: {
-    color: colors.white,
-    fontSize: 16,
-    fontWeight: "600",
-  },
-
-  submitLabel: {
-    fontSize: 16,
-    fontWeight: "600",
-  },
-
-  errorBox: {
-    backgroundColor: colors.errorBackground,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-
-  error: {
-    color: colors.error,
-  },
-
-  linkTarget: {
-    minWidth: 44,
-    minHeight: 44,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
-  register: {
-    alignSelf: "center",
-    marginTop: 16,
-  },
-
-  link: {
-    color: "#1D6839",
-    fontWeight: "700",
-  },
+  registrationText: { textAlign: "center" },
 });

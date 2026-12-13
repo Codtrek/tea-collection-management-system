@@ -22,6 +22,15 @@ export class DispatchSettingsService {
     private readonly repo: Repository<SystemSettingEntity>,
   ) {}
 
+  /** The factory's coordinates from Factory Setup (null until both are entered). */
+  async factoryLocation(): Promise<{ lat: number; lng: number } | null> {
+    const row = await this.repo.findOne({ where: { key: 'factoryProfile' } });
+    const v = (row?.value ?? {}) as { lat?: unknown; lng?: unknown };
+    return typeof v.lat === 'number' && typeof v.lng === 'number'
+      ? { lat: v.lat, lng: v.lng }
+      : null;
+  }
+
   /** Reads `system_settings.dispatch`, falling back per-field to the defaults. */
   async get(): Promise<DispatchSettings> {
     const row = await this.repo.findOne({ where: { key: 'dispatch' } });

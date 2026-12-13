@@ -63,24 +63,60 @@ test('grade rates: tomorrow by default, today warns, the same rates are refused,
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 })
 
-test('transport: one monthly charge per estate — not configured until set, previewed before publishing', async ({ page }) => {
+interface TransportView {
+  versions: { basis: string; firstMonth: string; status: string; neverApplied: boolean }[]
+  status: { configured: boolean }
+  firstVersionFrom: string | null
+}
+
+/** What the API says right now, so the test asserts the matching state on any database. */
+async function transportView(): Promise<TransportView> {
+  const login = await fetch(`${process.env.E2E_API_URL}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: process.env.E2E_USER, password: process.env.E2E_PASS }),
+  })
+  const { accessToken } = (await login.json()) as { accessToken: string }
+  const res = await fetch(`${process.env.E2E_API_URL}/admin/transport-rates`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  return (await res.json()) as TransportView
+}
+
+const coversMonth = (v: TransportView, month: string) =>
+  v.versions.some((r) => r.basis === 'fixed_month' && r.status !== 'cancelled' && r.firstMonth <= month)
+
+test('transport: one monthly charge per estate — "not configured" until set, previewed before publishing', async ({ page }) => {
   // the settlement pages compile on first visit in a fresh dev server
   test.setTimeout(90_000)
+  // the same behaviour is checked whether or not this database already has a monthly charge
+  const view = await transportView()
   await page.goto('/admin/factory-setup')
   await ready(page)
   await page.getByRole('tab', { name: 'Transport Rates' }).click()
-  await expect(page.getByText(/Transport: not configured\./).first()).toBeVisible()
+  if (view.status.configured) {
+    await expect(page.getByText(/Transport: not configured\./)).toHaveCount(0)
+  } else {
+    await expect(page.getByText(/Transport: not configured\./).first()).toBeVisible()
+  }
   // the seeded 42/km placeholder stays in history, marked never applied
-  await expect(page.getByText('Never applied').first()).toBeVisible()
-  await expect(page.getByText(/may start in a past month, back to July 2026/)).toBeVisible()
+  if (view.versions.some((r) => r.neverApplied)) await expect(page.getByText('Never applied').first()).toBeVisible()
+  // the one-time backdated first charge is offered only while none has been published
+  if (view.firstVersionFrom) await expect(page.getByText(/may start in a past month, back to \w+ \d{4}/)).toBeVisible()
   await page.getByLabel('Monthly transport charge per estate (Rs.)').fill('5000')
   await expect(page.getByText(/Last month \(\w+ \d{4}\) this would have charged/)).toBeVisible()
   await page.getByRole('button', { name: 'Discard' }).click()
+
   await page.goto('/estates/settlements/process?month=2026-07')
   await page.locator('main h1').first().waitFor({ timeout: 60_000 })
   await ready(page)
-  await expect(page.getByText(/Transport: not configured\./)).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Process \d+ Settlements$/ })).toBeDisabled()
+  if (coversMonth(view, '2026-07')) {
+    // a charge covers July: no estate is blocked for transport
+    await expect(page.getByText(/Transport: not configured\./)).toHaveCount(0)
+  } else {
+    await expect(page.getByText(/Transport: not configured\./)).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Process \d+ Settlements$/ })).toBeDisabled()
+  }
 })
 
 test('Item Prices: one price list, versioned, with purchase cost beside it', async ({ page }) => {

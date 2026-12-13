@@ -119,6 +119,12 @@ export class IdentityThrottlerGuard extends ThrottlerGuard {
       return `identity:${throttlerName}:ip:${tracker.ip}`;
     }
 
+    // Self-registration per client IP only — never per phone / NIC, or a new number would get a
+    // fresh bucket (auth/register-throttle.ts).
+    if (throttlerName === 'register') {
+      return `identity:register:ip:${tracker.ip}`;
+    }
+
     // Login/registration account protection.
     if (throttlerName === 'auth') {
       if (tracker.accountHash) {

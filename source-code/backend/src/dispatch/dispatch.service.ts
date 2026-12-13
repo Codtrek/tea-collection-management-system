@@ -8,7 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Between, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
 import { EstateEntity } from '../estates/estate.entity';
@@ -28,7 +28,6 @@ import {
   freshnessOf,
   localDate,
   localTime,
-  orderStops,
   round1,
   windowIncludes,
   type PublicAssignment,
@@ -40,6 +39,9 @@ import {
   type PublicMissedCheckin,
 } from './dispatch-map';
 import { PositionCacheService } from './position-cache.service';
+import { DayStopsService } from './day-stops.service';
+import { stopCountsOf } from './day-stops';
+import { centreOf } from './dispatch-map';
 import { RouteAssignmentEntity } from './route-assignment.entity';
 import { RouteLoadService } from './route-load.service';
 import {
@@ -89,6 +91,7 @@ export class DispatchService {
     private readonly ranking: CandidateRankingService,
     private readonly directory: AgentDirectoryService,
     private readonly cache: PositionCacheService,
+    private readonly dayStops: DayStopsService,
     private readonly notifier: DispatchNotifier,
     private readonly settings: DispatchSettingsService,
     private readonly audit: AuditService,
@@ -110,11 +113,10 @@ export class DispatchService {
     const isToday = date === localDate(now);
     await this.resolver.expireStale(now);
 
-    const [agents, routeRows, estateRows, dayRows, allAssignments, schedules] =
+    const [agents, routeRows, dayRows, allAssignments, schedules] =
       await Promise.all([
         this.directory.all(),
         this.routes.find(),
-        this.estates.find(),
         this.dayStatus.find({ where: { day: date } }),
         this.assignments.find(),
         this.schedule.allSchedules(),
@@ -156,6 +158,14 @@ export class DispatchService {
       }
     }
 
+    // the date's stops on every route that runs (records + fertilizer deliveries, day-stops.ts):
+    // progress, "Completed" and the map all read these
+    const dayStops = await this.dayStops.forRoutes(
+      routeRows.filter((r) => runs(r.id)).map((r) => r.id),
+      date,
+    );
+    const countsOf = (routeId: number) =>
+      stopCountsOf(dayStops.get(routeId) ?? []);
     const boardAgents: PublicBoardAgent[] = [];
     for (const agent of agents) {
       const day = dayByAgent.get(agent.agentId);
@@ -165,12 +175,12 @@ export class DispatchService {
       let done = 0;
       let total = 0;
       for (const rid of mine) {
-        const c = await this.load.stopCounts(rid, date);
+        const c = countsOf(rid);
         done += c.done;
         total += c.total;
       }
       const kg = await this.load.kgCollectedToday(agent.agentId, date);
-      const position = await this.lastKnownPosition(agent.agentId);
+      const position = await this.positionOn(agent.agentId, date);
       const fresh = freshnessOf(
         position ? new Date(position.recordedAt) : null,
         now,
@@ -217,34 +227,21 @@ export class DispatchService {
         lastSeen: position?.recordedAt ?? null,
         freshness: fresh.level,
         ageMin: fresh.ageMin,
-        position: position ? { lat: position.lat, lng: position.lng } : null,
+        position: position
+          ? {
+              lat: position.lat,
+              lng: position.lng,
+              accuracyM: position.accuracyM,
+            }
+          : null,
       });
     }
 
-    const routeCounts = new Map(
-      await Promise.all(
-        routeRows
-          .filter((r) => runs(r.id))
-          .map(
-            async (r) =>
-              [r.id, await this.load.stopCounts(r.id, date)] as const,
-          ),
-      ),
-    );
     const boardRoutes: PublicBoardRoute[] = routeRows.map((r) => {
       const res = resolved.get(r.id) ?? null;
-      const counts = routeCounts.get(r.id);
       const scheduled = runs(r.id);
-      const stops = orderStops(
-        estateRows
-          .filter((e) => e.routeId === r.id && e.lat !== null && e.lng !== null)
-          .map((e) => ({
-            estateId: e.id,
-            name: e.name,
-            lat: Number(e.lat),
-            lng: Number(e.lng),
-          })),
-      );
+      const stops = dayStops.get(r.id) ?? [];
+      const counts = countsOf(r.id);
       return {
         routeId: r.id,
         name: r.name ?? `Route ${r.id}`,
@@ -253,8 +250,8 @@ export class DispatchService {
         agentId: res?.agentId ?? null,
         agentName: res ? (agentName.get(res.agentId) ?? null) : null,
         covered: res?.covering ?? false,
-        stopsDone: counts?.done ?? 0,
-        stopsTotal: counts?.total ?? 0,
+        stopsDone: counts.done,
+        stopsTotal: counts.total,
         stops,
       };
     });
@@ -286,6 +283,7 @@ export class DispatchService {
       agents: boardAgents,
       routes: boardRoutes,
       coverRequests,
+      mapCentre: await this.mapCentre(),
       missedCheckins: isToday
         ? await this.missedCheckins(now, {
             agents,
@@ -367,13 +365,51 @@ export class DispatchService {
   }
 
   /** Latest fix: cache first (Redis / in-process), else the newest ping in Postgres. */
-  private async lastKnownPosition(
+  /** The factory's coordinates if Factory Setup has them, else the middle of the active estates. */
+  private async mapCentre(): Promise<PublicBoard['mapCentre']> {
+    const factory = await this.settings.factoryLocation();
+    if (factory) return { ...factory, source: 'factory' };
+    const centre = centreOf(
+      (await this.estates.find())
+        .filter(
+          (e) => e.status === 'active' && e.lat !== null && e.lng !== null,
+        )
+        .map((e) => ({ lat: Number(e.lat), lng: Number(e.lng) })),
+    );
+    return centre ? { ...centre, source: 'estates' } : null;
+  }
+
+  /**
+   * The latest fix recorded ON `date` (factory time) — never an earlier day's, so an agent last
+   * seen yesterday has no position today ("No location today"). Positions are never invented.
+   */
+  private async positionOn(
     agentId: number,
-  ): Promise<{ lat: number; lng: number; recordedAt: string } | null> {
+    date: string,
+  ): Promise<{
+    lat: number;
+    lng: number;
+    recordedAt: string;
+    accuracyM: number | null;
+  } | null> {
+    // the cache holds the newest fix; use it when it is from `date`, else ask the history
     const cached = await this.cache.getLatest(agentId);
-    if (cached) return cached;
+    if (cached && localDate(new Date(cached.recordedAt)) === date) {
+      return {
+        lat: cached.lat,
+        lng: cached.lng,
+        recordedAt: cached.recordedAt,
+        accuracyM: cached.accuracyM ?? null,
+      };
+    }
     const row = await this.pings.findOne({
-      where: { agentId },
+      where: {
+        agentId,
+        recordedAt: Between(
+          new Date(`${date}T00:00:00+05:30`),
+          new Date(`${date}T23:59:59.999+05:30`),
+        ),
+      },
       order: { recordedAt: 'DESC' },
     });
     return row
@@ -381,6 +417,7 @@ export class DispatchService {
           lat: Number(row.lat),
           lng: Number(row.lng),
           recordedAt: row.recordedAt.toISOString(),
+          accuracyM: row.accuracyM !== null ? Number(row.accuracyM) : null,
         }
       : null;
   }

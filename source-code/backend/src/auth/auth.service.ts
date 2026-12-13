@@ -1,5 +1,7 @@
 import {
   ConflictException,
+  BadRequestException,
+  ForbiddenException,
   Injectable,
   Optional,
   UnauthorizedException,
@@ -20,7 +22,9 @@ import { UsersService } from '../users/users.service';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { signAgentToken } from './agent-session';
 import type { JwtPayload } from './jwt-payload.interface';
+import type { RegisterEstateManagerDto } from './dto/register-estate-manager.dto';
 import { toAppRole, toPortalRole, type AppRole } from './role-map';
+import { assertFactoryOpen } from './session-check';
 
 export interface PublicUser {
   id: string;
@@ -51,6 +55,23 @@ export interface LoginResult {
 export const LOCKOUT_THRESHOLD = 5;
 export const LOCKOUT_MINUTES = 15;
 
+/**
+ * The one answer for an unknown phone AND a wrong password, on every sign-in (portal, mobile,
+ * agent), so the response never tells whether a number has an account. Messages given only after
+ * a correct password (suspended, no profile, wrong app) are unchanged; so is the lockout.
+ */
+export const SIGN_IN_FAILED = 'Incorrect phone number or password.';
+
+/** The one answer when a phone or NIC is already registered (POST /auth/mobile/register). */
+export const REGISTER_FAILED =
+  "We couldn't complete registration. If you already have an account, sign in or contact the factory.";
+
+/**
+ * Compared against when the phone has no account, so an unknown number costs the same bcrypt work
+ * as a wrong password (cost 10, like every stored hash) and answers in the same time.
+ */
+const DUMMY_HASH = bcrypt.hashSync(`no-account-${Math.random()}`, 10);
+
 export function lockedMinutesLeft(
   user: Pick<User, 'locked_until'>,
   now: Date,
@@ -64,6 +85,11 @@ export interface AgentLoginResult {
   accessToken: string;
   agent: { id: number; name: string; phone: string; role: string };
   /** true while the one-time temporary password is still in use — the app must force a change */
+  mustChangePassword: boolean;
+}
+
+export interface AgentSessionResult {
+  agent: { id: number; name: string; phone: string; role: string };
   mustChangePassword: boolean;
 }
 
@@ -113,7 +139,7 @@ export class AuthService {
         );
       }
       await this.usersService.setLoginFailures(user.id, failures, null);
-      throw new UnauthorizedException('The password is incorrect.');
+      throw new UnauthorizedException(SIGN_IN_FAILED);
     }
     if ((user.failed_login_count ?? 0) > 0 || user.locked_until) {
       await this.usersService.setLoginFailures(user.id, 0, null);
@@ -124,9 +150,9 @@ export class AuthService {
     const user = await this.usersService.findByPhone(phone);
 
     if (!user) {
-      throw new UnauthorizedException(
-        'No account found with this phone number.',
-      );
+      // the same bcrypt work and the same answer as a wrong password
+      await bcrypt.compare(password, DUMMY_HASH);
+      throw new UnauthorizedException(SIGN_IN_FAILED);
     }
 
     return this.loginWithUser(user, password);
@@ -145,17 +171,19 @@ export class AuthService {
     const user = await this.usersService.findByPhone(phone);
 
     if (!user) {
-      throw new UnauthorizedException(
-        'No account found with this phone number.',
-      );
+      // the same bcrypt work and the same answer as a wrong password
+      await bcrypt.compare(password, DUMMY_HASH);
+      throw new UnauthorizedException(SIGN_IN_FAILED);
     }
 
-    // Allow only the three roles supported by the mobile app.
+    // Allow only the three roles supported by the mobile app — told only to someone with the
+    // right password, so the answer never reveals which kind of account a number has.
     if (
       user.role !== 'estate_owner' &&
       user.role !== 'estate_manager' &&
       user.role !== 'collection_agent'
     ) {
+      await this.verifyPassword(user, password);
       throw new UnauthorizedException(
         'This account does not have a mobile dashboard.',
       );
@@ -172,6 +200,28 @@ export class AuthService {
 
 
 
+  async requireEstateOwner(token: string | null) {
+    if (!token) throw new UnauthorizedException();
+    const actor = await this.jwtService.verifyAsync<JwtPayload>(token).catch(() => {
+      throw new UnauthorizedException();
+    });
+    const ownerId = Number(actor.sub);
+    if (!Number.isSafeInteger(ownerId) || ownerId < 1) throw new UnauthorizedException();
+    if (actor.role !== 'Estate Owner') throw new ForbiddenException();
+    const owner = await this.usersService.findById(ownerId);
+    if (owner?.role !== 'estate_owner' || owner.status !== 'active') throw new ForbiddenException();
+    return ownerId;
+  }
+
+  async registerEstateManager(token: string | null, dto: RegisterEstateManagerDto) {
+    const ownerId = await this.requireEstateOwner(token);
+    if (dto.dateOfBirth > new Date().toISOString().slice(0, 10)) {
+      throw new BadRequestException('Date of birth cannot be in the future.');
+    }
+    const hash = await bcrypt.hash(dto.password, 10);
+    return this.usersService.createEstateManager(ownerId, dto, hash);
+  }
+
   async register(
     name: string,
     phone: string,
@@ -182,13 +232,10 @@ export class AuthService {
       this.usersService.findByPhone(phone),
       this.usersService.findByNic(nic),
     ]);
-    if (existingPhone) {
-      throw new ConflictException(
-        'An account already exists for this phone number.',
-      );
-    }
-    if (existingNic) {
-      throw new ConflictException('An account already exists for this NIC.');
+    // one answer for a phone and a NIC already registered, so the form can't be used to find
+    // out which numbers have accounts (an open, public endpoint)
+    if (existingPhone || existingNic) {
+      throw new ConflictException(REGISTER_FAILED);
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
@@ -216,9 +263,8 @@ export class AuthService {
   }
 
   /**
-   * Mobile sign-in for collection agents (phone + password). Issues an AGENT-role
-   * token that the portal API refuses; only `/dispatch/me/*` accepts it.
-   * This is needed only if you want to retain the separate /auth/agent/login endpoint for collector-login.tsx.
+   * Direct agent sign-in endpoint for clients that authenticate agents separately.
+   * The mobile app uses mobileLogin() to choose the correct session by account role.
    */
   
   
@@ -237,12 +283,48 @@ export class AuthService {
     const user = await this.usersService.findByPhone(phone);
 
     if (!user) {
-      throw new UnauthorizedException(
-        'No account found with this phone number.',
-      );
+      // the same bcrypt work and the same answer as a wrong password
+      await bcrypt.compare(password, DUMMY_HASH);
+      throw new UnauthorizedException(SIGN_IN_FAILED);
     }
 
     return this.agentLoginWithUser(user, password);
+  }
+
+  async agentSession(userId: number): Promise<AgentSessionResult> {
+    const user = await this.usersService.findById(userId);
+    if (!user || user.role !== 'collection_agent') {
+      throw new UnauthorizedException(
+        'This account is not a collection agent.',
+      );
+    }
+    if (user.status !== 'active') {
+      throw new ForbiddenException({
+        code: 'AGENT_SESSION_INVALID',
+        message: 'This login has been suspended. Contact your factory.',
+      });
+    }
+
+    const [agent, role] = await Promise.all([
+      this.agentDirectory.byUserId(userId),
+      this.agentDirectory.roleByUserId(userId),
+    ]);
+    if (!agent || !role) {
+      throw new ForbiddenException({
+        code: 'AGENT_SESSION_INVALID',
+        message: 'This account is not an active collection agent.',
+      });
+    }
+
+    return {
+      agent: {
+        id: agent.agentId,
+        name: agent.name,
+        phone: user.phone,
+        role,
+      },
+      mustChangePassword: user.must_change_password,
+    };
   }
 
 
@@ -264,7 +346,7 @@ export class AuthService {
   ): Promise<LoginResult> {
     await this.verifyPassword(user, password);
 
-    if (user.status === 'suspended') {
+    if (user.status !== 'active') {
       throw new UnauthorizedException(
         'This account has been suspended. Contact an administrator.',
       );
@@ -349,7 +431,7 @@ export class AuthService {
   ): Promise<AgentLoginResult> {
     await this.verifyPassword(user, password);
 
-    if (user.status === 'suspended') {
+    if (user.status !== 'active') {
       throw new UnauthorizedException(
         'This account has been suspended. Contact your factory.',
       );
@@ -366,6 +448,10 @@ export class AuthService {
         'This account is not a collection agent.',
       );
     }
+    // no token for an agent whose factory is missing or not open (Multi-Factory step 2)
+    assertFactoryOpen(
+      (await this.usersService.getProfile(user.id))?.factoryRef ?? null,
+    );
 
     await this.usersService.markLogin(user.id);
 
@@ -555,6 +641,8 @@ export class AuthService {
         'No employee profile found for this account.',
       );
     }
+    // no token for staff whose factory is missing or not open (Multi-Factory step 2)
+    assertFactoryOpen(profile.factoryRef ?? null);
     // Server-driven permissions: the role's map from `role_permissions`. Empty
     // if unseeded — the portal falls back to its DEFAULT_PERMISSIONS constant.
     const permRows = await this.permissionRepo.find({ where: { role } });

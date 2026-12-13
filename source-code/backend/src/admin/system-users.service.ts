@@ -11,10 +11,10 @@ import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { FACTORY_DB_ROLES, toDbRole, toPortalRole } from '../auth/role-map';
+import { actorFactoryId } from '../auth/session-check';
 import { EmployeeEntity } from '../employees/employee.entity';
 import { isAgentRole } from '../employees/employee-roles';
 import { FactoryEmployee } from '../users/factory-employee.entity';
-import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 import {
   formatUserId,
@@ -220,13 +220,9 @@ export class SystemUsersService {
     const passwordHash = await bcrypt.hash(temporaryPassword, BCRYPT_COST);
     const dbRole = toDbRole(dto.role);
 
+    // the new login joins the Administrator's own factory (never "the first factory")
+    const factory = actorFactoryId(actor);
     const user = await this.userRepo.manager.transaction(async (m) => {
-      const factory =
-        profiles.find((p) => p.user_id === actor.sub)?.factory_id ??
-        (
-          await m.getRepository(Factory).find({ take: 1, order: { id: 'ASC' } })
-        )[0]?.id;
-      if (!factory) throw new ConflictException('No factory is set up yet.');
       const saved = await m.getRepository(User).save(
         m.getRepository(User).create({
           phone,

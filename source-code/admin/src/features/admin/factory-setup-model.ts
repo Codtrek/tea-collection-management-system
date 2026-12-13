@@ -78,3 +78,28 @@ export function transportMonthOptions(nextMonth: string, firstVersionFrom: strin
   for (let i = 0; i < 24; i += 1) out.push(addMonths(nextMonth, i))
   return out
 }
+
+/** Sri Lanka's bounding box (mirrors the server's SRI_LANKA_BOUNDS). */
+export const SRI_LANKA = { latMin: 5.85, latMax: 9.9, lngMin: 79.5, lngMax: 81.95 }
+
+/**
+ * The factory location typed in General Info: both empty (fine — not set), or both decimal
+ * degrees inside Sri Lanka. Returns the parsed point, or the reason it can't be saved.
+ */
+export function parseFactoryLocation(
+  latText: string,
+  lngText: string,
+): { ok: true; point: { lat: number; lng: number } | null } | { ok: false; error: string } {
+  const la = latText.trim()
+  const ln = lngText.trim()
+  if (!la && !ln) return { ok: true, point: null }
+  if (!la || !ln) return { ok: false, error: 'Enter both latitude and longitude, or leave both empty' }
+  const lat = Number(la)
+  const lng = Number(ln)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { ok: false, error: 'Use decimal degrees, e.g. 6.9697 and 80.7891' }
+  const b = SRI_LANKA
+  if (lat < b.latMin || lat > b.latMax || lng < b.lngMin || lng > b.lngMax) {
+    return { ok: false, error: 'That point is outside Sri Lanka' }
+  }
+  return { ok: true, point: { lat, lng } }
+}

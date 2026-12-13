@@ -1,23 +1,23 @@
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useState } from "react";
-import { Image, StyleSheet, View, Platform, Pressable } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
-import { Link, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 
+import { getAuthPalette } from "@/components/auth/authTheme";
 import {
-  Screen,
-  AppText,
-  AppInput,
-  PasswordInput,
-  PasswordStrengthMeter,
-  AppButton,
-} from "@/components/ui";
-
-import { colors } from "@/theme/colors";
-import { spacing } from "@/theme/spacing";
+  MobileAuthError,
+  MobileAuthField,
+  MobileAuthLink,
+  MobileAuthPasswordField,
+  MobileAuthSubmit,
+} from "@/components/auth/MobileAuthControls";
+import MobileLoginScreen, { AuthScrollGroup } from "@/components/auth/MobileLoginScreen";
+import AppText from "@/components/ui/AppText";
+import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
+import { useTheme } from "@/hooks/use-theme";
+import { spacing } from "@/theme";
 import { register } from "../services/api/auth.api";
-import { getErrorMessages } from "../services/api/client";
-import BrandLogo from "@/assets/brand/logo&wordmark/png/FullLogoWhite.png";
+import { ApiError, getErrorMessages } from "../services/api/client";
 import {
   getPhoneNumberError,
   getPhoneNumberResponseError,
@@ -33,7 +33,8 @@ type RegisterFieldErrors = {
 
 export default function SignUpScreen() {
   const router = useRouter();
-  const { top, bottom } = useSafeAreaInsets();
+  const { isDark } = useTheme();
+  const palette = getAuthPalette(isDark);
   const [name, setName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [NIC, setNIC] = useState("");
@@ -41,6 +42,8 @@ export default function SignUpScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [confirmPasswordTouched, setConfirmPasswordTouched] = useState(false);
   const [passwordFocused, setPasswordFocused] = useState(false);
+  const [passwordFocusTick, setPasswordFocusTick] = useState(0);
+  const [confirmPasswordFocusTick, setConfirmPasswordFocusTick] = useState(0);
   const [formError, setFormError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
   const [loading, setLoading] = useState(false);
@@ -94,7 +97,7 @@ export default function SignUpScreen() {
     try {
       setLoading(true);
 
-      await register(
+      const { accessToken, user } = await register(
         name,
         normalizedPhoneNumber,
         normalizedNIC,
@@ -102,11 +105,17 @@ export default function SignUpScreen() {
         confirmPassword
       );
 
+      // the account is active at once: keep the session, as sign-in does, so the owner home can
+      // load their estates
+      await persistSession(accessToken, user);
       router.replace("/(estate-owner)/home");
-
-      // TODO:
-      // Navigate to login or show success message
     } catch (error) {
+      // too many sign-ups from this network (the server allows 5 an hour per address)
+      if (error instanceof ApiError && error.status === 429) {
+        setFieldErrors({});
+        setFormError("Too many sign-up attempts from this network. Please try again later.");
+        return;
+      }
       const messages = getErrorMessages(error, "Unable to register.");
       const nextFieldErrors: RegisterFieldErrors = {};
       const formMessages: string[] = [];
@@ -114,6 +123,13 @@ export default function SignUpScreen() {
       messages.forEach((message) => {
         const normalizedMessage = message.toLowerCase();
         let field: keyof RegisterFieldErrors | undefined;
+
+        // the server's one answer when a phone or NIC is already registered (it never says
+        // which): show it for the form, not on either field
+        if (/couldn.t complete registration/.test(normalizedMessage)) {
+          formMessages.push(message);
+          return;
+        }
 
         if (/phone/.test(normalizedMessage)) {
           field = "phoneNumber";
@@ -148,93 +164,85 @@ export default function SignUpScreen() {
   }
 
   return (
-    <Screen
-      scroll
-      keyboardShouldPersistTaps="handled"
-      automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-      style={[styles.screen, { paddingTop: top + spacing.lg, paddingBottom: bottom + spacing.lg }]}
+    <MobileLoginScreen
+      title="Create account"
+      subtitle="Set up your Harboost estate owner account."
+      headerAlignment="left"
     >
-      <View style={styles.page}>
-        <Image source={BrandLogo} accessibilityLabel="Harboost" style={styles.logo} resizeMode="contain" />
-        <View style={styles.card}>
+      <View style={styles.fields}>
+        <MobileAuthField
+          label="Full name"
+          icon="account-outline"
+          placeholder="Kasun Perera"
+          autoComplete="name"
+          textContentType="name"
+          maxLength={32}
+          value={name}
+          error={fieldErrors.name}
+          onChangeText={(value) => {
+            setName(value);
+            setFieldErrors((current) => ({ ...current, name: undefined }));
+          }}
+        />
 
+        <MobileAuthField
+          label="Phone number"
+          icon="phone-outline"
+          placeholder="077 123 4567"
+          keyboardType="phone-pad"
+          autoComplete="tel"
+          textContentType="telephoneNumber"
+          value={phoneNumber}
+          error={fieldErrors.phoneNumber}
+          onChangeText={(value) => {
+            setPhoneNumber(value);
+            setFieldErrors((current) => ({ ...current, phoneNumber: undefined }));
+          }}
+        />
 
-          <AppInput
-            floatingLabel
-            placeholderTextColor={colors.text.tertiary}
-            label="Full name"
-            placeholder="Kasun Perera"
-            autoComplete="name"
-            textContentType="name"
-            maxLength={32}
-            value={name}
-            error={fieldErrors.name}
-            onChangeText={(value) => {
-              setName(value);
-              setFieldErrors((current) => ({ ...current, name: undefined }));
-            }}
-          />
+        <MobileAuthField
+          label="NIC number"
+          icon="card-account-details-outline"
+          placeholder="Enter your NIC"
+          keyboardType="default"
+          autoCapitalize="characters"
+          value={NIC}
+          helperText="Enter 12 digits, or 9 digits followed by V or X."
+          error={fieldErrors.NIC}
+          onChangeText={(text) => {
+            setNIC(text.toUpperCase());
+            setFieldErrors((current) => ({ ...current, NIC: undefined }));
+          }}
+        />
 
-          <AppInput
-            floatingLabel
-            placeholderTextColor={colors.text.tertiary}
-            label="Phone number"
-            placeholder="077 123 4567"
-            keyboardType="phone-pad"
-            autoComplete="tel"
-            textContentType="telephoneNumber"
-            value={phoneNumber}
-            error={fieldErrors.phoneNumber}
-            onChangeText={(value) => {
-              setPhoneNumber(value);
-              setFieldErrors((current) => ({ ...current, phoneNumber: undefined }));
-            }}
-          />
-
-          <AppInput
-            floatingLabel
-            placeholderTextColor={colors.text.tertiary}
-            label="NIC number"
-            placeholder="Enter your NIC"
-            keyboardType="default"
-            autoCapitalize="characters"
-            value={NIC}
-            helperText="Enter 12 digits, or 9 digits followed by V or X."
-            helperTextStyle={styles.helperText}
-            error={fieldErrors.NIC}
-            onChangeText={(text) => {
-              setNIC(text.toUpperCase());
-              setFieldErrors((current) => ({ ...current, NIC: undefined }));
-            }}
-          />
-
-          <PasswordInput
-            floatingLabel
-            showLockIcon={false}
-            placeholderTextColor={colors.text.tertiary}
+        <AuthScrollGroup focusTrigger={passwordFocusTick} style={styles.passwordGroup}>
+          <MobileAuthPasswordField
             label="Password"
+            icon="lock-outline"
             placeholder="Create a password"
             autoComplete="new-password"
             textContentType="newPassword"
             value={password}
             helperText="At least 8 characters"
-            helperTextStyle={styles.helperText}
             error={fieldErrors.password}
             onChangeText={(value) => {
               setPassword(value);
               setFieldErrors((current) => ({ ...current, password: undefined }));
             }}
-            onFocus={() => setPasswordFocused(true)}
+            onFocus={() => {
+              setPasswordFocused(true);
+              setPasswordFocusTick((count) => count + 1);
+            }}
             onBlur={() => setPasswordFocused(false)}
           />
 
           {passwordFocused ? <PasswordStrengthMeter password={password} /> : null}
+        </AuthScrollGroup>
 
-          <PasswordInput
-            floatingLabel
-            showLockIcon={false}
-            placeholderTextColor={colors.text.tertiary}
+        <AuthScrollGroup focusTrigger={confirmPasswordFocusTick} topOffset={24}>
+          <MobileAuthPasswordField
             label="Confirm password"
+            icon="lock-outline"
             placeholder="Re-enter your password"
             autoComplete="new-password"
             textContentType="newPassword"
@@ -242,6 +250,7 @@ export default function SignUpScreen() {
             error={fieldErrors.confirmPassword ?? (
               confirmPasswordTouched && passwordsMismatch ? "Passwords do not match" : undefined
             )}
+            onFocus={() => setConfirmPasswordFocusTick((count) => count + 1)}
             onBlur={() => {
               if (confirmPassword) setConfirmPasswordTouched(true);
             }}
@@ -250,131 +259,25 @@ export default function SignUpScreen() {
               setFieldErrors((current) => ({ ...current, confirmPassword: undefined }));
             }}
           />
-
-          {formError ? (
-            <View style={styles.errorBox}>
-              <AppText variant="bodySmall" style={styles.error}>
-                {formError}
-              </AppText>
-            </View>
-          ) : null}
-
-          <AppButton
-            title="Create account"
-            onPress={handleRegister}
-            loading={loading}
-            style={styles.submitButton}
-            labelStyle={styles.submitLabel}
-          />
-
-          <View style={styles.signinContainer}>
-            <AppText variant="bodySmall" style={styles.mutedText}>
-              Already have an account?
-            </AppText>
-            <Link href="/auth/login" asChild>
-              <Pressable style={styles.signinLink}>
-                <AppText variant="bodySmall" style={styles.link}>
-                  Sign in
-                </AppText>
-              </Pressable>
-            </Link>
-          </View>
-        </View>
+        </AuthScrollGroup>
       </View>
-    </Screen>
+
+      <MobileAuthError message={formError} />
+      <MobileAuthSubmit title="Create account" loading={loading} onPress={handleRegister} />
+
+      <View style={styles.signinContainer}>
+        <AppText variant="bodySmall" style={[styles.signinPrompt, { color: palette.textSecondary }]}>
+          Already have an account?
+        </AppText>
+        <MobileAuthLink href="/auth/login">Sign in</MobileAuthLink>
+      </View>
+    </MobileLoginScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flexGrow: 1,
-    width: "100%",
-    maxWidth: "100%",
-    backgroundColor: "#103D26",
-    justifyContent: "center",
-    paddingHorizontal: 20,
-  },
-
-  page: {
-    width: "100%",
-    maxWidth: 440,
-    alignSelf: "center",
-  },
-
-  card: {
-    backgroundColor: colors.white,
-    borderRadius: 22,
-    padding: spacing.lg,
-  },
-
-  logo: {
-    width: 198,
-    height: 44,
-    alignSelf: "center",
-    marginBottom: spacing.lg,
-  },
-
-  title: {
-    color: colors.text.primary,
-    marginBottom: spacing.lg,
-    fontSize: 28,
-    lineHeight: 34,
-    width: "100%",
-  },
-
-  helperText: {
-    color: colors.text.secondary,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-
-  submitButton: {
-    backgroundColor: "#1D6839",
-    borderRadius: 9,
-  },
-
-  submitLabel: {
-    color: colors.white,
-    fontSize: 16,
-    fontWeight: "600",
-  },
-
-  errorBox: {
-    backgroundColor: colors.errorBackground,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-
-  error: {
-    color: colors.error,
-  },
-
-  signinContainer: {
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 4,
-    marginTop: 12,
-  },
-
-  signinLink: {
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.xs,
-  },
-
-  link: {
-    color: "#1D6839",
-    fontWeight: "700",
-  },
-
-  mutedText: {
-    color: colors.text.secondary,
-  },
-
+  fields: { gap: spacing.md, marginBottom: spacing.sm },
+  passwordGroup: { gap: spacing.md },
+  signinContainer: { marginTop: spacing.sm },
+  signinPrompt: { textAlign: "center" },
 });

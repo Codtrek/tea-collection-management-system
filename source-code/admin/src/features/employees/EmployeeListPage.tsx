@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useUrlSearch } from '@/hooks/useUrlSearch'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Eye, Pencil, UserX, Users, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -30,7 +31,8 @@ export function EmployeeListPage() {
   const queryClient = useQueryClient()
   const canManage = can('employees', 'approve') // Add / Edit / Deactivate are Administrator-only (§8.1.5)
 
-  const [search, setSearch] = useState('')
+  // in the URL (?q=), so the global search's "View all" lands here filtered
+  const [search, setSearch] = useUrlSearch()
   const [role, setRole] = useState('')
   const [status, setStatus] = useState('')
   const [deactivating, setDeactivating] = useState<Employee | null>(null)
