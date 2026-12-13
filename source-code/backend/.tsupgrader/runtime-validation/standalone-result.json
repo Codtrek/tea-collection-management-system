@@ -1,0 +1,114 @@
+{
+  "planHash": "07fb07722253666820cbba7f04deca61fe57f1678862863fcd7d684d78e6c806",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-05T15:15:33.0780900Z",
+  "retryCount": 3,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 0,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "backend-build",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E backend@0.0.1 build\r\n\u003E nest build\r\n\r\n",
+        "durationMs": 8436
+      },
+      {
+        "name": "focused-auth-tests",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E backend@0.0.1 test\r\n\u003E jest --runInBand src/auth/password-reset.service.spec.ts src/auth/auth.mobile.controller.spec.ts src/auth/auth.service.spec.ts src/collections/collection-requests/collection-request.controller.spec.ts src/users/users.service.spec.ts src/auth/session-check.spec.ts src/auth/agent-session.spec.ts\r\n\r\n\u001B[31m[Nest] 20228  - \u001B[39m12/05/2026, 8:45:25 PM \u001B[31m  ERROR\u001B[39m \u001B[38;5;3m[PasswordResetService] \u001B[39m\u001B[31mRedis issue OTP failed during password reset: redis down\u001B[39m\r\n\u001B[31m[Nest] 20228  - \u001B[39m12/05/2026, 8:45:25 PM \u001B[31m  ERROR\u001B[39m \u001B[38;5;3m[PasswordResetService] \u001B[39m\u001B[31mRedis check availability failed during password reset: redis down\u001B[39m\r\n\u001B[31m[Nest] 20228  - \u001B[39m12/05/2026, 8:45:25 PM \u001B[31m  ERROR\u001B[39m \u001B[38;5;3m[PasswordResetService] \u001B[39m\u001B[31mRedis read OTP failed during password reset: redis down\u001B[39m\r\n\u001B[31m[Nest] 20228  - \u001B[39m12/05/2026, 8:45:25 PM \u001B[31m  ERROR\u001B[39m \u001B[38;5;3m[PasswordResetService] \u001B[39m\u001B[31mRedis read reset grant failed during password reset: redis down\u001B[39m\r\n\r\nTest Suites: 7 passed, 7 total\r\nTests:       63 passed, 63 total\r\nSnapshots:   0 total\r\nTime:        7.024 s, estimated 11 s\r\nRan all test suites matching src/auth/password-reset.service.spec.ts|src/auth/auth.mobile.controller.spec.ts|src/auth/auth.service.spec.ts|src/collections/collection-requests/collection-request.controller.spec.ts|src/users/users.service.spec.ts|src/auth/session-check.spec.ts|src/auth/agent-session.spec.ts.\r\n",
+        "durationMs": 8068,
+        "testResults": {
+          "testFramework": "jest",
+          "runnerDetectedFrom": "package_json",
+          "testsTotal": 63,
+          "testsPassed": 63,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": false
+        }
+      },
+      {
+        "name": "focused-auth-lint",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "",
+        "durationMs": 6290
+      }
+    ],
+    "executions": [
+      {
+        "source": "backend-build",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "build"
+        ],
+        "cwd": "D:\\ucsc\\ucsc third year\\first sem\\industry project\\project_repo\\tea-collection-management-system\\source-code\\backend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "focused-auth-tests",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "test",
+          "--",
+          "--runInBand",
+          "src/auth/password-reset.service.spec.ts",
+          "src/auth/auth.mobile.controller.spec.ts",
+          "src/auth/auth.service.spec.ts",
+          "src/collections/collection-requests/collection-request.controller.spec.ts",
+          "src/users/users.service.spec.ts",
+          "src/auth/session-check.spec.ts",
+          "src/auth/agent-session.spec.ts"
+        ],
+        "cwd": "D:\\ucsc\\ucsc third year\\first sem\\industry project\\project_repo\\tea-collection-management-system\\source-code\\backend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "focused-auth-lint",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npx.CMD",
+        "args": [
+          "eslint",
+          "src/auth/password-reset.service.ts",
+          "src/auth/password-reset.service.spec.ts",
+          "src/auth/auth.mobile.controller.ts",
+          "src/auth/auth.mobile.controller.spec.ts",
+          "src/auth/dto/request-password-reset.dto.ts",
+          "src/auth/dto/verify-password-reset.dto.ts",
+          "src/auth/dto/confirm-password-reset.dto.ts",
+          "src/collections/collection-requests/collection-request.controller.spec.ts",
+          "src/users/users.service.spec.ts"
+        ],
+        "cwd": "D:\\ucsc\\ucsc third year\\first sem\\industry project\\project_repo\\tea-collection-management-system\\source-code\\backend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      }
+    ]
+  }
+}

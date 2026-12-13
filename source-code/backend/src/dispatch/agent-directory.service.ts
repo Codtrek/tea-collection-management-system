@@ -75,6 +75,19 @@ export class AgentDirectoryService {
     return employee?.role ?? null;
   }
 
+  async nicByUserId(userId: number): Promise<string | null> {
+    const employee = await this.employeeRepo.findOne({
+      where: { userId, status: 'Active', role: AGENT_JOB_ROLE },
+    });
+    return employee?.nic ?? null;
+  }
+
+  async passwordResetNicByUserId(userId: number): Promise<string | null> {
+    // Recovery must still verify the linked HR identity after agent deprovisioning.
+    const employee = await this.employeeRepo.findOne({ where: { userId } });
+    return employee?.nic ?? null;
+  }
+
   async names(): Promise<Map<number, string>> {
     return new Map((await this.all()).map((a) => [a.agentId, a.name]));
   }

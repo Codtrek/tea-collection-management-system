@@ -17,10 +17,11 @@ import {
   isPasswordRecoveryUserType,
 } from "@/utils/passwordRecovery";
 import {
-  findRecoveryUserMatch,
-  getRecoveryNicError,
-  normalizeRecoveryPhone,
-} from "@/utils/passwordRecoveryMatch";
+  getPasswordRecoveryNicError,
+  normalizePasswordRecoveryNic,
+} from "@/utils/passwordRecoveryValidation";
+import { requestPasswordReset } from "../services/api/auth.api";
+import { getErrorMessages } from "../services/api/client";
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
@@ -37,13 +38,16 @@ export default function ForgotPasswordScreen() {
   const [phoneError, setPhoneError] = useState("");
   const [formError, setFormError] = useState("");
   const [phoneFocusTick, setPhoneFocusTick] = useState(0);
+  const [loading, setLoading] = useState(false);
   const { startRecovery } = usePasswordRecovery();
 
-  function handleSendOtp() {
+  async function handleSendOtp() {
+    if (loading) return;
     setFormError("");
-    const nextNicError = getRecoveryNicError(nic);
-    const normalizedPhone = normalizeRecoveryPhone(phoneNumber);
-    const nextPhoneError = getPhoneNumberError(normalizedPhone);
+    const submittedNic = normalizePasswordRecoveryNic(nic);
+    const submittedPhone = phoneNumber.trim();
+    const nextNicError = getPasswordRecoveryNicError(submittedNic);
+    const nextPhoneError = getPhoneNumberError(submittedPhone);
 
     setNicError(nextNicError ?? "");
     setPhoneError(nextPhoneError ?? "");
@@ -52,14 +56,26 @@ export default function ForgotPasswordScreen() {
       return;
     }
 
-    const matchedUser = findRecoveryUserMatch(nic, normalizedPhone);
-    if (!matchedUser) {
-      setFormError("NIC number and phone number do not match any single account.");
-      return;
-    }
+    try {
+      setLoading(true);
+      const result = await requestPasswordReset(submittedPhone, submittedNic);
+      if (!result.accepted) {
+        setFormError(result.message);
+        return;
+      }
 
-    startRecovery(matchedUser.userType ?? initialUserType, matchedUser.phoneNumber);
-    router.push("/auth/verify-otp");
+      startRecovery(initialUserType, submittedPhone, submittedNic);
+      router.push("/auth/verify-otp");
+    } catch (error) {
+      setFormError(
+        getErrorMessages(
+          error,
+          "Unable to start password recovery. Please try again.",
+        ).join("\n"),
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -95,7 +111,7 @@ export default function ForgotPasswordScreen() {
             label="Phone number"
             icon="phone-outline"
             placeholder="0712345678"
-            accessibilityHint="Sri Lanka country code plus 94. Enter your 10-digit mobile number starting with 07."
+            accessibilityHint="Enter your 10-digit local mobile number starting with 07."
             helperText="Use a 10-digit number starting with 07."
             feedbackLines={2}
             keyboardType="phone-pad"
@@ -118,7 +134,7 @@ export default function ForgotPasswordScreen() {
       </View>
 
       <MobileAuthError message={formError} />
-      <MobileAuthSubmit title="Continue" onPress={handleSendOtp} />
+      <MobileAuthSubmit title="Continue" loading={loading} onPress={handleSendOtp} />
       <MobileAuthAction
         title="Back to login"
         onPress={() => router.replace(getPasswordRecoveryLoginHref(initialUserType))}
