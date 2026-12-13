@@ -227,7 +227,7 @@ export class AuthService {
 
   async changePlatformPassword(
     userId: number,
-    currentPassword: string,
+    currentPassword: string | undefined,
     newPassword: string,
   ): Promise<PlatformLoginResult> {
     const user = await this.usersService.findById(userId);
@@ -240,7 +240,10 @@ export class AuthService {
         'This platform account is no longer available.',
       );
     }
-    if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
+    if (
+      !currentPassword ||
+      !(await bcrypt.compare(currentPassword, user.password_hash))
+    ) {
       throw new UnauthorizedException('The current password is incorrect.');
     }
     if (currentPassword === newPassword) {
