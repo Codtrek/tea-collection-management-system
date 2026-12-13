@@ -23,6 +23,7 @@ import { UsersModule } from './users/users.module';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import { RedisModule } from './redis/redis.module';
 import { RedisService } from './redis/redis.service';
+import { UploadsModule } from './uploads/uploads.module';
 
 @Module({
   imports: [
@@ -52,6 +53,11 @@ import { RedisService } from './redis/redis.service';
         synchronize: false,
       }),
     }),
+
+    ConfigModule.forRoot({
+      isGlobal: true, // Loads backend/.env before CloudinaryProvider initializes
+    }),
+    UploadsModule,
 
     UsersModule,
     AuthModule,
