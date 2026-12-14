@@ -1,42 +1,105 @@
 import { useState } from 'react'
-import { Cloud, MessageSquareText } from 'lucide-react'
+import { Cloud, Loader2, MessageSquareText } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { AdminGuard } from './AdminGuard'
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
+import { Input } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
 import { Toggle } from '@/components/ui/Toggle'
 import { StatusBadge } from '@/components/ui/StatusBadge'
+import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
+import { ApiError } from '@/lib/api'
+import * as adminService from '@/services/admin'
 
 /*
-  ADM-03 — system-level configuration. Localization is omitted entirely: the
-  v1 decision is an English-only web portal (§14). Integration cards are
-  status display only — Cloudinary/SMS are configured outside the UI.
+  ADM-03 — system-level configuration, now backed by the `system_settings`
+  table (GET/PUT /admin/settings). Localization is omitted entirely: the v1
+  decision is an English-only web portal (§14). Integration cards are status
+  display only — Cloudinary/SMS are configured outside the UI.
 */
 
 const NOTIFICATION_TYPES = [
   { key: 'route-assigned', label: 'Route Assigned', hint: 'Agent gets their day’s route' },
   { key: 'advance-approved', label: 'Advance Approved', hint: 'Employee/estate advance decisions' },
-  { key: 'fertilizer-expiry', label: 'Low / Expiring Fertilizer Stock', hint: 'Feeds FERT-04 alerts' },
+  { key: 'fertilizer-expiry', label: 'Low / Expiring Fertilizer Stock', hint: 'Feeds the fertilizer expiry alerts' },
   { key: 'payment-processed', label: 'Payment Processed', hint: 'Settlement & payroll completion' },
   { key: 'weight-mismatch', label: 'Weight Mismatch Complaint', hint: 'Owner-reported discrepancies' },
 ]
 
+const allOn = () => Object.fromEntries(NOTIFICATION_TYPES.map((n) => [n.key, true]))
+
 export function SystemSettingsPage() {
   const { toast } = useToast()
-  const [enabled, setEnabled] = useState<Record<string, boolean>>(
-    Object.fromEntries(NOTIFICATION_TYPES.map((n) => [n.key, true])),
-  )
-  const [saving, setSaving] = useState(false)
+  const queryClient = useQueryClient()
 
-  const save = () => {
-    setSaving(true)
-    setTimeout(() => {
-      toast('System settings saved')
-      setSaving(false)
-    }, 600)
+  const { data: settings, isPending, isError, refetch } = useQuery({
+    queryKey: ['admin', 'settings'],
+    queryFn: adminService.getSettings,
+  })
+
+  const [enabled, setEnabled] = useState<Record<string, boolean>>(allOn())
+  const [channel, setChannel] = useState('in-app')
+  const [sessionTimeout, setSessionTimeout] = useState('30')
+  const [passwordPolicy, setPasswordPolicy] = useState('standard')
+  // Finance-Reports-Addendum §7: how long the person who logged a daily expense may change it
+  const [expenseWindow, setExpenseWindow] = useState('7')
+  // Administration-Addendum §7: payroll rules for pay changes (blank minimum = not entered yet)
+  const [standardHours, setStandardHours] = useState('8')
+  const [minFactory, setMinFactory] = useState('')
+  const [minOffice, setMinOffice] = useState('')
+  const [seededFrom, setSeededFrom] = useState<unknown>(null)
+
+  // Seed the form from server state when it arrives (and on refetch). React's
+  // "adjust state during render" pattern — re-seeds when the query object ref
+  // changes; no effect (which the set-state-in-effect lint forbids).
+  if (settings && settings !== seededFrom) {
+    setSeededFrom(settings)
+    const notif = settings.notifications as Record<string, boolean> | undefined
+    setEnabled({ ...allOn(), ...(notif ?? {}) })
+    if (typeof settings.defaultChannel === 'string') setChannel(settings.defaultChannel)
+    if (typeof settings.sessionTimeout === 'string') setSessionTimeout(settings.sessionTimeout)
+    if (typeof settings.passwordPolicy === 'string') setPasswordPolicy(settings.passwordPolicy)
+    const exp = settings.expenses as { editWindowDays?: unknown } | undefined
+    if (typeof exp?.editWindowDays === 'number') setExpenseWindow(String(exp.editWindowDays))
+    const pay = settings.payroll as { standardHoursPerDay?: unknown; minimumDailyPay?: { factory?: unknown; office?: unknown } } | undefined
+    if (typeof pay?.standardHoursPerDay === 'number') setStandardHours(String(pay.standardHoursPerDay))
+    setMinFactory(typeof pay?.minimumDailyPay?.factory === 'number' ? String(pay.minimumDailyPay.factory) : '')
+    setMinOffice(typeof pay?.minimumDailyPay?.office === 'number' ? String(pay.minimumDailyPay.office) : '')
   }
+
+  const windowValid = /^\d+$/.test(expenseWindow) && Number(expenseWindow) <= 31
+  const hoursValid = Number(standardHours) > 0 && Number(standardHours) <= 24
+  const minValid = (v: string) => v.trim() === '' || Number(v) > 0
+  const payrollValid = hoursValid && minValid(minFactory) && minValid(minOffice)
+
+  const saveMutation = useMutation({
+    mutationFn: () =>
+      adminService.updateSettings({
+        notifications: enabled,
+        defaultChannel: channel,
+        sessionTimeout,
+        passwordPolicy,
+        expenses: { editWindowDays: Number(expenseWindow) },
+        // merged into what's stored, so the advance caps already set are kept
+        payroll: {
+          ...((settings?.payroll as Record<string, unknown> | undefined) ?? {}),
+          standardHoursPerDay: Number(standardHours),
+          minimumDailyPay: {
+            factory: minFactory.trim() ? Number(minFactory) : null,
+            office: minOffice.trim() ? Number(minOffice) : null,
+          },
+        },
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] })
+      toast('System settings saved')
+    },
+    onError: (err) =>
+      toast(err instanceof ApiError ? err.message : 'Could not save settings', 'danger'),
+  })
 
   return (
     <AdminGuard>
@@ -44,98 +107,171 @@ export function SystemSettingsPage() {
         title="System Settings"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Administration' }, { label: 'System Settings' }]}
         actions={
-          <Button onClick={save} loading={saving}>
+          <Button onClick={() => saveMutation.mutate()} loading={saveMutation.isPending} disabled={isPending || isError || !windowValid || !payrollValid}>
             Save Settings
           </Button>
         }
       />
 
-      <div className="grid max-w-4xl gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Notifications</CardTitle>
-          </CardHeader>
-          <ul className="flex flex-col divide-y divide-border">
-            {NOTIFICATION_TYPES.map((n) => (
-              <li key={n.key} className="flex items-center justify-between gap-3 py-3">
-                <div>
-                  <p className="text-sm font-medium text-text">{n.label}</p>
-                  <p className="text-xs text-text-muted">{n.hint}</p>
-                </div>
-                <Toggle
-                  checked={enabled[n.key]}
-                  onChange={(v) => setEnabled((prev) => ({ ...prev, [n.key]: v }))}
-                  label={enabled[n.key] ? 'On' : 'Off'}
-                />
-              </li>
-            ))}
-          </ul>
-          <div className="mt-4 border-t border-border pt-4">
-            <Select
-              label="Default delivery channel"
-              defaultValue="in-app"
-              options={[
-                { value: 'in-app', label: 'In-app only' },
-                { value: 'in-app-email', label: 'In-app + Email' },
-              ]}
-            />
-          </div>
-        </Card>
-
-        <div className="flex flex-col gap-4">
+      {isPending ? (
+        <div className="flex items-center justify-center py-24">
+          <Loader2 className="size-6 animate-spin text-text-muted" aria-hidden />
+        </div>
+      ) : isError ? (
+        <ErrorState title="Couldn't load system settings" onRetry={() => void refetch()} />
+      ) : (
+        <div className="grid max-w-4xl gap-4 lg:grid-cols-2">
           <Card>
             <CardHeader>
-              <CardTitle>Session & security</CardTitle>
+              <CardTitle>Notifications</CardTitle>
             </CardHeader>
-            <div className="grid gap-4">
+            <ul className="flex flex-col divide-y divide-border">
+              {NOTIFICATION_TYPES.map((n) => (
+                <li key={n.key} className="flex items-center justify-between gap-3 py-3">
+                  <div>
+                    <p className="text-sm font-medium text-text">{n.label}</p>
+                    <p className="text-xs text-text-muted">{n.hint}</p>
+                  </div>
+                  <Toggle
+                    checked={enabled[n.key] ?? true}
+                    onChange={(v) => setEnabled((prev) => ({ ...prev, [n.key]: v }))}
+                    label={enabled[n.key] ?? true ? 'On' : 'Off'}
+                  />
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 border-t border-border pt-4">
               <Select
-                label="Session timeout"
-                defaultValue="30"
+                label="Default delivery channel"
+                value={channel}
+                onChange={(e) => setChannel(e.target.value)}
                 options={[
-                  { value: '15', label: '15 minutes' },
-                  { value: '30', label: '30 minutes' },
-                  { value: '60', label: '1 hour' },
-                ]}
-              />
-              <Select
-                label="Password policy"
-                defaultValue="standard"
-                options={[
-                  { value: 'standard', label: 'Standard — 8+ chars, 1 number' },
-                  { value: 'strict', label: 'Strict — 12+ chars, mixed case, symbol' },
+                  { value: 'in-app', label: 'In-app only' },
+                  { value: 'in-app-email', label: 'In-app + Email' },
                 ]}
               />
             </div>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Integrations</CardTitle>
-            </CardHeader>
-            <ul className="flex flex-col gap-3">
-              <li className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border p-3.5">
-                <span className="flex items-center gap-2.5">
-                  <span className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] bg-brand-soft text-primary">
-                    <Cloud className="size-4" />
+          <div className="flex flex-col gap-4">
+            <Card>
+              <CardHeader>
+                <CardTitle>Session & security</CardTitle>
+              </CardHeader>
+              <div className="grid gap-4">
+                <Select
+                  label="Session timeout"
+                  value={sessionTimeout}
+                  onChange={(e) => setSessionTimeout(e.target.value)}
+                  options={[
+                    { value: '15', label: '15 minutes' },
+                    { value: '30', label: '30 minutes' },
+                    { value: '60', label: '1 hour' },
+                  ]}
+                />
+                <Select
+                  label="Password policy"
+                  value={passwordPolicy}
+                  onChange={(e) => setPasswordPolicy(e.target.value)}
+                  options={[
+                    { value: 'standard', label: 'Standard — 8+ chars, 1 number' },
+                    { value: 'strict', label: 'Strict — 12+ chars, mixed case, symbol' },
+                  ]}
+                />
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Integrations</CardTitle>
+              </CardHeader>
+              <ul className="flex flex-col gap-3">
+                <li className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border p-3.5">
+                  <span className="flex items-center gap-2.5">
+                    <span className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] bg-brand-soft text-primary">
+                      <Cloud className="size-4" />
+                    </span>
+                    <span className="text-sm font-medium text-text">Cloudinary (photo storage)</span>
                   </span>
-                  <span className="text-sm font-medium text-text">Cloudinary (photo storage)</span>
-                </span>
-                <StatusBadge tone="success">Connected</StatusBadge>
-              </li>
-              <li className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border p-3.5">
-                <span className="flex items-center gap-2.5">
-                  <span className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] bg-brand-soft text-primary">
-                    <MessageSquareText className="size-4" />
+                  <StatusBadge tone="success">Connected</StatusBadge>
+                </li>
+                <li className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border p-3.5">
+                  <span className="flex items-center gap-2.5">
+                    <span className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] bg-brand-soft text-primary">
+                      <MessageSquareText className="size-4" />
+                    </span>
+                    <span className="text-sm font-medium text-text">SMS / Email gateway</span>
                   </span>
-                  <span className="text-sm font-medium text-text">SMS / Email gateway</span>
-                </span>
-                <StatusBadge tone="warning">Not Connected</StatusBadge>
-              </li>
-            </ul>
-            <p className="mt-3 text-xs text-text-muted">Status display only — integrations are configured outside the UI.</p>
-          </Card>
+                  <StatusBadge tone="warning">Not Connected</StatusBadge>
+                </li>
+              </ul>
+              <p className="mt-3 text-xs text-text-muted">Status display only — integrations are configured outside the UI.</p>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Payroll rules</CardTitle>
+              </CardHeader>
+              <div className="grid gap-4">
+                <Input
+                  label="Standard hours per day"
+                  type="number"
+                  min="1"
+                  max="24"
+                  step="0.5"
+                  value={standardHours}
+                  onChange={(e) => setStandardHours(e.target.value)}
+                  error={hoursValid ? undefined : 'Enter the hours in a standard working day'}
+                  hint="A day’s pay = day rate × these hours. Used for the minimum-wage check on pay changes."
+                />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Input
+                    label="Minimum daily pay, factory (Rs.)"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Not entered"
+                    value={minFactory}
+                    onChange={(e) => setMinFactory(e.target.value)}
+                    error={minValid(minFactory) ? undefined : 'Enter an amount, or leave it blank'}
+                  />
+                  <Input
+                    label="Minimum daily pay, office (Rs.)"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Not entered"
+                    value={minOffice}
+                    onChange={(e) => setMinOffice(e.target.value)}
+                    error={minValid(minOffice) ? undefined : 'Enter an amount, or leave it blank'}
+                  />
+                </div>
+                <p className="text-xs text-text-muted">
+                  The statutory minimum (Wages Board for factory workers, Shop &amp; Office Act for office staff). Pay changes that
+                  would go below it are blocked. Left blank, pay changes aren’t checked, and they say so.
+                </p>
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Daily expense entries</CardTitle>
+              </CardHeader>
+              <Input
+                label="Edit window (days)"
+                type="number"
+                min="0"
+                max="31"
+                value={expenseWindow}
+                onChange={(e) => setExpenseWindow(e.target.value)}
+                error={windowValid ? undefined : 'Enter a whole number of days, 0 to 31'}
+                hint="How long the person who logged an expense may change it. After that only the Factory Manager can, with a reason. Every change is audited."
+              />
+            </Card>
+
+          </div>
         </div>
-      </div>
+      )}
     </AdminGuard>
   )
 }

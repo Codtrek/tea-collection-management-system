@@ -1,13 +1,11 @@
-import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Bell, LogOut, User as UserIcon, ChevronDown } from 'lucide-react'
+import { Bell, BellOff, LogOut, User as UserIcon, ChevronDown } from 'lucide-react'
 import { Popover } from '@/components/ui/Popover'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Avatar } from '@/components/ui/Avatar'
-import { NotificationCard } from './NotificationCard'
 import { useAuth } from '@/context/AuthContext'
-import { NOTIFICATIONS } from '@/data/notifications'
 import type { Role } from '@/types'
+import { GlobalSearch } from './GlobalSearch'
 
 const roleTone: Record<Role, Parameters<typeof StatusBadge>[0]['tone']> = {
   Administrator: 'gradeNormal',
@@ -18,61 +16,35 @@ const roleTone: Record<Role, Parameters<typeof StatusBadge>[0]['tone']> = {
 export function Header() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const [query, setQuery] = useState('')
-  const unread = NOTIFICATIONS.filter((n) => !n.read).length
-
-  const submitSearch = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (query.trim()) navigate(`/search?q=${encodeURIComponent(query.trim())}`)
-  }
-
   if (!user) return null
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-4 border-b border-border bg-surface/90 px-6 backdrop-blur">
-      <form onSubmit={submitSearch} className="relative max-w-md flex-1">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-muted" />
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search employees, estates, collections…"
-          aria-label="Global search"
-          className="h-10 w-full rounded-[var(--radius-sm)] border border-border bg-surface-sunken pl-9 pr-3 text-sm text-text placeholder:text-text-disabled focus:border-primary focus:bg-surface focus:outline-none"
-        />
-      </form>
+    <header className="sticky top-0 z-[var(--z-header)] flex h-16 print:hidden items-center gap-4 border-b border-border bg-surface px-6">
+      <GlobalSearch />
 
       <div className="ml-auto flex items-center gap-1">
         {/* Notifications */}
         <Popover
           panelClassName="w-96"
           trigger={() => (
-            <span className="relative flex size-10 items-center justify-center rounded-[var(--radius-sm)] text-text-muted hover:bg-surface-hover hover:text-text">
+            <span
+              aria-label="Notifications"
+              className="relative flex size-10 items-center justify-center rounded-[var(--radius-sm)] text-text-muted hover:bg-surface-hover hover:text-text"
+            >
               <Bell className="size-5" strokeWidth={1.5} />
-              {unread > 0 && (
-                <span className="absolute right-1.5 top-1.5 flex min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold text-white">
-                  {unread}
-                </span>
-              )}
             </span>
           )}
         >
           {(close) => (
             <div>
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <div className="border-b border-border px-4 py-3">
                 <p className="text-sm font-semibold text-text-heading">Notifications</p>
-                <span className="text-xs text-text-muted">{unread} unread</span>
               </div>
-              <div className="max-h-96 divide-y divide-border overflow-y-auto">
-                {NOTIFICATIONS.slice(0, 6).map((n) => (
-                  <NotificationCard
-                    key={n.id}
-                    n={n}
-                    onClick={() => {
-                      close()
-                      navigate(n.href ?? '/notifications')
-                    }}
-                  />
-                ))}
+              {/* Until the portal inbox exists (System Settings Part 2) the bell shows nothing made-up. */}
+              <div className="flex flex-col items-center px-6 py-8 text-center">
+                <BellOff className="mb-2 size-5 text-text-muted" strokeWidth={1.5} />
+                <p className="text-sm font-medium text-text">No notifications yet</p>
+                <p className="mt-1 text-xs text-text-muted">Approvals and updates for you will appear here.</p>
               </div>
               <button
                 onClick={() => {

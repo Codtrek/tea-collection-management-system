@@ -18,12 +18,6 @@ export default function ChangePasswordScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
 
   function handleChangePassword() {
-    console.log({
-      currentPassword,
-      newPassword,
-      confirmPassword,
-    });
-
     // TODO:
     // Call change password API
   }
@@ -50,6 +44,8 @@ export default function ChangePasswordScreen() {
         <PasswordInput
           label="Current Password"
           placeholder="Enter current password"
+          autoComplete="current-password"
+          textContentType="password"
           value={currentPassword}
           onChangeText={setCurrentPassword}
         />
@@ -57,6 +53,8 @@ export default function ChangePasswordScreen() {
         <PasswordInput
           label="New Password"
           placeholder="Enter new password"
+          autoComplete="new-password"
+          textContentType="newPassword"
           value={newPassword}
           onChangeText={setNewPassword}
         />
@@ -64,6 +62,8 @@ export default function ChangePasswordScreen() {
         <PasswordInput
           label="Confirm New Password"
           placeholder="Confirm new password"
+          autoComplete="new-password"
+          textContentType="newPassword"
           value={confirmPassword}
           onChangeText={setConfirmPassword}
         />
@@ -78,7 +78,7 @@ export default function ChangePasswordScreen() {
             Remember your password?{" "}
           </AppText>
 
-          <Link href="/auth/signin">
+          <Link href="/auth/login">
             <AppText
               variant="bodySmall"
               style={styles.link}
@@ -122,6 +122,8 @@ const styles = StyleSheet.create({
   },
 
   title: {
+    alignSelf: "stretch",
+    textAlign: "left",
     color: colors.text.primaryGreen,
     marginBottom: spacing.xs,
   },

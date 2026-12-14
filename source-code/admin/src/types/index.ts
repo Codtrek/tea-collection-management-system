@@ -8,12 +8,24 @@ export type ModuleKey =
   | 'collection'
   | 'fertilizer'
   | 'estateOwners'
+  | 'estateAdvances'
+  | 'estateMemberships'
+  | 'holidayCalendar'
+  | 'holidayStatutory'
   | 'payroll'
   | 'advances'
   | 'employees'
   | 'attendance'
   | 'performance'
   | 'reports'
+  | 'expenses'
+  | 'itemPrices'
+  | 'payRates'
+  | 'dispatch'
+  | 'grading'
+  | 'gradingApproval'
+  | 'fertilizerApproval'
+  | 'fertilizerManagerApproval'
   | 'administration'
 
 /** Ordered so that a higher level implies the lower ones. */
@@ -28,6 +40,14 @@ export interface User {
   factory: string
   /** Data URL (mock) or Cloudinary URL (real backend); absent = initials fallback. */
   avatarUrl?: string
+  /**
+   * Server-driven permission map for this user's role (from `role_permissions`,
+   * ADM-02). `can()`/`level()` read this first, falling back to the client-side
+   * DEFAULT_PERMISSIONS constant when absent (e.g. an unseeded backend).
+   */
+  permissions?: Record<ModuleKey, PermissionLevel>
+  /** a temporary password is in use: the portal sends the user to change it before anything else */
+  mustChangePassword?: boolean
 }
 
 export type NotificationTone = 'success' | 'warning' | 'danger' | 'info'

@@ -1,10 +1,26 @@
-import React from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Alert,  Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '@/theme/colors';
 import { fonts } from '@/theme/fonts';
+import ConfirmationWarning from '@/components/ui/demo-teacollector-confirmationWarning';
+import type { CollectorProfile } from '@/utils/collectorSession';
 
-export default function DemoTeaCollectorProfile() {
+
+
+
+
+interface DemoTeaCollectorProfileProps {
+  profile?: CollectorProfile;
+  onLogout: () => Promise<void>;
+}
+
+export default function DemoTeaCollectorProfile({
+  profile,
+  onLogout,
+}: DemoTeaCollectorProfileProps) {
+  const [showLogoutDialog, setShowLogoutDialog] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   return (
     <ScrollView
       style={styles.screen}
@@ -18,8 +34,10 @@ export default function DemoTeaCollectorProfile() {
             <Ionicons name="camera" size={13} color={colors.text.inverse} />
           </View>
         </View>
-        <Text style={styles.name}>Sunil Ranasinghe</Text>
-        <Text style={styles.role}>Tea Collection Agent</Text>
+        <Text style={styles.name}>
+          {profile?.name || "Collector"}
+        </Text>
+        <Text style={styles.role}>{profile?.role || "Role unavailable"}</Text>
         <Text style={styles.employeeId}>EMP-2291 · Kotmale MPT Factory</Text>
       </View>
 
@@ -31,7 +49,9 @@ export default function DemoTeaCollectorProfile() {
           </View>
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>Mobile number</Text>
-            <Text style={styles.detailValue}>071 234 5678</Text>
+            <Text style={styles.detailValue}>
+              {profile?.phone || "Mobile number unavailable"}
+            </Text>
           </View>
         </View>
 
@@ -43,7 +63,9 @@ export default function DemoTeaCollectorProfile() {
           </View>
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>Email address</Text>
-            <Text style={styles.detailValue}>sunil.ranasinghe@kotmalempt.com</Text>
+            <Text style={styles.detailValue}>
+              {profile?.email || "Not provided"}
+            </Text>
           </View>
         </View>
       </View>
@@ -62,20 +84,45 @@ export default function DemoTeaCollectorProfile() {
         <Ionicons name="chevron-forward" size={20} color={colors.text.tertiary} />
       </Pressable>
 
+
+
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Log out"
-        onPress={() =>
-          Alert.alert('Log out', 'Are you sure you want to log out?', [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Log out', style: 'destructive' },
-          ])
-        }
-        style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
+        onPress={() => setShowLogoutDialog(true)}
+        style={({ pressed }) => [
+          styles.logoutButton,
+          pressed && styles.pressed,
+        ]}
       >
         <Ionicons name="log-out-outline" size={20} color={colors.error} />
         <Text style={styles.logoutText}>Log out</Text>
       </Pressable>
+
+      <ConfirmationWarning
+        visible={showLogoutDialog}
+        title="Log out?"
+        message="Are you sure you want to log out of your account?"
+        confirmLabel={isLoggingOut ? "Logging out..." : "Log out"}
+        onCancel={() => {
+          if (!isLoggingOut) setShowLogoutDialog(false);
+        }}
+        onConfirm={async () => {
+          if (isLoggingOut) return;
+          try {
+            setIsLoggingOut(true);
+            await onLogout();
+            setShowLogoutDialog(false);
+          } catch {
+            Alert.alert("Logout failed", "Please try again.");
+          } finally {
+            setIsLoggingOut(false);
+          }
+        }}
+      />
+
+
+
     </ScrollView>
   );
 }
@@ -238,4 +285,7 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.75,
   },
+
+
+
 });

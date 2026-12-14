@@ -1,17 +1,23 @@
-import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Plus, Eye, Pencil, Leaf, Upload } from 'lucide-react'
+import { useMemo } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { Plus, Eye, Pencil, Leaf, Loader2, Upload } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable, RowAction, type Column } from '@/components/data/DataTable'
 import { EmptyState } from '@/components/data/EmptyState'
+import { ErrorState } from '@/components/data/ErrorState'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
 import { useAuth } from '@/context/AuthContext'
-import { COLLECTIONS } from './data'
+import * as collectionsService from '@/services/collections'
 import { COLLECTION_TONE, isLocked } from './status'
-import type { CollectionRecord, CollectionStatus } from './types'
+import { GradeChips } from './GradeChips'
+import { gradeKg, hasGrade } from './weights'
+import { collectionParams, filterCollections, linkFilterLabels, readCollectionFilters, type CollectionFilters } from './collection-filters'
+import { factoryToday } from '@/features/dispatch/status'
+import type { CollectionRecord, CollectionStatus, TeaGrade } from './types'
 import { formatDate, formatWeight } from '@/lib/format'
 
 /* COL-01 — factory-wide oversight log of collection/delivery records. */
@@ -20,23 +26,24 @@ export function CollectionListPage() {
   const { can } = useAuth()
   const canLog = can('collection', 'edit') // Officer/Admin log exception entries
 
-  const [search, setSearch] = useState('')
-  const [route, setRoute] = useState('')
-  const [grade, setGrade] = useState('')
-  const [status, setStatus] = useState('')
+  const {
+    data: collections,
+    isPending,
+    isError,
+    refetch,
+  } = useQuery({ queryKey: ['collections'], queryFn: collectionsService.list })
+
+  // filters live in the URL (Dashboard links open the list pre-filtered) — derived on every render
+  const [searchParams, setSearchParams] = useSearchParams()
+  const filters = readCollectionFilters(searchParams)
+  const { search, route, grade, status } = filters
+  const setFilters = (patch: Partial<CollectionFilters>) =>
+    setSearchParams(collectionParams({ ...filters, ...patch }), { replace: true })
+  const linkLabels = linkFilterLabels(filters, formatDate)
 
   const rows = useMemo(
-    () =>
-      COLLECTIONS.filter((c) => {
-        const q = search.toLowerCase()
-        return (
-          (c.estateName.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)) &&
-          (!route || c.route === route) &&
-          (!grade || c.grade === grade) &&
-          (!status || c.status === status)
-        )
-      }),
-    [search, route, grade, status],
+    () => filterCollections(collections ?? [], readCollectionFilters(searchParams), factoryToday()),
+    [collections, searchParams],
   )
 
   const columns: Column<CollectionRecord>[] = [
@@ -51,16 +58,26 @@ export function CollectionListPage() {
       ),
     },
     { key: 'route', header: 'Route' },
-    { key: 'weightKg', header: 'Weight', align: 'right', render: (c) => formatWeight(c.weightKg) },
+    {
+      key: 'weightKg',
+      header: 'Weight',
+      align: 'right',
+      render: (c) => (
+        <div>
+          <p>{formatWeight(c.weightKg)}</p>
+          {/* with a grade filter on, show that grade's own weight (the total stays above) */}
+          {grade && grade !== 'Ungraded' && hasGrade(c, grade as TeaGrade) && (
+            <p className="text-xs text-text-muted">
+              {grade}: {formatWeight(gradeKg(c, grade as TeaGrade))}
+            </p>
+          )}
+        </div>
+      ),
+    },
     {
       key: 'grade',
       header: 'Grade',
-      render: (c) =>
-        c.grade === 'Pending' ? (
-          <span className="text-xs text-text-muted">Pending</span>
-        ) : (
-          <StatusBadge tone={c.grade === 'Super' ? 'gradeSuper' : 'gradeNormal'}>{c.grade}</StatusBadge>
-        ),
+      render: (c) => <GradeChips record={c} highlight={grade && grade !== 'Ungraded' ? (grade as TeaGrade) : undefined} />,
     },
     {
       key: 'status',
@@ -93,48 +110,70 @@ export function CollectionListPage() {
       />
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_150px_150px_220px]">
-        <Input placeholder="Search estate or delivery ID…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Input placeholder="Search estate or delivery ID…" value={search} onChange={(e) => setFilters({ search: e.target.value })} />
         <Select
           placeholder="All routes"
           value={route}
-          onChange={(e) => setRoute(e.target.value)}
-          options={[...new Set(COLLECTIONS.map((c) => c.route))].sort().map((r) => ({ value: r, label: r }))}
+          onChange={(e) => setFilters({ route: e.target.value })}
+          options={[...new Set((collections ?? []).map((c) => c.route))].sort().map((r) => ({ value: r, label: r }))}
         />
         <Select
           placeholder="All grades"
           value={grade}
-          onChange={(e) => setGrade(e.target.value)}
-          options={['Super', 'Normal', 'Pending'].map((g) => ({ value: g, label: g }))}
+          onChange={(e) => setFilters({ grade: e.target.value })}
+          options={['Super', 'Normal', 'Ungraded'].map((g) => ({ value: g, label: g }))}
         />
         <Select
           placeholder="All statuses"
           value={status}
-          onChange={(e) => setStatus(e.target.value)}
+          onChange={(e) => setFilters({ status: e.target.value })}
           options={(Object.keys(COLLECTION_TONE) as CollectionStatus[]).map((s) => ({ value: s, label: s }))}
         />
       </div>
 
-      <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(c) => c.id}
-        onRowClick={(c) => navigate(`/collections/${c.id}`)}
-        emptyState={
-          <EmptyState
-            icon={<Leaf className="size-6" strokeWidth={1.5} />}
-            title="No collection records yet"
-            description="This log fills from the mobile field flow — an empty list is normal early on, not an error."
-          />
-        }
-        actions={(c) => (
-          <>
-            <RowAction icon={<Eye className="size-4" />} label="View" onClick={() => navigate(`/collections/${c.id}`)} />
-            {canLog && !isLocked(c) && (
-              <RowAction icon={<Pencil className="size-4" />} label="Edit" onClick={() => navigate(`/collections/${c.id}/edit`)} />
-            )}
-          </>
-        )}
-      />
+      {linkLabels.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          {linkLabels.map((l) => (
+            <StatusBadge key={l} tone="neutral">
+              {l}
+            </StatusBadge>
+          ))}
+          <span className="tabular text-text-muted">· {rows.length} shown</span>
+          <Button size="sm" variant="ghost" onClick={() => setFilters({ date: '', olderThan: null, corrections: false })}>
+            Clear
+          </Button>
+        </div>
+      )}
+
+      {isPending ? (
+        <div className="flex items-center justify-center rounded-[var(--radius-lg)] border border-border bg-surface py-16">
+          <Loader2 className="size-6 animate-spin text-text-muted" aria-hidden />
+        </div>
+      ) : isError ? (
+        <ErrorState onRetry={() => void refetch()} />
+      ) : (
+        <DataTable
+          columns={columns}
+          rows={rows}
+          rowKey={(c) => c.id}
+          onRowClick={(c) => navigate(`/collections/${c.id}`)}
+          emptyState={
+            <EmptyState
+              icon={<Leaf className="size-6" strokeWidth={1.5} />}
+              title="No collection records yet"
+              description="This log fills from the mobile field flow — an empty list is normal early on, not an error."
+            />
+          }
+          actions={(c) => (
+            <>
+              <RowAction icon={<Eye className="size-4" />} label="View" onClick={() => navigate(`/collections/${c.id}`)} />
+              {canLog && !isLocked(c) && (
+                <RowAction icon={<Pencil className="size-4" />} label="Edit" onClick={() => navigate(`/collections/${c.id}/edit`)} />
+              )}
+            </>
+          )}
+        />
+      )}
     </div>
   )
 }

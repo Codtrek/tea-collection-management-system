@@ -1,12 +1,48 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { SearchModule } from './search/search.module';
+import { AdminModule } from './admin/admin.module';
+import { AuditModule } from './audit/audit.module';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { IdentityThrottlerGuard } from './auth/identity-throttler.guard';
+import { APP_THROTTLERS } from './auth/throttlers';
+
 import { AuthModule } from './auth/auth.module';
+import { CollectionsModule } from './collections/collections.module';
+import { DispatchModule } from './dispatch/dispatch.module';
+import { EmployeesModule } from './employees/employees.module';
+import { HolidaysModule } from './holidays/holidays.module';
+import { PerformanceModule } from './performance/performance.module';
+import { EstatesModule } from './estates/estates.module';
+import { FertilizerModule } from './fertilizer/fertilizer.module';
+import { ReportsModule } from './reports/reports.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { UsersModule } from './users/users.module';
+import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
+import { RedisModule } from './redis/redis.module';
+import { RedisService } from './redis/redis.service';
+import { UploadsModule } from './uploads/uploads.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+    }),
+
+    RedisModule,
+    ThrottlerModule.forRootAsync({
+      imports: [RedisModule],
+      inject: [RedisService],
+      useFactory: (redisService: RedisService) => ({
+        // every limit the API enforces, register included (auth/throttlers.ts)
+        throttlers: APP_THROTTLERS,
+        errorMessage: 'Try again in shortly',
+        storage: new ThrottlerStorageRedisService(redisService.client),
+      }),
+    }),
+
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -17,8 +53,33 @@ import { UsersModule } from './users/users.module';
         synchronize: false,
       }),
     }),
+
+    ConfigModule.forRoot({
+      isGlobal: true, // Loads backend/.env before CloudinaryProvider initializes
+    }),
+    UploadsModule,
+
     UsersModule,
     AuthModule,
+    CollectionsModule,
+    DispatchModule,
+    EstatesModule,
+    EmployeesModule,
+    HolidaysModule,
+    PerformanceModule,
+    FertilizerModule,
+    ReportsModule,
+    DashboardModule,
+    AuditModule,
+    AdminModule,
+    SearchModule,
+  ],
+
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: IdentityThrottlerGuard,
+    },
   ],
 })
 export class AppModule {}

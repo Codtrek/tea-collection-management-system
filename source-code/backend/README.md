@@ -21,6 +21,40 @@
   <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
   [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
 
+## Local development setup
+
+**Requirements**
+- **Node.js** and npm.
+- **PostgreSQL**: a local dev database on port **5433** (e.g. a private cluster such as `~/tea-pg-dev`).
+- **Redis**: required. Login and registration are rate-limited through Redis (`REDIS_URL`, e.g. `redis://localhost:6379`). Without it, login fails with HTTP 500.
+
+**Ports**
+
+> Local DB = 5433. Never forward a tunnel to 5432/5433; use 15432.
+
+An ssh tunnel on 5432/5433 makes the hosted database answer on `localhost`, where it can be mistaken for the local one. To pin the local database, use `?host=::1`, as in `DATABASE_URL=postgresql://tea@localhost:5433/tea_dev?host=::1`.
+
+**`.env`** (backend): `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `REDIS_URL`, `PORT`.
+
+**A fresh database**
+
+```bash
+createdb -h localhost -p 5433 tea_dev
+npm run migration:run   # dev's Baseline + every migration in src/migrations/
+npm run seed            # staff, estates, deliveries, settlements …
+npm run seed:demo       # optional: a few months of realistic demo data
+```
+
+Both seeds refuse any database that isn't on this machine: they check the URL and the server's own address (`src/local-db-guard.ts`). Never run migrations or seeds against the hosted database; the team's pipeline does that.
+
+**Schema changes** go in a new migration class in `src/migrations/`. The entities must mirror the database exactly: `npm run migration:generate -- src/migrations/Check --dryrun` against a freshly migrated database must report no changes. The PR pipeline checks for schema drift.
+
+**Linting:** don't run `npm run lint` here. It runs `eslint --fix` over every file. Lint the files you changed with `npx eslint <files>`.
+
+**Platform jobs** (adding a factory, opening / closing one, releasing a phone number or NIC; `docs/specs/Multi-Factory-Addendum.md` §2): run them by hand in the backend container, `docker exec -it -e BREAK_GLASS=1 <backend-container> npm run platform -- <command> …`; `npm run platform -- help` lists the commands. Like `admin:recover`, the script is compiled (`npm run build` first when running locally), refuses without `BREAK_GLASS=1`, inside CI or without a terminal, and asks you to re-type what each write acts on. Never run it from a pipeline, or from a laptop against the hosted database. Locally, try it on a throwaway copy of `tea_dev`.
+
+**Estate–factory links** (`docs/specs/Multi-Factory-Addendum.md` §4): owners ask per estate in the app; the factory's Officer or Manager decides in the portal (`estateMemberships`). Migration 1794400031000 backfills every routed estate as a link (active → approved, inactive → suspended); `source-code/database/checks/estate-memberships-backfill.sql` is the read-only check to run on a copy before and after it. `npm run seed` links the seeded estates and opens factory 1 to new suppliers.
+
 ## Description
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.

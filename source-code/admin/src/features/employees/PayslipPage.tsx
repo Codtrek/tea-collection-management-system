@@ -1,20 +1,45 @@
-import { useNavigate, useParams } from 'react-router-dom'
-import { Download, Printer } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { Download, Printer, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { StatusBadge } from '@/components/ui/StatusBadge'
+import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
-import { PAYROLL, netPay } from './data'
+import * as employeesService from '@/services/employees'
+import { netPay } from './calc'
 import { formatCurrency, maskAccount } from '@/lib/format'
-import { EMPLOYEES } from './data'
 
 export function PayslipPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const { toast } = useToast()
-  const row = PAYROLL.find((r) => r.id === id) ?? PAYROLL[0]
-  const emp = EMPLOYEES.find((e) => e.id === row.employeeId)
+
+  // No "get one payroll row" endpoint yet — fetch the (dev-scale) full list and find by id.
+  const { data: payroll, isPending: payrollPending, isError: payrollError, refetch: refetchPayroll } = useQuery({
+    queryKey: ['employees', 'payroll'],
+    queryFn: () => employeesService.listPayroll(),
+  })
+  const row = (payroll ?? []).find((r) => r.id === id)
+
+  const { data: employee, isPending: employeePending } = useQuery({
+    queryKey: ['employee', row?.employeeId],
+    queryFn: () => employeesService.getById(row!.employeeId),
+    enabled: !!row,
+  })
+
+  if (payrollPending || (row && employeePending)) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <Loader2 className="size-6 animate-spin text-text-muted" aria-hidden />
+      </div>
+    )
+  }
+
+  if (payrollError || !row) {
+    return <ErrorState title="Payslip not found" description={`No payroll record with ID “${id}”.`} onRetry={() => void refetchPayroll()} />
+  }
 
   return (
     <div>
@@ -42,6 +67,14 @@ export function PayslipPage() {
           <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">Earnings</p>
             <Line label="Gross salary" value={formatCurrency(row.gross)} />
+            {row.shiftHours && row.rates && (
+              <>
+                <Line label={`Day (${row.shiftHours.day}h @ ${formatCurrency(row.rates.day)})`} value={formatCurrency(row.shiftHours.day * row.rates.day)} />
+                <Line label={`Day OT (${row.shiftHours.dayOt}h @ ${formatCurrency(row.rates.dayOt)})`} value={formatCurrency(row.shiftHours.dayOt * row.rates.dayOt)} />
+                <Line label={`Night (${row.shiftHours.night}h @ ${formatCurrency(row.rates.night)})`} value={formatCurrency(row.shiftHours.night * row.rates.night)} />
+                <Line label={`Night OT (${row.shiftHours.nightOt}h @ ${formatCurrency(row.rates.nightOt)})`} value={formatCurrency(row.shiftHours.nightOt * row.rates.nightOt)} />
+              </>
+            )}
           </div>
           <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">Deductions</p>
@@ -50,14 +83,57 @@ export function PayslipPage() {
           </div>
         </div>
 
+        {row.isFinal && (
+          <p className="mb-4 rounded-[var(--radius-md)] bg-surface-sunken px-3 py-2 text-xs text-text">
+            Final payroll — the employee left in {row.period}. The whole advance balance was due, deducted up to the cap; any remaining
+            balance below is unrecovered.
+          </p>
+        )}
+        {/* Salary-Advances-Addendum §9 — what each advance planned, what the gross allowed */}
+        {row.advanceLines && row.advanceLines.length > 0 && (
+          <div className="mb-5 overflow-x-auto rounded-[var(--radius-md)] border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-surface-sunken text-[11px] uppercase tracking-wide text-text-muted">
+                <tr>
+                  <th className="px-3 py-2 text-left">Advance</th>
+                  <th className="px-3 py-2 text-right">Planned installment</th>
+                  <th className="px-3 py-2 text-right">Deducted this month</th>
+                  <th className="px-3 py-2 text-right">Carried forward</th>
+                  <th className="px-3 py-2 text-right">Remaining balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {row.advanceLines.map((l) => (
+                  <tr key={l.advanceId} className="border-t border-border">
+                    <td className="px-3 py-2">
+                      <Link to={`/employees/advances/${l.advanceId}`} className="id text-primary hover:underline">
+                        {l.advanceId}
+                      </Link>
+                    </td>
+                    <td className="tabular px-3 py-2 text-right">{formatCurrency(l.planned)}</td>
+                    <td className="tabular px-3 py-2 text-right">{formatCurrency(l.deducted)}</td>
+                    <td className={`tabular px-3 py-2 text-right ${l.carried > 0 ? 'text-warning-fg' : ''}`}>{formatCurrency(l.carried)}</td>
+                    <td className="tabular px-3 py-2 text-right">{formatCurrency(l.remainingAfter)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {row.advanceLines.some((l) => l.carried > 0) && (
+              <p className="border-t border-border px-3 py-2 text-xs text-text-muted">
+                The gross couldn't cover the full installment — the rest stays in the balance and is deducted in later months.
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="flex items-center justify-between border-t border-border pt-4">
           <span className="text-sm font-medium text-text">Net Pay</span>
           <span className="tabular text-xl font-semibold text-text-heading">{formatCurrency(netPay(row))}</span>
         </div>
 
-        {emp?.bank.account && (
+        {employee?.bank.account && (
           <p className="mt-3 text-xs text-text-muted">
-            Bank transfer to {emp.bank.bank} · <span className="id">{maskAccount(emp.bank.account)}</span>
+            Bank transfer to {employee.bank.bank} · <span className="id">{maskAccount(employee.bank.account)}</span>
           </p>
         )}
       </Card>

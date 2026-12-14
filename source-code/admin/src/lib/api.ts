@@ -10,13 +10,37 @@ const TOKEN_KEY = 'harboost.token'
 
 export class ApiError extends Error {
   status: number
+  /** machine-readable reason, when the server sends one (e.g. PASSWORD_CHANGE_REQUIRED) */
+  code?: string
+  /** 429 only: seconds the server asks us to wait (its Retry-After* headers) */
+  retryAfter?: number
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string, retryAfter?: number) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
+    this.retryAfter = retryAfter
   }
 }
+
+/**
+ * Seconds to wait before retrying, from the throttler's headers. It names the header after the
+ * limit that fired (`Retry-After-medium: 60`); several can come at once, so the longest wins.
+ * Undefined when there is none, or none is a number.
+ */
+export function retryAfterSeconds(headers: Headers): number | undefined {
+  let longest: number | undefined
+  headers.forEach((value, name) => {
+    if (!name.toLowerCase().startsWith('retry-after')) return
+    const seconds = Number(value)
+    if (Number.isFinite(seconds) && seconds >= 0) longest = Math.max(longest ?? 0, seconds)
+  })
+  return longest
+}
+
+/** The server refuses everything but /auth/me and change-password while a temporary password is in use. */
+export const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED'
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
@@ -28,16 +52,27 @@ export function setToken(token: string | null): void {
 }
 
 let onUnauthorized: (() => void) | null = null
+let onForbidden: ((code: string | undefined) => void) | null = null
 
 /** Registered once by AuthContext so a 401 anywhere logs the session out. */
 export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler
 }
 
+/**
+ * Registered once by AuthContext: a 403 means the user's access changed under them (a permission
+ * was reduced, or a temporary password must be changed) — AuthContext re-reads /auth/me so the
+ * UI matches what the server now allows.
+ */
+export function setForbiddenHandler(handler: (code: string | undefined) => void): void {
+  onForbidden = handler
+}
+
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken()
   const headers = new Headers(init.headers)
-  headers.set('Content-Type', 'application/json')
+  // a FormData body (a file upload) sets its own multipart boundary
+  if (!(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
   let res: Response
@@ -46,7 +81,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   } catch {
     // fetch rejects at the network layer (server down, DNS, CORS) — surface it as a
     // typed ApiError so callers' `instanceof ApiError` handling gives a clear message.
-    throw new ApiError(0, 'Unable to reach the server. Please make sure the backend is running and try again.')
+    throw new ApiError(0, `Unable to reach the server at ${API_URL}. Please make sure the backend is running and try again.`)
   }
 
   if (res.status === 401) {
@@ -59,9 +94,15 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       body && typeof body === 'object' && 'message' in body && typeof body.message === 'string'
         ? body.message
         : res.statusText
-    throw new ApiError(res.status, message)
+    const code =
+      body && typeof body === 'object' && 'code' in body && typeof body.code === 'string' ? body.code : undefined
+    if (res.status === 403 && path !== '/auth/me') onForbidden?.(code)
+    throw new ApiError(res.status, message, code, res.status === 429 ? retryAfterSeconds(res.headers) : undefined)
   }
 
-  if (res.status === 204) return undefined as T
-  return res.json() as Promise<T>
+  // A void endpoint (e.g. markAttendance) returns 201/200 with an empty body;
+  // calling res.json() on that throws "Unexpected end of JSON input". Read as
+  // text first and only parse when a body is actually present.
+  const text = await res.text()
+  return (text ? JSON.parse(text) : undefined) as T
 }

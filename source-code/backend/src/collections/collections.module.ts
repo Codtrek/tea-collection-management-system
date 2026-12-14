@@ -1,0 +1,68 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuditModule } from '../audit/audit.module';
+import { AuthModule } from '../auth/auth.module';
+import { UsersModule } from '../users/users.module';
+import { DispatchModule } from '../dispatch/dispatch.module';
+import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { EstateOwnerEntity } from '../estates/estate-owner.entity';
+import { EstateEntity } from '../estates/estate.entity';
+import { SettlementEntity } from '../estates/settlement.entity';
+import { CollectionRecordEntity } from './collection-record.entity';
+import { ComplaintEntity } from './complaint.entity';
+import { DeliveryGradeLineEntity } from './delivery-grade-line.entity';
+import { CollectionsController } from './collections.controller';
+import { CollectionsService } from './collections.service';
+import { CollectionSettingsService } from './collection-settings.service';
+import { DeliveryGradeRevisionEntity } from './delivery-grade-revision.entity';
+import { GradeCorrectionRequestEntity } from './grade-correction-request.entity';
+import { GradingNotificationEntity } from './grading-notification.entity';
+import { GradingNotificationService } from './grading-notification.service';
+import { GradingNotificationTasks } from './grading-notification.tasks';
+import { GradingService } from './grading.service';
+import { CollectionRequestController } from './collection-requests/collection-request.controller';
+import { CollectionRequestService } from './collection-requests/collection-request.service';
+import { CollectionRequestEntity } from './collection-requests/tea-collection-request.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
+import { CollectionRequestAssignmentEntity } from './collection-requests/tea-collection-request-assignment.entity';
+import { TeaCollectionVerificationEntity } from './collection-requests/tea-collection-verification.entity';
+import { TeaCollectionEvidenceEntity } from './collection-requests/tea-collection-evidence.entity';
+import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collection-discrepency.entity';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      CollectionRecordEntity,
+      DeliveryGradeLineEntity,
+      EstateEntity,
+      ComplaintEntity,
+      DeliveryGradeRevisionEntity,
+      GradeCorrectionRequestEntity,
+      GradingNotificationEntity,
+      SettlementEntity,
+      EstateOwnerEntity,
+      SystemSettingEntity,
+      CollectionRequestEntity,
+      EstateMembershipEntity,
+      CollectionRequestAssignmentEntity,
+      TeaCollectionVerificationEntity,
+      TeaCollectionDiscrepancyEntity,
+      TeaCollectionEvidenceEntity
+    ]),
+    DispatchModule,
+    UsersModule,
+    AuditModule,
+    AuthModule,
+  ],
+  controllers: [CollectionsController, CollectionRequestController],
+  providers: [
+    CollectionsService,
+    CollectionRequestService,
+    CollectionSettingsService,
+    GradingService,
+    GradingNotificationService,
+    GradingNotificationTasks,
+  ],
+  exports: [CollectionSettingsService, CollectionsService, GradingService],
+})
+export class CollectionsModule {}

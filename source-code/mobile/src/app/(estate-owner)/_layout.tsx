@@ -6,11 +6,14 @@ import { EstateOwnerBottomTab } from "@/components/ui";
 import type { BottomTabItem } from "@/components/ui/BottomTab";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { spacing } from "@/theme/spacing";
-
 export default function EstateOwnerLayout() {
     const pathname = usePathname();
-    const activeTab = pathname.endsWith("/estates") ? "estates" : "home";
+    const activeTab =
+        pathname.endsWith("/estates") || pathname.endsWith("/add-estate") || pathname.includes("/estate/")
+            ? "estates"
+            : pathname.endsWith("/employees") ? "employees" : "home";
+
+    const showBottomTab = !pathname.includes("/estate/") && !pathname.includes("/workers/");
 
     useEffect(() => {
         router.prefetch("/(estate-owner)/home");
@@ -22,6 +25,12 @@ export default function EstateOwnerLayout() {
             router.replace("/(estate-owner)/home");
         }else if (tab.key === "estates") {
             router.replace("/(estate-owner)/estates");
+        }else if (tab.key === "employees") {
+            router.replace("/(estate-owner)/employees");
+        }else if (tab.key === "profile") {
+            router.replace("/(estate-owner)/profile");
+        }else if (tab.key === "requests") {
+            router.replace("../(shared)/collectionRequest")
         }
     };
 
@@ -32,6 +41,7 @@ export default function EstateOwnerLayout() {
         <View style={styles.container}>
             <View style={styles.content}>
                 <Stack
+                    initialRouteName="home"
                     screenOptions={{
                         headerShown: false,
                         animation: "none",
@@ -39,14 +49,14 @@ export default function EstateOwnerLayout() {
                 />
             </View>
 
-            <View style={[styles.bottomTab, { paddingBottom: insets.bottom }]}>
+            {showBottomTab && <View style={[styles.bottomTab, { paddingBottom: insets.bottom }]}>
 
                 <EstateOwnerBottomTab
                     activeTab={activeTab}
                     onTabPress={handleTabPress}
                     style={styles.bottomTab}
                 />
-            </View>
+            </View>}
         </View>
     );
 }

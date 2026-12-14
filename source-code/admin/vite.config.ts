@@ -1,3 +1,4 @@
+import { configDefaults } from 'vitest/config'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -12,7 +13,13 @@ export default defineConfig({
     },
   },
   server: {
-    host: '0.0.0.0',  
+    // Listen on all interfaces (needed inside the deploy/preview containers).
+    host: '0.0.0.0',
+    // Pin the port so a stray second `npm run dev` fails loudly instead of
+    // silently drifting to 5174/5175 and leaving stale tabs on dead ports.
     port: 5173,
+    strictPort: true,
   },
+  // e2e/ is Playwright's (layout checks against a running backend), not Vitest's
+  test: { exclude: [...configDefaults.exclude, 'e2e/**'] },
 })

@@ -1,0 +1,55 @@
+{
+  "projectType": "server",
+  "setup": [],
+  "assertions": [
+    {
+      "name": "backend-build",
+      "kind": "process",
+      "command": "npm",
+      "args": ["run", "build"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "focused-auth-tests",
+      "kind": "process",
+      "command": "npm",
+      "args": [
+        "test",
+        "--",
+        "--runInBand",
+        "src/auth/password-reset.service.spec.ts",
+        "src/auth/auth.mobile.controller.spec.ts",
+        "src/auth/auth.service.spec.ts",
+        "src/collections/collection-requests/collection-request.controller.spec.ts",
+        "src/users/users.service.spec.ts",
+        "src/auth/session-check.spec.ts",
+        "src/auth/agent-session.spec.ts"
+      ],
+      "verificationMethod": "test-results",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "focused-auth-lint",
+      "kind": "process",
+      "command": "npx",
+      "args": [
+        "eslint",
+        "src/auth/password-reset.service.ts",
+        "src/auth/password-reset.service.spec.ts",
+        "src/auth/auth.mobile.controller.ts",
+        "src/auth/auth.mobile.controller.spec.ts",
+        "src/auth/dto/request-password-reset.dto.ts",
+        "src/auth/dto/verify-password-reset.dto.ts",
+        "src/auth/dto/confirm-password-reset.dto.ts",
+        "src/collections/collection-requests/collection-request.controller.spec.ts",
+        "src/users/users.service.spec.ts"
+      ],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 180
+    }
+  ]
+}
