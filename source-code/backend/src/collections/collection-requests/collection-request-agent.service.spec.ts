@@ -19,6 +19,8 @@ function makeRequest(
   id: number,
   routeId: number,
   status: CollectionRequestEntity['status'] = 'open',
+  factoryId = 3,
+  estateStatus = 'active',
 ): CollectionRequestEntity {
   return {
     id,
@@ -30,12 +32,12 @@ function makeRequest(
       location: 'Nuwara Eliya',
       address: 'Tea Road',
       routeId,
-      status: 'active',
+      status: estateStatus,
     } as CollectionRequestEntity['estate'],
-    factoryId: 3,
+    factoryId,
     factory: {
-      id: 3,
-      name: 'Factory Three',
+      id: factoryId,
+      name: `Factory ${factoryId}`,
     } as CollectionRequestEntity['factory'],
     requestedByUserId: 50,
     teaWeightKg: '42.50',
@@ -48,9 +50,18 @@ function makeRequest(
   } as CollectionRequestEntity;
 }
 
-function makeHarness() {
-  const firstRequest = makeRequest(101, 5);
-  const requestRows = [firstRequest];
+function makeHarness(options?: {
+  agent?: typeof agent;
+  requestRows?: CollectionRequestEntity[];
+  assignmentRows?: {
+    requestId: number;
+    agentId: number;
+    status: CollectionRequestAssignmentEntity['status'];
+  }[];
+}) {
+  const currentAgent = options?.agent ?? agent;
+  const firstRequest = options?.requestRows?.[0] ?? makeRequest(101, 5);
+  const requestRows = options?.requestRows ?? [firstRequest];
   const requestSave = jest.fn().mockResolvedValue(firstRequest);
   const requestFindOne = jest.fn().mockResolvedValue(firstRequest);
   const assignmentCreate = jest
@@ -65,7 +76,16 @@ function makeHarness() {
       Promise.resolve({ id: 701, ...value }),
     );
   const assignmentFindOne = jest.fn().mockResolvedValue(null);
-  const assignmentFind = jest.fn().mockResolvedValue([]);
+  const assignmentRows = options?.assignmentRows ?? [];
+  const assignmentFind = jest.fn((findOptions: unknown) => {
+    const query = findOptions as {
+      where: { requestId: { value: number[] } };
+    };
+    const requestIds = query.where.requestId.value;
+    return Promise.resolve(
+      assignmentRows.filter((row) => requestIds.includes(row.requestId)),
+    );
+  });
   const requestFindOptions: { value: unknown } = { value: undefined };
 
   const transactionRequestRepository = {
@@ -90,16 +110,45 @@ function makeHarness() {
   const requests = {
     find: jest.fn((options: unknown) => {
       requestFindOptions.value = options;
-      return Promise.resolve(requestRows);
+      const query = options as {
+        where: {
+          status: string;
+          factoryId: number;
+          estate: { status: string; routeId: { value: number[] } };
+        };
+      };
+      return Promise.resolve(
+        requestRows.filter(
+          (request) =>
+            request.status === query.where.status &&
+            request.factoryId === query.where.factoryId &&
+            request.estate.status === query.where.estate.status &&
+            request.estate.routeId !== null &&
+            query.where.estate.routeId.value.includes(request.estate.routeId),
+        ),
+      );
     }),
     manager: { transaction },
   };
   const assignments = { find: assignmentFind };
+  const routeRows = [
+    { id: 5, factoryId: 3, status: 'active' },
+    { id: 6, factoryId: 3, status: 'active' },
+    { id: 7, factoryId: 4, status: 'active' },
+  ];
   const routes = {
-    find: jest.fn().mockResolvedValue([
-      { id: 5, factoryId: 3, status: 'active' },
-      { id: 6, factoryId: 3, status: 'active' },
-    ]),
+    find: jest.fn((findOptions: unknown) => {
+      const query = findOptions as {
+        where: { factoryId: number; status: string };
+      };
+      return Promise.resolve(
+        routeRows.filter(
+          (route) =>
+            route.factoryId === query.where.factoryId &&
+            route.status === query.where.status,
+        ),
+      );
+    }),
     findOne: jest.fn().mockResolvedValue({ id: 5 }),
   };
   const owners = {
@@ -109,19 +158,21 @@ function makeHarness() {
         { id: 50, name: 'Owner One', contact: '0771234567' },
       ]),
   };
-  const agents = { me: jest.fn().mockResolvedValue(agent) };
+  const agents = { me: jest.fn().mockResolvedValue(currentAgent) };
   const routeResolver = {
-    getAgentsForRoutes: jest.fn().mockResolvedValue(
-      new Map([
-        [5, { agentId: agent.agentId }],
-        [6, { agentId: 9 }],
-      ]),
+    getAgentsForRoutes: jest.fn((routeIds: number[]) =>
+      Promise.resolve(
+        new Map(
+          routeIds.map((routeId) => [
+            routeId,
+            { agentId: currentAgent.agentId },
+          ]),
+        ),
+      ),
     ),
-    getAgentForRoute: jest.fn().mockResolvedValue({ agentId: agent.agentId }),
-  };
-  const routeSchedule = {
-    scheduledRoutesOn: jest.fn().mockResolvedValue(new Set([5])),
-    isScheduled: jest.fn().mockResolvedValue(true),
+    getAgentForRoute: jest
+      .fn()
+      .mockResolvedValue({ agentId: currentAgent.agentId }),
   };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
 
@@ -132,7 +183,6 @@ function makeHarness() {
     owners as never,
     agents as never,
     routeResolver as never,
-    routeSchedule as never,
     audit as never,
   );
 
@@ -153,13 +203,12 @@ function makeHarness() {
     owners,
     agents,
     routeResolver,
-    routeSchedule,
     audit,
   };
 }
 
 describe('CollectionRequestAgentService', () => {
-  it('lists only open requests on routes currently resolved to the authenticated agent', async () => {
+  it('lists an open request on the collector-resolved route without checking today’s schedule', async () => {
     const h = makeHarness();
 
     await expect(h.service.listPending(80, NOW)).resolves.toEqual([
@@ -172,7 +221,7 @@ describe('CollectionRequestAgentService', () => {
         owner: 'Owner One',
         phone: '0771234567',
         factoryId: 3,
-        factoryName: 'Factory Three',
+        factoryName: 'Factory 3',
         estimatedWeight: 42.5,
         estimatedWeightKg: '42.50',
         notes: 'Ready for collection',
@@ -185,9 +234,6 @@ describe('CollectionRequestAgentService', () => {
       [5, 6],
       '2026-12-22',
     );
-    expect(h.routeSchedule.scheduledRoutesOn).toHaveBeenCalledWith(
-      '2026-12-22',
-    );
     expect(h.requestFindOptions.value).toMatchObject({
       where: {
         status: 'open',
@@ -197,28 +243,72 @@ describe('CollectionRequestAgentService', () => {
     });
   });
 
+  it('does not list a request from another factory', async () => {
+    const h = makeHarness({
+      requestRows: [makeRequest(102, 7, 'open', 4)],
+    });
+
+    await expect(h.service.listPending(80, NOW)).resolves.toEqual([]);
+    expect(h.routes.find).toHaveBeenCalledWith({
+      where: { factoryId: 3, status: 'active' },
+    });
+  });
+
+  it('does not list a request for an inactive estate', async () => {
+    const h = makeHarness({
+      requestRows: [makeRequest(102, 5, 'open', 3, 'inactive')],
+    });
+
+    await expect(h.service.listPending(80, NOW)).resolves.toEqual([]);
+    expect(h.requestFindOptions.value).toMatchObject({
+      where: { estate: { status: 'active' } },
+    });
+  });
+
+  it('does not list a request whose own status is no longer open', async () => {
+    const h = makeHarness({
+      requestRows: [makeRequest(102, 5, 'accepted')],
+    });
+
+    await expect(h.service.listPending(80, NOW)).resolves.toEqual([]);
+    expect(h.requestFindOptions.value).toMatchObject({
+      where: { status: 'open' },
+    });
+  });
+
+  it('does not list an open request that already has an active assignment', async () => {
+    const h = makeHarness({
+      assignmentRows: [{ requestId: 101, agentId: 9, status: 'accepted' }],
+    });
+
+    await expect(h.service.listPending(80, NOW)).resolves.toEqual([]);
+  });
+
   it('does not list a request already rejected by this agent', async () => {
-    const h = makeHarness();
-    h.assignmentFind.mockResolvedValue([
-      {
-        requestId: 101,
-        agentId: agent.agentId,
-        status: 'rejected',
-      },
+    const h = makeHarness({
+      assignmentRows: [
+        { requestId: 101, agentId: agent.agentId, status: 'rejected' },
+      ],
+    });
+
+    await expect(h.service.listPending(80, NOW)).resolves.toEqual([]);
+  });
+
+  it('keeps a rejected request visible to another eligible collector', async () => {
+    const otherAgent = { ...agent, agentId: 9, userId: 90 };
+    const h = makeHarness({
+      agent: otherAgent,
+      assignmentRows: [
+        { requestId: 101, agentId: agent.agentId, status: 'rejected' },
+      ],
+    });
+
+    await expect(h.service.listPending(90, NOW)).resolves.toEqual([
+      expect.objectContaining({ requestId: 101, status: 'pending' }),
     ]);
-
-    await expect(h.service.listPending(80, NOW)).resolves.toEqual([]);
   });
 
-  it('does not list requests for routes that are not scheduled today', async () => {
-    const h = makeHarness();
-    h.routeSchedule.scheduledRoutesOn.mockResolvedValue(new Set());
-
-    await expect(h.service.listPending(80, NOW)).resolves.toEqual([]);
-    expect(h.requests.find).not.toHaveBeenCalled();
-  });
-
-  it('accepts under a request-row lock and atomically stores the assignment and request status', async () => {
+  it('accepts without a scheduled-today check and atomically stores assignment and request status', async () => {
     const h = makeHarness();
 
     await expect(h.service.accept(80, 101, NOW)).resolves.toMatchObject({
@@ -245,10 +335,14 @@ describe('CollectionRequestAgentService', () => {
     );
     expect(h.firstRequest.status).toBe('accepted');
     expect(h.requestSave).toHaveBeenCalledWith(h.firstRequest);
+    expect(h.routeResolver.getAgentForRoute).toHaveBeenCalledWith(
+      5,
+      '2026-12-22',
+    );
     expect(h.audit.record).toHaveBeenCalled();
   });
 
-  it('rejects without closing the request so another eligible agent can still see it', async () => {
+  it('rejects without a scheduled-today check or closing the request', async () => {
     const h = makeHarness();
 
     await expect(h.service.reject(80, 101, NOW)).resolves.toMatchObject({
@@ -270,6 +364,10 @@ describe('CollectionRequestAgentService', () => {
     );
     expect(h.firstRequest.status).toBe('open');
     expect(h.requestSave).not.toHaveBeenCalled();
+    expect(h.routeResolver.getAgentForRoute).toHaveBeenCalledWith(
+      5,
+      '2026-12-22',
+    );
     expect(h.audit.record).toHaveBeenCalled();
   });
 
