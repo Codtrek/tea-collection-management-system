@@ -2587,3 +2587,408 @@ Short verified summary
   collector from the route resolver; collection records store `route_id` and
   `agent_id` when collected.
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Collection Request Creation and Integration Implementation Plan – 2026-12-15
+
+Source snapshot checked 2026-12-22. This section is additive; prior analysis is retained.
+It corrects earlier mobile-flow findings below where the current source has since changed.
+No live database was queried, so migration files prove schema intent, not which migrations
+are applied to a particular database.
+
+## 1. Current finding
+
+- **Estate Owner creation is already API-backed.** The shared screen
+  `source-code/mobile/src/app/(shared)/collectionRequest.tsx` calls
+  `createCollectionRequest()` in `source-code/mobile/src/app/services/api/collection-request.api.ts`
+  with `{ estateId, factoryId, teaWeightKg }`. On success the backend saves an `open`
+  `tea_collection_requests` row. It requires a valid estate session and an approved
+  factory membership. Thus an owner with a working API session and eligible estate can
+  create a real request today.
+- The plucker-name/weight entries managed by
+  `source-code/mobile/src/hooks/useCollectionRequest.ts` are **local form state only**.
+  Only their summed weight is sent as the request's estimate; individual plucker records
+  and photos are not persisted by this workflow.
+- **Estate Manager creation is backend-supported but has no usable mobile flow.**
+  `CollectionRequestService.create()` validates an active manager assigned to the estate,
+  but the active manager route `source-code/mobile/src/app/estate-manager/index.tsx` is a
+  placeholder. The older `source-code/mobile/src/app/estatemanager/index.tsx` is a mock
+  dashboard. The shared request screen and its `useOwnerOverview()` data are owner-oriented.
+- **Collector integration is absent.** The Collector screen initializes from static
+  `INITIAL_STOPS` in `source-code/mobile/src/app/teacollector/teacollectorMobile.tsx`;
+  accept/decline/collect/deliver actions update local React state. The API client already
+  has `agentApiRequest()` in `source-code/mobile/src/app/services/api/client.ts`, but
+  this screen does not use it. A persisted `open` request is not currently visible to an
+  agent.
+
+## 2. Existing backend/schema and reusable relationships
+
+Existing estate-side endpoints in
+`source-code/backend/src/collections/collection-requests/collection-request.controller.ts`:
+
+- `POST /collection-request/create`
+- `GET /collection-request`, `GET /collection-request/estates`,
+  `GET /collection-request/:id`
+- `PUT/PATCH/DELETE /collection-request/:id`
+
+`POST` already accepts `estateId`, optional `factoryId`, optional positive
+`teaWeightKg`, and optional notes via
+`dto/create-collection-request.dto.ts`. `AuthService.requireEstateSession()` verifies
+active Estate Owner/Manager identity and token version. The service authorizes an owner
+through `estates -> tea_estate_owners`, or an active manager through
+`tea_estate_managers -> estate_employees`, then checks an approved
+`estate_factory_memberships` row. If there are multiple approved links it requires the
+caller to choose a linked factory.
+
+Factory membership approval sets `EstateMembershipEntity.routeId` to a route belonging
+to that factory and mirrors it to `EstateEntity.routeId`/`routeName`. Current
+membership approval still enforces the one-factory-per-estate limitation while dispatch
+and collection use the estate-level route. `tea_collection_requests` stores `factory_id`
+but has **no route ID or requested-for date**.
+
+Request/assignment data is defined by:
+
+- `source-code/backend/src/collections/collection-requests/tea-collection-request.entity.ts`
+- `source-code/backend/src/collections/collection-requests/tea-collection-request-assignment.entity.ts`
+- migrations `1793030191149-CreateTeaCollectionRequestTables.ts`,
+  `1794204118594-UpdateTeaCollectionWorkflow.ts`,
+  `1794400027000-AddTeaWeightToCollectionRequests.ts`, and
+  `1794400037000-CollectionRequestFactory.ts`.
+
+The request lifecycle is `open/accepted/collected/delivered/cancelled`. Assignment rows
+require an `agent_id` and represent `accepted/collected/delivered/cancelled`; they default
+to `accepted`. The partial unique index allows one accepted-or-later assignment per
+request. `CollectionRequestService` does not inject or write this assignment repository.
+Verification, evidence, and discrepancy entities exist, but no request workflow service
+or controller currently uses them.
+
+Reuse, do not duplicate, the route/agent resolver:
+`source-code/backend/src/dispatch/route-resolver.service.ts` chooses an active COVER
+before an active PERMANENT assignment for a route and date. Pair it with
+`RouteScheduleService` when the request is for a scheduled collection day. This is
+distinct from `tea_collection_request_assignments`: `route_assignments` assigns an agent
+to a route, not a request. `GET /dispatch/me/stops` in
+`DispatchAgentController`/`AgentSelfService.myStops()` is AgentJwtGuard-protected but
+currently reads that date's collection records and fertilizer tasks only; it does not
+read collection requests.
+
+## 3. Exact gaps and risks
+
+1. The owner create path is implemented; the older 2026-12-13 statements that it only
+   navigates with synthetic request parameters are stale. The UI's local plucker rows
+   are not equivalent to a persisted tea collection record.
+2. `GET /collection-request` and `/collection-request/estates` currently reject
+   Estate Managers. `GET /collection-request/:id` supports managers, but the list/create
+   UI and manager estate/factory selector are missing.
+3. There is no agent-scoped request list, accept/decline API, or request-to-agent
+   assignment call. Do not treat `GET /dispatch/me/stops` as a request feed or create a
+   route assignment per request.
+4. The service persists `factoryId` from an approved membership but does not resolve or
+   persist its route, invoke `RouteResolverService`, verify a responsible agent, or
+   notify one. The assignment entity's default `accepted` cannot truthfully represent
+   a new offer awaiting the agent's decision.
+5. No enforced one-active-request-per-estate/day rule, request expiry/deadline, or
+   requested-for date is present in the current request schema. If these product rules
+   remain in force, implement them explicitly; do not infer a pickup day from a
+   client-local date.
+6. Membership lookup and request save are separate operations, so membership/route
+   changes can race creation. There is no request-specific audit write or idempotency
+   protection against a retry creating duplicates. Manager can create but cannot list
+   through the existing list endpoint.
+
+## 4. Recommended end-to-end design
+
+1. Keep `POST /collection-request/create`; do not add a parallel owner create endpoint.
+   In one transaction, revalidate the caller's estate access, active estate, selected
+   approved membership, factory, and route. Derive requester identity from the session,
+   never the DTO. Use the membership's route (and verify it belongs to the selected
+   factory); do not trust a client-supplied route or collector.
+2. Decide and document the pickup-day, duplicate-active-request, and timeout/expiry
+   rules before schema work. Recommended: snapshot the selected `route_id` and
+   requested-for date on the request so later route reassignment cannot silently retarget
+   an outstanding request. Add a partial unique constraint for the agreed active-request
+   key. Add expiry fields/status if the response deadline rule is required.
+3. Add a real offer/response lifecycle. Either extend assignment status/columns to
+   represent offered and declined (including required decline reason and response time),
+   or add an append-only request-event model. Do not create an assignment with status
+   `accepted` before the agent accepts. The assignment transaction must atomically
+   guard request state, one-active-assignment, agent/factory/route eligibility, and the
+   request status. Define what a decline or missing route agent does; keep an unassigned
+   request visible to an authorized operational queue rather than silently losing it.
+4. Resolve the responsible agent with `RouteResolverService` for the relevant date,
+   respecting COVER-before-PERMANENT and the route schedule. Add an AgentJwtGuard
+   request feed and accept/decline actions, scoped to the caller's actual agent ID
+   (resolve JWT user ID with the existing agent identity service). Return only requests
+   assigned/available to that agent and the minimum estate/contact data needed.
+   Optionally notify after commit through `DispatchNotifier`; the API feed remains the
+   source of truth.
+5. Extend the existing shared owner screen for managers only after providing a
+   manager-authorized estate/factory lookup and request list. Keep the owner form's
+   existing API call; refresh the displayed request list after success. Replace
+   `INITIAL_STOPS` and local action mutations with the agent API, focused refresh/pull
+   refresh, and server-confirmed status updates.
+
+## 5. Files and implementation sequence
+
+**Backend**
+
+- Update `source-code/backend/src/collections/collection-requests/collection-request.service.ts`
+  and `collection-request.controller.ts` for transactional routing, manager list access,
+  and request actions. Update
+  `source-code/backend/src/collections/collection-requests/dto/create-collection-request.dto.ts`
+  only for confirmed date/notes requirements; add accept/decline DTOs if needed.
+- Update `source-code/backend/src/collections/collection-requests/tea-collection-request.entity.ts`
+  and `tea-collection-request-assignment.entity.ts` to match the chosen workflow.
+  Register new repositories/controllers/providers in
+  `source-code/backend/src/collections/collections.module.ts`.
+- Add an AgentJwtGuard controller, preferably at
+  `source-code/backend/src/collections/collection-requests/collection-request-agent.controller.ts`
+  and mounted at `/dispatch/me/collection-requests`, to avoid a Dispatch/Collections
+  module cycle. Reuse exported `RouteResolverService`, `RouteScheduleService`, and
+  agent identity services from DispatchModule. Do not put request persistence in
+  `AgentSelfService` unless keeping that module dependency-free is preserved.
+- Add a numbered TypeORM migration under `source-code/backend/src/migrations/` for any
+  required route/date/expiry/status/index changes. Keep entities and migration names,
+  checks, and indexes aligned. Do not alter live data manually.
+- Extend `source-code/backend/src/collections/collection-requests/collection-requests.service.spec.ts`,
+  add controller/agent-authorization tests, and cover owner + manager access, factory
+  mismatch, cover vs permanent agent, unscheduled/no-agent behavior, decline reason,
+  duplicate requests, and concurrent accept/create. Run migration/drift checks on a
+  throwaway local database.
+
+**Mobile**
+
+- Reuse `source-code/mobile/src/app/services/api/collection-request.api.ts` and
+  `source-code/mobile/src/app/(shared)/collectionRequest.tsx` for owner submit; add
+  manager-capable data hooks and API calls instead of assuming `useOwnerOverview()` /
+  owner-only endpoints.
+- Build the manager entry/list from
+  `source-code/mobile/src/app/estate-manager/index.tsx` (the active route is currently
+  a stub); do not wire only the legacy mock
+  `source-code/mobile/src/app/estatemanager/index.tsx`.
+- Add an agent request API module using existing `agentApiRequest()` in
+  `source-code/mobile/src/app/services/api/client.ts`. Replace `INITIAL_STOPS` and
+  local request transitions in
+  `source-code/mobile/src/app/teacollector/teacollectorMobile.tsx` and its
+  `source-code/mobile/src/app/teacollector/demo-teacollector-collect.tsx` /
+  `source-code/mobile/src/app/teacollector/teacollectorMobileSheets.tsx` UI with API
+  data and actions. Preserve loading, empty, network/error, and retry states; never show
+  a success state before the server confirms.
+
+**Acceptance checks:** one owner and one manager create requests for authorized estates;
+unauthorized/inactive users and unapproved factories are rejected; persisted request
+records retain the correct requester/factory/route; only the currently responsible agent
+can see or accept a request; COVER takes precedence over PERMANENT; competing accept
+requests cannot create duplicate assignments; decline/expiry behavior is recorded; and
+the Collector app reloads the same server state after restart. Test the full mobile
+owner/manager → database row → agent feed → accept path against a throwaway migrated DB.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Estate Owner Collection Request Creation Verification – 2026-12-15
+
+## Result
+
+Verified from the current source: the Estate Owner mobile form does POST to the backend,
+and `CollectionRequestService.create()` saves a real `tea_collection_requests` row when
+all checks pass. This verifies the code path, not whether a particular database has the
+required migrations applied. No source code or database was changed for this review.
+
+## Submission and backend checks
+
+1. `source-code/mobile/src/app/(estate-owner)/estate/[estateId].tsx` opens
+   `source-code/mobile/src/app/(shared)/collectionRequest.tsx` with an estate ID.
+2. The form only offers estates with an approved factory membership. It requires a
+   selected factory when there are multiple approved memberships and requires its local
+   plucker rows to total more than zero.
+3. `handleRequestPickup()` calls `createCollectionRequest()` in
+   `source-code/mobile/src/app/services/api/collection-request.api.ts`. It sends the
+   estate ID, factory ID, and the total weight rounded to two decimals. The API function
+   reads the estate-session `accessToken` and posts JSON to
+   `POST /collection-request/create`.
+4. `CollectionRequestController.create()` extracts the bearer token and calls
+   `AuthService.requireEstateSession()`. That check requires a valid, active Estate
+   Owner/Manager account with a matching database role and current token version.
+5. `CollectionRequestDto` requires an integer `estateId`; optional `factoryId` must be a
+   positive integer; optional `teaWeightKg` must be 0.01–99,999,999.99 with at most two
+   decimal places; optional `notes` must be a string. `main.ts` enables the global
+   `ValidationPipe({ whitelist: true })`.
+6. For an owner, `CollectionRequestService.create()` verifies the estate is joined to
+   the owner's `EstateOwnerEntity`. It then queries approved memberships: no approved
+   link returns 409; a submitted factory not linked to the estate returns 409; multiple
+   approved links without a selected factory return 400. A manager can also create via
+   this API, subject to the active assigned-manager checks, but this verification is
+   specifically about the Owner UI.
+
+## Values persisted
+
+`CollectionRequestService.create()` calls `requests.save()` with:
+
+- `estate_id` from the authorized request body;
+- `factory_id` from the approved membership selection;
+- `requested_by_user_id` from the authenticated session, not the body;
+- `tea_weight_kg` as a two-decimal numeric string, or NULL when omitted;
+- `notes` trimmed, or NULL when omitted/blank;
+- `status = 'open'`.
+
+The database generates `id`, `created_at`, and `updated_at`; `cancelled_at` is NULL.
+The row does **not** save individual plucker names/photos, a requested collection date,
+route ID, or agent assignment. `tea_weight_kg` is the owner's estimate. The migration
+history adds this column in `1794400027000-AddTeaWeightToCollectionRequests.ts` and
+`factory_id` in `1794400037000-CollectionRequestFactory.ts`.
+
+## UI result handling and practical blockers
+
+- On a resolved POST, the UI navigates back to the estate details screen. That screen
+  uses `useOwnerOverview()`; its focus load fetches `GET /collection-request` again and
+  displays returned request rows. There is no explicit success toast or use of the
+  returned request ID, but the normal success route shows server-backed state.
+- HTTP/API errors are shown using the API error message. While sending, the button
+  shows loading and is disabled; it is also disabled when the owner overview is offline.
+- `fetch` network failures are shown as “Nothing was sent.” That certainty is not
+  guaranteed: the server may have committed the row and the response may have been
+  lost. Retrying can create a second open request because creation has no idempotency
+  key or active-request duplicate guard.
+- **Local port mismatch:** `backend/src/main.ts` listens on port 3000 by default.
+  `mobile/src/app/services/api/client.ts` defaults to port 3001 unless
+  `EXPO_PUBLIC_API_URL` is set. Set the mobile URL/port to the running backend (or
+  configure the backend/proxy accordingly); otherwise the real submit fails to connect.
+- A request cannot be created through this form without an active Estate Owner session,
+  at least one approved factory membership, and at least one local positive-weight
+  record. A stale/invalid token, inaccessible estate, or factory membership no longer
+  approved at submit time is rejected by the backend.
+- The source confirms the two migrations above exist, but this review did not inspect a
+  live database. If either is unapplied in the target local DB, the insert may fail
+  because the entity/service expect `tea_weight_kg` and `factory_id`.
+- The service does not explicitly test `estate.status === 'active'`; current deactivation
+  suspends membership, but an explicit active-estate check would make the creation
+  boundary safer against inconsistent state or a race.
+
+## Thunder Client procedure
+
+1. Set `apiBaseUrl` to the actual backend URL. With the unmodified Nest default this is
+   `http://localhost:3000`; use `http://localhost:3001` only if that port is configured
+   to reach the backend.
+2. Obtain an Estate Owner token with `POST {{apiBaseUrl}}/auth/mobile/login`,
+   `Content-Type: application/json`, body:
+
+   ```json
+   {
+     "phone": "<active estate-owner phone>",
+     "password": "<that account's password>"
+   }
+   ```
+
+   Copy `accessToken` from the response. Use a test estate that this owner owns and a
+   factory that has approved its membership.
+3. Send `POST {{apiBaseUrl}}/collection-request/create` with
+   `Content-Type: application/json`, Authorization type **Bearer Token** and that
+   `accessToken`. Example body:
+
+   ```json
+   {
+     "estateId": 7,
+     "factoryId": 3,
+     "teaWeightKg": 42.5,
+     "notes": "Leaves ready for pickup"
+   }
+   ```
+
+   Replace both IDs with real local records. `factoryId` can be omitted only when there
+   is exactly one approved factory; including it is recommended and it must match an
+   approved membership. Expected result is HTTP 201 and a saved request with `status`
+   `open`, the selected estate/factory, authenticated requester, and normalized weight.
+4. Confirm with `GET {{apiBaseUrl}}/collection-request` using the same Owner token; the
+   new row should appear. A DB read-only check, if needed, is:
+   `SELECT id, estate_id, factory_id, requested_by_user_id, tea_weight_kg, notes, status, created_at FROM tea_collection_requests WHERE id = <returned-id>;`
+
+## Minimal recommendations before agent assignment
+
+- Keep the working Owner POST path; no replacement create endpoint is needed.
+- Align `EXPO_PUBLIC_API_URL`/backend port and confirm the two required migrations are
+  applied to the intended local test database.
+- Before enabling retries or agent assignment, add server-side duplicate/idempotency
+  protection and change the network message so it does not claim a request was unsent
+  when the outcome is unknown.
+- Explicitly require an active estate. For assignment, derive the route from the
+  approved membership and resolve the responsible agent with the existing route
+  resolver; never accept a route or collector identity from the mobile request body.
+
+## Collector request queue and decisions implemented – 2026-12-22
+
+- Added Agent-JWT endpoints: `GET /dispatch/me/collection-requests`,
+  `POST /dispatch/me/collection-requests/:id/accept`, and
+  `POST /dispatch/me/collection-requests/:id/reject`.
+- The queue reads only open database requests for active estates on routes that are
+  scheduled today and currently resolve to the authenticated agent. It returns estate,
+  owner contact, location, factory, estimated weight, notes, and timestamps; it does not
+  read or change Collector Dashboard fixtures.
+- Accept locks the request row, creates an accepted assignment using the authenticated
+  agent identity, and changes the request to `accepted` in one transaction. Reject stores
+  a separate rejected assignment and leaves the request `open`; only that agent is
+  excluded from seeing it again, so it remains available to a subsequently eligible agent.
+- Migration `1794400040000-CollectionRequestAgentDecisions` adds explicit rejection
+  timestamp/status support and a unique request+agent rejection index. Apply it through
+  the normal migration pipeline before deploying these endpoints; it was not run against
+  a database as part of this implementation.
+- Owner-side retry/idempotency protection remains a separate follow-up; this work stops
+  at collector listing, accept, and reject and does not implement collection or delivery.
+
