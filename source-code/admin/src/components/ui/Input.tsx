@@ -9,11 +9,12 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   leadingIcon?: ReactNode
   /** Adds a show/hide toggle for password fields. */
   revealable?: boolean
+  uppercase?: boolean
 }
 
 /** Top-aligned label by default (foundations §4); login uses its own floating variant. */
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { label, hint, error, leadingIcon, revealable, type = 'text', className, id, ...props },
+  { label, hint, error, leadingIcon,uppercase = true, revealable, type = 'text', className, id, ...props },
   ref,
 ) {
   const autoId = useId()
@@ -24,7 +25,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   return (
     <div className="flex flex-col gap-1.5">
       {label && (
-        <label htmlFor={inputId} className="text-xs font-medium uppercase tracking-wide text-text-muted">
+        <label htmlFor={inputId}  
+        className={cn(
+            'text-xs font-medium tracking-wide text-text-muted',
+            uppercase && 'uppercase',
+          )}>
           {label}
         </label>
       )}
