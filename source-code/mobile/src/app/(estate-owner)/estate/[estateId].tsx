@@ -177,7 +177,7 @@ export default function EstateDetails() {
           </Pressable>
         </View>
         <Pressable accessibilityRole="button" style={[ui.card, ui.row]} onPress={() => router.push({
-          pathname: "../(estate-owner)/workers/[estateId]", params: { estateId: estate.id },
+          pathname: "/(estate-owner)/workers/[estateId]", params: { estateId: String(estate.id) },
         })}>
           <EstateIcon name="people-outline" size={26} />
           <View style={ui.grow}>
@@ -187,7 +187,7 @@ export default function EstateDetails() {
           <Ionicons name="chevron-forward" size={17} color={colors.text.secondary} />
         </Pressable>
         <Pressable accessibilityRole="button" style={[ui.card, ui.row]} onPress={() => router.push({
-          pathname: "/(estate-owner)/estate/[estateId]/attendance", params: { estateId: estate.id },
+          pathname: "/(estate-owner)/estate/[estateId]/attendance", params: { estateId: String(estate.id) },
         })}>
           <EstateIcon name="calendar-outline" size={26} />
           <View style={ui.grow}>
@@ -202,7 +202,7 @@ export default function EstateDetails() {
         <AppText variant="subHeading" style={ui.bold}>Tea plucking</AppText>
         <Pressable accessibilityRole="button" accessibilityLabel={`View plucking records, ${awaiting.toLocaleString()} kilograms awaiting collection`}
           style={({ pressed }) => [ui.row, styles.awaiting, pressed && styles.pressed]} onPress={() => router.push({
-            pathname: "/(estate-owner)/estate/[estateId]/plucking-records", params: { estateId: estate.id },
+            pathname: "/(estate-owner)/estate/[estateId]/plucking-records", params: { estateId: String(estate.id) },
           })}>
           <View style={ui.grow}>
             <AppText variant="bodySmall" style={ui.muted}>Awaiting collection</AppText>
@@ -236,7 +236,7 @@ export default function EstateDetails() {
       {pending && <RequestListItem request={pending} title={pending.factory} showFactory={false} highlight />}
 
       <Pressable accessibilityRole="button" style={[ui.card, ui.row]} onPress={() => router.push({
-        pathname: "/(estate-owner)/estate/[estateId]/performance", params: { estateId: estate.id },
+        pathname: "/(estate-owner)/estate/[estateId]/performance", params: { estateId: String(estate.id) },
       })}>
         <EstateIcon name="stats-chart-outline" size={25} />
         <View style={ui.grow}>

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Keyboard, Pressable, StyleSheet, View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { isToday } from "date-fns";
 
 import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-owner/EstatePage";
@@ -9,10 +9,31 @@ import { AppInput, AppText, Avatar } from "@/components/ui";
 import { colors } from "@/theme";
 import { getAttendanceSavedAt, getSavedEstateWorkers, useSavedEstateWorkers } from "@/data/estateWorkers";
 import { useEstateStore } from "@/store/estateStore";
+import { getOwnedEstates, type OwnedEstate } from "@/app/services/api/estate-owner.api";
 
 export default function SelectPluckingWorker() {
   const { estateId } = useLocalSearchParams<{ estateId: string }>();
-  const estate = useEstateStore((state) => state.estates.find((item) => item.id === estateId));
+  const localEstate = useEstateStore((state) => state.estates.find((item) => item.id === estateId));
+  const [backendEstate, setBackendEstate] = useState<OwnedEstate | null>(null);
+  const [estateLoading, setEstateLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setEstateLoading(true);
+    setLoadError("");
+    void getOwnedEstates().then((estates) => {
+      if (!active) return;
+      const selected = estates.find((item) => String(item.id) === estateId) ?? null;
+      setBackendEstate(selected);
+      if (!selected && !localEstate) setLoadError("Estate not found.");
+    }).catch((cause: unknown) => {
+      if (active) setLoadError(cause instanceof Error ? cause.message : "Could not load this estate.");
+    }).finally(() => {
+      if (active) setEstateLoading(false);
+    });
+    return () => { active = false; };
+  }, [estateId, localEstate]));
+  const estate = localEstate ?? backendEstate;
   const addRecord = useEstateStore((state) => state.addPluckingRecord);
   const workers = useSavedEstateWorkers(estateId);
   const [query, setQuery] = useState("");
@@ -26,7 +47,7 @@ export default function SelectPluckingWorker() {
 
   return (
     <EstatePage title="Add plucking record">
-      {estate ? <>
+      {estateLoading && !estate ? <AppText>Loading estate...</AppText> : estate ? <>
         <View style={styles.intro}>
           <AppText variant="heading" style={ui.bold}>Select a worker</AppText>
           <AppText variant="bodySmall" style={ui.muted}>{estate.name}</AppText>
@@ -76,7 +97,7 @@ export default function SelectPluckingWorker() {
             setSelectedWorkerId(undefined);
             router.dismissTo({ pathname: "/(estate-owner)/estate/[estateId]", params: { estateId } });
           }} />}
-      </> : <AppText>Estate not found.</AppText>}
+      </> : <AppText accessibilityRole="alert">{loadError || "Estate not found."}</AppText>}
     </EstatePage>
   );
 }
