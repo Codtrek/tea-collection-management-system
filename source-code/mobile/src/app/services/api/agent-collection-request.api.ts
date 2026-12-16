@@ -1,5 +1,25 @@
 import { agentApiRequest } from "./client";
 
+export interface AgentRouteAssignment {
+  routeId: number;
+  routeName: string;
+  factoryId: number;
+  factoryName: string | null;
+  type: "PERMANENT" | "COVER";
+  assignmentDate: string;
+}
+
+export interface AgentRouteAssignments {
+  date: string;
+  assignments: AgentRouteAssignment[];
+}
+
+export function getAgentRouteAssignments(): Promise<AgentRouteAssignments> {
+  return agentApiRequest<AgentRouteAssignments>(
+    "/dispatch/me/route-assignment",
+  );
+}
+
 export interface AgentCollectionRequest {
   id: number;
   requestId: number;

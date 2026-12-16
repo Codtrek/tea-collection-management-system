@@ -31,6 +31,11 @@ export class DispatchAgentController {
     return Number(req.user.sub);
   }
 
+  @Get('route-assignment')
+  routeAssignment(@Req() req: AgentRequest) {
+    return this.self.myRouteAssignments(this.uid(req));
+  }
+
   @Post('shift/start')
   startShift(@Req() req: AgentRequest) {
     return this.self.startShift(this.uid(req));
