@@ -39,6 +39,14 @@ export class UsersService {
     return this.usersRepository.findOne({ where: { phone } });
   }
 
+  findSuperAdminByEmail(email: string): Promise<User | null> {
+    return this.usersRepository
+      .createQueryBuilder('user')
+      .where('LOWER(user.email) = LOWER(:email)', { email })
+      .andWhere('user.role = :role', { role: 'SUPER_ADMIN' })
+      .getOne();
+  }
+
   findById(id: number): Promise<User | null> {
     return this.usersRepository.findOne({ where: { id } });
   }
@@ -62,6 +70,7 @@ export class UsersService {
       .set({
         password_hash: passwordHash,
         must_change_password: false,
+        password_changed_at: new Date(),
         ...(opts.bumpTokenVersion
           ? { token_version: () => '"token_version" + 1' }
           : {}),
