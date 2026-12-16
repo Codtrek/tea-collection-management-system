@@ -9,6 +9,19 @@ export interface JwtPayload {
   tv?: number;
 }
 
+/** Platform-only token. The factory JWT strategy never accepts this role. */
+export interface PlatformJwtPayload {
+  sub: string;
+  role: 'SUPER_ADMIN';
+  tv?: number;
+}
+
+export interface PlatformPrincipal extends PlatformJwtPayload {
+  name: string;
+  email: string;
+  mustChangePassword: boolean;
+}
+
 /**
  * What a portal request carries as `req.user` after the session check: the token's claims as
  * re-read from the database, plus the user's factory. Never read from the token itself.
