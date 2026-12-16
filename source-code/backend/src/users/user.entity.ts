@@ -51,6 +51,26 @@ export class User {
   @Column({ type: 'text' })
   password_hash: string;
 
+  /** Timestamp for password-rotation policy. */
+  @Column({ name: 'password_changed_at', type: 'timestamptz', nullable: true })
+  password_changed_at: Date | null;
+
+  /** Expiration time for a newly generated temporary password. */
+  @Column({
+    name: 'temp_password_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  temp_password_expires_at: Date | null;
+
+  /** Timestamp when a platform administrator requested a replacement temporary password. */
+  @Column({
+    name: 'temp_password_requested_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  temp_password_requested_at: Date | null;
+
   @Column({ type: 'varchar', length: 30 })
   role: DbRole;
 
