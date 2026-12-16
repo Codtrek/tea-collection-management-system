@@ -57,6 +57,9 @@ function makeHarness(options?: {
     requestId: number;
     agentId: number;
     status: CollectionRequestAssignmentEntity['status'];
+    acceptedAt?: Date | null;
+    rejectedAt?: Date | null;
+    rejectionReason?: string | null;
   }[];
 }) {
   const currentAgent = options?.agent ?? agent;
@@ -72,16 +75,43 @@ function makeHarness(options?: {
     );
   const assignmentSave = jest
     .fn()
-    .mockImplementation((value: CollectionRequestAssignmentEntity) =>
-      Promise.resolve({ id: 701, ...value }),
-    );
+    .mockImplementation((value: CollectionRequestAssignmentEntity) => {
+      const saved = {
+        id: 701,
+        ...value,
+        request: requestRows.find((request) => request.id === value.requestId),
+      };
+      assignmentRows.push(saved);
+      return Promise.resolve(saved);
+    });
   const assignmentFindOne = jest.fn().mockResolvedValue(null);
   const assignmentRows = options?.assignmentRows ?? [];
   const assignmentFind = jest.fn((findOptions: unknown) => {
     const query = findOptions as {
-      where: { requestId: { value: number[] } };
+      where: {
+        requestId?: { value: number[] };
+        agentId?: number;
+        status?: { value: string[] };
+      };
     };
-    const requestIds = query.where.requestId.value;
+    if (query.where.agentId !== undefined) {
+      return Promise.resolve(
+        assignmentRows
+          .filter(
+            (row) =>
+              row.agentId === query.where.agentId &&
+              query.where.status?.value.includes(row.status),
+          )
+          .map((row) => ({
+            ...row,
+            request:
+              'request' in row
+                ? row.request
+                : requestRows.find((request) => request.id === row.requestId),
+          })),
+      );
+    }
+    const requestIds = query.where.requestId?.value ?? [];
     return Promise.resolve(
       assignmentRows.filter((row) => requestIds.includes(row.requestId)),
     );
@@ -342,15 +372,18 @@ describe('CollectionRequestAgentService', () => {
     expect(h.audit.record).toHaveBeenCalled();
   });
 
-  it('rejects without a scheduled-today check or closing the request', async () => {
+  it('persists a rejection reason without closing the request', async () => {
     const h = makeHarness();
 
-    await expect(h.service.reject(80, 101, NOW)).resolves.toMatchObject({
+    await expect(
+      h.service.reject(80, 101, 'Road blocked', NOW),
+    ).resolves.toMatchObject({
       requestId: 101,
       assignmentId: 701,
       requestStatus: 'open',
       assignmentStatus: 'rejected',
       rejectedAt: NOW.toISOString(),
+      rejectionReason: 'Road blocked',
     });
 
     expect(h.assignmentCreate).toHaveBeenCalledWith(
@@ -360,6 +393,7 @@ describe('CollectionRequestAgentService', () => {
         status: 'rejected',
         acceptedAt: null,
         rejectedAt: NOW,
+        rejectionReason: 'Road blocked',
       }),
     );
     expect(h.firstRequest.status).toBe('open');
@@ -371,13 +405,54 @@ describe('CollectionRequestAgentService', () => {
     expect(h.audit.record).toHaveBeenCalled();
   });
 
+  it('requires a non-blank rejection reason', async () => {
+    const h = makeHarness();
+    await expect(h.service.reject(80, 101, '   ', NOW)).rejects.toThrow(
+      'A rejection reason is required.',
+    );
+    expect(h.assignmentSave).not.toHaveBeenCalled();
+  });
+
+  it('returns an accepted request with its saved owner and acceptance time', async () => {
+    const h = makeHarness();
+    await h.service.accept(80, 101, NOW);
+
+    await expect(h.service.listForAgent(80, NOW)).resolves.toEqual([
+      expect.objectContaining({
+        requestId: 101,
+        status: 'accepted',
+        estateName: 'Estate 101',
+        owner: 'Owner One',
+        phone: '0771234567',
+        estimatedWeight: 42.5,
+        acceptedAt: NOW.toISOString(),
+      }),
+    ]);
+  });
+
+  it('returns a rejected request with the persisted reason after refresh', async () => {
+    const h = makeHarness();
+    await h.service.reject(80, 101, 'Road blocked — unsafe access', NOW);
+
+    await expect(h.service.listForAgent(80, NOW)).resolves.toEqual([
+      expect.objectContaining({
+        requestId: 101,
+        status: 'rejected',
+        estateName: 'Estate 101',
+        owner: 'Owner One',
+        rejectionReason: 'Road blocked — unsafe access',
+        rejectedAt: NOW.toISOString(),
+      }),
+    ]);
+  });
+
   it('refuses a repeated rejection by the same agent', async () => {
     const h = makeHarness();
     h.assignmentFindOne.mockResolvedValueOnce({ status: 'rejected' });
 
-    await expect(h.service.reject(80, 101, NOW)).rejects.toBeInstanceOf(
-      ConflictException,
-    );
+    await expect(
+      h.service.reject(80, 101, 'Road blocked', NOW),
+    ).rejects.toBeInstanceOf(ConflictException);
     expect(h.assignmentSave).not.toHaveBeenCalled();
   });
 

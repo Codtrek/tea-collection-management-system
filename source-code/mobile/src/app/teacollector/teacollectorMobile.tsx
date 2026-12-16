@@ -58,6 +58,14 @@ import {
 } from './teacollectorMobileSheets';
 const { width } = Dimensions.get('window');
 
+const formatDecisionTime = (value?: string) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+};
+
 const TITLES: Record<string, any> = {
   home: {
     eyebrow: "Wed, 04 Jul",
@@ -281,8 +289,13 @@ export default function TeaCollectorMobile() {
             address: request.address ?? undefined,
             notes: request.notes ?? undefined,
             estimatedWeight: request.estimatedWeight,
-            status: 'pending',
+            status: request.status,
             requestDate: request.requestDate,
+            acceptedAt: request.acceptedAt
+              ? formatDecisionTime(request.acceptedAt)
+              : undefined,
+            rejectedAt: request.rejectedAt,
+            reason: request.rejectionReason ?? undefined,
           })),
         );
         setLiveRequestsError(null);
@@ -478,14 +491,18 @@ export default function TeaCollectorMobile() {
     if (activeStop.backendRequestId) {
       if (requestActionBusy) return;
       setRequestActionBusy(true);
-      void acceptAgentCollectionRequest(activeStop.backendRequestId)
-        .then(() => {
-          setLiveStops((previousStops) =>
-            previousStops.filter(
-              (stop) =>
-                stop.backendRequestId !== activeStop.backendRequestId,
-            ),
-          );
+      const requestId = activeStop.backendRequestId;
+      void acceptAgentCollectionRequest(requestId)
+        .then((decision) => {
+          setLiveStops((previousStops) => previousStops.map((stop) =>
+            stop.backendRequestId === requestId
+              ? {
+                  ...stop,
+                  status: 'accepted',
+                  acceptedAt: formatDecisionTime(decision.acceptedAt),
+                }
+              : stop,
+          ));
           setSheet(null);
           setLiveRequestsAttempt((attempt) => attempt + 1);
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -527,14 +544,20 @@ export default function TeaCollectorMobile() {
     if (activeStop.backendRequestId) {
       if (requestActionBusy) return;
       setRequestActionBusy(true);
-      void rejectAgentCollectionRequest(activeStop.backendRequestId)
-        .then(() => {
-          setLiveStops((previousStops) =>
-            previousStops.filter(
-              (stop) =>
-                stop.backendRequestId !== activeStop.backendRequestId,
-            ),
-          );
+      const requestId = activeStop.backendRequestId;
+      const rejectionReason = `${reason}${note.trim() ? ` — ${note.trim()}` : ''}`;
+      void rejectAgentCollectionRequest(requestId, rejectionReason)
+        .then((decision) => {
+          setLiveStops((previousStops) => previousStops.map((stop) =>
+            stop.backendRequestId === requestId
+              ? {
+                  ...stop,
+                  status: 'rejected',
+                  rejectedAt: decision.rejectedAt,
+                  reason: decision.rejectionReason ?? rejectionReason,
+                }
+              : stop,
+          ));
           setSheet(null);
           setLiveRequestsAttempt((attempt) => attempt + 1);
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);

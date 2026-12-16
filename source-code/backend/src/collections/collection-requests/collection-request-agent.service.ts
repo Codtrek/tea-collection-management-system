@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -40,7 +41,10 @@ export interface PendingCollectionRequest {
   notes: string | null;
   requestDate: string;
   createdAt: string;
-  status: 'pending';
+  status: 'pending' | 'accepted' | 'rejected';
+  acceptedAt?: string;
+  rejectedAt?: string;
+  rejectionReason?: string | null;
 }
 
 @Injectable()
@@ -144,6 +148,72 @@ export class CollectionRequestAgentService {
       });
   }
 
+  /** Pending requests plus this agent's persisted decisions. */
+  async listForAgent(userId: number, now: Date = new Date()) {
+    const agent = await this.agents.me(userId);
+    const [pending, decisions] = await Promise.all([
+      this.listPending(userId, now),
+      this.assignments.find({
+        where: {
+          agentId: agent.agentId,
+          status: In(['accepted', 'rejected']),
+        },
+        relations: { request: { estate: true, factory: true } },
+        order: { createdAt: 'ASC', id: 'ASC' },
+      }),
+    ]);
+
+    const decisionRows = decisions.filter(
+      (assignment) =>
+        assignment.request.factoryId === agent.factoryId &&
+        assignment.request.estate.status === 'active',
+    );
+    const owners = await this.owners.find({
+      where: {
+        id: In([
+          ...new Set(
+            decisionRows.map((assignment) => assignment.request.estate.ownerId),
+          ),
+        ]),
+      },
+    });
+    const ownerById = new Map(owners.map((owner) => [owner.id, owner]));
+
+    const decidedRequests = decisionRows.map((assignment) => {
+      const request = assignment.request;
+      const owner = ownerById.get(request.estate.ownerId);
+      const createdAt = request.createdAt.toISOString();
+      return {
+        id: request.id,
+        requestId: request.id,
+        estateId: request.estateId,
+        name: request.estate.name,
+        estateName: request.estate.name,
+        owner: owner?.name ?? 'Estate Owner',
+        phone: owner?.contact ?? null,
+        location: request.estate.location,
+        address: request.estate.address,
+        factoryId: request.factoryId!,
+        factoryName: request.factory?.name ?? null,
+        estimatedWeight: request.teaWeightKg ? Number(request.teaWeightKg) : 0,
+        estimatedWeightKg: request.teaWeightKg,
+        notes: request.notes,
+        requestDate: createdAt,
+        createdAt,
+        status: assignment.status as 'accepted' | 'rejected',
+        ...(assignment.acceptedAt
+          ? { acceptedAt: assignment.acceptedAt.toISOString() }
+          : {}),
+        ...(assignment.rejectedAt
+          ? { rejectedAt: assignment.rejectedAt.toISOString() }
+          : {}),
+        rejectionReason: assignment.rejectionReason,
+      };
+    });
+
+    return [...pending, ...decidedRequests];
+  }
+
   async accept(userId: number, requestId: number, now: Date = new Date()) {
     const agent = await this.agents.me(userId);
     const assignment = await this.requests.manager.transaction(
@@ -194,7 +264,20 @@ export class CollectionRequestAgentService {
     };
   }
 
-  async reject(userId: number, requestId: number, now: Date = new Date()) {
+  async reject(
+    userId: number,
+    requestId: number,
+    reason: string,
+    now: Date = new Date(),
+  ) {
+    if (typeof reason !== 'string') {
+      throw new BadRequestException('A rejection reason is required.');
+    }
+    const rejectionReason = reason.trim();
+    if (!rejectionReason) {
+      throw new BadRequestException('A rejection reason is required.');
+    }
+
     const agent = await this.agents.me(userId);
     const assignment = await this.requests.manager.transaction(
       async (manager) => {
@@ -217,6 +300,7 @@ export class CollectionRequestAgentService {
             status: 'rejected',
             acceptedAt: null,
             rejectedAt: now,
+            rejectionReason,
           }),
         );
       },
@@ -237,6 +321,7 @@ export class CollectionRequestAgentService {
       requestStatus: 'open' as const,
       assignmentStatus: 'rejected' as const,
       rejectedAt: assignment.rejectedAt?.toISOString() ?? now.toISOString(),
+      rejectionReason,
     };
   }
 

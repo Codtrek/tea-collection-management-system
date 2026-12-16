@@ -393,6 +393,7 @@ export const StopCard = ({
   const isAccepted = stop.status === "accepted";
   const isLoaded = stop.status === "loaded";
   const isDelivered = stop.status === "delivered";
+  const isRejected = stop.status === "rejected";
   const isCancelled = stop.status === "cancelled";
 
   return (
@@ -602,6 +603,13 @@ export const StopCard = ({
                 Note: {stop.note}
               </Text>
             )}
+          </View>
+        )}
+        {isRejected && (
+          <View style={styles.cancelledContainer}>
+            <Text style={styles.cancelledText}>
+              Rejection reason: {stop.reason || "No reason recorded"}
+            </Text>
           </View>
         )}
       </TouchableOpacity>

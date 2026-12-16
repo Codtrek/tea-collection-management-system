@@ -37,7 +37,10 @@ export interface AgentCollectionRequest {
   notes: string | null;
   requestDate: string;
   createdAt: string;
-  status: "pending";
+  status: "pending" | "accepted" | "rejected";
+  acceptedAt?: string;
+  rejectedAt?: string;
+  rejectionReason?: string | null;
 }
 
 export interface AgentCollectionRequestDecision {
@@ -47,6 +50,7 @@ export interface AgentCollectionRequestDecision {
   assignmentStatus: "accepted" | "rejected";
   acceptedAt?: string;
   rejectedAt?: string;
+  rejectionReason?: string | null;
 }
 
 const COLLECTION_REQUESTS_ENDPOINT = "/dispatch/me/collection-requests";
@@ -68,9 +72,13 @@ export function acceptAgentCollectionRequest(
 
 export function rejectAgentCollectionRequest(
   requestId: number,
+  reason: string,
 ): Promise<AgentCollectionRequestDecision> {
   return agentApiRequest<AgentCollectionRequestDecision>(
     `${COLLECTION_REQUESTS_ENDPOINT}/${requestId}/reject`,
-    { method: "POST" },
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
   );
 }
