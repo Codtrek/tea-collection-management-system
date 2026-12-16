@@ -41,10 +41,12 @@ export interface PendingCollectionRequest {
   notes: string | null;
   requestDate: string;
   createdAt: string;
-  status: 'pending' | 'accepted' | 'rejected';
+  status: 'pending' | 'accepted' | 'rejected' | 'cancelled';
   acceptedAt?: string;
   rejectedAt?: string;
   rejectionReason?: string | null;
+  cancelledAt?: string;
+  cancellationReason?: string | null;
 }
 
 @Injectable()
@@ -148,7 +150,7 @@ export class CollectionRequestAgentService {
       });
   }
 
-  /** Pending requests plus this agent's persisted decisions. */
+  /** Pending requests plus this agent's persisted decision and cancellation history. */
   async listForAgent(userId: number, now: Date = new Date()) {
     const agent = await this.agents.me(userId);
     const [pending, decisions] = await Promise.all([
@@ -156,7 +158,7 @@ export class CollectionRequestAgentService {
       this.assignments.find({
         where: {
           agentId: agent.agentId,
-          status: In(['accepted', 'rejected']),
+          status: In(['accepted', 'rejected', 'cancelled']),
         },
         relations: { request: { estate: true, factory: true } },
         order: { createdAt: 'ASC', id: 'ASC' },
@@ -165,15 +167,27 @@ export class CollectionRequestAgentService {
 
     const decisionRows = decisions.filter(
       (assignment) =>
+        assignment.status !== 'cancelled' &&
         assignment.request.factoryId === agent.factoryId &&
         assignment.request.estate.status === 'active',
+    );
+    const cancelledRows = decisions.filter(
+      (assignment) =>
+        assignment.status === 'cancelled' &&
+        assignment.request.status === 'cancelled' &&
+        assignment.request.factoryId === agent.factoryId,
     );
     const owners = await this.owners.find({
       where: {
         id: In([
-          ...new Set(
-            decisionRows.map((assignment) => assignment.request.estate.ownerId),
-          ),
+          ...new Set([
+            ...decisionRows.map(
+              (assignment) => assignment.request.estate.ownerId,
+            ),
+            ...cancelledRows.map(
+              (assignment) => assignment.request.estate.ownerId,
+            ),
+          ]),
         ]),
       },
     });
@@ -211,7 +225,34 @@ export class CollectionRequestAgentService {
       };
     });
 
-    return [...pending, ...decidedRequests];
+    const cancelledRequests = cancelledRows.map((assignment) => {
+      const request = assignment.request;
+      const owner = ownerById.get(request.estate.ownerId);
+      const createdAt = request.createdAt.toISOString();
+      return {
+        id: request.id,
+        requestId: request.id,
+        estateId: request.estateId,
+        name: request.estate.name,
+        estateName: request.estate.name,
+        owner: owner?.name ?? 'Estate Owner',
+        phone: owner?.contact ?? null,
+        location: request.estate.location,
+        address: request.estate.address,
+        factoryId: request.factoryId!,
+        factoryName: request.factory?.name ?? null,
+        estimatedWeight: request.teaWeightKg ? Number(request.teaWeightKg) : 0,
+        estimatedWeightKg: request.teaWeightKg,
+        notes: request.notes,
+        requestDate: createdAt,
+        createdAt,
+        status: 'cancelled' as const,
+        cancelledAt: request.cancelledAt?.toISOString(),
+        cancellationReason: request.cancellationReason,
+      };
+    });
+
+    return [...pending, ...decidedRequests, ...cancelledRequests];
   }
 
   async accept(userId: number, requestId: number, now: Date = new Date()) {

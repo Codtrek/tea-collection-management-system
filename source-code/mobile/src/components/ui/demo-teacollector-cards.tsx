@@ -481,6 +481,11 @@ export const StopCard = ({
               {isAccepted &&
                 `Accepted at ${stop.acceptedAt || "—"}`}
 
+              {isCancelled &&
+                (stop.cancelledAt
+                  ? `Cancelled at ${stop.cancelledAt}`
+                  : "Cancelled by estate owner")}
+
               {isLoaded &&
                 (stop.collectionNote?.trim()
                   ? `Note: ${stop.collectionNote.trim()}`
@@ -595,7 +600,8 @@ export const StopCard = ({
         {isCancelled && (
           <View style={styles.cancelledContainer}>
             <Text style={styles.cancelledText}>
-              Reason: {stop.reason || "Cancelled"}
+              {stop.source === "backend" ? "Owner cancellation reason" : "Reason"}:{" "}
+              {stop.reason || "Cancelled"}
             </Text>
 
             {Boolean(stop.note?.trim()) && (

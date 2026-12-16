@@ -45,7 +45,9 @@ function makeRequest(
     status,
     createdAt: NOW,
     updatedAt: NOW,
-    cancelledAt: null,
+    cancelledAt: status === 'cancelled' ? NOW : null,
+    cancellationReason: status === 'cancelled' ? 'Tea is not ready' : null,
+    cancelledByUserId: status === 'cancelled' ? 50 : null,
     assignments: [],
   } as CollectionRequestEntity;
 }
@@ -116,7 +118,10 @@ function makeHarness(options?: {
       assignmentRows.filter((row) => requestIds.includes(row.requestId)),
     );
   });
-  const requestFindOptions: { value: unknown } = { value: undefined };
+  const requestFindOptions: { value: unknown; calls: unknown[] } = {
+    value: undefined,
+    calls: [],
+  };
 
   const transactionRequestRepository = {
     findOne: requestFindOne,
@@ -140,11 +145,12 @@ function makeHarness(options?: {
   const requests = {
     find: jest.fn((options: unknown) => {
       requestFindOptions.value = options;
+      requestFindOptions.calls.push(options);
       const query = options as {
         where: {
           status: string;
           factoryId: number;
-          estate: { status: string; routeId: { value: number[] } };
+          estate?: { status: string; routeId: { value: number[] } };
         };
       };
       return Promise.resolve(
@@ -152,9 +158,12 @@ function makeHarness(options?: {
           (request) =>
             request.status === query.where.status &&
             request.factoryId === query.where.factoryId &&
-            request.estate.status === query.where.estate.status &&
-            request.estate.routeId !== null &&
-            query.where.estate.routeId.value.includes(request.estate.routeId),
+            (!query.where.estate ||
+              (request.estate.status === query.where.estate.status &&
+                request.estate.routeId !== null &&
+                query.where.estate.routeId.value.includes(
+                  request.estate.routeId,
+                ))),
         ),
       );
     }),
@@ -444,6 +453,41 @@ describe('CollectionRequestAgentService', () => {
         rejectedAt: NOW.toISOString(),
       }),
     ]);
+  });
+
+  it('returns an estate-owner cancellation in the Cancelled history for the collector responsible that day', async () => {
+    const cancelled = makeRequest(103, 5, 'cancelled');
+    const h = makeHarness({
+      requestRows: [cancelled],
+      assignmentRows: [
+        { requestId: 103, agentId: agent.agentId, status: 'cancelled' },
+      ],
+    });
+
+    await expect(h.service.listForAgent(80, NOW)).resolves.toEqual([
+      expect.objectContaining({
+        requestId: 103,
+        status: 'cancelled',
+        estateName: 'Estate 103',
+        owner: 'Owner One',
+        cancellationReason: 'Tea is not ready',
+        cancelledAt: NOW.toISOString(),
+      }),
+    ]);
+    expect(h.assignmentFind).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not show an owner-cancelled request to a different collector', async () => {
+    const otherAgent = { ...agent, agentId: 9, userId: 90 };
+    const h = makeHarness({
+      agent: otherAgent,
+      requestRows: [makeRequest(103, 5, 'cancelled')],
+      assignmentRows: [
+        { requestId: 103, agentId: agent.agentId, status: 'cancelled' },
+      ],
+    });
+
+    await expect(h.service.listForAgent(90, NOW)).resolves.toEqual([]);
   });
 
   it('refuses a repeated rejection by the same agent', async () => {

@@ -37,10 +37,12 @@ export interface AgentCollectionRequest {
   notes: string | null;
   requestDate: string;
   createdAt: string;
-  status: "pending" | "accepted" | "rejected";
+  status: "pending" | "accepted" | "rejected" | "cancelled";
   acceptedAt?: string;
   rejectedAt?: string;
   rejectionReason?: string | null;
+  cancelledAt?: string;
+  cancellationReason?: string | null;
 }
 
 export interface AgentCollectionRequestDecision {

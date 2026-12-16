@@ -117,6 +117,7 @@ type CollectionStop = {
   reason?: string;
   requestDate?: string;
   requestReason?: string;
+  cancelledAt?: string;
   manualRequest?: boolean;
   mismatch?: boolean;
   source?: 'backend' | 'dummy';
@@ -295,7 +296,13 @@ export default function TeaCollectorMobile() {
               ? formatDecisionTime(request.acceptedAt)
               : undefined,
             rejectedAt: request.rejectedAt,
-            reason: request.rejectionReason ?? undefined,
+            cancelledAt: request.cancelledAt
+              ? formatDecisionTime(request.cancelledAt)
+              : undefined,
+            reason:
+              request.cancellationReason ??
+              request.rejectionReason ??
+              undefined,
           })),
         );
         setLiveRequestsError(null);
