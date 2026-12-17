@@ -9,6 +9,7 @@ import { User } from '../users/user.entity';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminAuthController } from './admin-auth.controller';
 import { AdminAuthService } from './admin-auth.service';
+import { AdminPasswordHistoryEntity } from './admin-password-history.entity';
 import { AdminJwtGuard } from './admin-jwt.guard';
 import { AdminJwtStrategy } from './admin-jwt.strategy';
 import { AdminPasswordRotationService } from './admin-password-rotation.service';
@@ -16,6 +17,7 @@ import { AdminPasswordRotationTasks } from './admin-password-rotation.tasks';
 import { AdminRolesGuard } from './admin-roles.guard';
 import { PlatformAdminsController } from './platform-admins.controller';
 import { PlatformAdminsService } from './platform-admins.service';
+import { PwnedPasswordsService } from './pwned-passwords.service';
 
 @Module({
   imports: [
@@ -23,7 +25,11 @@ import { PlatformAdminsService } from './platform-admins.service';
     PassportModule,
     AuthModule,
     RedisModule,
-    TypeOrmModule.forFeature([User, AdminAuditLogEntity]),
+    TypeOrmModule.forFeature([
+      User,
+      AdminAuditLogEntity,
+      AdminPasswordHistoryEntity,
+    ]),
   ],
   controllers: [AdminAuthController, PlatformAdminsController],
   providers: [
@@ -35,6 +41,7 @@ import { PlatformAdminsService } from './platform-admins.service';
     AdminPasswordRotationService,
     AdminPasswordRotationTasks,
     PlatformAdminsService,
+    PwnedPasswordsService,
   ],
   exports: [
     AdminAuditService,

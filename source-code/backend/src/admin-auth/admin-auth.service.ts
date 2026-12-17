@@ -12,6 +12,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { EntityManager, In, Repository } from 'typeorm';
 import { User } from '../users/user.entity';
+import { AdminPasswordHistoryEntity } from './admin-password-history.entity';
 import {
   ADMIN_AUTH_AUDIENCE,
   ADMIN_ROLES,
@@ -23,6 +24,7 @@ import { AdminAuditService } from './admin-audit.service';
 import type { AdminPrincipal } from './admin-jwt.strategy';
 import type { AdminLoginDto } from './dto/admin-login.dto';
 import type { ChangeAdminPasswordDto } from './dto/change-admin-password.dto';
+import { PwnedPasswordsService } from './pwned-passwords.service';
 
 const INVALID_CREDENTIALS = 'Invalid email or password';
 const TEMP_PASSWORD_EXPIRED = 'TEMP_PASSWORD_EXPIRED';
@@ -125,6 +127,7 @@ export class AdminAuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly audit: AdminAuditService,
+    private readonly pwnedPasswords: PwnedPasswordsService,
   ) {
     this.passwordMaxAgeDays = configuredInteger(
       config,
@@ -294,6 +297,7 @@ export class AdminAuthService {
   ): Promise<AdminCookieResult<AdminSessionResponse>> {
     assertPasswordLength(dto.currentPassword);
     validateNewPassword(dto.newPassword);
+    await this.pwnedPasswords.assertNotPwned(dto.newPassword);
 
     const user = await this.users.manager.transaction(async (manager) => {
       const current = await manager.findOne(User, {
@@ -310,15 +314,43 @@ export class AdminAuthService {
       if (!(await bcrypt.compare(dto.currentPassword, current.password_hash))) {
         throw new UnauthorizedException('The current password is incorrect.');
       }
-      if (await bcrypt.compare(dto.newPassword, current.password_hash)) {
-        throw new BadRequestException(
-          'Choose a new password different from your current password.',
-        );
+      const history = await manager
+        .getRepository(AdminPasswordHistoryEntity)
+        .find({
+          where: { user: { id: current.id } },
+          order: { createdAt: 'DESC', id: 'DESC' },
+          take: 5,
+        });
+      const previousHashes = [
+        current.password_hash,
+        ...history.map((entry) => entry.passwordHash),
+      ];
+      for (const previousHash of previousHashes) {
+        if (await bcrypt.compare(dto.newPassword, previousHash)) {
+          throw new BadRequestException(
+            'Please choose a password you have not used recently.',
+          );
+        }
       }
 
       const now = new Date();
       const tokenVersion = current.token_version + 1;
       const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_COST);
+      await manager.getRepository(AdminPasswordHistoryEntity).insert({
+        user: { id: current.id },
+        passwordHash: current.password_hash,
+      });
+      await manager.query(
+        `DELETE FROM admin_password_history
+          WHERE user_id = $1
+            AND id NOT IN (
+              SELECT id FROM admin_password_history
+              WHERE user_id = $1
+              ORDER BY created_at DESC, id DESC
+              LIMIT 5
+            )`,
+        [current.id],
+      );
       await manager.update(User, current.id, {
         password_hash: passwordHash,
         password_changed_at: now,
