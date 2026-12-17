@@ -19,6 +19,12 @@ export default defineConfig({
     // silently drifting to 5174/5175 and leaving stale tabs on dead ports.
     port: 5173,
     strictPort: true,
+    proxy: {
+      '/admin': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+    },
   },
   // e2e/ is Playwright's (layout checks against a running backend), not Vitest's
   test: { exclude: [...configDefaults.exclude, 'e2e/**'] },

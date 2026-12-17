@@ -4,6 +4,7 @@ import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext'
 import { AdminStoreProvider } from './data/AdminStore'
 import { AdminLayout } from './layout/AdminLayout'
 import AdminLoginPage from './pages/AdminLoginPage'
+import AdminChangePasswordPage from './pages/AdminChangePasswordPage'
 import DashboardPage from './pages/DashboardPage'
 import FactoriesPage from './pages/FactoriesPage'
 import FactoryDetailPage from './pages/FactoryDetailPage'
@@ -13,24 +14,35 @@ import RegistrationRequestsPage from './pages/RegistrationRequestsPage'
 import RequestReviewPage from './pages/RequestReviewPage'
 
 function RequireAdminAuth() {
-  const { isAuthenticated } = useAdminAuth()
+  const { isAuthenticated, isLoading, mustChangePassword } = useAdminAuth()
   const location = useLocation()
 
+  if (isLoading) return null
   if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />
   }
+  if (mustChangePassword) return <Navigate to="/change-password" replace />
 
   return <Outlet />
 }
 
 function RedirectIfAuthenticated() {
-  const { isAuthenticated } = useAdminAuth()
+  const { isAuthenticated, isLoading, mustChangePassword } = useAdminAuth()
 
+  if (isLoading) return null
+  if (mustChangePassword) return <Navigate to="/change-password" replace />
   if (isAuthenticated) {
     return <Navigate to="/" replace />
   }
 
   return <AdminLoginPage />
+}
+
+function RequirePasswordSession() {
+  const { isAuthenticated, isLoading } = useAdminAuth()
+  if (isLoading) return null
+  if (!isAuthenticated) return <Navigate to="/login" replace />
+  return <AdminChangePasswordPage />
 }
 
 export default function AdminApp() {
@@ -41,6 +53,7 @@ export default function AdminApp() {
           <BrowserRouter>
             <Routes>
               <Route path="/login" element={<RedirectIfAuthenticated />} />
+              <Route path="/change-password" element={<RequirePasswordSession />} />
               <Route element={<RequireAdminAuth />}>
                 <Route element={<AdminLayout />}>
                   <Route index element={<DashboardPage />} />

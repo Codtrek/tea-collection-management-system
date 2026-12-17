@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { Building2, ClipboardCheck, LayoutDashboard, LogOut, Menu, ShieldCheck, UserCog, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { ThemeToggle } from '@/components/ui/ThemeToggle'
+import { useToast } from '@/components/ui/Toast'
 import { cn } from '@/lib/cn'
 import fullLogo from '@/assets/brand/fullLogoGreen.svg'
 import { useAdminAuth } from '../context/AdminAuthContext'
@@ -73,9 +74,14 @@ export function AdminLayout() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const { adminUser, logout } = useAdminAuth()
   const navigate = useNavigate()
+  const { toast } = useToast()
 
-  const handleSignOut = () => {
-    logout()
+  const handleSignOut = async () => {
+    try {
+      await logout()
+    } catch {
+      toast('Signed out here, but the server could not confirm logout.', 'warning')
+    }
     navigate('/login', { replace: true })
   }
 
