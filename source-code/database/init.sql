@@ -15,7 +15,7 @@ CREATE TABLE users (
     -- a suspended account is rejected at login. last_login_at is stamped on a
     -- successful login so the Users & Roles list shows a real "last login".
     status        VARCHAR(20) NOT NULL DEFAULT 'active'
-        CHECK (status IN ('active', 'suspended', 'ACTIVE')),
+        CHECK (status IN ('active', 'suspended', 'ACTIVE', 'SUSPENDED')),
     last_login_at TIMESTAMP,
     -- Tea Collecting Agent registration provisions the login with a one-time temporary
     -- password; the mobile app blocks until it is changed (2026-10-10).

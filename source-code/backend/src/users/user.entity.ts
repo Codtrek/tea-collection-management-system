@@ -21,7 +21,7 @@ export type DbRole =
   | 'PLATFORM_ADMIN';
 
 /** Account states allowed on `users.status` (CHECK constraint `users_status_check`). */
-export type UserStatus = 'active' | 'suspended' | 'ACTIVE';
+export type UserStatus = 'active' | 'suspended' | 'ACTIVE' | 'SUSPENDED';
 
 /**
  * Maps `public.users`. The Neon `dev` schema (captured in
@@ -36,7 +36,10 @@ export type UserStatus = 'active' | 'suspended' | 'ACTIVE';
   'users_role_check',
   `"role" IN ('estate_owner', 'estate_manager', 'plucking_employee', 'collection_agent', 'receiving_officer', 'factory_admin', 'factory_officer', 'factory_manager', 'SUPER_ADMIN', 'PLATFORM_ADMIN')`,
 )
-@Check('users_status_check', `"status" IN ('active', 'suspended', 'ACTIVE')`)
+@Check(
+  'users_status_check',
+  `"status" IN ('active', 'suspended', 'ACTIVE', 'SUSPENDED')`,
+)
 // Expression index (lower(email)) — created by migration 1794400026000; TypeORM can't model it.
 @Index('users_email_lower_key', { synchronize: false })
 export class User {
