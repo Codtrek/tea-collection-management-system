@@ -19,6 +19,7 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "seed": "ts-node -r tsconfig-paths/register src/seed.ts",
+    "seed:super-admin": "ts-node -r tsconfig-paths/register src/seed-super-admin.ts",
     "seed:demo": "ts-node -r tsconfig-paths/register src/demo/seed-demo.ts",
     "seed:today-pings": "ts-node -r tsconfig-paths/register src/demo/today-pings.ts",
     "admin:recover": "node dist/scripts/admin-recover.js",

@@ -1,83 +1,122 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-import { authenticateSuperAdmin, type SuperAdminUser } from '../data/superAdminCredentials'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
+import { AdminApiError } from '../services/api-client'
+import * as authService from '../services/auth'
+import type { AdminAuthUser } from '../services/auth'
 
-const SESSION_KEY = 'harboost_super_admin_session'
-
-function readStoredSession(): SuperAdminUser | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY)
-    if (!raw) return null
-    const parsed: unknown = JSON.parse(raw)
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      'email' in parsed &&
-      'name' in parsed &&
-      'role' in parsed &&
-      typeof parsed.email === 'string' &&
-      typeof parsed.name === 'string' &&
-      (parsed.role === 'SUPER_ADMIN' || parsed.role === 'PLATFORM_ADMIN')
-    ) {
-      return {
-        id: 'id' in parsed && typeof parsed.id === 'string' ? parsed.id : 'ADM-1001',
-        email: parsed.email,
-        name: parsed.name,
-        role: parsed.role,
-      }
-    }
-    return null
-  } catch {
-    return null
-  }
+export interface SuperAdminUser {
+  id: string
+  email: string
+  name: string
+  role: 'SUPER_ADMIN' | 'PLATFORM_ADMIN'
 }
 
-function writeStoredSession(user: SuperAdminUser | null): void {
-  try {
-    if (user) {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(user))
-    } else {
-      sessionStorage.removeItem(SESSION_KEY)
-    }
-  } catch {
-    // Ignore storage quota or private-mode errors
+function mapUser(user: AdminAuthUser): SuperAdminUser {
+  return {
+    id: String(user.id),
+    email: user.email,
+    name: user.name,
+    role: user.role,
   }
 }
 
 interface AdminAuthContextValue {
   adminUser: SuperAdminUser | null
   isAuthenticated: boolean
-  login: (email: string, password: string) => Promise<SuperAdminUser | null>
-  logout: () => void
+  isLoading: boolean
+  mustChangePassword: boolean
+  login: (email: string, password: string) => Promise<boolean>
+  completePasswordChange: (user: AdminAuthUser) => void
+  logout: () => Promise<void>
 }
 
 const AdminAuthContext = createContext<AdminAuthContextValue | null>(null)
 
 export function AdminAuthProvider({ children }: { children: ReactNode }) {
-  const [adminUser, setAdminUser] = useState<SuperAdminUser | null>(() => readStoredSession())
+  const [adminUser, setAdminUser] = useState<SuperAdminUser | null>(null)
+  const [mustChangePassword, setMustChangePassword] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
 
-  const login = useCallback(async (email: string, password: string): Promise<SuperAdminUser | null> => {
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    const user = authenticateSuperAdmin(email, password)
-    if (user) {
-      setAdminUser(user)
-      writeStoredSession(user)
+  useEffect(() => {
+    let active = true
+    authService
+      .me()
+      .then(({ user }) => {
+        if (!active) return
+        setAdminUser(mapUser(user))
+        setMustChangePassword(false)
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        if (
+          error instanceof AdminApiError &&
+          error.status === 403 &&
+          error.code === 'PASSWORD_CHANGE_REQUIRED'
+        ) {
+          setAdminUser(null)
+          setMustChangePassword(true)
+        } else {
+          setAdminUser(null)
+          setMustChangePassword(false)
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+    return () => {
+      active = false
     }
-    return user
   }, [])
 
-  const logout = useCallback(() => {
-    setAdminUser(null)
-    writeStoredSession(null)
+  const login = useCallback(async (email: string, password: string) => {
+    const result = await authService.login(email, password)
+    if (result.mustChangePassword) {
+      setAdminUser(null)
+      setMustChangePassword(true)
+      return true
+    }
+
+    setAdminUser(mapUser(result.user))
+    setMustChangePassword(false)
+    return false
+  }, [])
+
+  const completePasswordChange = useCallback((user: AdminAuthUser) => {
+    setAdminUser(mapUser(user))
+    setMustChangePassword(false)
+  }, [])
+
+  const logout = useCallback(async () => {
+    let failure: unknown
+    try {
+      await authService.logout()
+    } catch (error) {
+      failure = error
+    } finally {
+      setAdminUser(null)
+      setMustChangePassword(false)
+    }
+    if (failure) throw failure
   }, [])
 
   const value = useMemo<AdminAuthContextValue>(
     () => ({
       adminUser,
-      isAuthenticated: adminUser !== null,
+      isAuthenticated: adminUser !== null || mustChangePassword,
+      isLoading,
+      mustChangePassword,
       login,
+      completePasswordChange,
       logout,
     }),
-    [adminUser, login, logout],
+    [adminUser, isLoading, mustChangePassword, login, completePasswordChange, logout],
   )
 
   return <AdminAuthContext.Provider value={value}>{children}</AdminAuthContext.Provider>

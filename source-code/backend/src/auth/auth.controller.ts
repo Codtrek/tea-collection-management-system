@@ -5,6 +5,8 @@ import {
   type AgentLoginResult,
   type AgentSessionResult,
   type LoginResult,
+  type PlatformLoginResult,
+  type PlatformPublicUser,
   type PublicUser,
 } from './auth.service';
 import { AgentJwtGuard } from './agent-jwt.guard';
@@ -14,6 +16,9 @@ import { JwtAuthGuard } from './jwt-auth.guard';
 import type { AgentJwtPayload, JwtPayload } from './jwt-payload.interface';
 import { SkipThrottle } from '@nestjs/throttler';
 import { PortalOnly } from './permissions';
+import { PlatformLoginDto } from './dto/platform-login.dto';
+import { PlatformJwtGuard } from './platform-jwt.guard';
+import type { PlatformPrincipal } from './jwt-payload.interface';
 
 @Controller('auth')
 export class AuthController {
@@ -23,6 +28,32 @@ export class AuthController {
   @Post('login')
   login(@Body() dto: LoginDto): Promise<LoginResult> {
     return this.authService.login(dto.phone, dto.password);
+  }
+
+  @Post('platform/login')
+  platformLogin(@Body() dto: PlatformLoginDto): Promise<PlatformLoginResult> {
+    return this.authService.platformLogin(dto.email, dto.password);
+  }
+
+  @UseGuards(PlatformJwtGuard)
+  @Get('platform/me')
+  platformMe(
+    @Req() req: Request & { user: PlatformPrincipal },
+  ): Promise<PlatformPublicUser> {
+    return this.authService.platformMe(Number(req.user.sub));
+  }
+
+  @UseGuards(PlatformJwtGuard)
+  @Post('platform/change-password')
+  changePlatformPassword(
+    @Body() dto: ChangePasswordDto,
+    @Req() req: Request & { user: PlatformPrincipal },
+  ): Promise<PlatformLoginResult> {
+    return this.authService.changePlatformPassword(
+      Number(req.user.sub),
+      dto.currentPassword,
+      dto.newPassword,
+    );
   }
 
   /** Mobile collection-agent sign-in — a separate token audience from the portal. */
