@@ -1,17 +1,34 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Alert, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 
 import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-owner/EstatePage";
 import { AppInput, AppText, Avatar } from "@/components/ui";
 import { addEstateWorker, useSavedEstateWorkers } from "@/data/estateWorkers";
 import { useEstateStore } from "@/store/estateStore";
 import { colors } from "@/theme";
+import { getOwnedEstates, type OwnedEstate } from "@/app/services/api/estate-owner.api";
 
 export default function EstateWorkers() {
   const { estateId } = useLocalSearchParams<{ estateId: string }>();
-  const estate = useEstateStore((state) => state.estates.find((item) => item.id === estateId));
+  const localEstate = useEstateStore((state) => state.estates.find((item) => item.id === estateId));
+  const [backendEstate, setBackendEstate] = useState<OwnedEstate | null>(null);
+  const [estateLoading, setEstateLoading] = useState(true);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setEstateLoading(true);
+    setBackendEstate(null);
+    void getOwnedEstates().then((estates) => {
+      if (active) setBackendEstate(estates.find((item) => String(item.id) === estateId) ?? null);
+    }).catch(() => {
+      if (active) setBackendEstate(null);
+    }).finally(() => {
+      if (active) setEstateLoading(false);
+    });
+    return () => { active = false; };
+  }, [estateId]));
+  const estate = localEstate ?? backendEstate;
   const workers = useSavedEstateWorkers(estateId);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
@@ -58,7 +75,7 @@ export default function EstateWorkers() {
 
   return (
     <EstatePage title="Estate workers">
-      {estate ? <>
+      {estateLoading && !estate ? <AppText>Loading estate...</AppText> : estate ? <>
         {/* <AppText variant="heading" style={ui.bold}>{estate.name}</AppText> */}
         <View style={ui.row}>
           <AppInput accessibilityLabel="Search workers" placeholder="Search by name or number"

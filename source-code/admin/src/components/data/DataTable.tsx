@@ -302,7 +302,7 @@ export function DataTable<T>({
                   key={key}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
                   className={cn(
-                    'group border-b border-[#eff2ed] transition-colors last:border-0',
+                    'group border-b border-border/60 transition-colors last:border-0',
                     onRowClick && 'cursor-pointer',
                     'hover:bg-surface-hover',
                     (selected.has(key) || key === highlightRowKey) && 'bg-brand-soft/50',
