@@ -65,6 +65,7 @@ export class IdentityThrottlerGuard extends ThrottlerGuard {
 
     // Supports the current mobile login/register DTO field names.
     const accountValue = [
+      body.email,
       body.phone,
       body.nic,
     ].find(

@@ -24,6 +24,7 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
 import { RedisModule } from './redis/redis.module';
 import { RedisService } from './redis/redis.service';
 import { UploadsModule } from './uploads/uploads.module';
+import { AdminAuthModule } from './admin-auth/admin-auth.module';
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { UploadsModule } from './uploads/uploads.module';
 
     UsersModule,
     AuthModule,
+    AdminAuthModule,
     CollectionsModule,
     DispatchModule,
     EstatesModule,

@@ -39,6 +39,7 @@ export const APP_THROTTLERS: ThrottlerOptions[] = [
 
       return !(
         /\/auth\/(?:mobile\/|agent\/)?(?:login|register)\/?$/.test(path) ||
+        /\/admin\/auth\/(?:login|request-temp-password)\/?$/.test(path) ||
         /\/auth\/mobile\/password-reset\/(?:request|verify|confirm)\/?$/.test(
           path,
         )

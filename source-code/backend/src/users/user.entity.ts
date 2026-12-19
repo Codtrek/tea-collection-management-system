@@ -16,10 +16,12 @@ export type DbRole =
   | 'receiving_officer'
   | 'factory_admin'
   | 'factory_officer'
-  | 'factory_manager';
+  | 'factory_manager'
+  | 'SUPER_ADMIN'
+  | 'PLATFORM_ADMIN';
 
 /** Account states allowed on `users.status` (CHECK constraint `users_status_check`). */
-export type UserStatus = 'active' | 'suspended';
+export type UserStatus = 'active' | 'suspended' | 'ACTIVE' | 'SUSPENDED';
 
 /**
  * Maps `public.users`. The Neon `dev` schema (captured in
@@ -32,9 +34,12 @@ export type UserStatus = 'active' | 'suspended';
 @Entity('users')
 @Check(
   'users_role_check',
-  `"role" IN ('estate_owner', 'estate_manager', 'plucking_employee', 'collection_agent', 'receiving_officer', 'factory_admin', 'factory_officer', 'factory_manager')`,
+  `"role" IN ('estate_owner', 'estate_manager', 'plucking_employee', 'collection_agent', 'receiving_officer', 'factory_admin', 'factory_officer', 'factory_manager', 'SUPER_ADMIN', 'PLATFORM_ADMIN')`,
 )
-@Check('users_status_check', `"status" IN ('active', 'suspended')`)
+@Check(
+  'users_status_check',
+  `"status" IN ('active', 'suspended', 'ACTIVE', 'SUSPENDED')`,
+)
 // Expression index (lower(email)) — created by migration 1794400026000; TypeORM can't model it.
 @Index('users_email_lower_key', { synchronize: false })
 export class User {
@@ -50,6 +55,26 @@ export class User {
 
   @Column({ type: 'text' })
   password_hash: string;
+
+  /** Timestamp for password-rotation policy. */
+  @Column({ name: 'password_changed_at', type: 'timestamptz', nullable: true })
+  password_changed_at: Date | null;
+
+  /** Expiration time for a newly generated temporary password. */
+  @Column({
+    name: 'temp_password_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  temp_password_expires_at: Date | null;
+
+  /** Timestamp when a platform administrator requested a replacement temporary password. */
+  @Column({
+    name: 'temp_password_requested_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  temp_password_requested_at: Date | null;
 
   @Column({ type: 'varchar', length: 30 })
   role: DbRole;

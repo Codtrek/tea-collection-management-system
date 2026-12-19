@@ -20,6 +20,7 @@ import { AuthMobileController } from './auth.mobile.controller';
 import { AuthService } from './auth.service';
 import { PasswordResetService } from './password-reset.service';
 import { JwtStrategy } from './jwt.strategy';
+import { PlatformJwtStrategy } from './platform-jwt.strategy';
 
 @Module({
   imports: [
@@ -55,6 +56,7 @@ import { JwtStrategy } from './jwt.strategy';
     AuthService,
     PasswordResetService,
     JwtStrategy,
+    PlatformJwtStrategy,
     AgentJwtStrategy,
     AgentDirectoryService,
     // sliding 30-day agent sessions: renews a day-old agent token on a successful call

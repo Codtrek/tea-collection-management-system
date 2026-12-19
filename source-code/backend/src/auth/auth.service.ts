@@ -22,6 +22,7 @@ import { UsersService } from '../users/users.service';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { signAgentToken } from './agent-session';
 import type { JwtPayload } from './jwt-payload.interface';
+import type { PlatformJwtPayload } from './jwt-payload.interface';
 import type { RegisterEstateManagerDto } from './dto/register-estate-manager.dto';
 import { toAppRole, toPortalRole, type AppRole } from './role-map';
 import {
@@ -75,6 +76,25 @@ export const REGISTER_FAILED =
  * as a wrong password (cost 10, like every stored hash) and answers in the same time.
  */
 const DUMMY_HASH = bcrypt.hashSync(`no-account-${Math.random()}`, 10);
+const PLATFORM_DUMMY_HASH = bcrypt.hashSync(
+  `no-platform-account-${Math.random()}`,
+  12,
+);
+const SUPER_ADMIN_BCRYPT_COST = 12;
+
+export interface PlatformPublicUser {
+  id: string;
+  name: string;
+  email: string;
+  role: 'SUPER_ADMIN';
+  mustChangePassword: boolean;
+}
+
+export interface PlatformLoginResult {
+  accessToken: string;
+  user: PlatformPublicUser;
+  mustChangePassword: boolean;
+}
 
 export function lockedMinutesLeft(
   user: Pick<User, 'locked_until'>,
@@ -160,6 +180,110 @@ export class AuthService {
     }
 
     return this.loginWithUser(user, password);
+  }
+
+  async platformLogin(
+    email: string,
+    password: string,
+  ): Promise<PlatformLoginResult> {
+    const user = await this.usersService.findSuperAdminByEmail(email);
+    if (!user) {
+      await bcrypt.compare(password, PLATFORM_DUMMY_HASH);
+      throw new UnauthorizedException(SIGN_IN_FAILED);
+    }
+
+    await this.verifyPassword(user, password);
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedException(SIGN_IN_FAILED);
+    }
+
+    await this.usersService.markLogin(user.id);
+    const payload: PlatformJwtPayload = {
+      sub: String(user.id),
+      role: 'SUPER_ADMIN',
+      tv: user.token_version ?? 0,
+    };
+    const publicUser = this.platformPublicUser(user);
+    return {
+      accessToken: this.jwtService.sign(payload),
+      user: publicUser,
+      mustChangePassword: user.must_change_password,
+    };
+  }
+
+  async platformMe(userId: number): Promise<PlatformPublicUser> {
+    const user = await this.usersService.findById(userId);
+    if (
+      !user ||
+      user.role !== 'SUPER_ADMIN' ||
+      user.status !== 'ACTIVE'
+    ) {
+      throw new UnauthorizedException(
+        'This platform account is no longer available.',
+      );
+    }
+    return this.platformPublicUser(user);
+  }
+
+  async changePlatformPassword(
+    userId: number,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<PlatformLoginResult> {
+    const user = await this.usersService.findById(userId);
+    if (
+      !user ||
+      user.role !== 'SUPER_ADMIN' ||
+      user.status !== 'ACTIVE'
+    ) {
+      throw new UnauthorizedException(
+        'This platform account is no longer available.',
+      );
+    }
+    if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
+      throw new UnauthorizedException('The current password is incorrect.');
+    }
+    if (currentPassword === newPassword) {
+      throw new ConflictException(
+        'Choose a new password different from the current one.',
+      );
+    }
+    if (Buffer.byteLength(newPassword, 'utf8') > 72) {
+      throw new BadRequestException(
+        'The new password must be at most 72 UTF-8 bytes.',
+      );
+    }
+
+    const tokenVersion = await this.usersService.setPassword(
+      userId,
+      await bcrypt.hash(newPassword, SUPER_ADMIN_BCRYPT_COST),
+      { bumpTokenVersion: true },
+    );
+    const updatedUser = {
+      ...user,
+      must_change_password: false,
+      token_version: tokenVersion,
+    };
+    const payload: PlatformJwtPayload = {
+      sub: String(userId),
+      role: 'SUPER_ADMIN',
+      tv: tokenVersion,
+    };
+    return {
+      accessToken: this.jwtService.sign(payload),
+      user: this.platformPublicUser(updatedUser),
+      mustChangePassword: false,
+    };
+  }
+
+  private platformPublicUser(user: User): PlatformPublicUser {
+    return {
+      id: String(user.id),
+      name: user.name,
+      email: user.email ?? '',
+      role: 'SUPER_ADMIN',
+      mustChangePassword: user.must_change_password,
+    };
   }
 
 
