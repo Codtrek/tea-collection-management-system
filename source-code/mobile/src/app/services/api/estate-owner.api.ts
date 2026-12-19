@@ -7,6 +7,9 @@ export interface OwnedEstate {
   name: string;
   location: string;
   ytdDeliveriesKg: string;
+  managerName: string | null;
+  managerPhone: string | null;
+  managerNic: string | null;
 }
 
 export async function getOwnedEstates() {
@@ -52,6 +55,7 @@ export interface ManagerRegistration {
 export interface OwnerEmployee {
   id: number;
   name: string;
+  phone?: string;
   estateId: number | null;
   estateName: string | null;
 }

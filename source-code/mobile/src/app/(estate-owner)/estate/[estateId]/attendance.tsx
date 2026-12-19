@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Pressable, View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { isToday } from "date-fns";
 
 import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-owner/EstatePage";
@@ -8,10 +8,27 @@ import { FormCheckbox } from "@/components/forms";
 import { AppText, Avatar } from "@/components/ui";
 import { getAttendanceSavedAt, getEstateWorkers, saveEstateWorkers, useSavedEstateWorkers } from "@/data/estateWorkers";
 import { useEstateStore } from "@/store/estateStore";
+import { getOwnedEstates } from "@/app/services/api/estate-owner.api";
 
 export default function EstateAttendance() {
   const { estateId } = useLocalSearchParams<{ estateId: string }>();
-  const estate = useEstateStore((state) => state.estates.find((item) => item.id === estateId));
+  const localEstate = useEstateStore((state) => state.estates.find((item) => item.id === estateId));
+  const [backendEstateExists, setBackendEstateExists] = useState(false);
+  const [estateLoading, setEstateLoading] = useState(true);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setEstateLoading(true);
+    setBackendEstateExists(false);
+    void getOwnedEstates().then((estates) => {
+      if (active) setBackendEstateExists(estates.some((item) => String(item.id) === estateId));
+    }).catch(() => {
+      if (active) setBackendEstateExists(false);
+    }).finally(() => {
+      if (active) setEstateLoading(false);
+    });
+    return () => { active = false; };
+  }, [estateId]));
+  const estateExists = Boolean(localEstate || backendEstateExists);
   const workers = useSavedEstateWorkers(estateId);
   const savedAt = getAttendanceSavedAt(estateId);
   const savedToday = savedAt !== undefined && isToday(savedAt);
@@ -35,7 +52,7 @@ export default function EstateAttendance() {
 
   return (
     <EstatePage title="Worker attendance">
-      {estate ? <>
+      {estateLoading && !estateExists ? <AppText>Loading estate…</AppText> : estateExists ? <>
         {/* <AppText variant="bodySmall" style={ui.bold}>{estate.name}</AppText> */}
         <View style={[ui.card, ui.row]}>
           <EstateIcon name="calendar-outline" />

@@ -7,6 +7,7 @@ import { EstateOwnerEntity } from '../../estates/estate-owner.entity';
 import { EstateEntity } from '../../estates/estate.entity';
 import { EstateManager } from '../../users/estate-manager.entity';
 import { EstateEmployee } from '../../users/estate-employee.entity';
+import { User } from '../../users/user.entity';
 import type { CollectionRequestDto } from './dto/create-collection-request.dto';
 import type { PatchCollectionRequestDto } from './dto/patch-collection-request.dto';
 import { CollectionRequestEntity } from './tea-collection-request.entity';
@@ -26,16 +27,41 @@ export class CollectionRequestService {
     if (role !== 'Estate Owner') {
       throw new ForbiddenException('Only estate owners can view this list.');
     }
-    const estates = await this.estates.createQueryBuilder('estate')
+    const { entities: estates, raw } = await this.estates.createQueryBuilder('estate')
       .select(['estate.id', 'estate.name', 'estate.location', 'estate.ytdDeliveriesKg'])
       .innerJoin(EstateOwnerEntity, 'owner', 'owner.id = estate.ownerId')
+      .leftJoin(EstateManager, 'assignedManager', 'assignedManager.id = estate.managerId')
+      .leftJoin(EstateEmployee, 'managerEmployee', 'managerEmployee.id = assignedManager.employee_id')
+      .leftJoin(User, 'managerUser', 'managerUser.id = managerEmployee.user_id')
+      .addSelect('estate.id', 'owner_estate_id')
+      .addSelect("NULLIF(TRIM(managerEmployee.name), '')", 'manager_name')
+      .addSelect('managerUser.phone', 'manager_phone')
+      .addSelect('managerEmployee.nic', 'manager_nic')
       .where('owner.userId = :userId', { userId })
       .orderBy('estate.name', 'ASC')
       .addOrderBy('estate.id', 'ASC')
-      .getMany();
+      .getRawAndEntities<{
+        owner_estate_id: number;
+        manager_name: string | null;
+        manager_phone: string | null;
+        manager_nic: string | null;
+      }>();
+    const managerDetails = new Map(raw.map((row) => [Number(row.owner_estate_id), {
+      managerName: row.manager_name,
+      managerPhone: row.manager_phone,
+      managerNic: row.manager_nic,
+    }]));
     const linked = await this.approvedEstateIds(estates.map((e) => e.id));
     // `linked`: a factory has taken the estate on, so it can request collection
-    return estates.map((e) => ({ ...e, linked: linked.has(e.id) }));
+    return estates.map((e) => ({
+      ...e,
+      ...(managerDetails.get(e.id) ?? {
+        managerName: null,
+        managerPhone: null,
+        managerNic: null,
+      }),
+      linked: linked.has(e.id),
+    }));
   }
 
   private async approvedEstateIds(ids: number[]): Promise<Set<number>> {
