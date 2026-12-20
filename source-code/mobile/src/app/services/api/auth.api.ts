@@ -107,15 +107,14 @@ export async function validateAgentSession(
 
 export async function changeAgentPassword(
   accessToken: string,
-  currentPassword: string,
   newPassword: string,
-): Promise<{ ok: true }> {
-  return apiRequest<{ ok: true }>("/auth/agent/change-password", {
+): Promise<{ ok: true; accessToken: string }> {
+  return apiRequest<{ ok: true; accessToken: string }>("/auth/agent/change-password", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
-    body: JSON.stringify({ currentPassword, newPassword }),
+    body: JSON.stringify({ newPassword }),
   });
 }
 

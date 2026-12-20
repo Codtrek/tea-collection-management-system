@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
-import { Link, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 
 import {
-  AppButton,
-  AppText,
-  PasswordInput,
-  Screen,
-} from "@/components/ui";
+  MobileAuthAction,
+  MobileAuthError,
+  MobileAuthFeedback,
+  MobileAuthPasswordField,
+  MobileAuthSubmit,
+} from "@/components/auth/MobileAuthControls";
+import MobileLoginScreen, {
+  AuthScrollGroup,
+} from "@/components/auth/MobileLoginScreen";
+import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
 import { changeAgentPassword } from "../services/api/auth.api";
 import { ApiError, getErrorMessages } from "../services/api/client";
 import {
@@ -15,11 +20,9 @@ import {
   type CollectorSession,
 } from "@/utils/collectorSession";
 import { useCollectorAuth } from "@/context/CollectorAuthContext";
-import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
 
 type PasswordFieldErrors = {
-  currentPassword?: string;
   newPassword?: string;
   confirmPassword?: string;
 };
@@ -29,9 +32,11 @@ export default function CollectorChangePasswordScreen() {
   const { authenticate, logout } = useCollectorAuth();
   const [session, setSession] = useState<CollectorSession>();
   const [loadingSession, setLoadingSession] = useState(true);
-  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [newPasswordFocused, setNewPasswordFocused] = useState(false);
+  const [newPasswordFocusTick, setNewPasswordFocusTick] = useState(0);
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmPasswordFocusTick, setConfirmPasswordFocusTick] = useState(0);
   const [fieldErrors, setFieldErrors] = useState<PasswordFieldErrors>({});
   const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -68,14 +73,8 @@ export default function CollectorChangePasswordScreen() {
   async function handleSubmit() {
     setFormError("");
     const nextFieldErrors: PasswordFieldErrors = {};
-    if (!currentPassword) {
-      nextFieldErrors.currentPassword = "Enter your current password.";
-    }
     if (!newPassword) {
       nextFieldErrors.newPassword = "Enter a new password.";
-    } else if (newPassword === currentPassword) {
-      nextFieldErrors.newPassword =
-        "Choose a new password different from the current one.";
     } else if (newPassword.length < 8) {
       nextFieldErrors.newPassword =
         "The new password must be at least 8 characters.";
@@ -95,12 +94,13 @@ export default function CollectorChangePasswordScreen() {
     }
 
     setLoading(true);
+    let updatedSession = session;
     try {
-      await changeAgentPassword(
+      const result = await changeAgentPassword(
         session.accessToken,
-        currentPassword,
         newPassword,
       );
+      updatedSession = { ...session, accessToken: result.accessToken };
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         await logout();
@@ -113,9 +113,7 @@ export default function CollectorChangePasswordScreen() {
       const formMessages: string[] = [];
 
       messages.forEach((message) => {
-        if (/current password/i.test(message)) {
-          fieldMessages.currentPassword = message;
-        } else if (/new password/i.test(message)) {
+        if (/new password/i.test(message)) {
           fieldMessages.newPassword = message;
         } else {
           formMessages.push(message);
@@ -129,7 +127,7 @@ export default function CollectorChangePasswordScreen() {
     }
 
     try {
-      await authenticate(session);
+      await authenticate(updatedSession);
       router.replace("/teacollector/teacollectorMobile");
     } catch {
       setFormError(
@@ -141,141 +139,97 @@ export default function CollectorChangePasswordScreen() {
   }
 
   return (
-    <Screen scroll style={styles.container}>
-      <View style={styles.header}>
-        <AppText variant="heading" style={styles.title}>
-          Change temporary password
-        </AppText>
-        <AppText variant="bodySmall" style={styles.subtitle}>
-          Set a new password to continue to your Collector dashboard.
-        </AppText>
-      </View>
-
+    <MobileLoginScreen
+      headerAlignment="top-left"
+      title="Change temporary password"
+      subtitle="Set a new password to continue to your Collector dashboard."
+    >
       {loadingSession ? (
-        <AppText variant="bodySmall" style={styles.subtitle}>
-          Loading your sign-in session...
-        </AppText>
+        <View style={styles.loading}>
+          <MobileAuthFeedback message="Loading your sign-in session..." />
+        </View>
       ) : session ? (
         <View style={styles.form}>
-          <PasswordInput
-            label="Temporary password"
-            placeholder="Enter Temporary password"
-            value={currentPassword}
-            error={fieldErrors.currentPassword}
-            onChangeText={(value) => {
-              setCurrentPassword(value);
-              setFieldErrors((current) => ({
-                ...current,
-                currentPassword: undefined,
-              }));
-            }}
-          />
-          <PasswordInput
-            label="New password"
-            placeholder="Enter new password"
-            value={newPassword}
-            error={fieldErrors.newPassword}
-            onChangeText={(value) => {
-              setNewPassword(value);
-              setFieldErrors((current) => ({
-                ...current,
-                newPassword: undefined,
-                confirmPassword: undefined,
-              }));
-            }}
-          />
-          <PasswordInput
-            label="Confirm new password"
-            placeholder="Confirm new password"
-            value={confirmPassword}
-            error={fieldErrors.confirmPassword}
-            onChangeText={(value) => {
-              setConfirmPassword(value);
-              setFieldErrors((current) => ({
-                ...current,
-                confirmPassword: undefined,
-              }));
-            }}
-          />
+          <AuthScrollGroup
+            focusTrigger={newPasswordFocusTick}
+            style={styles.passwordGroup}
+          >
+            <MobileAuthPasswordField
+              label="New Password"
+              icon="lock-outline"
+              placeholder="Enter new password"
+              autoComplete="new-password"
+              textContentType="newPassword"
+              value={newPassword}
+              error={fieldErrors.newPassword}
+              onChangeText={(value) => {
+                setNewPassword(value);
+                setFieldErrors((current) => ({
+                  ...current,
+                  newPassword: undefined,
+                  confirmPassword: undefined,
+                }));
+              }}
+              onFocus={() => {
+                setNewPasswordFocused(true);
+                setNewPasswordFocusTick((count) => count + 1);
+              }}
+              onBlur={() => setNewPasswordFocused(false)}
+            />
+            {newPasswordFocused ? (
+              <PasswordStrengthMeter password={newPassword} />
+            ) : null}
+          </AuthScrollGroup>
+          <AuthScrollGroup
+            focusTrigger={confirmPasswordFocusTick}
+            topOffset={24}
+          >
+            <MobileAuthPasswordField
+              label="Confirm New Password"
+              icon="lock-outline"
+              placeholder="Confirm new password"
+              autoComplete="new-password"
+              textContentType="newPassword"
+              value={confirmPassword}
+              error={fieldErrors.confirmPassword}
+              onChangeText={(value) => {
+                setConfirmPassword(value);
+                setFieldErrors((current) => ({
+                  ...current,
+                  confirmPassword: undefined,
+                }));
+              }}
+              onFocus={() =>
+                setConfirmPasswordFocusTick((count) => count + 1)
+              }
+            />
+          </AuthScrollGroup>
 
-          {formError ? (
-            <View style={styles.errorBox}>
-              <AppText variant="bodySmall" style={styles.error}>
-                {formError}
-              </AppText>
-            </View>
-          ) : null}
-
-          <AppButton
+          <MobileAuthError message={formError} />
+          <MobileAuthSubmit
             title="Update password"
-            onPress={handleSubmit}
             loading={loading}
+            onPress={handleSubmit}
           />
         </View>
       ) : (
         <View style={styles.form}>
-          {formError ? (
-            <View style={styles.errorBox}>
-              <AppText variant="bodySmall" style={styles.error}>
-                {formError}
-              </AppText>
-            </View>
-          ) : null}
-          <Link href="/auth/login">
-            <AppText variant="bodySmall" style={styles.link}>
-              Back to Collector sign in
-            </AppText>
-          </Link>
+          <MobileAuthError message={formError} />
+          <MobileAuthAction
+            title="Back to Collector sign in"
+            onPress={() => router.replace("/auth/login")}
+          />
         </View>
       )}
-    </Screen>
+    </MobileLoginScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    justifyContent: "center",
-    backgroundColor: colors.background,
-    paddingVertical: spacing.xl,
-  },
-
-  header: {
-    width: "100%",
-    alignItems: "center",
-    marginBottom: spacing.xl,
-  },
-
-  title: {
-    color: colors.text.primaryGreen,
-    marginBottom: spacing.xs,
-    alignSelf: "stretch",
-    textAlign: "left",
-  },
-
-  subtitle: {
-    color: colors.text.secondary,
-    textAlign: "center",
-  },
-
   form: {
     width: "100%",
+    gap: spacing.md,
   },
-
-  errorBox: {
-    backgroundColor: colors.errorBackground,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-
-  error: {
-    color: colors.error,
-  },
-
-  link: {
-    color: colors.primary,
-    fontWeight: "600",
-    textAlign: "center",
-  },
+  passwordGroup: { gap: spacing.md },
+  loading: { width: "100%" },
 });

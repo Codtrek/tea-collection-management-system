@@ -181,7 +181,7 @@ describe('AuthService — agent sign-in & first password change', () => {
 
   it('changing the password stores a bcrypt hash (never plain text) and clears the flag', async () => {
     const { svc, usersService } = await setup();
-    await svc.changeAgentPassword(11, 'Temp-pass-1', 'My-own-password-9');
+    await svc.changeAgentPassword(11, undefined, 'My-own-password-9');
     const [userId, hash] = usersService.setPassword.mock.calls[0] as [
       number,
       string,
@@ -191,15 +191,22 @@ describe('AuthService — agent sign-in & first password change', () => {
     expect(await bcrypt.compare('My-own-password-9', hash)).toBe(true);
   });
 
-  it('requires the current password, and a genuinely new one', async () => {
+  it('allows a temporary-password change without re-entering the temporary password, but rejects reusing it', async () => {
     const { svc, usersService } = await setup();
+    await expect(
+      svc.changeAgentPassword(11, undefined, 'Temp-pass-1'),
+    ).rejects.toThrow(ConflictException);
+    expect(usersService.setPassword).not.toHaveBeenCalled();
+
+    await svc.changeAgentPassword(11, undefined, 'My-own-password-9');
+    expect(usersService.setPassword).toHaveBeenCalled();
+  });
+
+  it('still requires the current password for a non-temporary agent password change', async () => {
+    const { svc } = await setup({ must_change_password: false });
     await expect(
       svc.changeAgentPassword(11, 'wrong', 'My-own-password-9'),
     ).rejects.toThrow(/current password is incorrect/);
-    await expect(
-      svc.changeAgentPassword(11, 'Temp-pass-1', 'Temp-pass-1'),
-    ).rejects.toThrow(ConflictException);
-    expect(usersService.setPassword).not.toHaveBeenCalled();
   });
 
   it('only collection-agent accounts can use it', async () => {
