@@ -1,4 +1,4 @@
--- Read-only check for migration 1794400032000-CollectionRequestFactory (Multi-Factory-Addendum §4).
+-- Read-only check for migration 1794400037000-CollectionRequestFactory (Multi-Factory-Addendum §4).
 -- Run it on the Azure COPY before the migration, after it, after the revert and after the second
 -- run:  psql "$COPY_URL" -f source-code/database/checks/collection-request-factory.sql
 -- It only reads. The factory sections need the new column, so before the migration they are skipped.

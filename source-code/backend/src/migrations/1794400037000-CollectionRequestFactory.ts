@@ -14,7 +14,7 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * Idempotent: a re-run only fills rows that are still NULL.
  */
-export class CollectionRequestFactory1794400032000 implements MigrationInterface {
+export class CollectionRequestFactory1794400037000 implements MigrationInterface {
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
 ALTER TABLE tea_collection_requests ADD COLUMN IF NOT EXISTS factory_id INTEGER;
