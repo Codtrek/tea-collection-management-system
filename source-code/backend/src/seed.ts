@@ -2145,6 +2145,8 @@ const PERMISSION_MATRIX: Record<
     grading: 'view', gradingApproval: 'view',
     fertilizerApproval: 'view', fertilizerManagerApproval: 'view',
     estateMemberships: 'view',
+
+    routes: 'approve',
   },
   Officer: {
     dashboard: 'view', collection: 'edit', fertilizer: 'edit',
@@ -2159,6 +2161,8 @@ const PERMISSION_MATRIX: Record<
     grading: 'edit', gradingApproval: 'view',
     fertilizerApproval: 'approve', fertilizerManagerApproval: 'view',
     estateMemberships: 'approve',
+
+    routes: 'view',
   },
   Manager: {
     dashboard: 'view', collection: 'view', fertilizer: 'view',
@@ -2173,6 +2177,8 @@ const PERMISSION_MATRIX: Record<
     grading: 'view', gradingApproval: 'approve',
     fertilizerApproval: 'view', fertilizerManagerApproval: 'approve',
     estateMemberships: 'approve',
+
+    routes: 'approve',
   },
 };
 

@@ -68,6 +68,8 @@ export class DayStopsService {
           name: e.name,
           lat: e.lat !== null ? Number(e.lat) : null,
           lng: e.lng !== null ? Number(e.lng) : null,
+          routeId: e.routeId,
+          stopOrder: e.routeStopOrder,
         },
       ]),
     );
@@ -75,6 +77,7 @@ export class DayStopsService {
       out.set(
         routeId,
         buildDayStops({
+          routeId,
           records: records
             .filter((r) => r.routeId === routeId)
             .map((r) => ({

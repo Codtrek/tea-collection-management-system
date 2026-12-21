@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
+import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { AgentDayStatusEntity } from './agent-day-status.entity';
 import { AgentLocationPingEntity } from './agent-location-ping.entity';
@@ -77,6 +78,8 @@ export class AgentSelfService {
     private readonly audit: AuditService,
     private readonly schedule: RouteScheduleService,
     private readonly hooks: AgentTaskHooks,
+    @InjectRepository(EstateEntity)
+    private readonly estates: Repository<EstateEntity>,
   ) {}
 
   /** The calling agent, from the JWT's user id. */
@@ -420,9 +423,22 @@ export class AgentSelfService {
       fertilizer: ExtraStopTask[];
     }[] = [];
     for (const r of mine) {
-      const rows = (
-        await this.records.find({ where: { routeId: r.id } })
-      ).filter((x) => x.collectionDate === date);
+      // in the route's saved stop order (Routes-Addendum); estates without one keep record order
+      const place = new Map(
+        (await this.estates.find({ where: { routeId: r.id } })).map((e) => [
+          e.id,
+          e.routeStopOrder ?? Number.MAX_SAFE_INTEGER,
+        ]),
+      );
+      const rank = (estateId: number | null) =>
+        estateId !== null
+          ? (place.get(estateId) ?? Number.MAX_SAFE_INTEGER)
+          : Number.MAX_SAFE_INTEGER;
+      const rows = (await this.records.find({ where: { routeId: r.id } }))
+        .filter((x) => x.collectionDate === date)
+        .map((x, i) => ({ x, i }))
+        .sort((a, b) => rank(a.x.estateId) - rank(b.x.estateId) || a.i - b.i)
+        .map(({ x }) => x);
       for (const x of rows) {
         stops.push({
           id: x.id,

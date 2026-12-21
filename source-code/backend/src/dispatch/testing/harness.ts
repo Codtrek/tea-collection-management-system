@@ -219,6 +219,7 @@ export function buildHarness() {
     audit as unknown as AuditService,
     schedule,
     hooks,
+    cast<EstateEntity>(estates),
   );
 
   let recSeq = 0;
@@ -324,10 +325,11 @@ export function buildHarness() {
       kg: number;
       date?: string;
       status?: CollectionRecordEntity['status'];
+      estateId?: number | null;
     }) {
       const row = {
         id: `R-${++recSeq}`,
-        estateId: null,
+        estateId: o.estateId ?? null,
         estateRef: null,
         // one estate per record (a day's stop is one estate; same-name records would merge)
         estateName: `Estate ${recSeq}`,

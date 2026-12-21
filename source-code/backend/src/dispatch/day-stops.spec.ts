@@ -169,6 +169,46 @@ describe('ordering', () => {
     expect(order.map((s) => s.name)).toEqual(['West', 'Mid', 'East']);
   });
 
+  it('pending stops follow the route’s saved order; done stops stay first and the rest are suggested after', () => {
+    const onRoute = new Map<number, EstateGeo>([
+      [1, { ...estates.get(1)!, routeId: 7, stopOrder: 3 }],
+      [2, { ...estates.get(2)!, routeId: 7, stopOrder: 2 }],
+      [3, { ...estates.get(3)!, routeId: 7, stopOrder: 1 }],
+      // a saved order on ANOTHER route doesn't count on route 7
+      [4, { ...estates.get(4)!, routeId: 8, stopOrder: 1 }],
+      [5, { ...estates.get(5)!, routeId: 7, stopOrder: 4 }],
+    ]);
+    const stops = buildDayStops({
+      routeId: 7,
+      records: [
+        rec('R4', 4, 'agent_assigned'),
+        rec('R1', 1, 'agent_assigned'),
+        rec('R5', 5, 'agent_assigned'),
+        rec('R2', 2, 'collected', '2026-12-02T08:00:00'),
+        rec('R3', 3, 'agent_assigned'),
+      ],
+      deliveries: [],
+      estates: onRoute,
+    });
+    expect(stops.map((s) => [s.name, s.stopOrder, s.next])).toEqual([
+      ['Bogawantalawa', 2, false],
+      ['Craighead', 1, true],
+      ['Ambewela', 3, false],
+      // stop order 4 has no coordinates but still keeps its place on the route
+      ['No Coordinates', 4, false],
+      ['Delta', null, false],
+    ]);
+  });
+
+  it('without a route, no stop has a saved order (the old suggested order)', () => {
+    const stops = buildDayStops({
+      records: [rec('R1', 1, 'agent_assigned')],
+      deliveries: [],
+      estates: new Map([[1, { ...estates.get(1)!, routeId: 7, stopOrder: 1 }]]),
+    });
+    expect(stops[0].stopOrder).toBeNull();
+  });
+
   it('a stop without coordinates is listed last, never placed on the map', () => {
     const stops = buildDayStops({
       records: [rec('R5', 5, 'agent_assigned'), rec('R1', 1, 'agent_assigned')],

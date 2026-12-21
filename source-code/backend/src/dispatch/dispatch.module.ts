@@ -114,6 +114,7 @@ import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity
     DispatchNotifier,
     RouteLoadService,
     RouteAssignmentService,
+    DispatchSettingsService,
     AgentSelfService,
     AgentTaskHooks,
   ],

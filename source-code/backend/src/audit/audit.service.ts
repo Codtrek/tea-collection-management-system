@@ -114,6 +114,15 @@ export class AuditService {
       .map((r) => this.toPublic(r));
   }
 
+  /** Every entry that links to one record page (e.g. `/routes/7`), newest first. */
+  async forRecord(recordHref: string): Promise<PublicAuditEntry[]> {
+    const rows = await this.auditRepo.find({
+      where: { recordHref },
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((r) => this.toPublic(r));
+  }
+
   private toPublic(row: AuditLogEntity): PublicAuditEntry {
     return {
       id: row.id,

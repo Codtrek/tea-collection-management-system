@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import type { PublicAuditEntry } from '../audit/audit-map';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
@@ -304,6 +305,15 @@ export class RoutesService {
       history: history.slice(start, start + size),
       total: history.length,
     };
+  }
+
+  /** The route's change history: every Routes audit entry that links to it, newest first. */
+  async changes(
+    actor: RoutesActor,
+    routeId: number,
+  ): Promise<PublicAuditEntry[]> {
+    const route = await this.factoryRoute(actorFactoryId(actor), routeId);
+    return this.audit.forRecord(`/routes/${route.id}`);
   }
 
   /* ── Writes ────────────────────────────────────────────────────── */
