@@ -277,8 +277,9 @@ export class RoutesService {
     now: Date = new Date(),
   ): Promise<AgentRoutes | null> {
     const factoryId = actorFactoryId(actor);
+    // another factory's agent is "not found", like any other record of that factory
     const agent = (await this.directory.all()).find(
-      (a) => a.hrEmployeeId === hrEmployeeId,
+      (a) => a.hrEmployeeId === hrEmployeeId && a.factoryId === factoryId,
     );
     if (!agent) return null;
     const today = localDate(now);

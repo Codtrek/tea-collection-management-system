@@ -191,6 +191,18 @@ describe('RoutesService (Routes-Addendum)', () => {
       expect(second?.current.map((r) => r.code)).toEqual(['R1']);
       expect(await h.service.agentRoutes(manager, 99, {}, NOW)).toBeNull();
     });
+
+    it("never answers for another factory's agent", async () => {
+      const h = buildRoutesHarness();
+      h.registerAgent(6, 'Other Factory Agent');
+      h.agentRows.rows.find((r) => r.id === 6)!.factoryId = 2;
+      h.permanent(9, 6, { validFrom: '2026-03-01' });
+      // factory 1 can't tell he exists
+      expect(await h.service.agentRoutes(manager, 6, {}, NOW)).toBeNull();
+      // his own factory sees him and his route
+      const own = await h.service.agentRoutes(otherFactory, 6, {}, NOW);
+      expect(own?.current.map((r) => r.id)).toEqual([9]);
+    });
   });
 
   describe('archive', () => {
