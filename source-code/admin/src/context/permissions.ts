@@ -51,6 +51,8 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     // Pay Rates (Administration-Addendum §6–7): the Administrator approves pay changes
     payRates: 'approve',
     dispatch: 'approve',
+    // Collection routes (Routes-Addendum): view the routes · edit = create, change stops and agent, archive.
+    routes: 'approve',
     // Grading is a separation-of-duties control: an Officer grades, a Manager approves corrections,
     // the Administrator audits (view). `gradingApproval` is its own module because the `approve`
     // tier implies `edit` — a Manager can approve a correction without being able to grade.
@@ -84,6 +86,7 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     payRates: 'none',
     // Agent Dispatch: view the board · edit = mark absent / send cover · approve = permanent reassignment.
     dispatch: 'edit',
+    routes: 'view',
     grading: 'edit',
     gradingApproval: 'view',
     fertilizerApproval: 'approve',
@@ -113,6 +116,7 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     // prepares pay changes; the Administrator approves
     payRates: 'edit',
     dispatch: 'approve',
+    routes: 'approve',
     grading: 'view',
     gradingApproval: 'approve',
     fertilizerApproval: 'view',

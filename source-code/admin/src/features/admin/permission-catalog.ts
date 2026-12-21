@@ -42,6 +42,12 @@ export const PERMISSION_CATALOG: PermissionKeyInfo[] = [
     description: 'See the board; Edit covers absences and today-only changes; Approve changes routes permanently.',
   },
   {
+    key: 'routes',
+    section: 'Operations',
+    label: 'Collection routes',
+    description: 'See the factory’s routes; Edit creates routes and changes their days, stops and agent, or archives them.',
+  },
+  {
     key: 'grading',
     section: 'Operations',
     label: 'Grade deliveries',
