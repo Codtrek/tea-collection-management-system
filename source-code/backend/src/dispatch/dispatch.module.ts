@@ -37,6 +37,7 @@ import { PositionCacheService } from './position-cache.service';
 import { RouteAssignmentEntity } from './route-assignment.entity';
 import { RouteLoadService } from './route-load.service';
 import { RouteNeighbourEntity } from './route-neighbour.entity';
+import { RouteAssignmentService } from './route-assignment.service';
 import { RouteResolverService } from './route-resolver.service';
 import {
   RouteScheduleOverrideEntity,
@@ -94,6 +95,7 @@ import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity
     DispatchAccessService,
     DispatchSettingsService,
     PositionCacheService,
+    RouteAssignmentService,
     DispatchService,
     AgentSelfService,
     AgentTaskHooks,
@@ -111,6 +113,7 @@ import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity
     DispatchAccessService,
     DispatchNotifier,
     RouteLoadService,
+    RouteAssignmentService,
     AgentSelfService,
     AgentTaskHooks,
   ],

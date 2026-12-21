@@ -1,11 +1,7 @@
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../../audit/audit.service';
 import { CollectionRecordEntity } from '../../collections/collection-record.entity';
-import type { AgentDayStatusEntity } from '../../dispatch/agent-day-status.entity';
-import type { DispatchNotifier } from '../../dispatch/dispatch-notifier.service';
-import type { DispatchSettingsService } from '../../dispatch/dispatch-settings.service';
 import type { RouteAssignmentEntity } from '../../dispatch/route-assignment.entity';
-import { RouteAssignmentService } from '../../dispatch/route-assignment.service';
 import type { RouteScheduleWeekdayEntity } from '../../dispatch/route-schedule.entity';
 import { FakeRepository } from '../../dispatch/testing/fake-repository';
 import { buildHarness, NOW } from '../../dispatch/testing/harness';
@@ -71,18 +67,7 @@ export function buildRoutesHarness() {
     ]),
   );
   const cast = <T>(r: unknown) => r as Repository<T & object>;
-  const assigner = new RouteAssignmentService(
-    cast<RouteAssignmentEntity>(h.assignments),
-    cast<AgentDayStatusEntity>(h.dayStatus),
-    cast<RouteEntity>(h.routes),
-    h.resolver,
-    h.ranking,
-    h.load,
-    h.schedule,
-    h.notifier as unknown as DispatchNotifier,
-    h.audit as unknown as AuditService,
-    h.settings as unknown as DispatchSettingsService,
-  );
+  const assigner = h.assigner;
   const stops = new RouteStopChangeService(
     { manager: fake } as unknown as Repository<RoutePendingStopChangeEntity>,
     h.load,

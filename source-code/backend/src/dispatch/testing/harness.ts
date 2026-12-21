@@ -26,6 +26,7 @@ import type {
   AssignmentType,
   RouteAssignmentEntity,
 } from '../route-assignment.entity';
+import { RouteAssignmentService } from '../route-assignment.service';
 import { RouteLoadService } from '../route-load.service';
 import type { RouteNeighbourEntity } from '../route-neighbour.entity';
 import { RouteResolverService } from '../route-resolver.service';
@@ -166,6 +167,18 @@ export function buildHarness() {
     cast<AgentDayStatusEntity>(dayStatus),
     cast<CollectionAgentEntity>(agentRows),
   );
+  const assigner = new RouteAssignmentService(
+    cast<RouteAssignmentEntity>(assignments),
+    cast<AgentDayStatusEntity>(dayStatus),
+    cast<RouteEntity>(routes),
+    resolver,
+    ranking,
+    load,
+    schedule,
+    notifier as unknown as DispatchNotifier,
+    audit as unknown as AuditService,
+    settings as unknown as DispatchSettingsService,
+  );
   const dispatch = new DispatchService(
     cast<RouteAssignmentEntity>(assignments),
     cast<AgentDayStatusEntity>(dayStatus),
@@ -188,6 +201,7 @@ export function buildHarness() {
     audit as unknown as AuditService,
     schedule,
     attendanceLink,
+    assigner,
   );
   const self = new AgentSelfService(
     cast<RouteAssignmentEntity>(assignments),
@@ -232,6 +246,7 @@ export function buildHarness() {
     audit,
     settings,
     dispatch,
+    assigner,
     self,
     schedule,
     hooks,
