@@ -7,12 +7,14 @@ export interface RouteDetailsFormProps {
   draft: DetailsDraft
   errors: DetailsErrors
   onChange: (patch: Partial<DetailsDraft>) => void
-  /** a new route may leave the code empty: the server suggests one */
+  /** a new route may leave the code empty: the server then gives it the next free one */
   isNew: boolean
+  /** the factory's next free code, prefilled on a new route */
+  suggestedCode?: string
 }
 
 /** Step 1: name, code, area and the days the route is collected. */
-export function RouteDetailsForm({ draft, errors, onChange, isNew }: RouteDetailsFormProps) {
+export function RouteDetailsForm({ draft, errors, onChange, isNew, suggestedCode }: RouteDetailsFormProps) {
   const toggle = (d: number) =>
     onChange({ weekdays: draft.weekdays.includes(d) ? draft.weekdays.filter((x) => x !== d) : [...draft.weekdays, d].sort() })
   return (
@@ -34,7 +36,7 @@ export function RouteDetailsForm({ draft, errors, onChange, isNew }: RouteDetail
         uppercase
         onChange={(e) => onChange({ code: e.target.value })}
         error={errors.code}
-        hint={isNew ? 'Letters, digits or dashes. Leave it empty to get the next free code, like R7.' : 'Letters, digits or dashes; unique in the factory.'}
+        hint={codeHint(isNew, draft.code, suggestedCode)}
       />
       <Textarea
         label="Area"
@@ -76,4 +78,10 @@ export function RouteDetailsForm({ draft, errors, onChange, isNew }: RouteDetail
       </fieldset>
     </div>
   )
+}
+
+function codeHint(isNew: boolean, code: string, suggested: string | undefined): string {
+  if (!isNew) return 'Letters, digits or dashes; unique in the factory.'
+  if (suggested && code.trim().toUpperCase() === suggested) return 'The factory’s next free code. You can change it.'
+  return 'Letters, digits or dashes. Leave it empty to get the next free code.'
 }

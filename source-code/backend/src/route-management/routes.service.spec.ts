@@ -54,12 +54,20 @@ describe('RoutesService (Routes-Addendum)', () => {
     it('suggests a free code when none is typed, and refuses a bad one', async () => {
       const h = buildRoutesHarness();
       // harness routes are "Route 1".."Route 4" with codes R1..R4
+      // the next free R<n>, whatever the name says
       await expect(
         h.service.create(manager, { name: 'Route 4' }, NOW),
-      ).resolves.toMatchObject({ code: 'R4-2' });
+      ).resolves.toMatchObject({ code: 'R5' });
+      await expect(h.service.nextCode(manager)).resolves.toEqual({
+        code: 'R6',
+      });
       await expect(
-        h.service.create(manager, { name: 'Lake' }, NOW),
+        h.service.create(manager, { name: 'E2E Hill Side 2' }, NOW),
       ).resolves.toMatchObject({ code: 'R6' });
+      // another factory counts its own codes only (its one route is R9)
+      await expect(h.service.nextCode(otherFactory)).resolves.toEqual({
+        code: 'R10',
+      });
       await expect(
         h.service.create(manager, { name: 'X', code: 'r#1' }, NOW),
       ).rejects.toBeInstanceOf(BadRequestException);

@@ -91,4 +91,17 @@ describe('route editor', () => {
     expect(html).toMatch(/aria-pressed="true" aria-label="Monday"/)
     expect(html).toMatch(/aria-pressed="false" aria-label="Tuesday"/)
   })
+
+  it('a new route starts with the suggested code, and it stays editable', () => {
+    const draft = { name: '', code: 'R6', area: '', weekdays: [] }
+    const html = htmlOf(<RouteDetailsForm draft={draft} errors={{}} onChange={() => {}} isNew suggestedCode="R6" />)
+    expect(html).toContain('value="R6"')
+    expect(html).not.toMatch(/value="R6"[^>]*(readonly|disabled)/)
+    expect(textOf(<RouteDetailsForm draft={draft} errors={{}} onChange={() => {}} isNew suggestedCode="R6" />)).toContain(
+      'The factory’s next free code. You can change it.',
+    )
+    // once the user types their own code, the hint no longer calls it the suggestion
+    const own = { ...draft, code: 'HS-1' }
+    expect(textOf(<RouteDetailsForm draft={own} errors={{}} onChange={() => {}} isNew suggestedCode="R6" />)).not.toContain('next free code. You')
+  })
 })

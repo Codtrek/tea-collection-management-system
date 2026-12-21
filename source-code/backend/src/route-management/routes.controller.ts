@@ -97,6 +97,13 @@ export class RoutesController {
     return this.map.unassigned(await actorOf(this.users, req));
   }
 
+  /** The code the New route form prefills: the factory's next free "R<n>". Read-only. */
+  @RequirePermissionLevel('edit', 'routes')
+  @Get('next-code')
+  async nextCode(@Req() req: AuthedRequest): Promise<{ code: string }> {
+    return this.routes.nextCode(await actorOf(this.users, req));
+  }
+
   /** The editor's agent picker (needs routes: view, not dispatch access). */
   @RequirePermission('routes')
   @Get('agents')

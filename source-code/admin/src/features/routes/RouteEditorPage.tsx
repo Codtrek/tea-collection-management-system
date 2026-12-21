@@ -15,6 +15,7 @@ import {
   assignRouteAgent,
   createRoute,
   getEditorAgents,
+  getNextRouteCode,
   getRoute,
   getRouteMap,
   setRouteStops,
@@ -46,10 +47,24 @@ export function RouteEditorPage() {
 /* ── New: step 1 creates the route ───────────────────────────────────── */
 
 function NewRoute() {
+  // the Code field starts with the factory's next free code; if that can't be read the field
+  // starts empty and the server picks the same code on save
+  const next = useQuery({ queryKey: ['routes', 'next-code'], queryFn: getNextRouteCode, staleTime: 0 })
+  if (next.isPending) {
+    return (
+      <div className="flex justify-center py-16">
+        <Loader2 className="size-5 animate-spin text-text-muted" aria-label="Loading" />
+      </div>
+    )
+  }
+  return <NewRouteForm suggestedCode={next.data?.code} />
+}
+
+function NewRouteForm({ suggestedCode }: { suggestedCode?: string }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const { toast } = useToast()
-  const [draft, setDraft] = useState<DetailsDraft>({ name: '', code: '', area: '', weekdays: [] })
+  const [draft, setDraft] = useState<DetailsDraft>({ name: '', code: suggestedCode ?? '', area: '', weekdays: [] })
   const [errors, setErrors] = useState<DetailsErrors>({})
   const create = useMutation({
     mutationFn: () =>
@@ -79,7 +94,13 @@ function NewRoute() {
       />
       <MultiStepWizard steps={[...STEPS]} current={0}>
         <Card className="p-5">
-          <RouteDetailsForm draft={draft} errors={errors} onChange={(p) => setDraft((d) => ({ ...d, ...p }))} isNew />
+          <RouteDetailsForm
+            draft={draft}
+            errors={errors}
+            onChange={(p) => setDraft((d) => ({ ...d, ...p }))}
+            isNew
+            suggestedCode={suggestedCode}
+          />
           {create.isError && (
             <p role="alert" className="mt-4 rounded-[var(--radius-md)] bg-danger-bg px-3 py-2 text-sm text-danger-fg">
               {message(create.error, 'The route could not be created.')}

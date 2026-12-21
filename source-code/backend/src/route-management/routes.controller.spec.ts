@@ -37,4 +37,9 @@ describe('RoutesController permissions', () => {
     expect(can('agents', { routes: 'view' })).toBe(true);
     expect(can('movePreview', { routes: 'view' })).toBe(true);
   });
+
+  it('the code suggestion is for route editors only', () => {
+    expect(can('nextCode', { routes: 'edit', dispatch: 'none' })).toBe(true);
+    expect(can('nextCode', { routes: 'view' })).toBe(false);
+  });
 });

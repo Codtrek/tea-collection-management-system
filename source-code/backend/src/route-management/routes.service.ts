@@ -27,7 +27,7 @@ import { RouteEntity } from '../estates/route.entity';
 import { CANCELLABLE, WITH_AGENT } from '../fertilizer/fertilizer-flow';
 import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
 import {
-  defaultRouteCode,
+  nextRouteCode,
   normaliseRouteCode,
   ROUTE_CODE_PATTERN,
 } from './route-code';
@@ -389,7 +389,7 @@ export class RoutesService {
     const days = this.cleanWeekdays(input.weekdays ?? []);
     const code = input.code?.trim()
       ? await this.freeCode(factoryId, this.cleanCode(input.code))
-      : await this.suggestCode(factoryId, name);
+      : await this.suggestCode(factoryId);
     const route = await this.routes.save(
       this.routes.create({
         factoryId,
@@ -804,19 +804,14 @@ export class RoutesService {
     return code;
   }
 
-  /** "R" + the name's number, else the next free "R<n>"; a clash gets "-2", "-3", … */
-  private async suggestCode(factoryId: number, name: string): Promise<string> {
-    const used = new Set(
-      (await this.routes.find({ where: { factoryId } })).map((r) => r.code),
-    );
-    let base = defaultRouteCode(name);
-    if (base === 'R') {
-      let n = used.size + 1;
-      while (used.has(`R${n}`)) n++;
-      base = `R${n}`;
-    }
-    let code = base.slice(0, 20);
-    for (let i = 2; used.has(code); i++) code = `${base.slice(0, 16)}-${i}`;
-    return code;
+  /** The next free "R<n>" of the factory (`nextRouteCode`); the route's name plays no part. */
+  private async suggestCode(factoryId: number): Promise<string> {
+    const routes = await this.routes.find({ where: { factoryId } });
+    return nextRouteCode(routes.map((r) => r.code));
+  }
+
+  /** What the New route form prefills in its Code field. Read-only. */
+  async nextCode(actor: RoutesActor): Promise<{ code: string }> {
+    return { code: await this.suggestCode(actorFactoryId(actor)) };
   }
 }

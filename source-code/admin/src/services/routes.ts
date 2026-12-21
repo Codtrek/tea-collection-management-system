@@ -35,6 +35,9 @@ export const getRouteChanges = (id: number) => apiFetch<RouteAuditEntry[]>(`/rou
 export const getPendingChange = (id: number) => apiFetch<PendingStopChange | null>(`/routes/${id}/pending-change`)
 export const getEditorAgents = () => apiFetch<EditorAgent[]>('/routes/agents')
 
+/** The factory's next free "R<n>", which the New route form prefills (routes: edit). */
+export const getNextRouteCode = () => apiFetch<{ code: string }>('/routes/next-code')
+
 export function getMovePreview(routeId: number, estateIds: number[]): Promise<MovePreview> {
   return apiFetch<MovePreview>(`/routes/${routeId}/move-preview?estateIds=${estateIds.join(',')}`)
 }
