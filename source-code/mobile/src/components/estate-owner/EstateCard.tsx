@@ -3,6 +3,7 @@ import { Image, Pressable, StyleSheet, View } from "react-native";
 
 import AppText from "@/components/ui/AppText";
 import { colors, spacing } from "@/theme";
+import StatusPill, { type PillTone } from "./StatusPill";
 
 interface EstateCardProps {
   imageSrc: string;
@@ -11,6 +12,8 @@ interface EstateCardProps {
   managerName?: string;
   areaAcres?: number;
   grade?: string;
+  /** e.g. the estate's factory link: "Supplies X" / "Not linked yet" */
+  status?: { label: string; tone: PillTone };
   onPress?: () => void;
 }
 
@@ -21,6 +24,7 @@ export default function EstateCard({
   managerName,
   areaAcres,
   grade,
+  status,
   onPress,
 }: EstateCardProps) {
   return (
@@ -55,6 +59,8 @@ export default function EstateCard({
             {location}
           </AppText>
         </View>
+
+        {status && <View style={styles.status}><StatusPill label={status.label} tone={status.tone} /></View>}
 
         {(managerName || onPress) && <View style={styles.managerRow}>
           {managerName && <View style={styles.managerInfo}>
@@ -159,6 +165,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     color: colors.text.secondary,
   },
+  status: { marginTop: spacing.sm },
   managerRow: {
     flexDirection: "row",
     alignItems: "center",
