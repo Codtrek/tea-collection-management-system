@@ -122,6 +122,27 @@ export interface AgentRoutes {
   total: number;
 }
 
+/**
+ * One agent in the route editor's picker. Only what picking needs: no NIC, phone, address,
+ * bank details or login id.
+ */
+export interface RouteEditorAgent {
+  agentId: number;
+  /** 'EMP-0012' */
+  employeeId: string;
+  name: string;
+  /** the active routes he is the primary agent of, today or from tomorrow */
+  routes: {
+    id: number;
+    code: string;
+    name: string;
+    /** 0 = Sunday … 6 = Saturday */
+    weekdays: number[];
+    /** he takes the route over from a later day */
+    startsLater: boolean;
+  }[];
+}
+
 const label = (r: RouteEntity) => r.name ?? `Route ${r.id}`;
 
 /**
@@ -305,6 +326,45 @@ export class RoutesService {
       history: history.slice(start, start + size),
       total: history.length,
     };
+  }
+
+  /**
+   * The route editor's agent picker: the factory's Active Tea Collecting Agents, each with the
+   * active routes he holds and their days, so a weekday clash shows before anything is saved.
+   */
+  async agents(
+    actor: RoutesActor,
+    now: Date = new Date(),
+  ): Promise<RouteEditorAgent[]> {
+    const factoryId = actorFactoryId(actor);
+    await this.stops.applyDue(now);
+    const agents = (await this.directory.all()).filter(
+      (a) => a.factoryId === factoryId,
+    );
+    const active = (await this.routes.find({ where: { factoryId } })).filter(
+      (r) => r.status === 'active',
+    );
+    const rows = await this.toRows(active, localDate(now));
+    return agents
+      .map((a) => ({
+        agentId: a.agentId,
+        employeeId: a.employeeId,
+        name: a.name,
+        routes: rows
+          .filter(
+            (r) =>
+              r.agent?.agentId === a.agentId ||
+              r.nextAgent?.agentId === a.agentId,
+          )
+          .map((r) => ({
+            id: r.id,
+            code: r.code,
+            name: r.name,
+            weekdays: r.weekdays,
+            startsLater: r.agent?.agentId !== a.agentId,
+          })),
+      }))
+      .sort((x, y) => x.name.localeCompare(y.name));
   }
 
   /** The route's change history: every Routes audit entry that links to it, newest first. */

@@ -244,4 +244,78 @@ describe('RoutesService (Routes-Addendum)', () => {
       });
     });
   });
+
+  describe("the editor's agent picker", () => {
+    it("lists the factory's active agents with their routes and days, nothing more", async () => {
+      const h = buildRoutesHarness();
+      h.pattern(1, [1, 3]);
+      h.permanent(1, 1);
+      h.permanent(2, 1);
+      h.pattern(2, [5]);
+      h.permanent(3, 2, { validFrom: TOMORROW });
+      const list = await h.service.agents(manager, NOW);
+      expect(list.map((a) => a.agentId).sort()).toEqual([1, 2, 3, 4, 5]);
+      const first = list.find((a) => a.agentId === 1)!;
+      expect(Object.keys(first).sort()).toEqual([
+        'agentId',
+        'employeeId',
+        'name',
+        'routes',
+      ]);
+      expect(first).toEqual({
+        agentId: 1,
+        employeeId: 'EMP-0001',
+        name: 'R. Senanayake',
+        routes: [
+          {
+            id: 1,
+            code: 'R1',
+            name: 'Route 1',
+            weekdays: [1, 3],
+            startsLater: false,
+          },
+          {
+            id: 2,
+            code: 'R2',
+            name: 'Route 2',
+            weekdays: [5],
+            startsLater: false,
+          },
+        ],
+      });
+      expect(list.find((a) => a.agentId === 2)!.routes).toEqual([
+        expect.objectContaining({ id: 3, startsLater: true }),
+      ]);
+      for (const a of list) {
+        expect(Object.keys(a).sort()).toEqual([
+          'agentId',
+          'employeeId',
+          'name',
+          'routes',
+        ]);
+      }
+    });
+
+    it("never returns another factory's agents, or anyone not an Active agent", async () => {
+      const h = buildRoutesHarness();
+      h.registerAgent(6, 'Other Factory Agent');
+      h.agentRows.rows.find((r) => r.id === 6)!.factoryId = 2;
+      h.registerAgent(7, 'Suspended Agent');
+      h.employeeRows.rows.find((r) => r.id === 7)!.status = 'Suspended';
+      h.registerAgent(8, 'Now a driver');
+      h.employeeRows.rows.find((r) => r.id === 8)!.role = 'Driver';
+      const a = await h.service.agents(manager, NOW);
+      expect(a.map((x) => x.agentId).sort()).toEqual([1, 2, 3, 4, 5]);
+      const b = await h.service.agents(otherFactory, NOW);
+      expect(b.map((x) => x.name)).toEqual(['Other Factory Agent']);
+    });
+
+    it('skips archived routes', async () => {
+      const h = buildRoutesHarness();
+      h.permanent(4, 3);
+      h.routes.rows.find((r) => r.id === 4)!.status = 'archived';
+      const list = await h.service.agents(manager, NOW);
+      expect(list.find((a) => a.agentId === 3)!.routes).toEqual([]);
+    });
+  });
 });

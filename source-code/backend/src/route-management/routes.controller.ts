@@ -47,6 +47,7 @@ import {
   type AgentRoutes,
   type PublicRouteDetail,
   type PublicRouteRow,
+  type RouteEditorAgent,
   RoutesService,
 } from './routes.service';
 
@@ -94,6 +95,13 @@ export class RoutesController {
   @Get('unassigned-estates')
   async unassigned(@Req() req: AuthedRequest): Promise<MapEstate[]> {
     return this.map.unassigned(await actorOf(this.users, req));
+  }
+
+  /** The editor's agent picker (needs routes: view, not dispatch access). */
+  @RequirePermission('routes')
+  @Get('agents')
+  async agents(@Req() req: AuthedRequest): Promise<RouteEditorAgent[]> {
+    return this.routes.agents(await actorOf(this.users, req));
   }
 
   @RequirePermission('routes')
