@@ -638,6 +638,7 @@ export class DispatchService {
     const saved = await this.assignments.save(
       this.assignments.create({
         routeId: route.id,
+        factoryId: route.factoryId,
         agentId: input.agentId,
         type: 'COVER',
         status: 'PENDING',
@@ -754,6 +755,7 @@ export class DispatchService {
       const saved = await this.assignments.save(
         this.assignments.create({
           routeId: route.id,
+          factoryId: route.factoryId,
           agentId: target.agentId,
           type: 'COVER',
           status: 'ACTIVE',
@@ -822,6 +824,7 @@ export class DispatchService {
     const saved = await this.assignments.save(
       this.assignments.create({
         routeId: route.id,
+        factoryId: route.factoryId,
         agentId: target.agentId,
         type: 'PERMANENT',
         status: 'ACTIVE',

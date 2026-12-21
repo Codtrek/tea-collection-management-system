@@ -38,6 +38,7 @@ import { FakeRepository } from './fake-repository';
 import { DayStopsService } from '../day-stops.service';
 import type { FertilizerDeliveryEntity } from '../../fertilizer/fertilizer-delivery.entity';
 import type { FertilizerRequestEntity } from '../../fertilizer/fertilizer-request.entity';
+import { routeRow } from '../../route-management/testing/route-row';
 
 /** "Now" for dispatch specs: 09:30 on 2026-10-09 (a Friday) in Sri Lanka (04:00Z). */
 export const NOW = new Date('2026-10-09T04:00:00.000Z');
@@ -74,7 +75,7 @@ export function buildHarness() {
   const attendanceRows = new FakeRepository<EmployeeAttendanceEntity>();
 
   [1, 2, 3, 4].forEach((id) =>
-    routes.seed({ id, factoryId: 1, name: `Route ${id}` }),
+    routes.seed(routeRow({ id, factoryId: 1, name: `Route ${id}` })),
   );
   // Every route runs daily unless a spec sets a pattern (what the migration backfills).
   [1, 2, 3, 4].forEach((routeId) =>

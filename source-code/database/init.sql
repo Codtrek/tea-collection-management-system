@@ -1643,3 +1643,89 @@ INSERT INTO role_permissions (role, module, level) VALUES
     ('Administrator', 'gradingApproval', 'view'),('Officer', 'gradingApproval', 'view'), ('Manager', 'gradingApproval', 'approve'),
     ('Administrator', 'administration', 'approve'),('Officer', 'administration', 'none'),('Manager', 'administration', 'none')
 ON CONFLICT (role, module) DO NOTHING;
+
+-- Routes management (Routes-Addendum, 2026-12-21 — migration 1794400038000). Factories manage their
+-- own routes: a code unique per factory, an area, active | archived. An estate keeps its one
+-- route_id and gains its visiting order on that route. route_assignments (who runs a route,
+-- primary and cover) gains its factory. A stop change made while a route is collecting today
+-- waits in route_pending_stop_changes. A settlement stores its route, frozen when processed.
+-- NOTE: this file is not run by docker-compose or CI and still lacks migrations 1794400027000–
+-- 1794400037000; the migrations are the source of truth. The composite key below comes from
+-- 1794400031000 and is added here only when missing, so this section runs on its own.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'routes_id_factory_id_key') THEN
+        ALTER TABLE routes ADD CONSTRAINT routes_id_factory_id_key UNIQUE (id, factory_id);
+    END IF;
+END $$;
+
+ALTER TABLE routes ADD COLUMN code VARCHAR(20);
+ALTER TABLE routes ADD COLUMN area TEXT;
+ALTER TABLE routes ADD COLUMN status VARCHAR(10) NOT NULL DEFAULT 'active';
+ALTER TABLE routes ADD COLUMN created_by_user_id INTEGER REFERENCES users(id);
+ALTER TABLE routes ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE routes ADD COLUMN archived_at TIMESTAMPTZ;
+UPDATE routes SET code = 'R' || COALESCE(left(substring(name FROM '[0-9]+'), 8), id::text);
+UPDATE routes r SET code = r.code || '-' || r.id
+ WHERE EXISTS (SELECT 1 FROM routes o
+                WHERE o.factory_id = r.factory_id AND o.code = r.code AND o.id < r.id);
+ALTER TABLE routes ALTER COLUMN code SET NOT NULL;
+ALTER TABLE routes ADD CONSTRAINT routes_status_check CHECK (status IN ('active', 'archived'));
+ALTER TABLE routes ADD CONSTRAINT routes_code_format_check CHECK (code ~ '^[A-Z0-9-]{1,20}$');
+ALTER TABLE routes ADD CONSTRAINT routes_archived_check
+    CHECK ((status = 'archived') = (archived_at IS NOT NULL));
+ALTER TABLE routes ADD CONSTRAINT uq_routes_factory_code UNIQUE (factory_id, code);
+
+ALTER TABLE estates ADD COLUMN route_stop_order INTEGER;
+UPDATE estates e SET route_stop_order = o.n
+  FROM (SELECT id, row_number() OVER (PARTITION BY route_id ORDER BY id) AS n
+          FROM estates WHERE route_id IS NOT NULL) o
+ WHERE o.id = e.id;
+ALTER TABLE estates ADD CONSTRAINT estates_route_stop_check CHECK (
+    (route_id IS NULL AND route_stop_order IS NULL)
+ OR (route_id IS NOT NULL AND route_stop_order >= 1));
+CREATE UNIQUE INDEX uq_estates_route_stop
+    ON estates (route_id, route_stop_order) WHERE route_id IS NOT NULL;
+
+ALTER TABLE route_assignments ADD COLUMN factory_id INTEGER;
+ALTER TABLE route_assignments ADD COLUMN created_by_user_id INTEGER REFERENCES users(id);
+UPDATE route_assignments a SET factory_id = r.factory_id FROM routes r WHERE r.id = a.route_id;
+ALTER TABLE route_assignments ALTER COLUMN factory_id SET NOT NULL;
+ALTER TABLE route_assignments ADD CONSTRAINT route_assignments_route_factory_fkey
+    FOREIGN KEY (route_id, factory_id) REFERENCES routes(id, factory_id);
+CREATE INDEX idx_route_assignments_agent_history ON route_assignments (agent_id, type, valid_from);
+
+CREATE TABLE route_pending_stop_changes (
+    id                 SERIAL PRIMARY KEY,
+    factory_id         INTEGER      NOT NULL,
+    change_group       UUID         NOT NULL,
+    route_id           INTEGER      NOT NULL,
+    estate_ids         INTEGER[]    NOT NULL,  -- the route's whole stop list, in order
+    effective_date     DATE         NOT NULL,
+    reason             TEXT,
+    created_by_user_id INTEGER REFERENCES users(id),
+    created_by_name    VARCHAR(100) NOT NULL,
+    created_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    status             VARCHAR(10)  NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'applied', 'cancelled')),
+    resolved_at        TIMESTAMPTZ,
+    cancel_note        TEXT,
+    FOREIGN KEY (route_id, factory_id) REFERENCES routes(id, factory_id)
+);
+CREATE UNIQUE INDEX uq_route_pending_stop_change
+    ON route_pending_stop_changes (route_id) WHERE status = 'pending';
+CREATE INDEX idx_route_pending_stop_changes_due
+    ON route_pending_stop_changes (status, effective_date);
+
+-- Backfilled from the estate's current route: the best data available (settlements never stored a
+-- route before). Only the two route columns are written; no amount is touched.
+ALTER TABLE settlements ADD COLUMN route_id INTEGER REFERENCES routes(id);
+ALTER TABLE settlements ADD COLUMN route_name VARCHAR(100);
+UPDATE settlements s SET route_id = e.route_id, route_name = COALESCE(e.route_name, r.name)
+  FROM estates e LEFT JOIN routes r ON r.id = e.route_id
+ WHERE e.id = s.estate_id AND e.route_id IS NOT NULL;
+
+INSERT INTO role_permissions (role, module, level) VALUES
+    ('Administrator', 'routes', 'approve'), ('Manager', 'routes', 'approve'),
+    ('Officer', 'routes', 'view'),          ('ReceivingOfficer', 'routes', 'none')
+ON CONFLICT (role, module) DO NOTHING;

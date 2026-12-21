@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 import { TransportRateEntity } from '../admin/transport-rate.entity';
 import { EstateEntity } from './estate.entity';
+import { RouteEntity } from './route.entity';
 import type { DbSettlementStatus } from './estate-map';
 
 /**
@@ -47,6 +48,18 @@ export class SettlementEntity {
 
   @Column({ name: 'estate_name', type: 'varchar', length: 100 })
   estateName: string;
+
+  /**
+   * The route this settlement belongs to (Routes-Addendum). Follows the estate while pending and
+   * is frozen when processed, so moving the estate later never changes an old settlement. Rows
+   * from before the column existed were backfilled from the estate's route at that time.
+   */
+  @Column({ name: 'route_id', type: 'int', nullable: true })
+  @ForeignKey(() => RouteEntity, { name: 'settlements_route_id_fkey' })
+  routeId: number | null;
+
+  @Column({ name: 'route_name', type: 'varchar', length: 100, nullable: true })
+  routeName: string | null;
 
   @Column({ type: 'varchar', length: 20 })
   period: string;

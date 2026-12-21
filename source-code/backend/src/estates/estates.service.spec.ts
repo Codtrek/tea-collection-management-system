@@ -19,6 +19,7 @@ import { IssueAdvanceDto } from './dto/issue-advance.dto';
 import type { RouteEntity } from './route.entity';
 import type { SettlementEntity } from './settlement.entity';
 import type { EstateAdvanceRecoveryEntity } from './estate-advance-recovery.entity';
+import { routeRow } from '../route-management/testing/route-row';
 
 /** Minimal in-memory stand-in for the TypeORM Repository surface the service uses. */
 class FakeRepository<T extends { id: string | number }> {
@@ -152,7 +153,7 @@ describe('EstatesService', () => {
     adjustmentRepo = new FakeRepository();
     recoveryRepo = new FakeRepository();
     ownerRepo.seed(makeOwner());
-    routeRepo.seed({ id: 3, factoryId: 1, name: 'Route 3' });
+    routeRepo.seed(routeRow({ id: 3, factoryId: 1, name: 'Route 3' }));
     linkOnRegistration = jest.fn().mockResolvedValue('0043');
     suspendForInactiveEstate = jest.fn().mockResolvedValue(true);
     createUser = jest.fn().mockResolvedValue({ id: 77 });
@@ -214,7 +215,7 @@ describe('EstatesService', () => {
     });
 
     it("the portal's registration routes the estate on the Administrator's own factory and links it", async () => {
-      routeRepo.seed({ id: 9, factoryId: 2, name: 'Route 9' });
+      routeRepo.seed(routeRow({ id: 9, factoryId: 2, name: 'Route 9' }));
       const result = await service.create(registration, {
         ...admin,
         factoryId: 2,
@@ -226,6 +227,30 @@ describe('EstatesService', () => {
         expect.objectContaining({ name: admin.name }),
         expect.any(Date),
       );
+    });
+
+    it('appends the new estate after the last stop of its route', async () => {
+      routeRepo.seed(routeRow({ id: 9, factoryId: 2, name: 'Route 9' }));
+      estateRepo.seed(
+        makeEstate({
+          id: 40,
+          routeId: 9,
+          routeName: 'Route 9',
+          routeStopOrder: 2,
+        }),
+      );
+      await service.create(registration, { ...admin, factoryId: 2 });
+      const added = (await estateRepo.find()).find((e) => e.id !== 40);
+      expect(added).toMatchObject({ routeId: 9, routeStopOrder: 3 });
+    });
+
+    it('never puts a new estate on an archived route', async () => {
+      routeRepo.seed(
+        routeRow({ id: 9, factoryId: 2, name: 'Route 9', status: 'archived' }),
+      );
+      await expect(
+        service.create(registration, { ...admin, factoryId: 2 }),
+      ).rejects.toThrow('No collection routes are configured');
     });
 
     it('refuses when the factory has no routes, without picking another factory’s', async () => {

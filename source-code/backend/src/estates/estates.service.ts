@@ -44,6 +44,7 @@ import { CreateEstateDto } from './dto/create-estate.dto';
 import { IssueAdvanceDto } from './dto/issue-advance.dto';
 import { UpdateEstateDto } from './dto/update-estate.dto';
 import { RouteEntity } from './route.entity';
+import { nextStopOrder } from '../route-management/route-stops';
 import { SettlementEntity } from './settlement.entity';
 import {
   transportLines,
@@ -155,6 +156,7 @@ export class EstatesService {
       address: dto.address,
       routeId: route.id,
       routeName: route.name,
+      routeStopOrder: await nextStopOrder(this.estateRepo, route.id),
       selfDelivery: dto.selfDelivery,
       status: 'active',
       ytdDeliveriesKg: '0',
@@ -437,7 +439,10 @@ export class EstatesService {
    * picks the least-loaded route of the given factory - deterministic and keeps routes balanced.
    */
   private async assignRoute(factoryId: number): Promise<RouteEntity> {
-    const routes = await this.routeRepo.find({ where: { factoryId } });
+    // Archived routes take no new estates (Routes-Addendum).
+    const routes = (await this.routeRepo.find({ where: { factoryId } })).filter(
+      (r) => r.status !== 'archived',
+    );
     if (routes.length === 0) {
       throw new NotFoundException(
         'No collection routes are configured — cannot register an estate yet.',
