@@ -1620,12 +1620,12 @@ Factories manage their own routes: details, days, ordered stops, one primary age
   - Settlements keep the route they were settled on (frozen at processing; pending rows follow the estate).
   - Approval options, approval and `assignRoute` skip archived routes.
   - `dispatch/dispatch-regression.spec.ts` pins the rest of Dispatch: change it only for an intended behaviour change, in its own commit.
-- **Permission `routes`:** GETs need view, writes need edit. Defaults: Administrator approve, Manager approve, Officer view. PR B adds the key to the portal's catalog. The Dispatch weekly-pattern endpoint stays on `dispatch` approve: moving it is a backend change nobody has approved, so PR B leaves it.
+- **Permission `routes`:** GETs need view, writes need edit. Defaults: Administrator approve, Manager approve, Officer view. PR B adds the key to the portal's catalog, and moves the Dispatch weekly pattern and "from now on" reassignment to `routes` edit (see the PR B section).
 - **Known, not caused by this work:** `npm run seed:demo:today` fails with "Could not build today's scenario…" on dev too.
 
-## Routes management, portal (2026-12-21, `feat/routes-portal`, PR B stage 1; `docs/specs/Routes-Addendum.md` §7–8)
+## Routes management, portal (2026-12-21/22, `feat/routes-portal`, PR B; `docs/specs/Routes-Addendum.md` §7–8)
 
-Branched from `feat/routes-management` (PR A, not merged yet). Rebase onto dev once PR A merges. Stage 2 (the agent profile's "Current routes" card and "Routes" tab) waits for #148.
+Branched from `feat/routes-management` (PR A, not merged yet), with #148's commit cherry-picked on top for the agent profile. Once #148 and #150 merge: `git rebase --onto origin/dev df57f45` and drop the cherry-pick.
 
 - **Two read-only backend endpoints, approved by the user for PR B:**
   - `GET /routes/:id/move-preview`:
@@ -1637,11 +1637,22 @@ Branched from `feat/routes-management` (PR A, not merged yet). Rebase onto dev o
 - **Portal code lives in `admin/src/features/routes/`.** Pure logic sits in `.ts` files (`route-logic`, `route-list`, `draft`, `stop-list-logic`, `move-confirm`, `agent-step`, `editor-logic`, `archive`) so vitest can test it without a DOM; components are tested through `test-render.tsx` (`renderToStaticMarkup` plus a localStorage stub).
 - **The wizard saves details first:** a new route is created on step 1, then edited like any other route, and Edit on an empty route opens at Estates. The editor's step is in `?step=`, the detail page's tab in `?tab=`, both derived on every render.
 - **Moves and archiving:**
-  - Move confirmations come from the preview endpoint; several move reasons are joined with "; ".
+  - Move confirmations come from the preview endpoint and ask no reason. Review asks once, "Why are these estates moving?"; the server writes that same reason on each moved estate's audit entry. Never join reasons.
+  - A move is one transaction. The routes harness's `FakeManager` has `rollbackOnThrow` for tests that prove a set of writes is all-or-nothing.
   - Archive blockers come only from the server's `ROUTE_ARCHIVE_BLOCKED` 409. `ApiError` now carries the parsed `body` for this.
+- **Permissions:** a route's weekly days and its permanent agent need `routes` edit everywhere, the Dispatch board included (`dispatch.controller.ts`; pinned by `dispatch.controller.spec.ts`). Dispatch keeps today-only reassignment, absence, cover and single dates on `dispatch` edit. Its board hides "From now on" and the weekly-pattern controls without `routes` edit. `dispatch` approve now grants nothing beyond edit.
+- **Route codes:** `nextRouteCode` (route-code.ts) = one more than the highest `R<n>` of the factory, archived routes included. `GET /routes/next-code` (`routes` edit) prefills the New route form. `defaultRouteCode` stays for the migration and seeds.
+- **Agent profile** (`features/employees/AgentRoutesCard.tsx`, `AgentRoutesTab.tsx`, `agent-routes.ts`):
+  - A "Current routes" card on Overview and a "Routes" tab after Employment, for Tea Collecting Agents only, and only with `employees` view + `routes` view.
+  - Data: `GET /employees/:id/route-assignments`, which now 404s for another factory's agent.
+  - `assignmentEnd` (features/routes/assignment-labels.ts) is the one rule for the "To" column: a date, "Current", or the status for a row cancelled before it began.
+  - A replacement's reason sits on the new agent's row.
 - **Dropped:** no "Unassigned estates" indicator (the DB CHECK covers it).
-- **E2E:** `admin/e2e/routes.spec.ts` (journey plus view-only), on a throwaway DB with the backend on 3099.
-- **Known e2e failures, not from this branch:** `/admin/...` e2e pages 502 because `vite.config.ts` proxies `/admin` to :3001 (commit e2d3418).
+- **E2E:** `admin/e2e/routes.spec.ts` (journey, agent profile, view-only), on a throwaway DB with the backend on 3099. The agent-profile test replaces Route 4's agent, so it needs a fresh copy every run.
+- **Known failures, not from this branch** (issue drafts in `~/tea-merge-drafts/`; CI runs neither):
+  - `/admin/...` e2e pages 502 because `vite.config.ts` proxies `/admin` to :3001 (commit e2d3418).
+  - `npm run lint` flags `PlatformAdminsPage.tsx:73` (set-state-in-effect, same commit).
+  - The shared `Tabs` strip doesn't scroll, so an agent's profile (11 tabs) is wider than the page at 1280px.
 
 ## System Settings Part 2, PR 1: sessions and temporary passwords (2026-12-22, `feat/system-settings-2`, migration 1794400039000)
 

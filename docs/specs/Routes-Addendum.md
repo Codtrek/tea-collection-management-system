@@ -1,6 +1,6 @@
 # Collection — Routes management (Addendum)
 
-Status: backend built (PR A, `feat/routes-management`) · portal pages built (PR B stage 1, `feat/routes-portal`) · agent profile not built yet (PR B stage 2) · 2026-12-21
+Status: backend built (PR A, `feat/routes-management`) · portal pages and agent profile built (PR B, `feat/routes-portal`) · 2026-12-22
 
 This addendum builds on `Collection-Agent-Dispatch-Addendum.md`, `Route-Schedule-Addendum.md` and
 `Multi-Factory-Addendum.md`. It describes only what changes; anything not mentioned here stays as those specs say.
@@ -95,9 +95,11 @@ The read-only check is `source-code/database/checks/routes-backfill.sql`. It ret
 |---|---|
 | `GET /routes` (filters: status, agent, weekday), `/routes/unassigned-estates`, `/routes/:id`, `/routes/:id/map`, `/routes/:id/changes`, `/routes/:id/pending-change` | `routes` view |
 | `POST /routes`, `PATCH /routes/:id`, `PUT /routes/:id/stops`, `DELETE /routes/:id/pending-change`, `PUT /routes/:id/agent`, `POST /routes/:id/agent/remove`, `POST /routes/:id/archive`, `POST /routes/:id/restore` | `routes` edit |
-| `GET /employees/:id/route-assignments` (current routes and history; 404 if the employee isn't an agent) | `employees` view **and** `routes` view |
+| `GET /employees/:id/route-assignments` (current routes and history; 404 if the employee isn't an agent of the caller's factory) | `employees` view **and** `routes` view |
 | `GET /routes/:id/move-preview?estateIds=1,2` (PR B) | `routes` view |
 | `GET /routes/agents` (PR B) | `routes` view |
+| `GET /routes/next-code` (PR B) | `routes` edit |
+| `PUT /dispatch/routes/:id/schedule/weekdays`; `POST /dispatch/routes/:id/reassign` with `scope: "permanent"` (changed in PR B) | `routes` edit |
 
 - **Move preview** (`RouteStopChangeService.previewMoves`). It is read-only: no writes and no audit rows.
   - **What it returns:**
@@ -108,7 +110,19 @@ The read-only check is `source-code/database/checks/routes-backfill.sql`. It ret
 - **Agent list** (`RoutesService.agents`). It returns the Active Tea Collecting Agents of the caller's factory only, each with `agentId`, `employeeId`, `name` and their current routes with weekdays (`startsLater` marks a route they take over later).
   - It returns no NIC, phone, address or bank fields.
   - It needs `routes` view only, so a role with `routes` edit and no dispatch access can still pick an agent (pinned in `routes.controller.spec.ts`).
-- **Weekly pattern:** the Dispatch endpoint (`PUT /dispatch/routes/:id/schedule/weekdays`) **stays on `dispatch` approve.** Moving it to `routes` edit would be a backend permission change, so it is not done in PR B. The Routes editor sets weekdays through `PATCH /routes/:id` (`routes` edit) instead.
+- **One permission for a route's days and its permanent agent (PR B).** Changing either needs `routes` edit wherever it is done, the Dispatch board included:
+  - the weekly pattern: `PUT /dispatch/routes/:id/schedule/weekdays`;
+  - a "from now on" reassignment: `POST /dispatch/routes/:id/reassign` with `scope: "permanent"`.
+  - Before PR B both needed `dispatch` approve.
+  - Today-only reassignment, absence, cover requests and single-date changes stay on `dispatch` edit. `dispatch` approve no longer grants anything beyond edit.
+  - Pinned by `dispatch/dispatch.controller.spec.ts`.
+  - **With the default matrix no role gains or loses anything.** Administrator and Manager have both permissions; Officer and Receiving Officer have neither. A role edited to `dispatch` approve with `routes` below edit loses these two actions.
+- **Route code suggestion (PR B).** A new route is offered the next free code: one more than the highest `R<n>` the factory has ever used, archived routes included (R1, R2, R5 → R6). Other code forms are ignored, and the name plays no part.
+  - `GET /routes/next-code` returns it, and the New route form prefills the Code field. The code stays editable and stays unique per factory.
+  - A route created with an empty code gets the same suggestion.
+  - `defaultRouteCode` (the name's number) is still what migration 38000 and the seeds use.
+- **Move reason (PR B).** `PUT /routes/:id/stops` takes one `reason`. Every estate the save moves gets its own "Moved estate to another route" audit entry, and each carries that same reason. A spec pins it.
+- **A move is one transaction.** The estate's `route_id`/`route_name`/`route_stop_order`, its factory link, its uncollected records and its fertilizer requests and deliveries are all written in `applyLists`' single transaction. `route-stop-change.service.spec.ts` › "a move is one transaction…" fails the last write and checks that nothing changed.
 - Single-date changes stay on `dispatch` edit.
 
 ## 8. Screens (portal, PR B)
@@ -122,6 +136,7 @@ Code: `source-code/admin/src/features/routes/`. The sidebar entry **Routes** sit
   - **There is no "Unassigned estates" indicator.** It was dropped because the database CHECK already rules that state out. `GET /routes/unassigned-estates` stays in the API, but the portal doesn't call it.
 - **Route editor** (`/routes/new`, `/routes/:id/edit?step=details|estates|agent|review`, `routes` edit):
   - **Details first.** For a new route, "Save and continue" on step 1 creates it, then opens its Estates step. From then on it is edited like any other route.
+    - The Code field starts with the factory's next free code (`GET /routes/next-code`) and stays editable.
     - Opening Edit on a route with no estates goes straight to the Estates step.
     - An empty route can already be picked in the membership approval dropdown. That is intended.
   - **Estates step:**
@@ -135,9 +150,8 @@ Code: `source-code/admin/src/features/routes/`. The sidebar entry **Routes** sit
     - names the old route;
     - lists the uncollected collection records and fertilizer deliveries that will move (with old → new date), and the requests not yet sent out;
     - shows the owner's next collection day;
-    - requires a reason;
     - if a delivery is already with an agent, shows the backend's refusal and blocks the move.
-    Reasons for several moves are sent joined with "; ", because the API takes one reason per save.
+    - It asks no reason: **Review asks once, "Why are these estates moving?"**, and only when the save moves estates. Save stays off until it is answered. That one reason is sent as typed and lands on each moved estate's audit entry; reasons are never joined.
   - **Agent step:**
     - A picker fed by `GET /routes/agents`. Each option shows the agent's other routes and weekdays.
     - A clash with this route's days is shown before saving, and Next stays disabled until it is resolved.
@@ -149,7 +163,16 @@ Code: `source-code/admin/src/features/routes/`. The sidebar entry **Routes** sit
   - **Archive:** a modal with a required reason. If the server refuses with `ROUTE_ARCHIVE_BLOCKED`, the modal lists the server's blockers and Archive stays disabled. The portal never works out blockers itself.
   - **Restore** is a light confirm.
 - **Membership approval:** the route dropdown lists only Active routes of the caller's factory. The backend does this filtering; a portal test pins it.
-- **Employee profile (Tea Collecting Agent only), PR B stage 2, not built yet:** a "Current routes" card (with "Cover today") and a "Routes" tab with the history.
+- **Dispatch board:** without `routes` edit, the Reassign dialog offers "Today only" alone, with the line "Lasting changes to a route's agent are made in Routes.". The Route schedules dialog shows the weekly pattern as text ("Runs on Tue, Sat"), with no day buttons and no Save. Single-date changes are unchanged.
+- **Employee profile** (`features/employees/AgentRoutesCard.tsx`, `AgentRoutesTab.tsx`). Shown for a Tea Collecting Agent only, and only to viewers with `employees` view **and** `routes` view (`showAgentRoutes`). Data comes from `GET /employees/:id/route-assignments`.
+  - **Overview, "Current routes" card:** each route with its code, name, days, estate count, "Since" date (or "From" for one he takes over later) and a link to it.
+    - The route he covers today is marked **"Cover today"**.
+    - **"No route assigned"** shows when he has none.
+    - Route editors get **"Assign route"**, which links to the Routes list. There is no second assignment flow.
+  - **"Routes" tab (after Employment):** the same current routes, then the history: Route, Type (Primary/Cover), From, To (or "Current"), Assigned by, Reason. Newest first, 25 per page from the server, dates through `formatDate`.
+    - An assignment replaced on the day it began is cancelled, not ended, so it shows "Cancelled", never "Current" (`assignmentEnd` in `features/routes/assignment-labels.ts`, shared with the route's Agent history tab).
+    - The reason for a replacement is stored on the **new** agent's assignment. The ended row keeps its own reason and gains a "To" date (his last day).
+  - On a route's page, agent names link to their profile only for viewers with `employees` view.
 
 ## 9. Mobile follow-ups (not built)
 
