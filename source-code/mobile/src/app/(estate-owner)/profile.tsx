@@ -6,9 +6,11 @@ import { router } from "expo-router";
 import { Screen, AppText, SearchBar, GeneralHeader, Avatar, AppCard, Stat} from "@/components/ui";
 import { ProfileFeatureCard } from "@/components/estate-owner";
 import { colors, spacing } from "@/theme";
-import { signOutOwner } from "@/utils/ownerSession";
+import { clearOwnerCache } from "@/utils/ownerCache";
+import { useCollectorAuth } from "@/context/CollectorAuthContext";
 
 export default function Profile() {
+    const { logout } = useCollectorAuth();
     return(
         <>            
             <Screen
@@ -58,7 +60,10 @@ export default function Profile() {
                         iconName="log-out-outline"
                         feature="Sign out"
                         featurePressed={() => {
-                            void signOutOwner().finally(() => router.replace("/auth/login"));
+                            // logout() clears the saved sign-in and resets the role guards in app/_layout.tsx
+                            void clearOwnerCache()
+                                .then(logout)
+                                .finally(() => router.replace("/auth/login"));
                         }}
                     />
                 </View>
