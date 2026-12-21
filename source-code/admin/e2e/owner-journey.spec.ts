@@ -101,6 +101,10 @@ test.describe.serial('owner journey', () => {
 
   test('sign up, add an estate, ask a factory, Officer approves, request collection', async ({ page, browser }) => {
     test.setTimeout(180_000) // one long journey across two apps
+    // Owner screens are guarded by the signed-in role (app/_layout.tsx), so a full page load
+    // always starts at the splash screen and lands on Home. Move around the app by its own
+    // navigation instead of loading URLs; leaving a screen and coming back refetches it.
+    const tab = (label: string) => page.getByText(label, { exact: true }).filter({ visible: true }).last()
     // ── sign up: the account is active at once ──
     await page.goto('/auth/register')
     await page.getByPlaceholder('Kasun Perera').filter({ visible: true }).fill(`Journey Owner ${tag}`)
@@ -119,7 +123,7 @@ test.describe.serial('owner journey', () => {
     factory = { id: open!.id, name: open!.name }
 
     // ── add an estate: not linked to any factory yet ──
-    await page.goto('/estates')
+    await tab('Estates').click()
     await page.getByRole('button', { name: 'Add estate' }).filter({ visible: true }).click()
     await page.getByLabel('Estate name').filter({ visible: true }).fill(estateName)
     await page.getByLabel('Area in acres').filter({ visible: true }).fill('2.5')
@@ -143,7 +147,8 @@ test.describe.serial('owner journey', () => {
     const factoryCard = page.getByLabel(`Factory ${factory.name}`).filter({ visible: true })
     await expect(factoryCard.getByRole('button', { name: 'Not taking new suppliers' })).toBeDisabled()
     await call(admin, '/admin/factory-profile/accepting', { method: 'PUT', body: JSON.stringify({ accepting: true }) })
-    await page.reload()
+    await page.goBack()
+    await page.getByRole('button', { name: 'Request to join a factory' }).filter({ visible: true }).click()
 
     // ── the directory: area, contact, current rates; ask for this estate ──
     await expect(factoryCard.getByText('Current rates (Rs/kg)')).toBeVisible()
@@ -156,7 +161,6 @@ test.describe.serial('owner journey', () => {
 
     // ── back on the estate: Pending ──
     await page.goBack()
-    await page.reload()
     const factories = page.getByLabel('Factories').filter({ visible: true })
     await expect(factories.getByText(factory.name, { exact: true })).toBeVisible()
     await expect(factories.getByText('Pending', { exact: true })).toBeVisible()
@@ -169,11 +173,13 @@ test.describe.serial('owner journey', () => {
     const supplierNo = await officerApproves(browser, officer, link.id, estateName)
 
     // ── the owner sees Approved, and the decision in Factory updates ──
-    await page.reload()
+    await page.goBack()
+    await card.click()
     await expect(factories.getByText('Approved', { exact: true })).toBeVisible()
     await expect(factories.getByText(new RegExp(`Supplier no\\. ${supplierNo}`))).toBeVisible()
     await shot(page, '05-estate-approved')
-    await page.goto('/home')
+    await page.goBack()
+    await tab('Home').click()
     await page.getByRole('button', { name: 'Notifications, 1 unread' }).filter({ visible: true }).click()
     await expect(page).toHaveURL(/\/notifications$/)
     const update = page.getByRole('button', { name: `Unread. ${factory.name} approved ${estateName}` }).filter({ visible: true })
@@ -205,18 +211,17 @@ test.describe.serial('owner journey', () => {
 
     // ── no signal: the last known status stays, requests wait for the connection ──
     await page.route(`${API}/**`, (route) => route.abort('internetdisconnected'))
+    // a cold start with no signal still opens the owner app, from the saved copy
     await page.reload()
+    await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 })
+    await expect(page.getByText(/No connection\. Showing status from/).filter({ visible: true })).toBeVisible()
+    await tab('Estates').click()
+    await card.click()
     await expect(page.getByText(/No connection\. Showing status from/).filter({ visible: true })).toBeVisible()
     await expect(factories.getByText('Approved', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Request collection' }).filter({ visible: true })).toBeDisabled()
     await expect(page.getByText('Requesting collection needs a connection.').filter({ visible: true })).toBeVisible()
     await shot(page, '09-offline')
-    // a cold start with no signal still opens the owner app, from the saved copy
-    await page.goto('/')
-    await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 })
-    await expect(page.getByText(/No connection\. Showing status from/).filter({ visible: true })).toBeVisible()
-    await page.goBack()
-    await expect(page.getByText(/No connection\. Showing status from/).filter({ visible: true })).toBeVisible()
     // back online: Retry clears it
     await page.unroute(`${API}/**`)
     await page.getByRole('button', { name: 'Retry' }).filter({ visible: true }).click()
@@ -238,7 +243,8 @@ test.describe.serial('owner journey', () => {
       body: JSON.stringify({ reason: 'Outside our collection area (e2e)' }),
     })
     expect(rejected.status).toBe(201)
-    await page.goto(`/estate/${hill.body.id}`)
+    await page.goBack()
+    await page.getByRole('button', { name: new RegExp(rejectedName) }).filter({ visible: true }).click()
     await expect(factories.getByText('Rejected', { exact: true })).toBeVisible()
     await expect(factories.getByText('Reason: Outside our collection area (e2e)')).toBeVisible()
     await expect(factories.getByText(/You can ask again on \d{1,2} \w{3} \d{4}\./)).toBeVisible()
@@ -248,5 +254,17 @@ test.describe.serial('owner journey', () => {
     await page.getByLabel(`Factory ${factory.name}`).filter({ visible: true }).getByRole('button', { name: 'Request to join' }).click()
     await expect(page.getByText(/Ask again on \d{1,2} \w{3} \d{4}/).filter({ visible: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Ask', exact: true }).filter({ visible: true })).toBeDisabled()
+
+    // ── sign out: back to login, and a cold start no longer opens the owner app ──
+    await page.getByRole('button', { name: 'Close' }).filter({ visible: true }).click()
+    await page.goBack() // directory → estate
+    await page.goBack() // estate → estates
+    await tab('Profile').click()
+    await page.getByText('Sign out', { exact: true }).filter({ visible: true }).click()
+    await expect(page).toHaveURL(/\/auth\/login/)
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('accessToken'))).toBeNull()
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: /Next|Get Started/ }).filter({ visible: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page).not.toHaveURL(/\/home$/)
   })
 })
