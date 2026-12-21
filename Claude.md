@@ -1592,3 +1592,33 @@ the Administration slice — this slice didn't touch that gap).
 - **No signal:** reads go through `hooks/useOwnerData.ts` (cached copy in AsyncStorage per user via `utils/ownerCache.ts`, then the server; a `TypeError` from fetch = offline, HTTP errors = errors; retries after 5 s, 15 s, then every 30 s while focused, and on returning to the foreground) and `components/ui/OfflineBanner.tsx`. Writes are never queued: request/join buttons are disabled offline. `hooks/useOwnerOverview.ts` = one shared copy of estates + memberships + requests. Fetchers passed to `useOwnerData` must be module-level (stable). New dependency `@react-native-async-storage/async-storage` 2.2.0 (native module: rebuild the dev client); the lockfile was edited to add only its entries, because pnpm 11 re-resolves unrelated peers when adding it.
 - **Session:** a saved, unexpired owner sign-in now opens the owner app at cold start without the network (`utils/ownerSession.ts`, `app/index.tsx`); Profile has **Sign out** (clears the token, user, active role and the offline copy). `ProfileFeatureCard` now calls `featurePressed`.
 - **e2e:** `admin/e2e/owner-journey.spec.ts` drives the exported owner app on a phone viewport (project `mobile-web`, only with `E2E_MOBILE_WEB=1`; `e2e/serve-mobile.mjs` serves the export and maps dynamic routes, which `expo serve` doesn't) plus the portal for the Officer's approval. Throwaway DB copy only. On web, expo-router keeps earlier screens mounted, so app locators use `.filter({ visible: true })`. The sign-up limit (5/hour per IP) is stored in Redis, so restarting the backend doesn't reset it.
+
+## Routes management, backend (2026-12-21, `feat/routes-management`, PR A; `docs/specs/Routes-Addendum.md`)
+
+Factories manage their own routes: details, days, ordered stops, one primary agent, archive. PR B (portal and the agent profile's routes card and tab) follows after #148 merges and the branch is rebased.
+
+- **Migration `1794400038000-RoutesManagement`:**
+  - `routes` gets `code` (unique per factory), `area`, `status`, `created_by_user_id`, `created_at`, `archived_at`.
+  - `estates.route_stop_order`: unique per route; the CHECK says no route ⇒ no order.
+  - `route_assignments` gets `factory_id` (composite FK) and `created_by_user_id`.
+  - New `route_pending_stop_changes` table.
+  - `settlements` gets `route_id` and `route_name`, backfilled from the estate's route. Amounts are untouched.
+  - New `routes` permission rows.
+  - Check SQL: `source-code/database/checks/routes-backfill.sql` (counts only).
+  - Every insert that puts an estate on a route must set `route_stop_order` (seed, demo seeds, `EstatesService.create`/`assignRoute` and membership `approve` use `nextStopOrder()` from `route-management/route-stops.ts`).
+- **No new stops or agent tables.** An estate's route is still `estates.route_id`. Primary = the open `PERMANENT` row in `route_assignments`, cover = `COVER`. **`dispatch/route-assignment.service.ts` is the only writer** of `route_assignments` (`assignPrimary`, `endPrimary`, `coverToday`, `requestCover`); Dispatch's reassign and cover requests delegate to it.
+- **Routes code lives in `route-management/`:**
+  - `route-rules.ts` (pure functions);
+  - `RoutesService`;
+  - `RouteStopChangeService` (moves and reorders: two-phase renumber with PARK = 100000; changes that wait until tomorrow; the minute cron in `route-stop-changes.tasks.ts`);
+  - `RouteMapService`;
+  - `routes.controller.ts`: `/routes/*` and `GET /employees/:id/route-assignments`.
+  - Specs use `route-management/testing/routes-harness.ts` (it extends the dispatch harness and adds route 9 of factory 2).
+- **Behaviour changes:**
+  - A "from now on" reassignment on a route that is collecting today now starts tomorrow instead of being refused.
+  - Day stops (board and `/dispatch/me/stops`) follow the saved stop order; the response keys are unchanged.
+  - Settlements keep the route they were settled on (frozen at processing; pending rows follow the estate).
+  - Approval options, approval and `assignRoute` skip archived routes.
+  - `dispatch/dispatch-regression.spec.ts` pins the rest of Dispatch: change it only for an intended behaviour change, in its own commit.
+- **Permission `routes`:** GETs need view, writes need edit. Defaults: Administrator approve, Manager approve, Officer view. The portal ignores the key until PR B adds it to the catalog. The Dispatch weekly-pattern endpoint stays on `dispatch` approve until PR B.
+- **Known, not caused by this work:** `npm run seed:demo:today` fails with "Could not build today's scenario…" on dev too.
