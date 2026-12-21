@@ -123,6 +123,27 @@ describe('RouteStopChangeService (Routes-Addendum §4)', () => {
     );
   });
 
+  it('every estate a save moves gets the same reason on its own audit entry', async () => {
+    const h = setup();
+    const reason = 'Re-zoned; the bridge on the old road is closed';
+    await h.stops.setStops(
+      manager,
+      1,
+      { estateIds: [11, 12, 13, 21, 22], confirmMoves: true, reason },
+      NOW,
+    );
+    const moves = h.audit.record.mock.calls
+      .map(
+        ([, entry]) =>
+          entry as { action: string; record: string; reason?: string },
+      )
+      .filter((e) => e.action === 'Moved estate to another route');
+    expect(moves.map((e) => [e.record, e.reason])).toEqual([
+      ['EST-0021 Estate 21', reason],
+      ['EST-0022 Estate 22', reason],
+    ]);
+  });
+
   it('a move is one transaction: if any write fails, the estate, its link and its records stay as they were', async () => {
     const h = setup();
     h.tx.rollbackOnThrow = true;

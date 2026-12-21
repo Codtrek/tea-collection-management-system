@@ -42,13 +42,12 @@ describe('move confirmation', () => {
     const msg = 'Estate 21 has fertilizer with an agent (Picked up). Move it after that delivery.'
     const blocked = { ...preview, estates: [{ ...preview.estates[0], blocked: msg }] }
     expect(textOf(<MoveEstateSummary preview={blocked} routeName="Route 1" />)).toContain(msg)
-    expect(moveConfirmState({ kind: 'ready', preview: blocked }, 'Closer')).toEqual({ disabled: true, why: msg })
+    expect(moveConfirmState({ kind: 'ready', preview: blocked })).toEqual({ disabled: true, why: msg })
   })
 
-  it('needs a reason, and the preview, before it can be confirmed', () => {
-    expect(moveConfirmState({ kind: 'loading' }, 'x').disabled).toBe(true)
-    expect(moveConfirmState({ kind: 'error', message: 'No estate EST-0999.' }, 'x')).toEqual({ disabled: true, why: 'No estate EST-0999.' })
-    expect(moveConfirmState({ kind: 'ready', preview }, '  ').why).toBe('Give a reason for moving the estate.')
-    expect(moveConfirmState({ kind: 'ready', preview }, 'Closer')).toEqual({ disabled: false, why: null })
+  it('needs the preview before it can be confirmed; the reason is asked later, once, on Review', () => {
+    expect(moveConfirmState({ kind: 'loading' }).disabled).toBe(true)
+    expect(moveConfirmState({ kind: 'error', message: 'No estate EST-0999.' })).toEqual({ disabled: true, why: 'No estate EST-0999.' })
+    expect(moveConfirmState({ kind: 'ready', preview })).toEqual({ disabled: false, why: null })
   })
 })

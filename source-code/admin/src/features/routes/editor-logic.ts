@@ -68,3 +68,9 @@ export function savePlan(
 }
 
 export const nothingToSave = (p: SavePlan) => !p.details && !p.stops && !p.agent
+
+/** Review's one question: a save that moves estates from other routes needs to say why, once. */
+export function reviewIssue(plan: SavePlan, moveReason: string): string | null {
+  if (plan.stops?.confirmMoves && !moveReason.trim()) return 'Say why these estates are moving.'
+  return null
+}

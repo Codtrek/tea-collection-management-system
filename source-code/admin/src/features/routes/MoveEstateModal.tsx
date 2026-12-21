@@ -1,9 +1,7 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, Loader2 } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
-import { Textarea } from '@/components/ui/Textarea'
 import { ApiError } from '@/lib/api'
 import { formatDate, formatWeight } from '@/lib/format'
 import { getMovePreview } from '@/services/routes'
@@ -94,16 +92,16 @@ export interface MoveEstateModalProps {
   routeName: string
   estate: MapEstate
   onClose: () => void
-  onConfirm: (reason: string) => void
+  onConfirm: () => void
 }
 
 /*
   "Currently on Route X. Move it here?" (Routes-Addendum §4). Shows what follows the estate (from
-  GET /routes/:id/move-preview, the same rule the move itself uses), needs a reason, and can't be
-  confirmed while the server says the move would be refused. The move is saved on Review.
+  GET /routes/:id/move-preview, the same rule the move itself uses) and can't be confirmed while
+  the server says the move would be refused. The move is saved on Review, which asks once why the
+  estates are moving.
 */
 export function MoveEstateModal({ routeId, routeName, estate, onClose, onConfirm }: MoveEstateModalProps) {
-  const [reason, setReason] = useState('')
   const q = useQuery({
     queryKey: ['routes', routeId, 'move-preview', estate.estateId],
     queryFn: () => getMovePreview(routeId, [estate.estateId]),
@@ -114,7 +112,7 @@ export function MoveEstateModal({ routeId, routeName, estate, onClose, onConfirm
     : q.isError
       ? { kind: 'error', message: q.error instanceof ApiError ? q.error.message : 'Couldn’t check what moves with the estate.' }
       : { kind: 'ready', preview: q.data }
-  const confirm = moveConfirmState(state, reason)
+  const confirm = moveConfirmState(state)
 
   return (
     <Modal
@@ -127,7 +125,7 @@ export function MoveEstateModal({ routeId, routeName, estate, onClose, onConfirm
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => onConfirm(reason.trim())} disabled={confirm.disabled} title={confirm.why ?? undefined}>
+          <Button onClick={onConfirm} disabled={confirm.disabled} title={confirm.why ?? undefined}>
             Move to {routeName}
           </Button>
         </>
@@ -144,18 +142,6 @@ export function MoveEstateModal({ routeId, routeName, estate, onClose, onConfirm
         </p>
       )}
       {state.kind === 'ready' && <MoveEstateSummary preview={state.preview} routeName={routeName} />}
-      {state.kind === 'ready' && !state.preview.estates.some((e) => e.blocked) && (
-        <div className="mt-4">
-          <Textarea
-            label="Reason for the move"
-            required
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            maxLength={500}
-            placeholder="e.g. Closer to this route’s other stops"
-          />
-        </div>
-      )}
     </Modal>
   )
 }

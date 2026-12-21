@@ -8,6 +8,7 @@ import { ErrorState } from '@/components/data/ErrorState'
 import { Button, buttonClasses } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
+import { Textarea } from '@/components/ui/Textarea'
 import { useToast } from '@/components/ui/Toast'
 import { ApiError } from '@/lib/api'
 import { formatDate } from '@/lib/format'
@@ -23,8 +24,8 @@ import {
 } from '@/services/routes'
 import { AgentStep } from './AgentStep'
 import { agentStepIssue, type AgentChoice } from './agent-step'
-import { matchesEstate, moveReason, toDraftStop, type DraftStop } from './draft'
-import { detailsOf, nothingToSave, savePlan, STEPS, stepFromUrl, type SavePlan, type StepId } from './editor-logic'
+import { matchesEstate, toDraftStop, type DraftStop } from './draft'
+import { detailsOf, nothingToSave, reviewIssue, savePlan, STEPS, stepFromUrl, type SavePlan, type StepId } from './editor-logic'
 import { MoveEstateModal } from './MoveEstateModal'
 import { RouteDetailsForm } from './RouteDetailsForm'
 import { RouteMapPanel } from './RouteMapPanel'
@@ -224,6 +225,8 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
   const current = route.nextAgent ?? route.agent
   const [agent, setAgent] = useState<AgentChoice>({ currentId: current?.agentId ?? null, pickedId: null, reason: '' })
   const [moveTarget, setMoveTarget] = useState<MapEstate | null>(null)
+  // one reason for every estate this save moves; the server puts it on each one's audit entry
+  const [moveReason, setMoveReason] = useState('')
   const [query, setQuery] = useState('')
   const [saveError, setSaveError] = useState<{ saved: string[]; failed: string; message: string; skipped: string[] } | null>(null)
   const [saving, setSaving] = useState(false)
@@ -238,7 +241,8 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
     else setStops((s) => [...s, toDraftStop(e, route.id)])
   }
 
-  const plan: SavePlan = savePlan(route, details, stops, agent, moveReason(stops))
+  const plan: SavePlan = savePlan(route, details, stops, agent, moveReason.trim())
+  const reviewProblem = reviewIssue(plan, moveReason)
   const agentIssue = agentStepIssue(agents.data ?? [], route.id, details.weekdays, agent)
 
   const next = () => {
@@ -392,7 +396,15 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
           )}
 
           {step === 'review' && (
-            <ReviewStep route={route} plan={plan} stops={stops} agents={agents.data} details={details} />
+            <ReviewStep
+              route={route}
+              plan={plan}
+              stops={stops}
+              agents={agents.data}
+              details={details}
+              moveReason={moveReason}
+              onMoveReason={setMoveReason}
+            />
           )}
 
           {step === 'agent' && agentIssue.problem && !agentIssue.clash && (
@@ -421,7 +433,12 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
               </Button>
             )}
             {step === 'review' ? (
-              <Button onClick={() => void save()} loading={saving} disabled={nothingToSave(plan)}>
+              <Button
+                onClick={() => void save()}
+                loading={saving}
+                disabled={nothingToSave(plan) || reviewProblem !== null}
+                title={reviewProblem ?? undefined}
+              >
                 Save changes
               </Button>
             ) : (
@@ -439,8 +456,8 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
           routeName={route.name}
           estate={moveTarget}
           onClose={() => setMoveTarget(null)}
-          onConfirm={(reason) => {
-            setStops((s) => [...s, toDraftStop(moveTarget, route.id, reason)])
+          onConfirm={() => {
+            setStops((s) => [...s, toDraftStop(moveTarget, route.id)])
             setMoveTarget(null)
           }}
         />
@@ -475,12 +492,16 @@ export function ReviewStep({
   stops,
   agents,
   details,
+  moveReason,
+  onMoveReason,
 }: {
   route: RouteDetail
   plan: SavePlan
   stops: DraftStop[]
   agents: EditorAgent[] | undefined
   details: DetailsDraft
+  moveReason: string
+  onMoveReason: (reason: string) => void
 }) {
   const d = diffStops(
     route.stops.map((s) => s.estateId),
@@ -523,7 +544,7 @@ export function ReviewStep({
             {added.length > 0 && <li>Added: {added.map((s) => s.name).join(', ')}</li>}
             {moved.map((s) => (
               <li key={s.estateId}>
-                Moved here from {s.movedFrom!.routeName}: {s.name}. Reason: {s.movedFrom!.reason}
+                Moved here from {s.movedFrom!.routeName}: {s.name}
               </li>
             ))}
             {d.reordered && <li>The visiting order changed.</li>}
@@ -533,6 +554,24 @@ export function ReviewStep({
               <li key={s.estateId}>{s.name}</li>
             ))}
           </ol>
+          {plan.stops.confirmMoves && (
+            <div className="mt-3">
+              <Textarea
+                label="Why are these estates moving?"
+                required
+                rows={2}
+                maxLength={500}
+                value={moveReason}
+                onChange={(e) => onMoveReason(e.target.value)}
+                hint={
+                  moved.length > 1
+                    ? `Saved with each of the ${moved.length} moved estates’ history.`
+                    : 'Saved with the moved estate’s history.'
+                }
+                placeholder="e.g. Closer to this route’s other stops"
+              />
+            </div>
+          )}
         </section>
       )}
       {plan.agent && (

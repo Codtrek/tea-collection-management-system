@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { moveReason, toDraftStop } from './draft'
-import { detailsOf, detailsPatch, nothingToSave, savePlan, stepFromUrl } from './editor-logic'
+import { toDraftStop } from './draft'
+import { detailsOf, detailsPatch, nothingToSave, reviewIssue, savePlan, stepFromUrl } from './editor-logic'
+import { ReviewStep } from './RouteEditorPage'
 import { RouteDetailsForm } from './RouteDetailsForm'
 import { htmlOf, textOf } from './test-render'
 import type { MapEstate, RouteDetail } from './types'
@@ -65,13 +66,41 @@ describe('route editor', () => {
     expect(nothingToSave(savePlan(route, d, [toDraftStop(est(11, 7), 7), toDraftStop(est(12, 7), 7)], keep, ''))).toBe(true)
   })
 
-  it('a move sends the whole list with confirmMoves and the reasons', () => {
-    const stops = [toDraftStop(est(12, 7), 7), toDraftStop(est(11, 7), 7), toDraftStop(est(21, 2, 'Route 2'), 7, 'Closer'), toDraftStop(est(15, null), 7)]
-    const plan = savePlan(route, detailsOf(route), stops, keep, moveReason(stops))
+  it('a move sends the whole list with confirmMoves and the one reason', () => {
+    const stops = [toDraftStop(est(12, 7), 7), toDraftStop(est(11, 7), 7), toDraftStop(est(21, 2, 'Route 2'), 7), toDraftStop(est(15, null), 7)]
+    const plan = savePlan(route, detailsOf(route), stops, keep, 'Closer')
     expect(plan.stops).toEqual({ estateIds: [12, 11, 21, 15], confirmMoves: true, reason: 'Closer' })
     expect(plan.details).toBeNull()
     expect(stops[3]).toMatchObject({ saved: false, movedFrom: null })
-    expect(moveReason([...stops, toDraftStop(est(22, 2, 'Route 2'), 7, 'Closer'), toDraftStop(est(31, 3, 'Route 3'), 7, 'Re-zoned')])).toBe('Closer; Re-zoned')
+  })
+
+  it('several moves share the one reason typed on Review, sent as typed, never joined', () => {
+    const stops = [
+      toDraftStop(est(11, 7), 7),
+      toDraftStop(est(21, 2, 'Route 2'), 7),
+      toDraftStop(est(31, 3, 'Route 3'), 7),
+    ]
+    const reason = 'Re-zoned; the bridge on the old road is closed'
+    const plan = savePlan(route, detailsOf(route), stops, keep, reason)
+    expect(plan.stops?.reason).toBe(reason)
+    expect(reviewIssue(plan, '  ')).toBe('Say why these estates are moving.')
+    expect(reviewIssue(plan, reason)).toBeNull()
+    // a reorder with no move needs no reason
+    const reorder = savePlan(route, detailsOf(route), [toDraftStop(est(12, 7), 7), toDraftStop(est(11, 7), 7)], keep, '')
+    expect(reorder.stops).toEqual({ estateIds: [12, 11], confirmMoves: false })
+    expect(reviewIssue(reorder, '')).toBeNull()
+  })
+
+  it('Review asks once why the estates are moving, and only when some are', () => {
+    const stops = [toDraftStop(est(11, 7), 7), toDraftStop(est(21, 2, 'Route 2'), 7), toDraftStop(est(31, 3, 'Route 3'), 7)]
+    const plan = savePlan(route, detailsOf(route), stops, keep, '')
+    const props = { route, plan, stops, agents: [], details: detailsOf(route), moveReason: '', onMoveReason: () => {} }
+    const text = textOf(<ReviewStep {...props} />)
+    expect(text.match(/Why are these estates moving\?/g)).toHaveLength(1)
+    expect(text).toContain('Moved here from Route 2: Estate 21')
+    expect(text).toContain('Saved with each of the 2 moved estates’ history.')
+    const reorderOnly = savePlan(route, detailsOf(route), [toDraftStop(est(12, 7), 7), toDraftStop(est(11, 7), 7)], keep, '')
+    expect(textOf(<ReviewStep {...props} plan={reorderOnly} stops={[]} />)).not.toContain('Why are these estates moving')
   })
 
   it('an agent change is sent only when a different agent is picked', () => {

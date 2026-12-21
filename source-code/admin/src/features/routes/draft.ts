@@ -10,11 +10,11 @@ export interface DraftStop {
   lng: number | null
   /** on this route when the editor opened */
   saved: boolean
-  /** set when the stop comes from another route (needs a reason) */
-  movedFrom: { routeId: number; routeName: string; reason: string } | null
+  /** set when the stop comes from another route (Review then asks why, once for all moves) */
+  movedFrom: { routeId: number; routeName: string } | null
 }
 
-export function toDraftStop(e: MapEstate, routeId: number, reason?: string): DraftStop {
+export function toDraftStop(e: MapEstate, routeId: number): DraftStop {
   const fromOther = e.routeId !== null && e.routeId !== routeId
   return {
     estateId: e.estateId,
@@ -24,13 +24,8 @@ export function toDraftStop(e: MapEstate, routeId: number, reason?: string): Dra
     lat: e.lat,
     lng: e.lng,
     saved: e.routeId === routeId,
-    movedFrom: fromOther ? { routeId: e.routeId!, routeName: e.routeName ?? `Route ${e.routeId}`, reason: reason ?? '' } : null,
+    movedFrom: fromOther ? { routeId: e.routeId!, routeName: e.routeName ?? `Route ${e.routeId}` } : null,
   }
-}
-
-/** The reasons of the staged moves, as the one reason the stops call takes. */
-export function moveReason(stops: DraftStop[]): string {
-  return [...new Set(stops.map((s) => s.movedFrom?.reason.trim() ?? '').filter(Boolean))].join('; ')
 }
 
 /** What the search box matches: name, owner, estate number or supplier number. */

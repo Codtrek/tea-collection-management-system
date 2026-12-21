@@ -37,7 +37,7 @@ describe('stop reorder', () => {
   })
 
   it('numbers the stops, flags no location, and only lets a new stop be taken back', () => {
-    const stops = [stop(11), stop(12, { lat: null, lng: null }), stop(14, { saved: false, movedFrom: { routeId: 2, routeName: 'Route 2', reason: 'x' } })]
+    const stops = [stop(11), stop(12, { lat: null, lng: null }), stop(14, { saved: false, movedFrom: { routeId: 2, routeName: 'Route 2' } })]
     const text = textOf(<StopList stops={stops} onChange={() => {}} onUndo={() => {}} />)
     expect(text).toContain('1 Estate 11')
     expect(text).toContain('No location')
