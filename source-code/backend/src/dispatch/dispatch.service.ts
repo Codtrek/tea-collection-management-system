@@ -20,6 +20,7 @@ import {
   AgentDirectoryService,
 } from './agent-directory.service';
 import { CandidateRankingService } from './candidate-ranking.service';
+import { coverSummary } from './cover-summary';
 import { DispatchNotifier } from './dispatch-notifier.service';
 import { DispatchSettingsService } from './dispatch-settings.service';
 import {
@@ -980,17 +981,5 @@ export class DispatchService {
   }
 }
 
-/** "Route 7, 14 stops, ~380 kg expected" */
-export function coverSummary(
-  routeName: string,
-  stops: number,
-  expectedKg: number,
-): string {
-  const kg =
-    expectedKg > 0
-      ? `~${Math.round(expectedKg)} kg expected`
-      : 'no recent load history';
-  return `${routeName}, ${stops} stop${stops === 1 ? '' : 's'}, ${kg}`;
-}
-
 export { round1 };
+export { coverSummary };
