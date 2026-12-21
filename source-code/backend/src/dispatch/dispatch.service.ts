@@ -613,7 +613,8 @@ export class DispatchService {
 
   /**
    * "Today only" → an immediately-active COVER; "From now on" → ends the open PERMANENT
-   * and starts a new one. Blocked once the route has started collecting today. Unlike an
+   * and starts a new one. Once the route has started collecting today, "today only" is refused
+   * and "from now on" starts tomorrow (today stays with the agent already on it). Unlike an
    * absence cover, an officer's reassignment is an instruction, not a request — it takes
    * effect at once and the agent is notified (`route_reassigned`). The rules and the writes
    * live in `RouteAssignmentService`, shared with the Routes module.
@@ -633,7 +634,7 @@ export class DispatchService {
             route,
             target,
             actor,
-            { whenStarted: 'refuse' },
+            { whenStarted: 'tomorrow' },
             now,
           );
     return toPublicAssignment(saved);

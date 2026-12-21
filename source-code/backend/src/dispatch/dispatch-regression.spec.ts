@@ -530,19 +530,69 @@ describe('Dispatch pin: what is refused, word for word', () => {
     ).rejects.toThrow(conflict('Route 1 already has a pending cover today.'));
   });
 
-  it('collection already started: today-only and from-now-on', async () => {
-    const { h } = scenario();
+  it('collection already started: today-only is refused; from-now-on starts tomorrow', async () => {
+    const { h, perms } = scenario();
     h.record({ routeId: 1, agentId: 1, kg: 20 });
-    const started = conflict(
-      'Route 1 has already started collecting today — reassigning it mid-route would orphan the stops already done. Try again tomorrow, or arrange a cover for the remaining stops.',
-    );
     await expect(
       h.dispatch.reassign(1, { agentId: 5, scope: 'today' }, officer, NOW),
-    ).rejects.toThrow(started);
-    await expect(
-      h.dispatch.reassign(1, { agentId: 5, scope: 'permanent' }, officer, NOW),
-    ).rejects.toThrow(started);
+    ).rejects.toThrow(
+      conflict(
+        'Route 1 has already started collecting today — reassigning it mid-route would orphan the stops already done. Try again tomorrow, or arrange a cover for the remaining stops.',
+      ),
+    );
     expect(h.assignments.rows).toHaveLength(4);
+
+    const result = await h.dispatch.reassign(
+      1,
+      { agentId: 5, scope: 'permanent' },
+      officer,
+      NOW,
+    );
+    expect(result).toMatchObject({
+      type: 'PERMANENT',
+      status: 'ACTIVE',
+      agentId: 5,
+      validFrom: '2026-10-10',
+      validTo: null,
+    });
+    expect(perms[0]).toMatchObject({ status: 'ACTIVE', validTo: TODAY });
+    expect((await h.resolver.getAgentForRoute(1, TODAY))?.agentId).toBe(1);
+    expect((await h.resolver.getAgentForRoute(1, '2026-10-10'))?.agentId).toBe(
+      5,
+    );
+    expect(h.notifier.notifyAgent.mock.calls).toEqual([
+      [
+        5,
+        {
+          type: 'route_reassigned',
+          title: 'You own Route 1 from 2026-10-10',
+          body: 'S. Fernando assigned Route 1 to you from 2026-10-10.',
+          referenceId: result.id,
+          referenceType: 'route_assignments',
+        },
+      ],
+      [
+        1,
+        {
+          type: 'route_reassigned',
+          title: 'Route 1 reassigned',
+          body: 'Route 1 is yours until the end of today — from 2026-10-10 it belongs to D. Silva.',
+          referenceId: result.id,
+          referenceType: 'route_assignments',
+        },
+      ],
+    ]);
+    expect(h.audit.record.mock.calls).toEqual([
+      [
+        officer,
+        {
+          action: 'Reassigned route (permanent)',
+          module: 'Dispatch',
+          record: 'Route 1 → D. Silva',
+          details: 'Applies from 2026-10-10',
+        },
+      ],
+    ]);
   });
 
   it('a weekday clash with a route the agent already runs', async () => {
