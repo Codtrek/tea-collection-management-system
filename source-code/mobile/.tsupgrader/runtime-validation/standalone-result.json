@@ -1,0 +1,129 @@
+{
+  "planHash": "c52646951792e3870549cd24fd12ab20e00e0f15afce9bd0f797f56eb508df05",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-05T13:05:09.1912765Z",
+  "retryCount": 2,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 0,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "mobile-typecheck",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": false,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 2,
+        "outputSample": "src/app/(onboarding)/select-role.tsx(45,19): error TS2551: Property \u0027subheading\u0027 does not exist on type \u0027{ readonly hero: { readonly fontSize: 38; readonly fontWeight: \u0022700\u0022; readonly lineHeight: 46; }; readonly heading: { readonly fontSize: 24; readonly fontWeight: \u0022700\u0022; readonly lineHeight: 32; }; ... 5 more ...; readonly caption: { ...; }; }\u0027. Did you mean \u0027subHeading\u0027?\r\nsrc/components/estate-owner/SectionHeader.tsx(20,18): error TS2820: Type \u0027\u0022subheading\u0022\u0027 is not assignable to type \u0027\u0022hero\u0022 | \u0022heading\u0022 | \u0022subHeading\u0022 | \u0022sectionHeading\u0022 | \u0022body\u0022 | \u0022bodySmall\u0022 | \u0022label\u0022 | \u0022caption\u0022 | undefined\u0027. Did you mean \u0027\u0022subHeading\u0022\u0027?\r\n",
+        "durationMs": 3517
+      },
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "$ node --test tests/auth-navigation.test.cjs\r\n\u2714 all role-selection choices use the shared mobile login and keep their role context (37.4292ms)\r\n\u2714 password-recovery return links use shared login and preserve every role (9.1378ms)\r\n\u2714 the mobile login API sends every role through the shared endpoint (9.0424ms)\r\n\u2139 tests 3\r\n\u2139 suites 0\r\n\u2139 pass 3\r\n\u2139 fail 0\r\n\u2139 cancelled 0\r\n\u2139 skipped 0\r\n\u2139 todo 0\r\n\u2139 duration_ms 277.3817\r\n",
+        "durationMs": 830,
+        "testResults": {
+          "testFramework": "unknown",
+          "runnerDetectedFrom": "none",
+          "testsTotal": 0,
+          "testsPassed": 0,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": true
+        }
+      },
+      {
+        "name": "android-bundle-export",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "Using src/app as the root directory for Expo Router.\r\nReact Compiler enabled\r\nStarting Metro Bundler\r\n\r\nAndroid Bundled 7736ms node_modules\\.pnpm\\expo-router@57.0.32_de24501893bac5f1e60dd5b663f600a8\\node_modules\\expo-router\\entry.js (1871 modules)\r\n\r\n\u203A Assets (50):\r\nnode_modules\\.pnpm\\@expo-google-fonts\u002Bmaterial-symbols@0.4.41\\node_modules\\@expo-google-fonts\\material-symbols\\400Regular\\MaterialSymbols_400Regular.ttf (962KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\AntDesign.ttf (130KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Entypo.ttf (66KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\EvilIcons.ttf (13KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Feather.ttf (56KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome.ttf (166KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Brands.ttf (134KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Regular.ttf (34KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Solid.ttf (203KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Brands.ttf (209KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Regular.ttf (68KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Solid.ttf (424KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Fontisto.ttf (314KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Foundation.ttf (57KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Ionicons.ttf (390KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\MaterialCommunityIcons.ttf (1.3MB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\MaterialIcons.ttf (357KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Octicons.ttf (69KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\SimpleLineIcons.ttf (54KB)\r\nnode_modules\\.pnpm\\@expo\u002Bvector-icons@15.1.1_e_71b17cf7861244e3ab7bffb04da30938\\node_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Zocial.ttf (26KB)\r\nnode_modules\\.pnpm\\expo-router@57.0.32_de24501893bac5f1e60dd5b663f600a8\\node_modules\\expo-router\\assets\\arrow_down.png (9.5KB)\r\nnode_modules\\.pnpm\\expo-router@57.0.32_de24501893bac5\n\u2026[truncated]",
+        "durationMs": 11036
+      },
+      {
+        "name": "collection-agent-login-route",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": null,
+        "outputSample": "HTTP 200\n\u003C!DOCTYPE html\u003E\u003Chtml  lang=\u0022en\u0022\u003E\u003Chead\u003E\u003Ctitle data-rh=\u0022true\u0022\u003E\u003C/title\u003E\u003Cmeta charSet=\u0022utf-8\u0022/\u003E\u003Cmeta name=\u0022viewport\u0022 content=\u0022width=device-width, initial-scale=1, shrink-to-fit=no\u0022/\u003E\u003Cmeta http-equiv=\u0022X-UA-Compatible\u0022 content=\u0022IE=edge\u0022/\u003E\u003Cstyle id=\u0022expo-reset\u0022\u003E#root,body,html{height:100%}body{overflow:hidden}#root{display:flex}\u003C/style\u003E\u003Cstyle id=\u0022react-native-stylesheet\u0022\u003E[stylesheet-group=\u00220\u0022]{}\nbody{margin:0;}\nbutton::-moz-focus-inner,input::-moz-focus-inner{border:0;padding:0;}\nhtml{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:rgba(0,0,0,0);}\ninput::-webkit-search-cancel-button,input::-webkit-search-decoration,input::-webkit-search-results-button,input::-webkit-search-results-decoration{display:none;}\n[stylesheet-group=\u00221\u0022]{}\n.css-accessibilityImage-9pa8cd{bottom:0px;height:100%;left:0px;opacity:0;position:absolute;right:0px;top:0px;width:100%;z-index:-1;}\n.css-text-146c3p1{background-color:rgba(0,0,0,0.00);border:0 solid black;box-sizing:border-box;color:rgba(0,0,0,1.00);display:inline;font:14px -apple-system,BlinkMacSystemFont,\u0022Segoe UI\u0022,Roboto,Helvetica,Arial,sans-serif;list-style:none;margin:0px;padding:0px;position:relative;text-align:start;text-decoration:none;white-space:pre-wrap;word-wrap:break-word;}\n.css-textHasAncestor-1jxf684{background-color:rgba(0,0,0,0.00);border:0 solid black;box-sizing:border-box;color:inherit;display:inline;font:inherit;list-style:none;margin:0px;padding:0px;position:relative;text-align:inherit;text-decoration:none;white-space:inherit;word-wrap:break-word;}\n.css-textinput-11aywtz{-moz-appearance:textfield;-webkit-appearance:none;background-color:rgba(0,0,0,0.00);border-bottom-left-radius:0px;border-bottom-right-radius:0px;border-top-left-radius:0px;border-top-right-radius:0px;border:0 solid black;box-sizing:border-box;font:14px -apple-system,BlinkMacSystemFont,\u0022Segoe UI\u0022,Roboto,Helvetica,Arial,sans-serif;margin:0px;padding:0px;resize:none;}\n.css-view-g5y9jx{align-content:flex-start;align-items:stretch;background-color:rgba(0,0,0,0.00);border:0 solid black;box-sizing:border-box;display:flex;flex-basis:auto;flex-direction:column;flex-shrink:0;list-style:none;margin:0px;min-height:0px;min-width:0px;padding:0px;position:relative;text-decoration:none;z-index:0;}\n[stylesheet-group=\u00222\u0022]{}\n.r-borderColor-11mg6pl{border-bottom-color:rgba(255,255,255,1.00);border-left-color:rgba(255,255,255,1.00);border-right-color:rgba(255,255,255,1.00);border-top-color:rgba(255,255,255,1.00);}\n.r-borderColor-14ue57a{border-bottom-color:rgba(27,139,78,1.00);border-left-color:rgba(27,139,78,1.00);border-right-color:rgba(27,139,78,1.00);border-top-color:rgba(27,139,78,1.00);}\n.r-borderColor-15of9xo{border-bottom-color:rgba(170,135,61,1.00);border-left-color:rgba(170,135,61,1.00);border-right-color:rgba(170,135,61,1.00);border-top-color:rgba(170,135,61,1.00);}\n.r-borderColor-1awa8pu{border-bottom-color:rgba(101,119,134,1.00);border-left-color:rgba(101,119,134,1.00);border-right-color:rgba(101,119,134,1.00);border-top-color:rgba(101,119,134,1.00);}\n.r-borderColor-1d4xg89{border-bottom-color:rgba(170,184,194,1.00);border-left-color:rgba(170,184,194,1.00);border-right-color:rgba(170,184,194,1.00);border-top-color:rgba(170,184,194,1.00);}\n.r-borderColor-1fvvsgw{border-bottom-color:rgba(22,163,74,1.00);border-left-color:rgba(22,163,74,1.00);border-right-color:rgba(22,163,74,1.00);border-top-color:rgba(22,163,74,1.00);}\n.r-borderColor-1jyn79y{border-bottom-color:rgba(0,150,136,1.00);border-left-color:rgba(0,150,136,1.00);border-right-color:rgba(0,150,136,1.00);border-top-color:rgba(0,150,136,1.00);}\n.r-borderColor-1objs86{border-bottom-color:rgba(255,255,255,0.45);border-left-color:rgba(255,255,255,0.45);border-right-color:rgba(255,255,255,0.45);border-top-color:rgba(255,255,255,0.45);}\n.r-borderColor-1rvyss1{border-bottom-color:rgba(255,255,255,0.20);border-left-color:rgba(255,255,255,0.20);border-right-color:rgba(255,255,255,0.20);border-top-color:rgba(255,255,255,0.20);}\n.r-borderColor-1w15a45{border-bottom-color:rgba(229,231,235,1.00);border-left-color:rgba(229,231,235,1.00)\n\u2026[truncated]",
+        "durationMs": 25581
+      }
+    ],
+    "executions": [
+      {
+        "source": "mobile-typecheck",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\pnpm.CMD",
+        "args": [
+          "exec",
+          "tsc",
+          "--noEmit"
+        ],
+        "cwd": "D:\\ucsc\\ucsc third year\\first sem\\industry project\\project_repo\\tea-collection-management-system\\source-code\\mobile",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\pnpm.CMD",
+        "args": [
+          "test"
+        ],
+        "cwd": "D:\\ucsc\\ucsc third year\\first sem\\industry project\\project_repo\\tea-collection-management-system\\source-code\\mobile",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "android-bundle-export",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\pnpm.CMD",
+        "args": [
+          "exec",
+          "expo",
+          "export",
+          "--platform",
+          "android"
+        ],
+        "cwd": "D:\\ucsc\\ucsc third year\\first sem\\industry project\\project_repo\\tea-collection-management-system\\source-code\\mobile",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "collection-agent-login-route",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\pnpm.CMD",
+        "args": [
+          "run",
+          "web",
+          "--port",
+          "19006",
+          "--host",
+          "localhost"
+        ],
+        "cwd": "D:\\ucsc\\ucsc third year\\first sem\\industry project\\project_repo\\tea-collection-management-system\\source-code\\mobile",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      }
+    ]
+  }
+}

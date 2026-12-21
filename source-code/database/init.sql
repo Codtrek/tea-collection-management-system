@@ -9,18 +9,49 @@ CREATE TABLE users (
     role          VARCHAR(30) NOT NULL
         CHECK (role IN ('estate_owner', 'estate_manager', 'plucking_employee',
                          'collection_agent', 'receiving_officer', 'factory_admin',
-                         'factory_officer', 'factory_manager')),
+                         'factory_officer', 'factory_manager', 'SUPER_ADMIN',
+                         'PLATFORM_ADMIN')),
     -- Added 2026-07-28 (Administration slice, 2.6). ADM-02 suspend flips this;
     -- a suspended account is rejected at login. last_login_at is stamped on a
     -- successful login so the Users & Roles list shows a real "last login".
     status        VARCHAR(20) NOT NULL DEFAULT 'active'
-        CHECK (status IN ('active', 'suspended')),
+        CHECK (status IN ('active', 'suspended', 'ACTIVE', 'SUSPENDED')),
     last_login_at TIMESTAMP,
     -- Tea Collecting Agent registration provisions the login with a one-time temporary
     -- password; the mobile app blocks until it is changed (2026-10-10).
     must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+    password_changed_at TIMESTAMPTZ,
+    temp_password_expires_at TIMESTAMPTZ,
+    temp_password_requested_at TIMESTAMPTZ,
     created_at    TIMESTAMP DEFAULT NOW()
 );
+
+CREATE TABLE admin_audit_logs (
+    id              SERIAL PRIMARY KEY,
+    actor_user_id   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    action          VARCHAR(60) NOT NULL,
+    target_type     VARCHAR(40),
+    target_id       VARCHAR(60),
+    ip_address      VARCHAR(45),
+    user_agent      TEXT,
+    metadata        JSONB,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_admin_audit_logs_actor_created
+    ON admin_audit_logs (actor_user_id, created_at);
+CREATE INDEX idx_admin_audit_logs_action_created
+    ON admin_audit_logs (action, created_at);
+
+CREATE TABLE admin_password_history (
+    id              SERIAL PRIMARY KEY,
+    user_id         INTEGER NOT NULL
+        CONSTRAINT admin_password_history_user_id_fkey
+        REFERENCES users(id) ON DELETE CASCADE,
+    password_hash   VARCHAR(255) NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_admin_password_history_user_created
+    ON admin_password_history (user_id, created_at DESC);
 
 -- ─── ESTATE SIDE ─────────────────────────────────────────────────
 

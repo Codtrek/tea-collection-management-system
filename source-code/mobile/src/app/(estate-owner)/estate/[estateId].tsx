@@ -43,6 +43,7 @@ export default function EstateDetails() {
       workersTotal: 0, workers: [], weeklyPluckedWeightsKg: [], recentActivities: [],
     }),
     id: String(ownedEstate.id), name: ownedEstate.name, location: ownedEstate.location,
+    managerName: ownedEstate.managerName || "No manager assigned",
   } : null;
   const records = useEstateStore((state) => state.pluckingByEstate[estateId]);
   const updateEstate = useEstateStore((state) => state.updateEstate);
@@ -164,18 +165,22 @@ export default function EstateDetails() {
       <View style={ui.section}>
         <AppText variant="subHeading" style={ui.bold}>Estate information</AppText>
         <View style={[ui.card, ui.row]}>
-          <Avatar name={estate.managerName} size={42} />
-          <View style={ui.grow}>
-            <AppText variant="caption" style={ui.muted}>Estate manager</AppText>
-            <AppText variant="bodySmall" style={ui.bold}>{estate.managerName}</AppText>
-          </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Call ${estate.managerName}`} style={styles.call}
-            onPress={() => Linking.openURL(`tel:${estate.managerPhone}`).catch(() => Alert.alert("Unable to call", "Calling is unavailable on this device."))}>
-            <EstateIcon name="call-outline" size={18} />
+          <Pressable accessibilityRole="button" accessibilityLabel="View estate manager details" style={[ui.row, ui.grow]} onPress={() => router.push({
+            pathname: "/(estate-owner)/estate/[estateId]/manager-details", params: { estateId: estate.id },
+          })}>
+            <Avatar name={estate.managerName} size={42} />
+            <View style={ui.grow}>
+              <AppText variant="caption" style={ui.muted}>Estate manager</AppText>
+              <AppText variant="bodySmall" style={ui.bold}>{estate.managerName}</AppText>
+            </View>
           </Pressable>
+          {ownedEstate?.managerPhone && <Pressable accessibilityRole="button" accessibilityLabel={`Call ${estate.managerName}`} style={styles.call}
+            onPress={() => Linking.openURL(`tel:${ownedEstate.managerPhone}`).catch(() => Alert.alert("Unable to call", "Calling is unavailable on this device."))}>
+            <EstateIcon name="call-outline" size={18} />
+          </Pressable>}
         </View>
         <Pressable accessibilityRole="button" style={[ui.card, ui.row]} onPress={() => router.push({
-          pathname: "../(estate-owner)/workers/[estateId]", params: { estateId: estate.id },
+          pathname: "/(estate-owner)/workers/[estateId]", params: { estateId: String(estate.id) },
         })}>
           <EstateIcon name="people-outline" size={26} />
           <View style={ui.grow}>
@@ -185,7 +190,7 @@ export default function EstateDetails() {
           <Ionicons name="chevron-forward" size={17} color={colors.text.secondary} />
         </Pressable>
         <Pressable accessibilityRole="button" style={[ui.card, ui.row]} onPress={() => router.push({
-          pathname: "/(estate-owner)/estate/[estateId]/attendance", params: { estateId: estate.id },
+          pathname: "/(estate-owner)/estate/[estateId]/attendance", params: { estateId: String(estate.id) },
         })}>
           <EstateIcon name="calendar-outline" size={26} />
           <View style={ui.grow}>
@@ -200,7 +205,7 @@ export default function EstateDetails() {
         <AppText variant="subHeading" style={ui.bold}>Tea plucking</AppText>
         <Pressable accessibilityRole="button" accessibilityLabel={`View plucking records, ${awaiting.toLocaleString()} kilograms awaiting collection`}
           style={({ pressed }) => [ui.row, styles.awaiting, pressed && styles.pressed]} onPress={() => router.push({
-            pathname: "/(estate-owner)/estate/[estateId]/plucking-records", params: { estateId: estate.id },
+            pathname: "/(estate-owner)/estate/[estateId]/plucking-records", params: { estateId: String(estate.id) },
           })}>
           <View style={ui.grow}>
             <AppText variant="bodySmall" style={ui.muted}>Awaiting collection</AppText>
@@ -258,7 +263,7 @@ export default function EstateDetails() {
       )}
 
       <Pressable accessibilityRole="button" style={[ui.card, ui.row]} onPress={() => router.push({
-        pathname: "/(estate-owner)/estate/[estateId]/performance", params: { estateId: estate.id },
+        pathname: "/(estate-owner)/estate/[estateId]/performance", params: { estateId: String(estate.id) },
       })}>
         <EstateIcon name="stats-chart-outline" size={25} />
         <View style={ui.grow}>

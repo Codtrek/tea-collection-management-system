@@ -11,7 +11,9 @@ export default function EstateOwnerLayout() {
     const activeTab =
         pathname.endsWith("/estates") || pathname.endsWith("/add-estate") || pathname.includes("/estate/")
             ? "estates"
-            : pathname.endsWith("/employees") ? "employees" : "home";
+            : pathname.endsWith("/employees") ? "employees"
+            : pathname.endsWith("/profile") ? "profile"
+            : "home";
 
     const showBottomTab = !pathname.includes("/estate/") && !pathname.includes("/workers/")
         && !pathname.endsWith("/factories") && !pathname.endsWith("/notifications");
@@ -42,6 +44,7 @@ export default function EstateOwnerLayout() {
         <View style={styles.container}>
             <View style={styles.content}>
                 <Stack
+                    initialRouteName="home"
                     screenOptions={{
                         headerShown: false,
                         animation: "none",

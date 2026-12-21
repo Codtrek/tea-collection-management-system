@@ -348,6 +348,14 @@ export async function getCollectorSession(): Promise<
   return legacySession;
 }
 
+export async function clearEstateSession(): Promise<void> {
+  await Promise.all([
+    removeStoredValue(LEGACY_TOKEN_KEY),
+    removeStoredValue(LEGACY_USER_KEY),
+    removeStoredValue(ACTIVE_ROLE_KEY),
+  ]);
+}
+
 export async function clearCollectorSession(): Promise<void> {
   await removeStoredValue(COLLECTOR_SESSION_KEY);
   await removeStoredValue(PENDING_SESSION_KEY);

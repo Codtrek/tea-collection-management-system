@@ -7,6 +7,17 @@ on:
         description: Branch to deploy as a preview
         required: true
         default: dev
+  push:
+    branches:
+      - dev
+      - 'feature/**'
+      # To deploy on pushes to ANY branch, replace the list above with:
+      # - '**'
+    paths:
+      - 'source-code/admin/**'
+      - 'source-code/backend/**'
+      - 'source-code/deploy/preview/**'
+      - '.github/workflows/preview.yml'
 
 # One deploy at a time: they share the port registry and the single preview slot.
 concurrency:
@@ -24,14 +35,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      BRANCH: ${{ inputs.branch }}
+      BRANCH: ${{ inputs.branch || github.ref_name }}
     steps:
       - name: Validate branch name
         run: |
           [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "Unsupported branch name: $BRANCH"; exit 1; }
 
-      # Deploy tooling always comes from the ref this workflow runs from (dev),
-      # so older branches don't need the scripts.
+      # Deploy tooling always comes from dev so older branches don't need the scripts.
       - name: Check out deploy tooling
         uses: actions/checkout@v4
         with:
@@ -41,7 +51,7 @@ jobs:
       - name: Check out the branch to preview
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ env.BRANCH }}
           path: app
 
       - uses: actions/setup-node@v4
@@ -93,4 +103,34 @@ jobs:
         run: |
           printf '%s\n%s\n' "$DATABASE_URL" "$JWT_SECRET" | ssh preview "/opt/preview/preview-up.sh $PORT tea-preview-backend:$PORT"
           ssh preview 'docker image prune -f' > /dev/null
-          echo "### Preview ready: https://harboost.duckdns.org:$PORT (branch \`$BRANCH\`)" >> "$GITHUB_STEP_SUMMARY"
+
+          URL="https://harboost.duckdns.org:$PORT"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TIMESTAMP="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          cat <<EOF >> "$GITHUB_STEP_SUMMARY"
+          ## ✅ Preview Deployment Ready
+
+          | Detail | Value |
+          | :--- | :--- |
+          | **URL** | [${URL}](${URL}) |
+          | **API Base** | [\`${URL}/api\`](${URL}/api) |
+          | **Branch** | \`${BRANCH}\` |
+          | **Commit** | [\`${SHORT_SHA}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}) |
+          | **Triggered By** | \`${GITHUB_EVENT_NAME}\` (@${GITHUB_ACTOR}) |
+          | **Container** | \`tea-preview-${PORT}\` |
+          | **Port** | \`${PORT}\` (internal \`$((PORT + 10000))\`) |
+          | **Deployed At** | ${TIMESTAMP} |
+
+          ### Quick VM Commands
+          \`\`\`bash
+          # Check live logs
+          docker logs -f tea-preview-${PORT}
+
+          # Check container status
+          docker ps --filter "name=tea-preview-${PORT}"
+
+          # Tear down this preview manually
+          /opt/preview/preview-down.sh ${PORT}
+          \`\`\`
+          EOF

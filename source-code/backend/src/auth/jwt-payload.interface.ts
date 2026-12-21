@@ -1,12 +1,25 @@
 import type { AppRole } from './role-map';
 
-/** Portal (factory staff) token. */
+/** Factory portal and Estate Owner/Manager token. */
 export interface JwtPayload {
   /** users.id, as a string (JWT `sub` convention). */
   sub: string;
   role: AppRole;
-  /** `users.token_version` when the token was issued; a mismatch ends the session (portal only). */
+  /** `users.token_version` when the token was issued; a mismatch ends the session. */
   tv?: number;
+}
+
+/** Platform-only token. The factory JWT strategy never accepts this role. */
+export interface PlatformJwtPayload {
+  sub: string;
+  role: 'SUPER_ADMIN';
+  tv?: number;
+}
+
+export interface PlatformPrincipal extends PlatformJwtPayload {
+  name: string;
+  email: string;
+  mustChangePassword: boolean;
 }
 
 /**

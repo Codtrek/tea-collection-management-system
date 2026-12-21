@@ -12,7 +12,7 @@ import {
 
 export default function SplashScreen() {
   const router = useRouter();
-  const { status, restoreSession } = useCollectorAuth();
+  const { status, loggedOut, restoreSession, activateEstateRole } = useCollectorAuth();
 
   useEffect(() => {
     if (status === "authenticated") {
@@ -20,19 +20,30 @@ export default function SplashScreen() {
     } else if (status === "password-change") {
       router.replace("/auth/collector-change-password");
     } else if (status === "unauthenticated") {
-      // a saved owner sign-in opens the owner app without the network, so the last known
-      // status of each estate is there even with no signal
+      if (loggedOut) {
+        router.replace("/auth/login");
+        return;
+      }
+      // A saved owner sign-in opens the owner app without the network, so the last known
+      // status of each estate is there even with no signal. The owner screens are guarded
+      // by the estate role (app/_layout.tsx), so restore that role before going there.
       let active = true;
       void hasSavedOwnerSession()
         .catch(() => false)
-        .then((owner) => {
-          if (active) router.replace(owner ? "/(estate-owner)/home" : "./(onboarding)");
+        .then(async (owner) => {
+          if (!active) return;
+          if (!owner) {
+            router.replace("./(onboarding)");
+            return;
+          }
+          await activateEstateRole("Estate Owner");
+          router.replace("/(estate-owner)/home");
         });
       return () => {
         active = false;
       };
     }
-  }, [router, status]);
+  }, [activateEstateRole, loggedOut, router, status]);
 
   if (status === "unavailable") {
     return (

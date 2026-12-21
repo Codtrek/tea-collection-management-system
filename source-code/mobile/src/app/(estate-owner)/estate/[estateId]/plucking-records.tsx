@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Keyboard, Modal, Pressable, StyleSheet, View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { format } from "date-fns";
 
 import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-owner/EstatePage";
@@ -8,10 +8,31 @@ import { parsePluckingWeight } from "@/components/estate-owner/PluckingWeightDia
 import { AppInput, AppText, Avatar } from "@/components/ui";
 import { colors } from "@/theme";
 import { useEstateStore } from "@/store/estateStore";
+import { getOwnedEstates, type OwnedEstate } from "@/app/services/api/estate-owner.api";
 
 export default function PluckingRecords() {
   const { estateId } = useLocalSearchParams<{ estateId: string }>();
-  const estate = useEstateStore((state) => state.estates.find((item) => item.id === estateId));
+  const localEstate = useEstateStore((state) => state.estates.find((item) => item.id === estateId));
+  const [backendEstate, setBackendEstate] = useState<OwnedEstate | null>(null);
+  const [estateLoading, setEstateLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setEstateLoading(true);
+    setLoadError("");
+    void getOwnedEstates().then((estates) => {
+      if (!active) return;
+      const selected = estates.find((item) => String(item.id) === estateId) ?? null;
+      setBackendEstate(selected);
+      if (!selected && !localEstate) setLoadError("Estate not found.");
+    }).catch((cause: unknown) => {
+      if (active) setLoadError(cause instanceof Error ? cause.message : "Could not load this estate.");
+    }).finally(() => {
+      if (active) setEstateLoading(false);
+    });
+    return () => { active = false; };
+  }, [estateId, localEstate]));
+  const estate = localEstate ?? backendEstate;
   const records = useEstateStore((state) => state.pluckingByEstate[estateId]);
   const updateWeight = useEstateStore((state) => state.updatePluckingWeight);
   const [editingId, setEditingId] = useState<number>();
@@ -33,7 +54,7 @@ export default function PluckingRecords() {
 
   return (
     <EstatePage title="Plucking records">
-      {estate ? <>
+      {estateLoading && !estate ? <AppText>Loading estate...</AppText> : estate ? <>
         <View style={[ui.row, styles.summary]}>
           <View style={ui.grow}>
             <AppText variant="bodySmall" style={ui.muted}>{estate.name}</AppText>
@@ -113,7 +134,7 @@ export default function PluckingRecords() {
             </View>
           </Modal>
         )}
-      </> : <AppText>Estate not found.</AppText>}
+      </> : <AppText accessibilityRole="alert">{loadError || "Estate not found."}</AppText>}
     </EstatePage>
   );
 }

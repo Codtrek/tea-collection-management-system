@@ -34,6 +34,16 @@ export interface AgentSessionResult {
   mustChangePassword: boolean;
 }
 
+export interface PasswordResetVerification {
+  resetToken: string;
+  expiresInSeconds: number;
+}
+
+export interface PasswordResetRequestResult {
+  accepted: boolean;
+  message: string;
+}
+
 export async function login(
   phone: string,
   password: string,
@@ -47,13 +57,41 @@ export async function login(
   });
 }
 
-export async function loginAgent(
+export async function requestPasswordReset(
   phone: string,
-  password: string,
-): Promise<AgentLoginResult> {
-  return apiRequest<AgentLoginResult>("/auth/agent/login", {
+  nic: string,
+): Promise<PasswordResetRequestResult> {
+  return apiRequest<PasswordResetRequestResult>(
+    "/auth/mobile/password-reset/request",
+    {
+      method: "POST",
+      body: JSON.stringify({ phone, nic }),
+    },
+  );
+}
+
+export async function verifyPasswordReset(
+  phone: string,
+  otp: string,
+): Promise<PasswordResetVerification> {
+  return apiRequest<PasswordResetVerification>(
+    "/auth/mobile/password-reset/verify",
+    {
+      method: "POST",
+      body: JSON.stringify({ phone, otp }),
+    },
+  );
+}
+
+export async function confirmPasswordReset(
+  phone: string,
+  resetToken: string,
+  newPassword: string,
+  confirmPassword: string,
+): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>("/auth/mobile/password-reset/confirm", {
     method: "POST",
-    body: JSON.stringify({ phone, password }),
+    body: JSON.stringify({ phone, resetToken, newPassword, confirmPassword }),
   });
 }
 
@@ -69,15 +107,14 @@ export async function validateAgentSession(
 
 export async function changeAgentPassword(
   accessToken: string,
-  currentPassword: string,
   newPassword: string,
-): Promise<{ ok: true }> {
-  return apiRequest<{ ok: true }>("/auth/agent/change-password", {
+): Promise<{ ok: true; accessToken: string }> {
+  return apiRequest<{ ok: true; accessToken: string }>("/auth/agent/change-password", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
-    body: JSON.stringify({ currentPassword, newPassword }),
+    body: JSON.stringify({ newPassword }),
   });
 }
 

@@ -11,6 +11,9 @@ export interface OwnedEstate {
   ytdDeliveriesKg: string;
   /** A factory has approved the estate, so it can request collection. */
   linked: boolean;
+  managerName: string | null;
+  managerPhone: string | null;
+  managerNic: string | null;
 }
 
 export async function getOwnedEstates() {
@@ -56,6 +59,7 @@ export interface ManagerRegistration {
 export interface OwnerEmployee {
   id: number;
   name: string;
+  phone?: string;
   estateId: number | null;
   estateName: string | null;
 }

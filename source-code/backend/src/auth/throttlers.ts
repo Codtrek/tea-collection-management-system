@@ -37,7 +37,13 @@ export const APP_THROTTLERS: ThrottlerOptions[] = [
         .split('?')[0]
         .toLowerCase();
 
-      return !/\/auth\/(?:mobile\/|agent\/)?(?:login|register)\/?$/.test(path);
+      return !(
+        /\/auth\/(?:mobile\/|agent\/)?(?:login|register)\/?$/.test(path) ||
+        /\/admin\/auth\/(?:login|request-temp-password)\/?$/.test(path) ||
+        /\/auth\/mobile\/password-reset\/(?:request|verify|confirm)\/?$/.test(
+          path,
+        )
+      );
     },
   },
   // per client IP: 5 estate-owner sign-ups an hour (register-throttle.ts)

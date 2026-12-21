@@ -22,8 +22,13 @@ import { UsersService } from '../users/users.service';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { signAgentToken } from './agent-session';
 import type { JwtPayload } from './jwt-payload.interface';
+import type { PlatformJwtPayload } from './jwt-payload.interface';
 import type { RegisterEstateManagerDto } from './dto/register-estate-manager.dto';
 import { toAppRole, toPortalRole, type AppRole } from './role-map';
+import {
+  COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
+  ESTATE_ACCOUNT_SUSPENDED_MESSAGE,
+} from './auth-messages';
 import { assertFactoryOpen } from './session-check';
 
 export interface PublicUser {
@@ -71,6 +76,25 @@ export const REGISTER_FAILED =
  * as a wrong password (cost 10, like every stored hash) and answers in the same time.
  */
 const DUMMY_HASH = bcrypt.hashSync(`no-account-${Math.random()}`, 10);
+const PLATFORM_DUMMY_HASH = bcrypt.hashSync(
+  `no-platform-account-${Math.random()}`,
+  12,
+);
+const SUPER_ADMIN_BCRYPT_COST = 12;
+
+export interface PlatformPublicUser {
+  id: string;
+  name: string;
+  email: string;
+  role: 'SUPER_ADMIN';
+  mustChangePassword: boolean;
+}
+
+export interface PlatformLoginResult {
+  accessToken: string;
+  user: PlatformPublicUser;
+  mustChangePassword: boolean;
+}
 
 export function lockedMinutesLeft(
   user: Pick<User, 'locked_until'>,
@@ -158,6 +182,113 @@ export class AuthService {
     return this.loginWithUser(user, password);
   }
 
+  async platformLogin(
+    email: string,
+    password: string,
+  ): Promise<PlatformLoginResult> {
+    const user = await this.usersService.findSuperAdminByEmail(email);
+    if (!user) {
+      await bcrypt.compare(password, PLATFORM_DUMMY_HASH);
+      throw new UnauthorizedException(SIGN_IN_FAILED);
+    }
+
+    await this.verifyPassword(user, password);
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedException(SIGN_IN_FAILED);
+    }
+
+    await this.usersService.markLogin(user.id);
+    const payload: PlatformJwtPayload = {
+      sub: String(user.id),
+      role: 'SUPER_ADMIN',
+      tv: user.token_version ?? 0,
+    };
+    const publicUser = this.platformPublicUser(user);
+    return {
+      accessToken: this.jwtService.sign(payload),
+      user: publicUser,
+      mustChangePassword: user.must_change_password,
+    };
+  }
+
+  async platformMe(userId: number): Promise<PlatformPublicUser> {
+    const user = await this.usersService.findById(userId);
+    if (
+      !user ||
+      user.role !== 'SUPER_ADMIN' ||
+      user.status !== 'ACTIVE'
+    ) {
+      throw new UnauthorizedException(
+        'This platform account is no longer available.',
+      );
+    }
+    return this.platformPublicUser(user);
+  }
+
+  async changePlatformPassword(
+    userId: number,
+    currentPassword: string | undefined,
+    newPassword: string,
+  ): Promise<PlatformLoginResult> {
+    const user = await this.usersService.findById(userId);
+    if (
+      !user ||
+      user.role !== 'SUPER_ADMIN' ||
+      user.status !== 'ACTIVE'
+    ) {
+      throw new UnauthorizedException(
+        'This platform account is no longer available.',
+      );
+    }
+    if (
+      !currentPassword ||
+      !(await bcrypt.compare(currentPassword, user.password_hash))
+    ) {
+      throw new UnauthorizedException('The current password is incorrect.');
+    }
+    if (currentPassword === newPassword) {
+      throw new ConflictException(
+        'Choose a new password different from the current one.',
+      );
+    }
+    if (Buffer.byteLength(newPassword, 'utf8') > 72) {
+      throw new BadRequestException(
+        'The new password must be at most 72 UTF-8 bytes.',
+      );
+    }
+
+    const tokenVersion = await this.usersService.setPassword(
+      userId,
+      await bcrypt.hash(newPassword, SUPER_ADMIN_BCRYPT_COST),
+      { bumpTokenVersion: true },
+    );
+    const updatedUser = {
+      ...user,
+      must_change_password: false,
+      token_version: tokenVersion,
+    };
+    const payload: PlatformJwtPayload = {
+      sub: String(userId),
+      role: 'SUPER_ADMIN',
+      tv: tokenVersion,
+    };
+    return {
+      accessToken: this.jwtService.sign(payload),
+      user: this.platformPublicUser(updatedUser),
+      mustChangePassword: false,
+    };
+  }
+
+  private platformPublicUser(user: User): PlatformPublicUser {
+    return {
+      id: String(user.id),
+      name: user.name,
+      email: user.email ?? '',
+      role: 'SUPER_ADMIN',
+      mustChangePassword: user.must_change_password,
+    };
+  }
+
 
   /**
    * Unified mobile login for Estate Owners, Estate Managers,
@@ -200,17 +331,38 @@ export class AuthService {
 
 
 
-  async requireEstateOwner(token: string | null) {
+  async requireEstateSession(
+    token: string | null,
+  ): Promise<{ userId: number; role: 'Estate Owner' | 'Estate Manager' }> {
     if (!token) throw new UnauthorizedException();
     const actor = await this.jwtService.verifyAsync<JwtPayload>(token).catch(() => {
       throw new UnauthorizedException();
     });
-    const ownerId = Number(actor.sub);
-    if (!Number.isSafeInteger(ownerId) || ownerId < 1) throw new UnauthorizedException();
+    const userId = Number(actor.sub);
+    if (!Number.isSafeInteger(userId) || userId < 1) {
+      throw new UnauthorizedException();
+    }
+    if (actor.role !== 'Estate Owner' && actor.role !== 'Estate Manager') {
+      throw new ForbiddenException();
+    }
+    const user = await this.usersService.findById(userId);
+    const expectedRole =
+      actor.role === 'Estate Owner' ? 'estate_owner' : 'estate_manager';
+    if (user?.role !== expectedRole || user.status !== 'active') {
+      throw new ForbiddenException();
+    }
+    if ((actor.tv ?? 0) !== (user.token_version ?? 0)) {
+      throw new UnauthorizedException(
+        'Your session has ended; please sign in again.',
+      );
+    }
+    return { userId, role: actor.role };
+  }
+
+  async requireEstateOwner(token: string | null): Promise<number> {
+    const actor = await this.requireEstateSession(token);
     if (actor.role !== 'Estate Owner') throw new ForbiddenException();
-    const owner = await this.usersService.findById(ownerId);
-    if (owner?.role !== 'estate_owner' || owner.status !== 'active') throw new ForbiddenException();
-    return ownerId;
+    return actor.userId;
   }
 
   async registerEstateManager(token: string | null, dto: RegisterEstateManagerDto) {
@@ -249,6 +401,7 @@ export class AuthService {
     const accessToken = await this.jwtService.signAsync({
       sub: String(user.id),
       role: 'Estate Owner',
+      tv: user.token_version ?? 0,
     });
 
     return {
@@ -348,9 +501,12 @@ export class AuthService {
 
     if (user.status !== 'active') {
       throw new UnauthorizedException(
-        'This account has been suspended. Contact an administrator.',
+        user.status === 'suspended'
+          ? ESTATE_ACCOUNT_SUSPENDED_MESSAGE
+          : 'This account is not active. Contact an administrator.',
       );
     }
+    
 
     await this.usersService.markLogin(user.id);
 
@@ -365,6 +521,7 @@ export class AuthService {
         const payload: JwtPayload = {
           sub: String(user.id),
           role: publicUser.role,
+          tv: user.token_version ?? 0,
         };
 
         return {
@@ -383,6 +540,7 @@ export class AuthService {
         const payload: JwtPayload = {
           sub: String(user.id),
           role: publicUser.role,
+          tv: user.token_version ?? 0,
         };
 
         return {
@@ -433,7 +591,7 @@ export class AuthService {
 
     if (user.status !== 'active') {
       throw new UnauthorizedException(
-        'This account has been suspended. Contact your factory.',
+        COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
       );
     }
 
@@ -487,7 +645,7 @@ export class AuthService {
    */
   async changeAgentPassword(
     userId: number,
-    currentPassword: string,
+    currentPassword: string | undefined,
     newPassword: string,
   ): Promise<{ accessToken: string }> {
     const user = await this.usersService.findById(userId);
@@ -496,13 +654,22 @@ export class AuthService {
         'This account is not a collection agent.',
       );
     }
-    if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
-      throw new UnauthorizedException('The current password is incorrect.');
-    }
-    if (currentPassword === newPassword) {
-      throw new ConflictException(
-        'Choose a new password different from the current one.',
-      );
+    if (user.must_change_password) {
+      if (await bcrypt.compare(newPassword, user.password_hash)) {
+        throw new ConflictException(
+          'Choose a new password different from the current one.',
+        );
+      }
+    } else {
+      if (!currentPassword ||
+          !(await bcrypt.compare(currentPassword, user.password_hash))) {
+        throw new UnauthorizedException('The current password is incorrect.');
+      }
+      if (currentPassword === newPassword) {
+        throw new ConflictException(
+          'Choose a new password different from the current one.',
+        );
+      }
     }
     const tv = await this.usersService.setPassword(
       userId,
@@ -523,12 +690,13 @@ export class AuthService {
    */
   async changePortalPassword(
     userId: number,
-    currentPassword: string,
+    currentPassword: string | undefined,
     newPassword: string,
   ): Promise<LoginResult> {
     const user = await this.usersService.findById(userId);
     if (!user) throw new UnauthorizedException('Account no longer exists.');
-    if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
+    if (!currentPassword ||
+        !(await bcrypt.compare(currentPassword, user.password_hash))) {
       throw new UnauthorizedException('The current password is incorrect.');
     }
     if (currentPassword === newPassword) {

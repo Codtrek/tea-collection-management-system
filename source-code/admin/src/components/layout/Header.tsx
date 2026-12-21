@@ -3,6 +3,7 @@ import { Bell, BellOff, LogOut, User as UserIcon, ChevronDown } from 'lucide-rea
 import { Popover } from '@/components/ui/Popover'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Avatar } from '@/components/ui/Avatar'
+import { ThemeToggle } from '@/components/ui/ThemeToggle'
 import { useAuth } from '@/context/AuthContext'
 import type { Role } from '@/types'
 import { GlobalSearch } from './GlobalSearch'
@@ -22,7 +23,9 @@ export function Header() {
     <header className="sticky top-0 z-[var(--z-header)] flex h-16 print:hidden items-center gap-4 border-b border-border bg-surface px-6">
       <GlobalSearch />
 
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-2">
+        <ThemeToggle />
+
         {/* Notifications */}
         <Popover
           panelClassName="w-96"
