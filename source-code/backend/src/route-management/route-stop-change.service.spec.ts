@@ -123,6 +123,42 @@ describe('RouteStopChangeService (Routes-Addendum §4)', () => {
     );
   });
 
+  it('a move is one transaction: if any write fails, the estate, its link and its records stay as they were', async () => {
+    const h = setup();
+    h.tx.rollbackOnThrow = true;
+    const rec = h.record({
+      routeId: 2,
+      estateId: 21,
+      kg: 0,
+      date: '2026-10-12',
+      status: 'approved',
+    });
+    // the record is written last: by then the estate and its link are already on route 1
+    jest
+      .spyOn(h.records, 'save')
+      .mockRejectedValueOnce(new Error('connection lost'));
+
+    await expect(
+      h.stops.setStops(
+        manager,
+        1,
+        { estateIds: [11, 21, 12, 13], confirmMoves: true, reason: 'Closer' },
+        NOW,
+      ),
+    ).rejects.toThrow('connection lost');
+
+    expect(h.estates.rows.find((e) => e.id === 21)).toMatchObject({
+      routeId: 2,
+      routeName: 'Route 2',
+      routeStopOrder: 1,
+    });
+    expect(h.order(1)).toEqual([11, 12, 13]);
+    expect(h.order(2)).toEqual([21, 22]);
+    expect(h.links.rows.find((l) => l.estateId === 21)?.routeId).toBe(2);
+    expect(h.records.rows.find((r) => r.id === rec.id)?.routeId).toBe(2);
+    expect(h.audit.record).not.toHaveBeenCalled();
+  });
+
   it('a move takes uncollected collections and undelivered fertilizer along; finished history stays', async () => {
     const h = setup();
     const waiting = h.record({

@@ -23,8 +23,14 @@ import {
 import { RoutesService } from '../routes.service';
 import { routeRow } from './route-row';
 
-/** Stands in for an EntityManager: repositories by entity, transactions run inline. */
+/**
+ * Stands in for an EntityManager: repositories by entity, transactions run inline. With
+ * `rollbackOnThrow`, a transaction that throws puts every repository back as it was, like a
+ * real one, so a test can prove that a set of writes is all-or-nothing.
+ */
 export class FakeManager {
+  rollbackOnThrow = false;
+
   constructor(private readonly repos: Map<unknown, unknown>) {}
 
   getRepository(entity: unknown): unknown {
@@ -33,8 +39,25 @@ export class FakeManager {
     return repo;
   }
 
-  transaction<T>(fn: (m: FakeManager) => Promise<T>): Promise<T> {
-    return fn(this);
+  async transaction<T>(fn: (m: FakeManager) => Promise<T>): Promise<T> {
+    if (!this.rollbackOnThrow) return fn(this);
+    // rows are saved by mutating the stored objects, so keep each object and a copy of it
+    const saved = [...this.repos.values()].map((repo) => {
+      const rows = (repo as { rows: Record<string, unknown>[] }).rows;
+      return { rows, items: rows.map((ref) => ({ ref, copy: { ...ref } })) };
+    });
+    try {
+      return await fn(this);
+    } catch (e) {
+      for (const { rows, items } of saved) {
+        for (const { ref, copy } of items) {
+          for (const k of Object.keys(ref)) delete ref[k];
+          Object.assign(ref, copy);
+        }
+        rows.splice(0, rows.length, ...items.map((i) => i.ref));
+      }
+      throw e;
+    }
   }
 }
 
@@ -100,6 +123,8 @@ export function buildRoutesHarness() {
     assigner,
     stops,
     service: routes,
+    /** the fake EntityManager the stop changes run their transactions on */
+    tx: fake,
 
     /** An estate of factory 1: on `routeId` at stop `order`, with an approved link by default. */
     estate(
