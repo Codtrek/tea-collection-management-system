@@ -50,6 +50,8 @@ export interface RunRow {
   estateId: string;
   estateName: string;
   ownerName: string;
+  /** the estate's route now (a draft follows it; processing freezes it on the settlement) */
+  routeId: number | null;
   route: string;
   payoutMethod: OwnerPaymentMethod;
   /** the calculation as of now (a draft recalculates until processed) */
@@ -192,6 +194,7 @@ export class SettlementGeneratorService {
               legacyReason: null,
             });
           this.writeDraft(entity, row.calc, actor, now);
+          this.writeRoute(entity, row);
           const saved = await repo.save(entity);
           if (!existing) f.settlements.push(saved);
           keep.add(saved.id);
@@ -338,6 +341,8 @@ export class SettlementGeneratorService {
     const settlements = em.getRepository(SettlementEntity);
     const settlement = f.settlements.find((s) => s.id === row.settlementId)!;
     this.writeDraft(settlement, c, actor, now, true);
+    // the route it was settled on, frozen: moving the estate later never changes this row
+    this.writeRoute(settlement, row);
     settlement.status = 'processed';
     settlement.processedBy = actor.name;
     settlement.processedOn = now;
@@ -463,6 +468,16 @@ export class SettlementGeneratorService {
     }
   }
 
+  /**
+   * The settlement's route, written only while it is pending (prepare) and once more when it is
+   * processed. Processed and legacy rows are never written again, so their route never changes.
+   */
+  private writeRoute(s: SettlementEntity, row: RunRow): void {
+    if (s.status !== 'pending') return;
+    s.routeId = row.routeId;
+    s.routeName = row.routeId === null ? null : row.route || null;
+  }
+
   /** 'SET-2026-07-005' — the next free number in the month. */
   private nextId(settlements: SettlementEntity[], month: string): string {
     const prefix = `SET-${month}-`;
@@ -541,6 +556,7 @@ export class SettlementGeneratorService {
         estateId: formatEstateId(estate.id),
         estateName: estate.name,
         ownerName: f.owners.get(estate.ownerId) ?? 'Unknown',
+        routeId: estate.routeId,
         route: estate.routeName ?? '',
         payoutMethod: calc.payoutMethod,
         calc,

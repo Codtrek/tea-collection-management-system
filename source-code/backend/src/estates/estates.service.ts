@@ -32,11 +32,11 @@ import {
   parseEstateId,
   toAppAdvanceStatus,
   toAppEstateStatus,
-  toAppSettlementStatus,
   type PublicAdvance,
   type PublicEstate,
   type PublicSettlement,
   settlementGross,
+  settlementToPublic,
 } from './estate-map';
 import { EstateOwnerEntity } from './estate-owner.entity';
 import { EstateEntity } from './estate.entity';
@@ -344,7 +344,7 @@ export class EstatesService {
         !generated.has(s.id),
     );
     return settlements.map((s) => {
-      const out = this.toPublicSettlement(s);
+      const out = settlementToPublic(s);
       // a generated settlement carries its own calculation (Settlement-Addendum)
       if (s.calculation != null) {
         out.transport = generatedTransportLine(s);
@@ -418,18 +418,20 @@ export class EstatesService {
   async registerForOwner(userId: number, dto: RegisterOwnedEstateDto) {
     const owner = await this.ownerRepo.findOneBy({ userId });
     if (!owner) throw new NotFoundException('Estate owner profile not found.');
-    const saved = await this.estateRepo.save(this.estateRepo.create({
-      ownerId: owner.id,
-      name: dto.name.trim(),
-      address: dto.address.trim(),
-      location: dto.address.trim(),
-      areaAcres: String(dto.areaAcres),
-      routeId: null,
-      routeName: null,
-      paymentMethod: 'cash',
-      lastUpdatedBy: owner.name,
-      lastUpdatedOn: new Date(),
-    }));
+    const saved = await this.estateRepo.save(
+      this.estateRepo.create({
+        ownerId: owner.id,
+        name: dto.name.trim(),
+        address: dto.address.trim(),
+        location: dto.address.trim(),
+        areaAcres: String(dto.areaAcres),
+        routeId: null,
+        routeName: null,
+        paymentMethod: 'cash',
+        lastUpdatedBy: owner.name,
+        lastUpdatedOn: new Date(),
+      }),
+    );
     return { id: saved.id, name: saved.name, location: saved.location };
   }
 
@@ -527,38 +529,6 @@ export class EstatesService {
       dateIssued: entity.dateIssued,
       issuedBy: entity.issuedBy,
       status: toAppAdvanceStatus(entity.status),
-    };
-  }
-
-  private toPublicSettlement(entity: SettlementEntity): PublicSettlement {
-    return {
-      id: entity.id,
-      estateId: formatEstateId(entity.estateId),
-      estateName: entity.estateName,
-      period: entity.period,
-      superKg: Number(entity.superKg),
-      normalKg: Number(entity.normalKg),
-      superRate: Number(entity.superRate),
-      normalRate: Number(entity.normalRate),
-      transportCost: Number(entity.transportCost),
-      fertilizerDeduction: Number(entity.fertilizerDeduction),
-      advanceDeduction: Number(entity.advanceDeduction),
-      adjustment: Number(entity.adjustmentAmount ?? 0),
-      ...(entity.grossAmount != null
-        ? { grossAmount: Number(entity.grossAmount) }
-        : {}),
-      generated: entity.calculation != null || undefined,
-      legacyReason: entity.legacyReason ?? undefined,
-      excludedReason: entity.excludedReason ?? undefined,
-      payoutMethod: entity.payoutMethod ?? undefined,
-      status: toAppSettlementStatus(entity.status),
-      selfDelivery: entity.selfDelivery,
-      missingBank: entity.missingBank || undefined,
-      processedBy: entity.processedBy ?? undefined,
-      processedOn: entity.processedOn
-        ? entity.processedOn.toISOString()
-        : undefined,
-      transport: null,
     };
   }
 
