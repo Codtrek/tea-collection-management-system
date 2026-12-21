@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Loader2, Waypoints } from 'lucide-react'
@@ -69,10 +70,13 @@ export function AgentRoutesCardView({
   today: string
   onRetry?: () => void
 }) {
+  const titleId = useId()
   return (
-    <Card className="p-5">
+    <Card className="p-5" role="region" aria-labelledby={titleId}>
       <CardHeader className="mb-3">
-        <CardTitle className="text-base">Current routes</CardTitle>
+        <CardTitle id={titleId} className="text-base">
+          Current routes
+        </CardTitle>
         {canAssign && (
           <Link to="/routes" className={buttonClasses({ variant: 'secondary', size: 'sm' })}>
             Assign route
