@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -36,6 +37,7 @@ import {
   RouteMapService,
 } from './route-map.service';
 import {
+  type MovePreview,
   type PendingStopChange,
   type RoutesActor,
   type StopChangeResult,
@@ -110,6 +112,34 @@ export class RoutesController {
     @Param('id', ParseIntPipe) id: number,
   ): Promise<RouteMap> {
     return this.map.mapData(await actorOf(this.users, req), id);
+  }
+
+  /** Read-only: what would follow these estates if they moved here (the move confirmation). */
+  @RequirePermission('routes')
+  @Get(':id/move-preview')
+  async movePreview(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('estateIds') estateIds?: string,
+  ): Promise<MovePreview> {
+    const ids = (estateIds ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (
+      ids.length === 0 ||
+      ids.length > 100 ||
+      ids.some((x) => !/^\d+$/.test(x))
+    ) {
+      throw new BadRequestException(
+        'estateIds is a comma-separated list of 1–100 estate ids.',
+      );
+    }
+    return this.stops.previewMoves(
+      await actorOf(this.users, req),
+      id,
+      ids.map(Number),
+    );
   }
 
   @RequirePermission('routes')

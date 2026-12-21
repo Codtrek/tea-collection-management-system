@@ -19,6 +19,7 @@ import { formatEstateId } from '../estates/estate-map';
 import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { FertilizerDeliveryEntity } from '../fertilizer/fertilizer-delivery.entity';
+import { formatRequestId } from '../fertilizer/fertilizer-map';
 import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
 import { whatMovesWith, withAgentRefusal } from './estate-move';
 import { RoutePendingStopChangeEntity } from './route-pending-stop-change.entity';
@@ -59,6 +60,38 @@ export interface StopChangeResult {
   }[];
   removed: number;
   reordered: boolean;
+}
+
+/** What the editor's "Move it here?" confirmation shows (read-only; see `previewMoves`). */
+export interface MovePreview {
+  routeId: number;
+  /** the first day on the new route: today, or tomorrow once collection has started */
+  effectiveDate: string;
+  /** the new route's first collection day from `effectiveDate` (holidays and overrides counted) */
+  ownerNextCollectionDay: string | null;
+  estates: {
+    estateId: number;
+    estateNo: string;
+    name: string;
+    fromRoute: { id: number; code: string; name: string };
+    records: { recordId: string; date: string; status: string }[];
+    fertilizerRequests: {
+      requestId: string;
+      item: string;
+      qtyKg: number;
+      status: string;
+    }[];
+    deliveries: {
+      deliveryId: number;
+      requestId: string;
+      item: string;
+      qtyKg: number;
+      scheduledDate: string;
+      newDate: string;
+    }[];
+    /** set when fertilizer is with an agent: the move would be refused with this text */
+    blocked: string | null;
+  }[];
 }
 
 export interface PendingStopChange {
@@ -242,6 +275,119 @@ export class RouteStopChangeService {
       routes,
     });
     return result;
+  }
+
+  /**
+   * What would follow each estate in `estateIds` that is now on another of the factory's
+   * routes, if it moved to `routeId`. The same function decides it as the real move
+   * (`whatMovesWith`). Reads only: nothing is written and nothing is audited.
+   */
+  async previewMoves(
+    actor: RoutesActor,
+    routeId: number,
+    estateIds: number[],
+    now: Date = new Date(),
+  ): Promise<MovePreview> {
+    const factoryId = actorFactoryId(actor);
+    const m = this.db;
+    const route = await this.factoryRoute(m, factoryId, routeId);
+    if (route.status === 'archived') {
+      throw new ConflictException(
+        `${label(route)} is archived. Restore it before changing its stops.`,
+      );
+    }
+    const ids = [...new Set(estateIds.map(Number))];
+    if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+      throw new BadRequestException('The list holds an unknown estate.');
+    }
+    const estates = ids.length
+      ? await m.getRepository(EstateEntity).find({ where: { id: In(ids) } })
+      : [];
+    const missing = ids.find((id) => !estates.some((e) => e.id === id));
+    if (missing !== undefined) {
+      throw new NotFoundException(`No estate ${formatEstateId(missing)}.`);
+    }
+    const routes = await this.routesById(m, factoryId);
+    await this.assertOwnSuppliers(m, factoryId, routes, estates);
+
+    const moving = ids
+      .map((id) => estates.find((e) => e.id === id)!)
+      .filter((e) => e.routeId !== null && e.routeId !== route.id);
+    const today = localDate(now);
+    let started = false;
+    for (const id of [route.id, ...new Set(moving.map((e) => e.routeId!))]) {
+      if (await this.load.hasCollectionStarted(id, today)) started = true;
+    }
+    const effective = effectiveDate(today, started);
+
+    const out: MovePreview['estates'] = [];
+    for (const e of moving) {
+      const from = routes.get(e.routeId!)!;
+      const plan = await whatMovesWith(m, this.schedule, {
+        estateId: e.id,
+        factoryId,
+        fromRouteId: from.id,
+        toRouteId: route.id,
+        effective,
+      });
+      const requestIds = [
+        ...new Set([
+          ...plan.requests.map((q) => q.id),
+          ...plan.deliveries.map((d) => d.row.requestId),
+        ]),
+      ];
+      const requests = requestIds.length
+        ? await m
+            .getRepository(FertilizerRequestEntity)
+            .find({ where: { id: In(requestIds) } })
+        : [];
+      const req = new Map(requests.map((q) => [q.id, q]));
+      const qty = (q: FertilizerRequestEntity | undefined) =>
+        Number(q?.approvedQtyKg ?? q?.quantityKg ?? 0);
+      const reqNo = (id: number) => {
+        const q = req.get(id);
+        return q?.createdAt ? formatRequestId(id, q.createdAt) : `#${id}`;
+      };
+      out.push({
+        estateId: e.id,
+        estateNo: formatEstateId(e.id),
+        name: e.name,
+        fromRoute: { id: from.id, code: from.code, name: label(from) },
+        records: plan.records
+          .map((r) => ({
+            recordId: r.id,
+            date: r.collectionDate,
+            status: r.status,
+          }))
+          .sort((a, b) => a.date.localeCompare(b.date)),
+        fertilizerRequests: plan.requests.map((q) => ({
+          requestId: reqNo(q.id),
+          item: req.get(q.id)?.item ?? q.item,
+          qtyKg: qty(req.get(q.id) ?? q),
+          status: q.status,
+        })),
+        deliveries: plan.deliveries.map(({ row, newDate }) => ({
+          deliveryId: row.id,
+          requestId: reqNo(row.requestId),
+          item: req.get(row.requestId)?.item ?? 'Fertilizer',
+          qtyKg: qty(req.get(row.requestId)),
+          scheduledDate: row.scheduledDate,
+          newDate,
+        })),
+        blocked: await withAgentRefusal(m, [toStop(e)]),
+      });
+    }
+    return {
+      routeId: route.id,
+      effectiveDate: effective,
+      ownerNextCollectionDay: (await this.schedule.isScheduled(
+        route.id,
+        effective,
+      ))
+        ? effective
+        : await this.schedule.nextCollectionDay(route.id, effective),
+      estates: out,
+    };
   }
 
   /** The stop change waiting on a route, if any. */
