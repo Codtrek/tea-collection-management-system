@@ -1620,8 +1620,28 @@ Factories manage their own routes: details, days, ordered stops, one primary age
   - Settlements keep the route they were settled on (frozen at processing; pending rows follow the estate).
   - Approval options, approval and `assignRoute` skip archived routes.
   - `dispatch/dispatch-regression.spec.ts` pins the rest of Dispatch: change it only for an intended behaviour change, in its own commit.
-- **Permission `routes`:** GETs need view, writes need edit. Defaults: Administrator approve, Manager approve, Officer view. The portal ignores the key until PR B adds it to the catalog. The Dispatch weekly-pattern endpoint stays on `dispatch` approve until PR B.
+- **Permission `routes`:** GETs need view, writes need edit. Defaults: Administrator approve, Manager approve, Officer view. PR B adds the key to the portal's catalog. The Dispatch weekly-pattern endpoint stays on `dispatch` approve: moving it is a backend change nobody has approved, so PR B leaves it.
 - **Known, not caused by this work:** `npm run seed:demo:today` fails with "Could not build today's scenario…" on dev too.
+
+## Routes management, portal (2026-12-21, `feat/routes-portal`, PR B stage 1; `docs/specs/Routes-Addendum.md` §7–8)
+
+Branched from `feat/routes-management` (PR A, not merged yet). Rebase onto dev once PR A merges. Stage 2 (the agent profile's "Current routes" card and "Routes" tab) waits for #148.
+
+- **Two read-only backend endpoints, approved by the user for PR B:**
+  - `GET /routes/:id/move-preview`:
+    - `route-management/estate-move.ts` (`whatMovesWith`, `withAgentRefusal`) is the **one** place that decides what moves with an estate. `followEstate` and `previewMoves` both call it; don't copy its filters.
+    - A spec checks that preview = move row for row, and that the preview writes nothing (no audit).
+  - `GET /routes/agents`:
+    - Active Tea Collecting Agents of the caller's factory only: id, employee number, name and their current routes. No NIC, phone, address or bank fields.
+    - Needs `routes` view only. It's declared before `:id` in the controller.
+- **Portal code lives in `admin/src/features/routes/`.** Pure logic sits in `.ts` files (`route-logic`, `route-list`, `draft`, `stop-list-logic`, `move-confirm`, `agent-step`, `editor-logic`, `archive`) so vitest can test it without a DOM; components are tested through `test-render.tsx` (`renderToStaticMarkup` plus a localStorage stub).
+- **The wizard saves details first:** a new route is created on step 1, then edited like any other route, and Edit on an empty route opens at Estates. The editor's step is in `?step=`, the detail page's tab in `?tab=`, both derived on every render.
+- **Moves and archiving:**
+  - Move confirmations come from the preview endpoint; several move reasons are joined with "; ".
+  - Archive blockers come only from the server's `ROUTE_ARCHIVE_BLOCKED` 409. `ApiError` now carries the parsed `body` for this.
+- **Dropped:** no "Unassigned estates" indicator (the DB CHECK covers it).
+- **E2E:** `admin/e2e/routes.spec.ts` (journey plus view-only), on a throwaway DB with the backend on 3099.
+- **Known e2e failures, not from this branch:** `/admin/...` e2e pages 502 because `vite.config.ts` proxies `/admin` to :3001 (commit e2d3418).
 
 ## System Settings Part 2, PR 1: sessions and temporary passwords (2026-12-22, `feat/system-settings-2`, migration 1794400039000)
 
