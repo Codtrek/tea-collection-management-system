@@ -19,8 +19,8 @@ import { formatEstateId } from '../estates/estate-map';
 import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { FertilizerDeliveryEntity } from '../fertilizer/fertilizer-delivery.entity';
-import { CANCELLABLE, WITH_AGENT } from '../fertilizer/fertilizer-flow';
 import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
+import { whatMovesWith, withAgentRefusal } from './estate-move';
 import { RoutePendingStopChangeEntity } from './route-pending-stop-change.entity';
 import {
   effectiveDate,
@@ -71,13 +71,6 @@ export interface PendingStopChange {
   /** Other routes the same change touches (an estate moving from them). */
   otherRouteIds: number[];
 }
-
-/** Uncollected: still to be picked up, so it follows the estate to its new route. */
-const UNCOLLECTED: CollectionRecordEntity['status'][] = [
-  'submitted',
-  'approved',
-  'agent_assigned',
-];
 
 /** Above any real stop number: phase 1 of a renumber parks stops here (see `applyLists`). */
 const PARK = 100_000;
@@ -498,7 +491,7 @@ export class RouteStopChangeService {
     for (const a of audits) await this.audit.record(ctx.actor, a);
   }
 
-  /** What follows a moved estate to its new route. Finished history stays where it was. */
+  /** Write what `whatMovesWith` says follows a moved estate (the preview shows the same list). */
   private async followEstate(
     m: EntityManager,
     factoryId: number,
@@ -509,53 +502,30 @@ export class RouteStopChangeService {
   ): Promise<void> {
     const to = estate.routeId!;
     const toName = label(routes.get(to)!);
-
-    const links = await m.getRepository(EstateMembershipEntity).find({
-      where: { estateId: estate.id, factoryId },
+    const plan = await whatMovesWith(m, this.schedule, {
+      estateId: estate.id,
+      factoryId,
+      fromRouteId: from,
+      toRouteId: to,
+      effective,
     });
-    for (const l of links) {
-      if (l.status !== 'approved' && l.status !== 'suspended') continue;
+    for (const l of plan.links) {
       l.routeId = to;
       await m.getRepository(EstateMembershipEntity).save(l);
     }
-
-    const records = await m.getRepository(CollectionRecordEntity).find({
-      where: { estateId: estate.id, routeId: from },
-    });
-    for (const r of records) {
-      if (!UNCOLLECTED.includes(r.status) || r.collectionDate < effective)
-        continue;
+    for (const r of plan.records) {
       r.routeId = to;
       r.routeName = toName;
       await m.getRepository(CollectionRecordEntity).save(r);
     }
-
-    const requests = await m.getRepository(FertilizerRequestEntity).find({
-      where: { estateId: estate.id, routeId: from },
-    });
-    for (const q of requests) {
-      if (!CANCELLABLE.includes(q.status)) continue;
+    for (const q of plan.requests) {
       q.routeId = to;
       await m.getRepository(FertilizerRequestEntity).save(q);
     }
-    const deliveries = await m.getRepository(FertilizerDeliveryEntity).find({
-      where: { estateId: estate.id, routeId: from },
-    });
-    for (const d of deliveries) {
-      if (
-        d.cancelledAt !== null ||
-        d.outcome !== null ||
-        d.handoverAt !== null ||
-        d.pickupAgentId !== null
-      ) {
-        continue;
-      }
-      d.routeId = to;
-      const day = d.scheduledDate < effective ? effective : d.scheduledDate;
-      d.scheduledDate = (await this.schedule.isScheduled(to, day))
-        ? day
-        : ((await this.schedule.nextCollectionDay(to, day)) ?? day);
-      await m.getRepository(FertilizerDeliveryEntity).save(d);
+    for (const { row, newDate } of plan.deliveries) {
+      row.routeId = to;
+      row.scheduledDate = newDate;
+      await m.getRepository(FertilizerDeliveryEntity).save(row);
     }
   }
 
@@ -720,23 +690,8 @@ export class RouteStopChangeService {
     m: EntityManager,
     moving: StopEstate[],
   ): Promise<void> {
-    if (moving.length === 0) return;
-    const requests = await m.getRepository(FertilizerRequestEntity).find({
-      where: { estateId: In(moving.map((e) => e.id)) },
-    });
-    for (const e of moving) {
-      const out = requests.find(
-        (q) =>
-          q.estateId === e.id &&
-          q.routeId === e.routeId &&
-          WITH_AGENT.includes(q.status),
-      );
-      if (out) {
-        throw new ConflictException(
-          `${e.name} has fertilizer with an agent (${out.status}). Move it after that delivery.`,
-        );
-      }
-    }
+    const refusal = await withAgentRefusal(m, moving);
+    if (refusal) throw new ConflictException(refusal);
   }
 
   private async assertNoPending(
