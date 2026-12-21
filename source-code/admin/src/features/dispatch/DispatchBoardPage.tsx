@@ -65,7 +65,8 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hou
   and how fresh their last location is. Right: a map of pins + route lines. Positions are
   LAST KNOWN fixes from agents' phones during a shift — the page says how old they are and
   refreshes every 30 s; it never claims to be live. Permissions are data-driven: view = see
-  the board · edit = mark absent / send cover / reassign for today · approve = permanent change.
+  the board · edit = mark absent / send cover / reassign for today. A permanent change of agent
+  and the weekly days need routes: edit instead.
   Routes run on scheduled dates (Route-Schedule-Addendum): a date picker shows another day's
   plan; absence, covers and reassignment stay today-only, so those actions only show for today.
 */
@@ -74,7 +75,8 @@ export function DispatchBoardPage() {
   const { toast } = useToast()
   const { can } = useAuth()
   const canEdit = can('dispatch', 'edit')
-  const canApprove = can('dispatch', 'approve')
+  // a route's weekly days and its permanent agent are Routes decisions (Routes-Addendum §7)
+  const canChangeRoutes = can('routes', 'edit')
   const navigate = useNavigate()
   // an agent's history lives on their Employee page, which needs both employee and collection access
   const canSeeHistory = can('employees', 'view') && can('collection', 'view')
@@ -428,7 +430,7 @@ export function DispatchBoardPage() {
               board={data}
               routeId={dialog.routeId}
               agentId={dialog.agent?.agentId ?? null}
-              canApprove={canApprove}
+              canChangeRoutes={canChangeRoutes}
               onClose={() => setDialog(null)}
             />
           )}
@@ -447,7 +449,7 @@ export function DispatchBoardPage() {
               routes={data.routes}
               initialRouteId={dialog.routeId}
               canEdit={canEdit}
-              canApprove={canApprove}
+              canChangeRoutes={canChangeRoutes}
               onClose={() => setDialog(null)}
             />
           )}

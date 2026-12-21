@@ -39,7 +39,7 @@ export const PERMISSION_CATALOG: PermissionKeyInfo[] = [
     key: 'dispatch',
     section: 'Operations',
     label: 'Agent dispatch',
-    description: 'See the board; Edit covers absences and today-only changes; Approve changes routes permanently.',
+    description: 'See the board; Edit covers absences, cover, today-only reassignment and single collection dates. A route’s days and permanent agent need Collection routes: Edit.',
   },
   {
     key: 'routes',
