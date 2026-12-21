@@ -16,6 +16,7 @@ import { ApiError } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { cancelPendingChange, getRoute, getRouteChanges, getRouteMap, restoreRoute } from '@/services/routes'
 import { ArchiveRouteModal } from './ArchiveRouteModal'
+import { ASSIGNMENT_STATUS_LABEL, assignmentEnd, assignmentType } from './assignment-labels'
 import { RouteMapPanel } from './RouteMapPanel'
 import { formatDays } from './route-logic'
 import type { RouteAssignment, RouteAuditEntry, RouteDetail, RouteStop } from './types'
@@ -37,7 +38,8 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-export function RouteOverview({ route }: { route: RouteDetail }) {
+/** `linkPeople`: agents' names open their employee profile (needs employees = View). */
+export function RouteOverview({ route, linkPeople = false }: { route: RouteDetail; linkPeople?: boolean }) {
   return (
     <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <Field label="Code">{route.code}</Field>
@@ -46,9 +48,13 @@ export function RouteOverview({ route }: { route: RouteDetail }) {
       <Field label="Primary agent">
         {route.agent ? (
           <>
-            <Link to={`/employees/${route.agent.employeeId}`} className="text-primary hover:underline">
-              {route.agent.name}
-            </Link>{' '}
+            {linkPeople ? (
+              <Link to={`/employees/${route.agent.employeeId}`} className="text-primary hover:underline">
+                {route.agent.name}
+              </Link>
+            ) : (
+              route.agent.name
+            )}{' '}
             <span className="text-text-muted">since {formatDate(route.agent.since)}</span>
           </>
         ) : (
@@ -101,21 +107,13 @@ const stopColumns: Column<RouteStop>[] = [
   },
 ]
 
-const ASSIGNMENT_LABEL: Record<RouteAssignment['status'], string> = {
-  PENDING: 'Waiting for the agent',
-  ACTIVE: 'Active',
-  DECLINED: 'Declined',
-  EXPIRED: 'Expired',
-  CANCELLED: 'Cancelled',
-}
-
-const historyColumns: Column<RouteAssignment>[] = [
+const historyColumns = (linkPeople: boolean): Column<RouteAssignment>[] => [
   {
     key: 'agent',
     header: 'Agent',
     minWidth: 160,
     render: (a) =>
-      a.employeeId ? (
+      linkPeople && a.employeeId ? (
         <Link to={`/employees/${a.employeeId}`} className="text-primary hover:underline">
           {a.agentName}
         </Link>
@@ -123,10 +121,17 @@ const historyColumns: Column<RouteAssignment>[] = [
         a.agentName
       ),
   },
-  { key: 'type', header: 'As', render: (a) => (a.type === 'PERMANENT' ? 'Primary' : 'Cover') },
+  { key: 'type', header: 'As', render: (a) => assignmentType(a) },
   { key: 'from', header: 'From', render: (a) => formatDate(a.validFrom) },
-  { key: 'to', header: 'To', render: (a) => (a.validTo ? formatDate(a.validTo) : <span className="text-text-muted">Open</span>) },
-  { key: 'status', header: 'Status', render: (a) => ASSIGNMENT_LABEL[a.status] },
+  {
+    key: 'to',
+    header: 'To',
+    render: (a) => {
+      const end = assignmentEnd(a)
+      return 'date' in end ? formatDate(end.date) : <span className="text-text-muted">{end.label}</span>
+    },
+  },
+  { key: 'status', header: 'Status', render: (a) => ASSIGNMENT_STATUS_LABEL[a.status] },
   { key: 'by', header: 'By', render: (a) => a.createdBy },
   { key: 'reason', header: 'Reason', minWidth: 200, render: (a) => a.reason ?? <span className="text-text-muted">None given</span> },
 ]
@@ -188,6 +193,7 @@ export function RouteDetailPage() {
   const id = Number(useParams().id)
   const { can } = useAuth()
   const canEdit = can('routes', 'edit')
+  const linkPeople = can('employees', 'view')
   const qc = useQueryClient()
   const { toast } = useToast()
   const [params, setParams] = useSearchParams()
@@ -310,7 +316,7 @@ export function RouteDetailPage() {
           </div>
         }
         tabs={[
-          { id: 'overview', label: 'Overview', content: <RouteOverview route={r} /> },
+          { id: 'overview', label: 'Overview', content: <RouteOverview route={r} linkPeople={linkPeople} /> },
           { id: 'map', label: 'Map', content: <MapTab route={r} /> },
           {
             id: 'estates',
@@ -335,7 +341,7 @@ export function RouteDetailPage() {
             label: 'Agent history',
             content: (
               <DataTable
-                columns={historyColumns}
+                columns={historyColumns(linkPeople)}
                 rows={r.history}
                 rowKey={(a) => String(a.id)}
                 valign="top"

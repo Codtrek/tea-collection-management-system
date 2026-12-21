@@ -59,6 +59,17 @@ export interface RouteAssignment {
   reason: string | null
 }
 
+/** GET /employees/:id/route-assignments: an agent's routes now, any cover today, and the history. */
+export interface AgentRoutes {
+  agentId: number
+  /** the routes he is the primary agent of; `since` is the start of the current assignment */
+  current: (RouteRow & { since: string })[]
+  coveringToday: { routeId: number; routeName: string; routeCode: string } | null
+  /** newest first, one page */
+  history: RouteAssignment[]
+  total: number
+}
+
 export interface PendingStopChange {
   routeId: number
   effectiveDate: string

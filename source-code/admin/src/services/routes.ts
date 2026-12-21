@@ -1,5 +1,6 @@
 import { apiFetch } from '@/lib/api'
 import type {
+  AgentRoutes,
   EditorAgent,
   MovePreview,
   PendingStopChange,
@@ -34,6 +35,11 @@ export const getRouteMap = (id: number) => apiFetch<RouteMap>(`/routes/${id}/map
 export const getRouteChanges = (id: number) => apiFetch<RouteAuditEntry[]>(`/routes/${id}/changes`)
 export const getPendingChange = (id: number) => apiFetch<PendingStopChange | null>(`/routes/${id}/pending-change`)
 export const getEditorAgents = () => apiFetch<EditorAgent[]>('/routes/agents')
+
+/** An agent's routes for his employee profile (needs employees = View and routes = View). */
+export function getAgentRoutes(employeeId: string, page = 1, pageSize = 25): Promise<AgentRoutes> {
+  return apiFetch<AgentRoutes>(`/employees/${encodeURIComponent(employeeId)}/route-assignments?page=${page}&pageSize=${pageSize}`)
+}
 
 /** The factory's next free "R<n>", which the New route form prefills (routes: edit). */
 export const getNextRouteCode = () => apiFetch<{ code: string }>('/routes/next-code')
