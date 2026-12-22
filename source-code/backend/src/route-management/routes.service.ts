@@ -32,6 +32,12 @@ import {
   ROUTE_CODE_PATTERN,
 } from './route-code';
 import { RoutePendingStopChangeEntity } from './route-pending-stop-change.entity';
+import {
+  type AssignmentEnd,
+  howEnded,
+  removalOf,
+  UNASSIGNED_ACTION,
+} from './assignment-ends';
 import { archiveBlockers } from './route-rules';
 import {
   type PendingStopChange,
@@ -92,6 +98,8 @@ export interface PublicRouteAssignment {
   validTo: string | null;
   createdBy: string;
   reason: string | null;
+  /** How an ended primary ended (the agent's history only; Routes-Addendum §8). */
+  endedBy?: AssignmentEnd | null;
 }
 
 export interface PublicRouteDetail extends PublicRouteRow {
@@ -302,9 +310,30 @@ export class RoutesService {
       (a) =>
         a.type === 'COVER' && a.status === 'ACTIVE' && windowIncludes(a, today),
     );
-    const history = (await this.toAssignments(mine, routes)).sort(
-      (a, b) => b.validFrom.localeCompare(a.validFrom) || b.id - a.id,
-    );
+    const heldIds = [...new Set(mine.map((a) => a.routeId))];
+    const [routeRows, removals] = await Promise.all([
+      heldIds.length
+        ? this.assignments.find({ where: { routeId: In(heldIds) } })
+        : Promise.resolve([]),
+      this.audit.forRecords(
+        heldIds.map((id) => `/routes/${id}`),
+        UNASSIGNED_ACTION,
+      ),
+    ]);
+    const names = await this.directory.names();
+    const nameOf = (id: number) => names.get(id) ?? `Agent ${id}`;
+    const ends = removals.map(removalOf);
+    const history = (await this.toAssignments(mine, routes))
+      .map((h) => ({
+        ...h,
+        endedBy: howEnded(
+          mine.find((a) => a.id === h.id)!,
+          routeRows.filter((a) => a.routeId === h.routeId),
+          ends,
+          nameOf,
+        ),
+      }))
+      .sort((a, b) => b.validFrom.localeCompare(a.validFrom) || b.id - a.id);
     const size = Math.min(Math.max(page.pageSize ?? 20, 1), 100);
     const start = (Math.max(page.page ?? 1, 1) - 1) * size;
     return {

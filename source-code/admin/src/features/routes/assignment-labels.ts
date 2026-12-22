@@ -25,3 +25,15 @@ export function assignmentEnd(a: Pick<RouteAssignment, 'status' | 'validTo'>): {
   if (a.status === 'ACTIVE') return { label: 'Current' }
   return { label: ASSIGNMENT_STATUS_LABEL[a.status] }
 }
+
+/**
+ * Why an ended primary ended, for the agent's history: "Replaced by K. Perera: <the new row's
+ * reason>", or "Ended: <the reason given when the agent was removed>". Null when nothing says
+ * (still open, a cover, or the agent stopped being an agent).
+ */
+export function endNote(a: Pick<RouteAssignment, 'endedBy'>): string | null {
+  const e = a.endedBy
+  if (!e) return null
+  if (e.kind === 'replaced') return e.reason ? `Replaced by ${e.agentName}: ${e.reason}` : `Replaced by ${e.agentName}`
+  return e.reason ? `Ended: ${e.reason}` : 'Ended'
+}

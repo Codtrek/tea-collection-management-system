@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import type { AppRole } from '../auth/role-map';
 import { AuditLogEntity } from './audit-log.entity';
@@ -118,6 +118,19 @@ export class AuditService {
   async forRecord(recordHref: string): Promise<PublicAuditEntry[]> {
     const rows = await this.auditRepo.find({
       where: { recordHref },
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((r) => this.toPublic(r));
+  }
+
+  /** One action's entries on several record pages (e.g. every route an agent held). */
+  async forRecords(
+    recordHrefs: string[],
+    action: string,
+  ): Promise<PublicAuditEntry[]> {
+    if (recordHrefs.length === 0) return [];
+    const rows = await this.auditRepo.find({
+      where: { recordHref: In(recordHrefs), action },
       order: { createdAt: 'DESC' },
     });
     return rows.map((r) => this.toPublic(r));

@@ -200,6 +200,45 @@ describe('RoutesService (Routes-Addendum)', () => {
       expect(await h.service.agentRoutes(manager, 99, {}, NOW)).toBeNull();
     });
 
+    it("the agent's history says how each route ended: replaced (the new row's reason) or removed (the audit's)", async () => {
+      const h = buildRoutesHarness();
+      h.permanent(1, 1, { validFrom: '2026-03-01' });
+      h.permanent(2, 1, { validFrom: '2026-05-01' });
+      h.pattern(1, [1]);
+      h.pattern(2, [3]);
+      await h.service.assignAgent(
+        manager,
+        1,
+        { agentId: 5, reason: 'Rotation' },
+        NOW,
+      );
+      await h.service.unassignAgent(manager, 2, 'Route split in two', NOW);
+
+      const history = (await h.service.agentRoutes(manager, 1, {}, NOW))!
+        .history;
+      const replacement = (await h.service.agentRoutes(manager, 5, {}, NOW))!
+        .history[0];
+      expect(
+        Object.fromEntries(history.map((a) => [a.routeCode, a.endedBy])),
+      ).toEqual({
+        R1: {
+          kind: 'replaced',
+          agentName: replacement.agentName,
+          reason: 'Rotation',
+        },
+        R2: { kind: 'removed', reason: 'Route split in two' },
+      });
+      // the replacement's reason is stored once, on its own row
+      expect(replacement).toMatchObject({ reason: 'Rotation', endedBy: null });
+      expect(h.audit.record).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          action: 'Unassigned route agent',
+          before: { assignmentIds: [history[0].id] },
+        }),
+      );
+    });
+
     it("never answers for another factory's agent", async () => {
       const h = buildRoutesHarness();
       h.registerAgent(6, 'Other Factory Agent');

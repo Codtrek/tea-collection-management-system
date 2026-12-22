@@ -57,7 +57,14 @@ export interface RouteAssignment {
   validTo: string | null
   createdBy: string
   reason: string | null
+  /** How an ended primary ended — sent on the agent's history only. */
+  endedBy?: AssignmentEnd | null
 }
+
+/** Replaced: the reason is the new row's. Removed: the reason given when the agent was taken off. */
+export type AssignmentEnd =
+  | { kind: 'replaced'; agentName: string; reason: string | null }
+  | { kind: 'removed'; reason: string | null }
 
 /** GET /employees/:id/route-assignments: an agent's routes now, any cover today, and the history. */
 export interface AgentRoutes {

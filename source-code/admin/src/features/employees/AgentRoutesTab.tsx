@@ -8,7 +8,7 @@ import { ErrorState } from '@/components/data/ErrorState'
 import { Button } from '@/components/ui/Button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card'
 import { factoryToday } from '@/features/dispatch/status'
-import { assignmentEnd, assignmentType } from '@/features/routes/assignment-labels'
+import { assignmentEnd, assignmentType, endNote } from '@/features/routes/assignment-labels'
 import type { AgentRoutes, RouteAssignment } from '@/features/routes/types'
 import { formatDate } from '@/lib/format'
 import { getAgentRoutes } from '@/services/routes'
@@ -29,13 +29,20 @@ const columns: Column<RouteAssignment>[] = [
     ),
   },
   { key: 'type', header: 'Type', render: (a) => assignmentType(a) },
-  { key: 'from', header: 'From', render: (a) => <span className="tabular-nums">{formatDate(a.validFrom)}</span> },
+  { key: 'from', header: 'From', render: (a) => <span className="tabular-nums whitespace-nowrap">{formatDate(a.validFrom)}</span> },
   {
     key: 'to',
     header: 'To',
+    minWidth: 160,
     render: (a) => {
       const end = assignmentEnd(a)
-      return 'date' in end ? <span className="tabular-nums">{formatDate(end.date)}</span> : <span className="text-text-muted">{end.label}</span>
+      const note = endNote(a)
+      return (
+        <div className="flex flex-col gap-0.5">
+          {'date' in end ? <span className="tabular-nums whitespace-nowrap">{formatDate(end.date)}</span> : <span className="text-text-muted">{end.label}</span>}
+          {note && <span className="text-xs text-text-muted">{note}</span>}
+        </div>
+      )
     },
   },
   { key: 'by', header: 'Assigned by', render: (a) => a.createdBy },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { htmlOf, textOf } from '@/features/routes/test-render'
-import { assignmentEnd } from '@/features/routes/assignment-labels'
+import { assignmentEnd, endNote } from '@/features/routes/assignment-labels'
 import type { AgentRoutes, RouteAssignment } from '@/features/routes/types'
 import { resolveEmployeeTab } from './links'
 import { ROUTES_TAB, showAgentRoutes, sinceLabel } from './agent-routes'
@@ -120,6 +120,34 @@ describe('agent profile: Routes tab', () => {
     expect(assignmentEnd({ status: 'ACTIVE', validTo: null })).toEqual({ label: 'Current' })
     expect(assignmentEnd({ status: 'ACTIVE', validTo: '2026-12-21' })).toEqual({ date: '2026-12-21' })
     expect(assignmentEnd({ status: 'CANCELLED', validTo: null })).toEqual({ label: 'Cancelled' })
+  })
+
+  it('an ended row says how it ended: replaced (the new row\'s reason) or removed (the reason given)', () => {
+    expect(endNote({ endedBy: { kind: 'replaced', agentName: 'K. Perera', reason: 'Moved to the factory floor' } })).toBe(
+      'Replaced by K. Perera: Moved to the factory floor',
+    )
+    expect(endNote({ endedBy: { kind: 'replaced', agentName: 'K. Perera', reason: null } })).toBe('Replaced by K. Perera')
+    expect(endNote({ endedBy: { kind: 'removed', reason: 'Route archived' } })).toBe('Ended: Route archived')
+    expect(endNote({ endedBy: { kind: 'removed', reason: null } })).toBe('Ended')
+    expect(endNote({ endedBy: null })).toBeNull()
+    expect(endNote({})).toBeNull()
+  })
+
+  it('shows the end note under the end date of the ended row only', () => {
+    const history = [
+      row({ id: 2, validFrom: '2026-12-22', validTo: null }),
+      row({
+        id: 1,
+        routeCode: 'R1',
+        routeName: 'Route 1',
+        validFrom: '2026-01-05',
+        validTo: '2026-12-21',
+        endedBy: { kind: 'replaced', agentName: 'K. Perera', reason: 'Moved to the factory floor' },
+      }),
+    ]
+    const text = textOf(<AgentRoutesView data={data({ history, total: 2 })} page={1} today={TODAY} onPage={() => {}} />)
+    expect(text).toContain('21 Dec 2026 Replaced by K. Perera: Moved to the factory floor')
+    expect(text.match(/Replaced by/g)).toHaveLength(1)
   })
 
   it('says "From" only for a start after today', () => {
