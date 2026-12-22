@@ -11,6 +11,7 @@ import { APP_THROTTLERS } from './auth/throttlers';
 
 import { AuthModule } from './auth/auth.module';
 import { CollectionsModule } from './collections/collections.module';
+import { RoutesModule } from './route-management/routes.module';
 import { DispatchModule } from './dispatch/dispatch.module';
 import { EmployeesModule } from './employees/employees.module';
 import { HolidaysModule } from './holidays/holidays.module';
@@ -65,6 +66,7 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
     AdminAuthModule,
     CollectionsModule,
     DispatchModule,
+    RoutesModule,
     EstatesModule,
     EmployeesModule,
     HolidaysModule,

@@ -47,6 +47,8 @@ export interface DayStop {
   visitedAt: string | null;
   /** kg collected here (estate weight), 0 when no tea yet */
   kg: number;
+  /** the estate's place on this route (Routes-Addendum), null when it has none here */
+  stopOrder: number | null;
   tea: TeaPart[];
   fertilizer: FertilizerPart[];
 }
@@ -56,9 +58,14 @@ export interface EstateGeo {
   name: string;
   lat: number | null;
   lng: number | null;
+  /** the estate's route and its place on it */
+  routeId?: number | null;
+  stopOrder?: number | null;
 }
 
 export interface RouteDayInput {
+  /** the route these stops are on: an estate's saved stop order counts only on its own route */
+  routeId?: number;
   records: Array<{
     id: string;
     estateId: number | null;
@@ -87,11 +94,12 @@ export function collectedAtOf(
 }
 
 /**
- * Ordering (the portal has no saved stop order — the estates table only has a route):
+ * Ordering:
  *  1. done stops by the time they were visited;
- *  2. pending stops by greedy nearest-neighbour from the last done stop (or, with none done,
+ *  2. pending stops with a saved place on the route, in the route's order (Routes-Addendum);
+ *  3. other pending stops by greedy nearest-neighbour from the last stop so far (or, with none,
  *     from the westernmost pending stop) — a SUGGESTED order, and labelled so;
- *  3. stops with no coordinates last, by name.
+ *  4. stops with no coordinates last, by name.
  */
 export function orderDayStops<
   T extends {
@@ -100,19 +108,26 @@ export function orderDayStops<
     lat: number | null;
     lng: number | null;
     name: string;
+    stopOrder?: number | null;
   },
 >(stops: T[]): T[] {
   const located = (s: T) => s.lat !== null && s.lng !== null;
+  const saved = (s: T) => s.stopOrder !== null && s.stopOrder !== undefined;
   const done = stops
     .filter((s) => s.status === 'done')
     .sort((a, b) =>
       (a.visitedAt ?? '9999').localeCompare(b.visitedAt ?? '9999'),
     );
-  const pendingGeo = stops.filter((s) => s.status === 'pending' && located(s));
+  const routeOrder = stops
+    .filter((s) => s.status === 'pending' && saved(s))
+    .sort((a, b) => (a.stopOrder as number) - (b.stopOrder as number));
+  const pendingGeo = stops.filter(
+    (s) => s.status === 'pending' && !saved(s) && located(s),
+  );
   const unplaced = stops
-    .filter((s) => s.status === 'pending' && !located(s))
+    .filter((s) => s.status === 'pending' && !saved(s) && !located(s))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const lastDone = [...done].reverse().find(located);
+  const lastDone = [...done, ...routeOrder].reverse().find(located);
   const ordered: T[] = [];
   const remaining = [...pendingGeo];
   let from: { lat: number; lng: number } | null = lastDone
@@ -140,7 +155,7 @@ export function orderDayStops<
     ordered.push(pick);
     from = { lat: pick.lat as number, lng: pick.lng as number };
   }
-  return [...done, ...ordered, ...unplaced];
+  return [...done, ...routeOrder, ...ordered, ...unplaced];
 }
 
 /** Builds one route's stops for the date: one per estate, tea + fertilizer merged, ordered. */
@@ -208,6 +223,10 @@ export function buildDayStops(input: RouteDayInput): DayStop[] {
             .filter((t) => TEA_DONE.has(t.status))
             .reduce((sum, t) => sum + t.weightKg, 0) * 10,
         ) / 10,
+      stopOrder:
+        geo && input.routeId !== undefined && geo.routeId === input.routeId
+          ? (geo.stopOrder ?? null)
+          : null,
       tea: s.tea,
       fertilizer: s.fertilizer,
     };

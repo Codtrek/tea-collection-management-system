@@ -30,6 +30,7 @@ export type ModuleKey =
   | 'itemPrices'
   | 'payRates'
   | 'dispatch'
+  | 'routes'
   | 'grading'
   | 'gradingApproval'
   | 'fertilizerApproval'
@@ -61,6 +62,7 @@ export const MODULE_KEYS: ModuleKey[] = [
   'itemPrices',
   'payRates',
   'dispatch',
+  'routes',
   'grading',
   'gradingApproval',
   'fertilizerApproval',

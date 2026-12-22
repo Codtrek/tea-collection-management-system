@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { buildHarness, minutesAfter, NOW, TODAY } from './testing/harness';
+import type { EstateEntity } from '../estates/estate.entity';
 
 const ping = (
   at: Date,
@@ -160,6 +161,43 @@ describe('AgentSelfService — absence, stops', () => {
 
     const owner = await h.self.myStops(h.uid(1), NOW);
     expect(owner.stops).toEqual([]);
+  });
+
+  it('"my stops" lists a route in its saved stop order; a stop off the order keeps its place after them', async () => {
+    const h = buildHarness();
+    h.permanent(1, 1);
+    const place = (id: number, routeId: number, routeStopOrder: number) =>
+      h.estates.save({ id, routeId, routeStopOrder } as EstateEntity);
+    await place(11, 1, 2);
+    await place(12, 1, 1);
+    await place(13, 2, 1); // on another route: its order there doesn't count here
+    const a = h.record({
+      routeId: 1,
+      kg: 10,
+      status: 'approved',
+      estateId: 11,
+    });
+    const b = h.record({
+      routeId: 1,
+      kg: 10,
+      status: 'approved',
+      estateId: 13,
+    });
+    const c = h.record({
+      routeId: 1,
+      kg: 10,
+      status: 'approved',
+      estateId: 12,
+    });
+    const d = h.record({ routeId: 1, kg: 10, status: 'approved' });
+
+    const mine = await h.self.myStops(h.uid(1), NOW);
+    expect(mine.stops.filter((s) => s.hasTeaPickup).map((s) => s.id)).toEqual([
+      c.id,
+      a.id,
+      b.id,
+      d.id,
+    ]);
   });
 });
 

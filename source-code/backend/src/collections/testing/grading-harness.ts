@@ -96,6 +96,8 @@ export function makeSettlement(
     id: 'SET-2026-08-001',
     estateId: 1,
     estateName: 'Green Valley Estate',
+    routeId: null,
+    routeName: null,
     period: 'August 2026',
     superKg: '100.00',
     normalKg: '50.00',

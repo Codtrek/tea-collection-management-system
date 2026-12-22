@@ -20,10 +20,10 @@ import {
   AgentDirectoryService,
 } from './agent-directory.service';
 import { CandidateRankingService } from './candidate-ranking.service';
+import { coverSummary } from './cover-summary';
 import { DispatchNotifier } from './dispatch-notifier.service';
 import { DispatchSettingsService } from './dispatch-settings.service';
 import {
-  addDays,
   boardStatusOf,
   freshnessOf,
   localDate,
@@ -43,6 +43,7 @@ import { DayStopsService } from './day-stops.service';
 import { stopCountsOf } from './day-stops';
 import { centreOf } from './dispatch-map';
 import { RouteAssignmentEntity } from './route-assignment.entity';
+import { RouteAssignmentService } from './route-assignment.service';
 import { RouteLoadService } from './route-load.service';
 import {
   type ResolvedAgent,
@@ -97,6 +98,7 @@ export class DispatchService {
     private readonly audit: AuditService,
     private readonly schedule: RouteScheduleService,
     private readonly attendanceLink: AgentAttendanceLink,
+    private readonly assigner: RouteAssignmentService,
   ) {}
 
   /* ── Board ─────────────────────────────────────────────────────── */
@@ -594,6 +596,7 @@ export class DispatchService {
     return this.ranking.rank(routeId, localDate(now));
   }
 
+  /** An absence cover request (the agent accepts or declines) — `RouteAssignmentService`. */
   async createCoverRequest(
     input: { routeId: number; agentId: number; reason?: string },
     actor: DispatchActor,
@@ -601,87 +604,20 @@ export class DispatchService {
   ): Promise<PublicAssignment> {
     const route = await this.requireRoute(input.routeId);
     const target = await this.requireAgent(input.agentId);
-    const date = localDate(now);
-    await this.resolver.expireStale(now);
-    await this.assertScheduledToday(route, date);
-
-    const existing = (
-      await this.assignments.find({ where: { routeId: route.id } })
-    ).find(
-      (a) =>
-        a.type === 'COVER' &&
-        (a.status === 'ACTIVE' || a.status === 'PENDING') &&
-        windowIncludes(a, date),
+    return toPublicAssignment(
+      await this.assigner.requestCover(route, target, input, actor, now),
     );
-    if (existing) {
-      throw new ConflictException(
-        `${route.name ?? `Route ${route.id}`} already has a ${existing.status === 'PENDING' ? 'pending' : 'active'} cover today.`,
-      );
-    }
-
-    const eligible = (await this.ranking.rank(route.id, date)).find(
-      (c) => c.agentId === input.agentId,
-    );
-    if (!eligible) {
-      throw new ConflictException(
-        `${target.name} can't cover today — absent, finished their shift, or already covering a route (one cover per day).`,
-      );
-    }
-
-    const { coverRequestTimeoutMin } = await this.settings.get();
-    const permanent = (
-      await this.assignments.find({
-        where: { routeId: route.id, status: 'ACTIVE' },
-      })
-    ).find((a) => a.type === 'PERMANENT' && windowIncludes(a, date));
-
-    const saved = await this.assignments.save(
-      this.assignments.create({
-        routeId: route.id,
-        agentId: input.agentId,
-        type: 'COVER',
-        status: 'PENDING',
-        validFrom: date,
-        validTo: date,
-        createdBy: actor.name,
-        acceptedAt: null,
-        respondedAt: null,
-        expiresAt: new Date(now.getTime() + coverRequestTimeoutMin * 60_000),
-        reason: input.reason ?? null,
-        coversAssignmentId: permanent?.id ?? null,
-        stopScope: null,
-      }),
-    );
-
-    const stops = await this.load.stopCounts(route.id, date);
-    const summary = coverSummary(
-      route.name ?? `Route ${route.id}`,
-      stops.total,
-      eligible.coverExpectedKg,
-    );
-    await this.notifier.notifyAgent(input.agentId, {
-      type: 'cover_request',
-      title: `Cover request: ${route.name ?? `Route ${route.id}`}`,
-      body: summary,
-      referenceId: saved.id,
-      referenceType: 'route_assignments',
-    });
-    await this.audit.record(actor, {
-      action: 'Sent route cover request',
-      module: 'Dispatch',
-      record: `${route.name ?? `Route ${route.id}`} → ${target.name}`,
-      details: `${summary}${eligible.overCeiling ? ' (over the agent’s recent daily ceiling)' : ''}`,
-    });
-    return toPublicAssignment(saved);
   }
 
   /* ── Reassignment ──────────────────────────────────────────────── */
 
   /**
    * "Today only" → an immediately-active COVER; "From now on" → ends the open PERMANENT
-   * and starts a new one. Blocked once the route has started collecting today. Unlike an
+   * and starts a new one. Once the route has started collecting today, "today only" is refused
+   * and "from now on" starts tomorrow (today stays with the agent already on it). Unlike an
    * absence cover, an officer's reassignment is an instruction, not a request — it takes
-   * effect at once and the agent is notified (`route_reassigned`).
+   * effect at once and the agent is notified (`route_reassigned`). The rules and the writes
+   * live in `RouteAssignmentService`, shared with the Routes module.
    */
   async reassign(
     routeId: number,
@@ -691,172 +627,16 @@ export class DispatchService {
   ): Promise<PublicAssignment> {
     const route = await this.requireRoute(routeId);
     const target = await this.requireAgent(input.agentId);
-    const date = localDate(now);
-    const routeLabel = route.name ?? `Route ${route.id}`;
-
-    if (await this.load.hasCollectionStarted(route.id, date)) {
-      throw new ConflictException(
-        `${routeLabel} has already started collecting today — reassigning it mid-route would orphan the stops already done. Try again tomorrow, or arrange a cover for the remaining stops.`,
-      );
-    }
-    if (!target.isAvailable) {
-      throw new ConflictException(
-        `${target.name} is not available for assignments.`,
-      );
-    }
-    const day = await this.dayStatus.findOne({
-      where: { agentId: target.agentId, day: date },
-    });
-    if (day?.status === 'ABSENT') {
-      throw new ConflictException(`${target.name} is marked absent today.`);
-    }
-
-    const rows = await this.assignments.find({ where: { routeId: route.id } });
-    const live = rows.filter(
-      (a) =>
-        (a.status === 'ACTIVE' || a.status === 'PENDING') &&
-        windowIncludes(a, date),
-    );
-    const currentPermanent = live.find(
-      (a) => a.type === 'PERMANENT' && a.status === 'ACTIVE',
-    );
-
-    if (input.scope === 'today') {
-      await this.assertScheduledToday(route, date);
-      const current = await this.resolver.getAgentForRoute(route.id, date);
-      if (current?.agentId === target.agentId) {
-        throw new ConflictException(
-          `${target.name} already handles ${routeLabel} today.`,
-        );
-      }
-      // one cover per agent per day
-      const others = await this.assignments.find({
-        where: { agentId: target.agentId },
-      });
-      if (
-        others.some(
-          (a) =>
-            a.type === 'COVER' &&
-            (a.status === 'ACTIVE' || a.status === 'PENDING') &&
-            windowIncludes(a, date),
-        )
-      ) {
-        throw new ConflictException(
-          `${target.name} already covers a route today (one cover per day).`,
-        );
-      }
-      for (const c of live.filter((a) => a.type === 'COVER')) {
-        c.status = 'CANCELLED';
-        c.respondedAt = now;
-        c.reason = `${c.reason ? `${c.reason} · ` : ''}Replaced by an officer reassignment`;
-        await this.assignments.save(c);
-      }
-      const saved = await this.assignments.save(
-        this.assignments.create({
-          routeId: route.id,
-          agentId: target.agentId,
-          type: 'COVER',
-          status: 'ACTIVE',
-          validFrom: date,
-          validTo: date,
-          createdBy: actor.name,
-          acceptedAt: now,
-          respondedAt: now,
-          expiresAt: null,
-          reason: 'Reassigned for today only',
-          coversAssignmentId: currentPermanent?.id ?? null,
-          stopScope: null,
-        }),
-      );
-      await this.notifier.notifyAgent(target.agentId, {
-        type: 'route_reassigned',
-        title: `${routeLabel} is yours today`,
-        body: `${actor.name} assigned you ${routeLabel} for today.`,
-        referenceId: saved.id,
-        referenceType: 'route_assignments',
-      });
-      await this.audit.record(actor, {
-        action: 'Reassigned route (today only)',
-        module: 'Dispatch',
-        record: `${routeLabel} → ${target.name}`,
-      });
-      return toPublicAssignment(saved);
-    }
-
-    // scope === 'permanent'
-    if (currentPermanent?.agentId === target.agentId) {
-      throw new ConflictException(`${target.name} already owns ${routeLabel}.`);
-    }
-    // One agent may hold several routes, but runs only one per date (Route-Schedule-Addendum §4).
-    const clash = await this.schedule.agentClash(
-      target.agentId,
-      route.id,
-      date,
-      { assumeHolds: true },
-    );
-    if (clash) {
-      const other = await this.routes.findOne({
-        where: { id: clash.otherRouteId },
-      });
-      throw new ConflictException(
-        `${target.name} already runs ${other?.name ?? `Route ${clash.otherRouteId}`} on ${clash.date}, the same day as ${routeLabel}. Change one of the two schedules first.`,
-      );
-    }
-
-    if (currentPermanent) {
-      if (currentPermanent.validFrom >= date) {
-        currentPermanent.status = 'CANCELLED';
-      } else {
-        currentPermanent.validTo = addDays(date, -1);
-      }
-      currentPermanent.respondedAt = now;
-      await this.assignments.save(currentPermanent);
-    }
-    // covers that were standing in for the old owner no longer apply
-    for (const c of live.filter((a) => a.type === 'COVER')) {
-      c.status = 'CANCELLED';
-      c.respondedAt = now;
-      c.reason = `${c.reason ? `${c.reason} · ` : ''}Route permanently reassigned`;
-      await this.assignments.save(c);
-    }
-    const saved = await this.assignments.save(
-      this.assignments.create({
-        routeId: route.id,
-        agentId: target.agentId,
-        type: 'PERMANENT',
-        status: 'ACTIVE',
-        validFrom: date,
-        validTo: null,
-        createdBy: actor.name,
-        acceptedAt: now,
-        respondedAt: now,
-        expiresAt: null,
-        reason: 'Permanent reassignment',
-        coversAssignmentId: null,
-        stopScope: null,
-      }),
-    );
-    await this.notifier.notifyAgent(target.agentId, {
-      type: 'route_reassigned',
-      title: `You now own ${routeLabel}`,
-      body: `${actor.name} assigned ${routeLabel} to you from now on.`,
-      referenceId: saved.id,
-      referenceType: 'route_assignments',
-    });
-    if (currentPermanent) {
-      await this.notifier.notifyAgent(currentPermanent.agentId, {
-        type: 'route_reassigned',
-        title: `${routeLabel} reassigned`,
-        body: `${routeLabel} is no longer yours — it now belongs to ${target.name}.`,
-        referenceId: saved.id,
-        referenceType: 'route_assignments',
-      });
-    }
-    await this.audit.record(actor, {
-      action: 'Reassigned route (permanent)',
-      module: 'Dispatch',
-      record: `${routeLabel} → ${target.name}`,
-    });
+    const saved =
+      input.scope === 'today'
+        ? await this.assigner.coverToday(route, target, actor, now)
+        : await this.assigner.assignPrimary(
+            route,
+            target,
+            actor,
+            { whenStarted: 'tomorrow' },
+            now,
+          );
     return toPublicAssignment(saved);
   }
 
@@ -977,17 +757,5 @@ export class DispatchService {
   }
 }
 
-/** "Route 7, 14 stops, ~380 kg expected" */
-export function coverSummary(
-  routeName: string,
-  stops: number,
-  expectedKg: number,
-): string {
-  const kg =
-    expectedKg > 0
-      ? `~${Math.round(expectedKg)} kg expected`
-      : 'no recent load history';
-  return `${routeName}, ${stops} stop${stops === 1 ? '' : 's'}, ${kg}`;
-}
-
 export { round1 };
+export { coverSummary };

@@ -31,6 +31,7 @@ import {
   waitingUntil,
 } from './membership-rules';
 import { RouteEntity } from './route.entity';
+import { nextStopOrder } from '../route-management/route-stops';
 
 /** A portal user deciding for their factory (the factory comes from the session check). */
 export interface MembershipActor {
@@ -289,6 +290,7 @@ export class EstateMembershipService {
       .find({ where: { factoryId } });
     return {
       routes: routes
+        .filter((r) => r.status !== 'archived')
         .map((r) => ({ id: r.id, name: r.name ?? `Route ${r.id}` }))
         .sort((a, b) => a.name.localeCompare(b.name)),
       nextSupplierNo: nextSupplierNo(numbers.map((n) => n.supplierNo)),
@@ -324,6 +326,11 @@ export class EstateMembershipService {
       if (!route) {
         throw new BadRequestException("Pick one of your factory's routes.");
       }
+      if (route.status === 'archived') {
+        throw new BadRequestException(
+          `${route.name ?? 'That route'} is archived. Pick an active route.`,
+        );
+      }
       const taken = await m
         .getRepository(EstateMembershipEntity)
         .findOne({ where: { factoryId, supplierNo } });
@@ -355,6 +362,12 @@ export class EstateMembershipService {
       link.reapplyAfter = null;
       await m.getRepository(EstateMembershipEntity).save(link);
 
+      if (estate.routeId !== route.id) {
+        estate.routeStopOrder = await nextStopOrder(
+          m.getRepository(EstateEntity),
+          route.id,
+        );
+      }
       estate.routeId = route.id;
       estate.routeName = route.name;
       estate.paymentMethod = input.payoutMethod;

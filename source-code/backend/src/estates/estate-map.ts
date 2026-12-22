@@ -1,4 +1,5 @@
 import type { PublicTransportLine } from '../admin/transport-rules';
+import type { SettlementEntity } from './settlement.entity';
 /**
  * DB ↔ portal mapping for estate/advance/settlement status, plus the
  * `PublicEstate`/`PublicAdvance`/`PublicSettlement` shapes returned to the
@@ -148,6 +149,13 @@ export interface PublicSettlement {
   /** a generated row the run leaves out, and why (e.g. a bank payout with no account) */
   excludedReason?: string;
   payoutMethod?: OwnerPaymentMethod;
+  /**
+   * The route stored on the settlement (Routes-Addendum §6): frozen when processed, so a
+   * processed or legacy row keeps its route after the estate moves. Pending rows show the
+   * estate's current route instead.
+   */
+  routeId?: number | null;
+  routeName?: string | null;
 }
 
 /** The numeric parts of a settlement row (entity values arrive as decimal strings). */
@@ -187,4 +195,39 @@ export function settlementNet(s: SettlementAmounts): number {
     Number(s.advanceDeduction) +
     Number(s.adjustmentAmount ?? 0)
   );
+}
+
+/** A settlement row as the portal reads it (amounts as numbers, the stored route included). */
+export function settlementToPublic(entity: SettlementEntity): PublicSettlement {
+  return {
+    id: entity.id,
+    estateId: formatEstateId(entity.estateId),
+    estateName: entity.estateName,
+    period: entity.period,
+    superKg: Number(entity.superKg),
+    normalKg: Number(entity.normalKg),
+    superRate: Number(entity.superRate),
+    normalRate: Number(entity.normalRate),
+    transportCost: Number(entity.transportCost),
+    fertilizerDeduction: Number(entity.fertilizerDeduction),
+    advanceDeduction: Number(entity.advanceDeduction),
+    adjustment: Number(entity.adjustmentAmount ?? 0),
+    ...(entity.grossAmount != null
+      ? { grossAmount: Number(entity.grossAmount) }
+      : {}),
+    generated: entity.calculation != null || undefined,
+    legacyReason: entity.legacyReason ?? undefined,
+    excludedReason: entity.excludedReason ?? undefined,
+    payoutMethod: entity.payoutMethod ?? undefined,
+    routeId: entity.routeId,
+    routeName: entity.routeName,
+    status: toAppSettlementStatus(entity.status),
+    selfDelivery: entity.selfDelivery,
+    missingBank: entity.missingBank || undefined,
+    processedBy: entity.processedBy ?? undefined,
+    processedOn: entity.processedOn
+      ? entity.processedOn.toISOString()
+      : undefined,
+    transport: null,
+  };
 }

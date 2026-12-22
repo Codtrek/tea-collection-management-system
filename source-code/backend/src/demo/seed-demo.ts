@@ -2,7 +2,8 @@
  * Demo data for testing Performance (and Attendance, Dispatch history, Collections, Fertilizer)
  * — LOCAL DATABASE ONLY.
  *
- *   npm run seed:demo         create (idempotent: already seeded → only re-prints the report)
+ *   npm run seed:demo         create (idempotent: already seeded → only re-prints the figures)
+ *   npm run seed:demo -- --write-expected   also rewrite docs/demo-seed-expected.md
  *   npm run seed:demo:reset   delete exactly the demo rows
  *
  * Every row it inserts is recorded in `demo_seed_rows` (created here, outside migrations), so
@@ -13,8 +14,14 @@
  * entries). Rows go in with plain SQL in ONE transaction, after demo-plan.ts has checked them
  * against the business rules. No payroll, settlements, stock movements, notifications or
  * audit rows are created.
+ *
+ * The one exception to "exactly the demo rows": the demo's spare agent is an Active employee, so
+ * the app itself writes rows for him (a Pending payroll row, his day status…). Reset clears those
+ * first — see spare-cleanup.ts for which, and when it refuses instead.
  */
 import 'dotenv/config';
+import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'crypto';
 import { mkdirSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { Client } from 'pg';
@@ -24,17 +31,21 @@ import {
   type Assignment,
   buildPlan,
   DEMO_ACTOR,
+  DEMO_SPARE_AGENT,
   type DemoContext,
   mulberry32,
 } from './demo-plan';
 import { loadFacts, loadRows } from './demo-db';
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
+import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
+import { AGENT_JOB_ROLE } from '../employees/employee-roles';
+import { defaultRouteCode } from '../route-management/route-code';
 
 const START = '2026-05-01';
 const ATTENDANCE_START = '2026-08-01';
 const END = '2026-11-05';
-const REPORT = join(
+export const REPORT = join(
   __dirname,
   '..',
   '..',
@@ -144,7 +155,7 @@ const at = (date: string, time: string) => `${date}T${time}:00+05:30`;
 
 // ── seed ──────────────────────────────────────────────────────────────────
 
-async function seed(db: Client): Promise<void> {
+export async function seed(db: Client): Promise<void> {
   await ensureRegistry(db);
   if ((await registryCount(db)) > 0) {
     console.log(
@@ -220,10 +231,12 @@ async function seed(db: Client): Promise<void> {
   const route6 = await insert(db, 'routes', {
     factory_id: factory.id,
     name: 'Route 6 (demo)',
+    code: defaultRouteCode('Route 6 (demo)'),
   });
   const route7 = await insert(db, 'routes', {
     factory_id: factory.id,
     name: 'Route 7 (demo)',
+    code: defaultRouteCode('Route 7 (demo)'),
   });
   for (const [r, days] of [
     [route6.id, [2, 5]],
@@ -247,6 +260,7 @@ async function seed(db: Client): Promise<void> {
   ) =>
     insert(db, 'route_assignments', {
       route_id: route,
+      factory_id: factory.id,
       agent_id: agent,
       type: 'PERMANENT',
       status: 'ACTIVE',
@@ -267,6 +281,11 @@ async function seed(db: Client): Promise<void> {
   const estates: DemoContext['estates'] = [];
   let n = 0;
   for (const r of routes) {
+    // demo estates go after the route's existing stops (Routes-Addendum: one place each)
+    const [{ last }] = await all<{ last: number }>(
+      'SELECT COALESCE(MAX(route_stop_order), 0)::int AS last FROM estates WHERE route_id = $1',
+      [r.id],
+    );
     for (let i = 0; i < 6; i++) {
       const owner = owners[n % owners.length];
       const name = `${ESTATE_NAMES[n]} Estate (demo)`;
@@ -276,6 +295,7 @@ async function seed(db: Client): Promise<void> {
         location: 'Nuwara Eliya',
         route_id: r.id,
         route_name: r.name,
+        route_stop_order: last + i + 1,
         status: 'active',
         registered_on: '2026-04-15',
         last_updated_by: DEMO_ACTOR,
@@ -437,6 +457,7 @@ async function seed(db: Client): Promise<void> {
   for (const c of plan.covers) {
     await insert(db, 'route_assignments', {
       route_id: c.routeId,
+      factory_id: factory.id,
       agent_id: c.agentId,
       type: 'COVER',
       status: c.status,
@@ -611,6 +632,8 @@ async function seed(db: Client): Promise<void> {
     }
   }
 
+  await seedSpareAgent(db, factory.id);
+
   const count = await registryCount(db);
   console.log(
     `Seeded ${count} rows: ${plan.collections.length} collections (${plan.collections.filter((c) => !c.visited).length} missed), ` +
@@ -618,7 +641,125 @@ async function seed(db: Client): Promise<void> {
   );
 }
 
+/**
+ * The demo's own spare agent (DEMO_SPARE_AGENT): the same four rows the app's provisioning makes
+ * (login, factory employee, collection agent, HR record), all in the registry, so reset removes
+ * them. Inserted last, after the plan: he has no route and no history. Nobody knows the
+ * password (a random one, never printed).
+ */
+async function seedSpareAgent(db: Client, factoryId: number): Promise<void> {
+  const a = DEMO_SPARE_AGENT;
+  const user = await insert(db, 'users', {
+    phone: a.phone,
+    password_hash: await bcrypt.hash(randomBytes(24).toString('hex'), 10),
+    role: 'collection_agent',
+    name: a.name,
+  });
+  const fe = await insert(db, 'factory_employees', {
+    user_id: user.id,
+    factory_id: factoryId,
+    name: a.name,
+    nic: a.nic,
+    role: 'collection_agent',
+  });
+  const hr = await insert(db, 'employees', {
+    user_id: user.id,
+    name: a.name,
+    nic: a.nic,
+    contact: a.phone,
+    role: AGENT_JOB_ROLE,
+    department: 'Logistics',
+    hire_date: END,
+    employment_type: 'Permanent',
+    status: 'Active',
+    has_login: true,
+  });
+  await insert(db, 'collection_agents', {
+    employee_id: fe.id,
+    factory_id: factoryId,
+    is_available: true,
+    hr_employee_id: hr.id,
+  });
+}
+
 // ── reset ─────────────────────────────────────────────────────────────────
+
+/**
+ * SQL that is true when row `x` of `table` is in the registry. Keys are compared as text: the
+ * registry stores a bigint key as a string ("100") and an int as a number (5), and dates as
+ * 'YYYY-MM-DD'.
+ */
+async function registeredSql(db: Client, table: string): Promise<string> {
+  const pk = (
+    await db.query<{ attname: string; type: string }>(
+      `SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS type FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) WHERE i.indrelid = $1::regclass AND i.indisprimary`,
+      [table],
+    )
+  ).rows;
+  const sameKey = pk.length
+    ? pk
+        .map(
+          (c) =>
+            `r.row_key->>'${c.attname}' = ${c.type === 'date' ? `to_char(x.${c.attname}, 'YYYY-MM-DD')` : `x.${c.attname}::text`}`,
+        )
+        .join(' AND ')
+    : `r.row_key = '{}'::jsonb`;
+  return `EXISTS (SELECT 1 FROM demo_seed_rows r WHERE r.table_name = '${table}' AND ${sameKey})`;
+}
+
+/**
+ * Rows the app made for the demo's spare agent that describe only him (spare-cleanup.ts):
+ * removed before the reset so they don't block it. Refuses, changing nothing, when he is in a
+ * Processed payroll. Returns what it cleared, for the log.
+ */
+async function clearSpareRows(db: Client): Promise<string | null> {
+  const ids = (
+    await db.query<{
+      user: number;
+      employee: number | null;
+      agent: number | null;
+    }>(
+      `SELECT u.id AS "user", e.id AS employee, ca.id AS agent
+         FROM users u
+         JOIN demo_seed_rows r ON r.table_name = 'users' AND r.row_key->>'id' = u.id::text
+         LEFT JOIN employees e ON e.user_id = u.id
+         LEFT JOIN collection_agents ca ON ca.hr_employee_id = e.id
+        WHERE u.phone = $1`,
+      [DEMO_SPARE_AGENT.phone],
+    )
+  ).rows[0];
+  if (!ids) return null; // demo seeded before the spare existed
+  const payroll = ids.employee
+    ? (
+        await db.query<{ period: string; status: string }>(
+          'SELECT period, status FROM payroll_runs WHERE employee_id = $1',
+          [ids.employee],
+        )
+      ).rows
+    : [];
+  const refusal = spareRefusal(payroll);
+  if (refusal) throw new Error(refusal);
+
+  const cleared: string[] = [];
+  for (const t of SPARE_OWN_ROWS) {
+    const id = ids[t.of];
+    if (id === null) continue;
+    const res = await db.query(
+      `DELETE FROM ${t.table} x WHERE x.${t.column} = $1${t.onlyWhere ? ` AND x.${t.onlyWhere}` : ''}
+          AND NOT ${await registeredSql(db, t.table)}`,
+      [id],
+    );
+    if (res.rowCount) cleared.push(`${t.table}: ${res.rowCount}`);
+  }
+  if (cleared.length === 0) return null;
+  const months = [...new Set(payroll.map((p) => p.period))];
+  return (
+    `Cleared rows the app made for the demo's spare agent (${cleared.join(', ')})` +
+    (months.length
+      ? `, including his Pending payroll for ${months.join(', ')}.`
+      : '.')
+  );
+}
 
 /** Rows NOT in the registry that point (by foreign key) at rows that are. */
 async function foreignReferences(db: Client): Promise<string[]> {
@@ -638,20 +779,10 @@ async function foreignReferences(db: Client): Promise<string[]> {
   }[];
   const out: string[] = [];
   for (const fk of fks) {
-    const pk = (
-      await db.query<{ attname: string; type: string }>(
-        `SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS type FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) WHERE i.indrelid = $1::regclass AND i.indisprimary`,
-        [fk.child],
-      )
-    ).rows;
-    // the same shape the registry stores: dates as 'YYYY-MM-DD', the rest as-is
-    const keyExpr = pk.length
-      ? `jsonb_build_object(${pk.map((c) => `'${c.attname}', ${c.type === 'date' ? `to_char(x.${c.attname}, 'YYYY-MM-DD')` : `x.${c.attname}`}`).join(', ')})`
-      : `'{}'::jsonb`;
     const res = await db.query<{ count: string }>(
       `SELECT count(*) FROM ${fk.child} x
        WHERE x.${fk.child_col}::text IN (SELECT r.row_key->>'${fk.parent_col}' FROM demo_seed_rows r WHERE r.table_name = '${fk.parent}')
-         AND NOT EXISTS (SELECT 1 FROM demo_seed_rows r WHERE r.table_name = '${fk.child}' AND r.row_key = ${keyExpr})`,
+         AND NOT ${await registeredSql(db, fk.child)}`,
     );
     const c = Number(res.rows[0].count);
     if (c > 0)
@@ -688,7 +819,7 @@ async function softReferences(db: Client): Promise<string[]> {
   return out;
 }
 
-async function reset(db: Client): Promise<void> {
+export async function reset(db: Client): Promise<void> {
   if ((await registryCount(db)) === 0) {
     console.log('No demo data to remove.');
     return;
@@ -703,6 +834,8 @@ async function reset(db: Client): Promise<void> {
                          WHERE x.table_name = 'estate_factory_memberships'
                            AND (x.row_key->>'id')::int = m.id)`,
   );
+  const clearedSpare = await clearSpareRows(db);
+  if (clearedSpare) console.log(clearedSpare);
   const refs = await foreignReferences(db);
   if (refs.length > 0) {
     throw new Error(
@@ -735,25 +868,43 @@ async function reset(db: Client): Promise<void> {
 
 // ── report ────────────────────────────────────────────────────────────────
 
-async function report(db: Client): Promise<void> {
+/** The expected-figures document, computed from the rows now in the database. */
+export async function expectedReport(db: Client): Promise<string> {
   const rows = await loadRows(db, END);
-  const text = renderReport(
-    [
-      {
-        title: 'October 2026',
-        people: expectedFor(rows, '2026-10-01', '2026-10-31'),
-      },
-      {
-        title: 'Last 3 months (August – October 2026)',
-        people: expectedFor(rows, '2026-08-01', '2026-10-31'),
-      },
-    ],
-    rows.tolerancePct,
+  return (
+    renderReport(
+      [
+        {
+          title: 'October 2026',
+          people: expectedFor(rows, '2026-10-01', '2026-10-31'),
+        },
+        {
+          title: 'Last 3 months (August – October 2026)',
+          people: expectedFor(rows, '2026-08-01', '2026-10-31'),
+        },
+      ],
+      rows.tolerancePct,
+    ) + '\n'
   );
+}
+
+/**
+ * Prints the figures. Writes docs/demo-seed-expected.md only with --write-expected: the file
+ * changes on purpose, never as a side effect of seeding (demo-expected.check.spec.ts compares it
+ * with a fresh seed).
+ */
+async function report(db: Client): Promise<void> {
+  const text = await expectedReport(db);
   console.log(text);
-  mkdirSync(dirname(REPORT), { recursive: true });
-  writeFileSync(REPORT, text + '\n');
-  console.log(`\nSaved to ${REPORT}`);
+  if (process.argv.includes('--write-expected')) {
+    mkdirSync(dirname(REPORT), { recursive: true });
+    writeFileSync(REPORT, text);
+    console.log(`Saved to ${REPORT}`);
+  } else {
+    console.log(
+      `Not saved. To update ${REPORT} on purpose: npm run seed:demo -- --write-expected`,
+    );
+  }
 }
 
 async function main(): Promise<void> {
@@ -776,4 +927,5 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+// run as a script; imported by the opt-in checks without running
+if (require.main === module) void main();

@@ -1,0 +1,235 @@
+import * as bcrypt from 'bcrypt';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { Client } from 'pg';
+import { DataSource, QueryRunner } from 'typeorm';
+import { AgentDirectoryService } from '../dispatch/agent-directory.service';
+import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
+import { RouteAssignmentEntity } from '../dispatch/route-assignment.entity';
+import { RouteResolverService } from '../dispatch/route-resolver.service';
+import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { RouteEntity } from '../estates/route.entity';
+import { User } from '../users/user.entity';
+import { AdvanceRecoveryEntity } from '../employees/advance-recovery.entity';
+import { EmployeeAttendanceEntity } from '../employees/employee-attendance.entity';
+import { EmployeeRoutesService } from '../employees/employee-routes.service';
+import { EmployeeEntity } from '../employees/employee.entity';
+import { EmployeesService } from '../employees/employees.service';
+import { PayRateEntity } from '../employees/pay-rate.entity';
+import { PayRatesService } from '../employees/pay-rates.service';
+import { PayrollRunEntity } from '../employees/payroll-run.entity';
+import { PayrollSettingsService } from '../employees/payroll-settings.service';
+import { PayrollViewService } from '../employees/payroll-view.service';
+import { SalaryAdvanceEntity } from '../employees/salary-advance.entity';
+import { assertLocalDatabaseUrl } from '../local-db-guard';
+import { DEMO_SPARE_AGENT } from './demo-plan';
+import { reset, seed } from './seed-demo';
+
+/*
+  seed:demo → generate this month's payroll → seed:demo:reset, against a real database
+  (#149 follow-up). The spare agent is an Active employee, so payroll writes a row for him; reset
+  must clear it while it is Pending, refuse (naming the month) once it is Processed, and leave
+  everyone else's payroll month as it was. Opt-in. Each test runs in one transaction that is
+  ROLLED BACK, so the database is left as it was — still, point it at a throwaway database that
+  has had `migration:run` and `seed` but not `seed:demo`:
+
+    DEMO_RESET_CHECK_URL=postgresql://tea@localhost:5433/<throwaway> npx jest seed-demo.int
+*/
+const URL = process.env.DEMO_RESET_CHECK_URL;
+
+const entityGlob = join(__dirname, '..', '**', '*.entity.ts');
+const DEV_PASSWORD = /^const DEV_PASSWORD = '(.*)';$/m.exec(
+  readFileSync(join(__dirname, '..', 'seed.ts'), 'utf8'),
+)?.[1];
+
+const now = new Date();
+const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+const period = now.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+const actor = { name: 'Demo reset check', role: 'admin' } as never;
+
+async function counts(qr: QueryRunner): Promise<Record<string, number>> {
+  const tables = (await qr.query(
+    `SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+        AND table_name NOT IN ('migrations', 'demo_seed_rows') ORDER BY 1`,
+  )) as { table_name: string }[];
+  const out: Record<string, number> = {};
+  for (const { table_name } of tables) {
+    const [{ n }] = (await qr.query(
+      `SELECT count(*)::int AS n FROM "${table_name}"`,
+    )) as { n: number }[];
+    out[table_name] = n;
+  }
+  return out;
+}
+
+(URL ? describe : describe.skip)(
+  'seed:demo reset with the spare in payroll',
+  () => {
+    let ds: DataSource;
+    let qr: QueryRunner;
+    let db: Client;
+    let employees: EmployeesService;
+    let payrollView: PayrollViewService;
+
+    beforeAll(async () => {
+      assertLocalDatabaseUrl(URL);
+      ds = new DataSource({
+        type: 'postgres',
+        url: URL,
+        entities: [entityGlob],
+      });
+      await ds.initialize();
+      const [{ demo }] = await ds.query<{ demo: boolean }[]>(
+        `SELECT to_regclass('demo_seed_rows') IS NOT NULL AS demo`,
+      );
+      if (demo)
+        throw new Error(
+          'This database already has seed:demo data. Use a throwaway one with only migration:run + seed.',
+        );
+    });
+    afterAll(() => ds?.destroy());
+
+    beforeEach(async () => {
+      jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      qr = ds.createQueryRunner();
+      await qr.connect();
+      await qr.startTransaction();
+      // the scripts take a pg client; this one is inside the same transaction
+      db = await (qr.connect() as Promise<Client>);
+      const repo = <T extends object>(e: new () => T) =>
+        qr.manager.getRepository<T>(e);
+      const employeeRoutes = new EmployeeRoutesService(
+        new AgentDirectoryService(
+          repo(CollectionAgentEntity),
+          repo(EmployeeEntity),
+          repo(User),
+        ),
+        new RouteResolverService(repo(RouteAssignmentEntity)),
+        repo(RouteEntity),
+      );
+      employees = new EmployeesService(
+        repo(EmployeeEntity),
+        repo(EmployeeAttendanceEntity),
+        repo(SalaryAdvanceEntity),
+        repo(PayrollRunEntity),
+        { record: () => Promise.resolve() } as never,
+        {} as never,
+        repo(AdvanceRecoveryEntity),
+        new PayrollSettingsService(repo(SystemSettingEntity)),
+        new PayRatesService(
+          repo(PayRateEntity),
+          repo(EmployeeEntity),
+          {} as never,
+        ),
+      );
+      payrollView = new PayrollViewService(
+        repo(PayrollRunEntity),
+        repo(EmployeeEntity),
+        repo(SalaryAdvanceEntity),
+        repo(AdvanceRecoveryEntity),
+        employeeRoutes,
+      );
+    });
+    afterEach(async () => {
+      await qr.rollbackTransaction();
+      await qr.release();
+      jest.restoreAllMocks();
+    });
+
+    const spareIds = async () =>
+      (await qr.query(
+        `SELECT u.id AS "user", u.password_hash AS hash, e.id AS employee
+         FROM users u LEFT JOIN employees e ON e.user_id = u.id WHERE u.phone = $1`,
+        [DEMO_SPARE_AGENT.phone],
+      )) as { user: number; hash: string; employee: number | null }[];
+
+    it('clears his Pending payroll row; everyone else’s month is unchanged', async () => {
+      const before = await counts(qr);
+      await seed(db);
+
+      const [spare] = await spareIds();
+      expect(spare.employee).not.toBeNull();
+      // nobody can sign in as him: a random password, not the dev one
+      expect(DEV_PASSWORD).toBeTruthy();
+      expect(await bcrypt.compare(DEV_PASSWORD!, spare.hash)).toBe(false);
+
+      const generated = await employees.generatePayroll({ period }, actor);
+      expect(generated.map((r) => r.employeeName)).toContain(
+        DEMO_SPARE_AGENT.name,
+      );
+      const monthBefore = await payrollView.month({ month, limit: 1000 }, now);
+      expect(
+        monthBefore.rows.some((r) => r.employeeName === DEMO_SPARE_AGENT.name),
+      ).toBe(true);
+
+      await reset(db);
+
+      const monthAfter = await payrollView.month({ month, limit: 1000 }, now);
+      const others = monthBefore.rows.filter(
+        (r) => r.employeeName !== DEMO_SPARE_AGENT.name,
+      );
+      // the same rows and money for everyone else; only their route chips lose the demo routes
+      // that reset removed (N. Perera and D. Silva drive Route 6 / 7 (demo))
+      const withoutRoutes = (rows: typeof others) =>
+        rows.map((r) => ({ ...r, routes: undefined }));
+      expect(withoutRoutes(monthAfter.rows)).toEqual(withoutRoutes(others));
+      expect(monthAfter.summary.employees).toBe(
+        monthBefore.summary.employees - 1,
+      );
+      expect(monthAfter.summary.net).toBe(monthBefore.summary.net);
+      expect(monthAfter.summary.prev).toEqual(monthBefore.summary.prev);
+
+      expect(await spareIds()).toEqual([]);
+      expect(
+        await qr.query(
+          `SELECT 1 FROM employees WHERE name = $1 UNION ALL
+         SELECT 1 FROM factory_employees fe JOIN users u ON u.id = fe.user_id WHERE u.phone = $2`,
+          [DEMO_SPARE_AGENT.name, DEMO_SPARE_AGENT.phone],
+        ),
+      ).toEqual([]);
+
+      // every table is back to its count before seed:demo, except the payroll this test
+      // generated for the real employees (and the advance recoveries it reserved)
+      const after = await counts(qr);
+      const changed = Object.keys(after).filter((t) => after[t] !== before[t]);
+      expect(
+        changed.filter(
+          (t) => !['payroll_runs', 'advance_recoveries'].includes(t),
+        ),
+      ).toEqual([]);
+      expect(after.payroll_runs - before.payroll_runs).toBe(others.length);
+    });
+
+    it('refuses, naming the month, when his row is Processed — and deletes nothing', async () => {
+      await seed(db);
+      await employees.generatePayroll({ period }, actor);
+      const [spare] = await spareIds();
+      await qr.query(
+        `UPDATE payroll_runs SET status = 'Processed' WHERE employee_id = $1`,
+        [spare.employee],
+      );
+      const registered = async () =>
+        (
+          (await qr.query(`SELECT count(*)::int AS n FROM demo_seed_rows`)) as {
+            n: number;
+          }[]
+        )[0].n;
+      const rows = await registered();
+
+      await expect(reset(db)).rejects.toThrow(
+        new RegExp(`processed payroll for ${period}`),
+      );
+      expect(await registered()).toBe(rows);
+      expect(await spareIds()).toHaveLength(1);
+
+      // back to Pending → reset goes through
+      await qr.query(
+        `UPDATE payroll_runs SET status = 'Pending' WHERE employee_id = $1`,
+        [spare.employee],
+      );
+      await reset(db);
+      expect(await spareIds()).toEqual([]);
+    });
+  },
+);

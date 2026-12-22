@@ -8,6 +8,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { RouteEntity } from '../estates/route.entity';
+import { User } from '../users/user.entity';
 import { CollectionAgentEntity } from './collection-agent.entity';
 
 export type AssignmentType = 'PERMANENT' | 'COVER';
@@ -35,6 +36,11 @@ export type AssignmentStatus =
 @Check('route_assignments_type_check', `"type" IN ('PERMANENT', 'COVER')`)
 @Index('idx_route_assignments_agent', ['agentId', 'status'])
 @Index('idx_route_assignments_route', ['routeId', 'validFrom'])
+@Index('idx_route_assignments_agent_history', ['agentId', 'type', 'validFrom'])
+// the assignment's factory is always its route's factory
+@ForeignKey(() => RouteEntity, ['routeId', 'factoryId'], ['id', 'factoryId'], {
+  name: 'route_assignments_route_factory_fkey',
+})
 @Index('uq_route_one_open_permanent', ['routeId'], {
   unique: true,
   where: `"type" = 'PERMANENT' AND "status" = 'ACTIVE' AND "valid_to" IS NULL`,
@@ -46,6 +52,10 @@ export class RouteAssignmentEntity {
   @Column({ name: 'route_id', type: 'int' })
   @ForeignKey(() => RouteEntity, { name: 'route_assignments_route_id_fkey' })
   routeId: number;
+
+  /** The route's factory (Routes-Addendum: every route row is factory-scoped). */
+  @Column({ name: 'factory_id', type: 'int' })
+  factoryId: number;
 
   @Column({ name: 'agent_id', type: 'int' })
   @ForeignKey(() => CollectionAgentEntity, {
@@ -69,6 +79,11 @@ export class RouteAssignmentEntity {
 
   @Column({ name: 'created_by', type: 'varchar', length: 100 })
   createdBy: string;
+
+  /** The signed-in user who made the row; null for system rows and rows from before 38000. */
+  @Column({ name: 'created_by_user_id', type: 'int', nullable: true })
+  @ForeignKey(() => User, { name: 'route_assignments_created_by_user_id_fkey' })
+  createdByUserId: number | null;
 
   @Column({ name: 'accepted_at', type: 'timestamp', nullable: true })
   acceptedAt: Date | null;
