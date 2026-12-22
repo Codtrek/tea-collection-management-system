@@ -39,7 +39,7 @@ const SECURITY_FIELDS = [
     min: 5,
     max: 240,
     fallback: 60,
-    hint: 'Only clicks, typing and navigation count — not pages refreshing their data. A warning shows 2 minutes before.',
+    hint: 'Only clicks, typing and navigation count — not pages refreshing their data. A warning shows 2 minutes before. Applies at once to everyone signed in.',
   },
   {
     key: 'agentSessionDays',
@@ -47,7 +47,7 @@ const SECURITY_FIELDS = [
     min: 7,
     max: 90,
     fallback: 30,
-    hint: 'Renewed each day the app is used; ends at once on password change, deactivation or sign-out.',
+    hint: 'Renewed each day the app is used. Shortening it applies at once: an agent away longer than the new length signs in again. Lengthening applies from each agent’s next renewal. Password change, deactivation and sign-out end it at once.',
   },
   {
     key: 'tempPasswordHours',
@@ -55,7 +55,7 @@ const SECURITY_FIELDS = [
     min: 1,
     max: 168,
     fallback: 72,
-    hint: 'For new users, password resets and new agent logins. An expired one is replaced with Reset password.',
+    hint: 'For new users, password resets and new agent logins. Applies to passwords issued from now on; ones already issued keep their expiry. An expired one is replaced with Reset password.',
   },
 ] as const
 type SecurityKey = (typeof SECURITY_FIELDS)[number]['key']

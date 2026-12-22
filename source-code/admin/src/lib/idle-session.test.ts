@@ -1,12 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
   ACTIVITY_EVENTS,
   EXPIRY_GRACE_MS,
   formatCountdown,
   idleMessage,
   idlePhase,
+  readSignoutNotice,
   shouldSendHeartbeat,
+  SIGNOUT_NOTICE_KEY,
+  SIGNOUT_NOTICE_MAX_AGE_MS,
+  syncedLastActivity,
   WARNING_MS,
+  writeSignoutNotice,
 } from './idle-session'
 
 /* The portal idle timeout, client half (Users-Roles-Addendum §4b). */
@@ -50,5 +55,53 @@ describe('text', () => {
     expect(formatCountdown(61_000)).toBe('1:01')
     expect(formatCountdown(500)).toBe('0:01')
     expect(idleMessage(60)).toBe('Signed out after 60 minutes of inactivity.')
+  })
+})
+
+describe('server re-check before signing out', () => {
+  const iso = (ms: number) => new Date(ms).toISOString()
+
+  it("uses only the server's own 'minutes ago', so a wrong browser clock doesn't matter", () => {
+    // server: last activity 10 min ago; browser clock 7 minutes behind the server
+    const clientNow = T0 - 7 * MIN
+    expect(syncedLastActivity(iso(T0 - 10 * MIN), iso(T0), clientNow)).toBe(clientNow - 10 * MIN)
+  })
+
+  it('a heartbeat this tab missed: the server is newer, so the tab is active again', () => {
+    const synced = syncedLastActivity(iso(T0 - 30_000), iso(T0), T0 + 61 * MIN)
+    expect(idlePhase(synced, 60, T0 + 61 * MIN)).toEqual({ kind: 'active' })
+  })
+
+  it('never later than now, and falls back to now on a bad answer', () => {
+    expect(syncedLastActivity(iso(T0 + MIN), iso(T0), T0)).toBe(T0)
+    expect(syncedLastActivity('nonsense', iso(T0), T0)).toBe(T0)
+  })
+})
+
+describe('sign-out notice shared by every tab', () => {
+  beforeEach(() => {
+    const store = new Map<string, string>()
+    globalThis.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    } as Storage
+  })
+
+  it('another tab reads the reason it was signed out for', () => {
+    writeSignoutNotice(idleMessage(60), T0)
+    expect(readSignoutNotice(T0 + 500)).toBe('Signed out after 60 minutes of inactivity.')
+  })
+
+  it('a plain sign-out carries no reason', () => {
+    writeSignoutNotice(null, T0)
+    expect(readSignoutNotice(T0 + 500)).toBeNull()
+  })
+
+  it('an old notice (an earlier sign-out) or a garbled one is ignored', () => {
+    writeSignoutNotice('x', T0)
+    expect(readSignoutNotice(T0 + SIGNOUT_NOTICE_MAX_AGE_MS + 1)).toBeNull()
+    localStorage.setItem(SIGNOUT_NOTICE_KEY, '{oops')
+    expect(readSignoutNotice(T0)).toBeNull()
   })
 })

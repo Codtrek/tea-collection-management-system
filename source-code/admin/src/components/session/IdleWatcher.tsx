@@ -5,7 +5,9 @@ import {
   ACTIVITY_EVENTS,
   formatCountdown,
   idlePhase,
+  LAST_ACTIVITY_KEY,
   readLastActivity,
+  RECHECK_EVERY_MS,
   shouldSendHeartbeat,
   writeLastActivity,
 } from '@/lib/idle-session'
@@ -18,6 +20,10 @@ import {
   one heartbeat a minute at most (`onHeartbeat` → POST /auth/activity). Nothing else this page
   does (refetches, polling, /auth/me) sends one. The last heartbeat time is shared by all tabs
   through localStorage, so the timer and the warning match the server's view.
+
+  When this tab's limit passes it asks the server before signing out (`onExpire`): if the server
+  still holds the session — another tab's activity this tab missed, or a browser clock that is
+  off — it takes the server's time and carries on. It asks again at most every 10 s.
 */
 export function IdleWatcher({
   idleMinutes,
@@ -28,14 +34,16 @@ export function IdleWatcher({
   idleMinutes: number
   /** POST /auth/activity; records the time on success */
   onHeartbeat: () => Promise<void>
-  /** the limit passed with no activity */
-  onExpire: () => void
+  /** the limit passed: check with the server; resolves true when the session has ended */
+  onExpire: () => Promise<boolean>
   onSignOut: () => void
 }) {
   const [now, setNow] = useState(() => Date.now())
   const [last, setLast] = useState(() => readLastActivity() ?? Date.now())
   const sending = useRef(false)
   const expired = useRef(false)
+  const checking = useRef(false)
+  const lastCheck = useRef(0)
   /** "Stay signed in": a heartbeat now, whatever the minute rule says */
   const stayRef = useRef<() => void>(() => undefined)
   // the latest callbacks and limit, for listeners registered once
@@ -70,14 +78,35 @@ export function IdleWatcher({
       const at = readLastActivity() ?? t
       setNow(t)
       setLast(at)
-      if (!expired.current && idlePhase(at, latest.current.idleMinutes, t).kind === 'expired') {
-        expired.current = true
-        latest.current.onExpire()
+      if (
+        !expired.current &&
+        !checking.current &&
+        t - lastCheck.current >= RECHECK_EVERY_MS &&
+        idlePhase(at, latest.current.idleMinutes, t).kind === 'expired'
+      ) {
+        checking.current = true
+        lastCheck.current = t
+        latest.current
+          .onExpire()
+          .then((ended) => {
+            if (ended) expired.current = true
+            else setLast(readLastActivity() ?? Date.now())
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            checking.current = false
+          })
       }
     }, 1000)
+    // another tab's heartbeat (or server re-check) shows here at once, not at the next tick
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === LAST_ACTIVITY_KEY && e.newValue) setLast(Number(e.newValue) || Date.now())
+    }
+    window.addEventListener('storage', onStorage)
     stayRef.current = () => beat(true)
     return () => {
       for (const e of ACTIVITY_EVENTS) window.removeEventListener(e, onInput, { capture: true })
+      window.removeEventListener('storage', onStorage)
       window.clearInterval(tick)
     }
   }, [])

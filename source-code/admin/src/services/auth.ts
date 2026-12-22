@@ -23,6 +23,14 @@ export function activity(): Promise<{ ok: true; idleMinutes: number }> {
   return apiFetch('/auth/activity', { method: 'POST' })
 }
 
+/**
+ * The server's view of this session (never counts as activity). Asked before a tab signs itself
+ * out for inactivity; a 401 here means the server has ended it.
+ */
+export function session(): Promise<{ lastActiveAt: string; idleMinutes: number; serverNow: string }> {
+  return apiFetch('/auth/session')
+}
+
 /** Ends this session on the server (not only in the browser). */
 export function logout(): Promise<{ ok: true }> {
   return apiFetch('/auth/logout', { method: 'POST' })
