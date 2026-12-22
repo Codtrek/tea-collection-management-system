@@ -40,6 +40,7 @@ import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
 import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
+import { defaultRouteCode } from '../route-management/route-code';
 
 const START = '2026-05-01';
 const ATTENDANCE_START = '2026-08-01';
@@ -230,10 +231,12 @@ export async function seed(db: Client): Promise<void> {
   const route6 = await insert(db, 'routes', {
     factory_id: factory.id,
     name: 'Route 6 (demo)',
+    code: defaultRouteCode('Route 6 (demo)'),
   });
   const route7 = await insert(db, 'routes', {
     factory_id: factory.id,
     name: 'Route 7 (demo)',
+    code: defaultRouteCode('Route 7 (demo)'),
   });
   for (const [r, days] of [
     [route6.id, [2, 5]],
@@ -257,6 +260,7 @@ export async function seed(db: Client): Promise<void> {
   ) =>
     insert(db, 'route_assignments', {
       route_id: route,
+      factory_id: factory.id,
       agent_id: agent,
       type: 'PERMANENT',
       status: 'ACTIVE',
@@ -277,6 +281,11 @@ export async function seed(db: Client): Promise<void> {
   const estates: DemoContext['estates'] = [];
   let n = 0;
   for (const r of routes) {
+    // demo estates go after the route's existing stops (Routes-Addendum: one place each)
+    const [{ last }] = await all<{ last: number }>(
+      'SELECT COALESCE(MAX(route_stop_order), 0)::int AS last FROM estates WHERE route_id = $1',
+      [r.id],
+    );
     for (let i = 0; i < 6; i++) {
       const owner = owners[n % owners.length];
       const name = `${ESTATE_NAMES[n]} Estate (demo)`;
@@ -286,6 +295,7 @@ export async function seed(db: Client): Promise<void> {
         location: 'Nuwara Eliya',
         route_id: r.id,
         route_name: r.name,
+        route_stop_order: last + i + 1,
         status: 'active',
         registered_on: '2026-04-15',
         last_updated_by: DEMO_ACTOR,
@@ -447,6 +457,7 @@ export async function seed(db: Client): Promise<void> {
   for (const c of plan.covers) {
     await insert(db, 'route_assignments', {
       route_id: c.routeId,
+      factory_id: factory.id,
       agent_id: c.agentId,
       type: 'COVER',
       status: c.status,

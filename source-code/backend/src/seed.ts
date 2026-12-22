@@ -13,8 +13,21 @@ import * as bcrypt from 'bcrypt';
 import { Client } from 'pg';
 import { assertLocalDatabaseUrl, assertLocalServer } from './local-db-guard';
 import { AGENT_JOB_ROLE } from './employees/employee-roles';
+import { defaultRouteCode } from './route-management/route-code';
 
 const DEV_PASSWORD = 'Password123!';
+
+/**
+ * `estates.route_stop_order` for the estate UPDATE below ($1 = estate, $4 = route): keep its place
+ * when the route doesn't change, else the end of the new route (Routes-Addendum; the CHECK needs
+ * an order whenever there is a route).
+ */
+const STOP_ORDER_SQL = `CASE
+             WHEN $4::int IS NULL THEN NULL
+             WHEN route_id = $4::int AND route_stop_order IS NOT NULL THEN route_stop_order
+             ELSE (SELECT COALESCE(MAX(s.route_stop_order), 0) + 1
+                     FROM estates s WHERE s.route_id = $4::int AND s.id <> $1)
+           END`;
 const FACTORY_NAME = 'Nuwara Eliya Tea Factory';
 
 const SEED_USERS = [
@@ -2132,6 +2145,8 @@ const PERMISSION_MATRIX: Record<
     grading: 'view', gradingApproval: 'view',
     fertilizerApproval: 'view', fertilizerManagerApproval: 'view',
     estateMemberships: 'view',
+
+    routes: 'approve',
   },
   Officer: {
     dashboard: 'view', collection: 'edit', fertilizer: 'edit',
@@ -2146,6 +2161,8 @@ const PERMISSION_MATRIX: Record<
     grading: 'edit', gradingApproval: 'view',
     fertilizerApproval: 'approve', fertilizerManagerApproval: 'view',
     estateMemberships: 'approve',
+
+    routes: 'view',
   },
   Manager: {
     dashboard: 'view', collection: 'view', fertilizer: 'view',
@@ -2160,6 +2177,8 @@ const PERMISSION_MATRIX: Record<
     grading: 'view', gradingApproval: 'approve',
     fertilizerApproval: 'view', fertilizerManagerApproval: 'approve',
     estateMemberships: 'approve',
+
+    routes: 'approve',
   },
 };
 
@@ -2292,8 +2311,9 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
     if (open.rowCount === 0) {
       await client.query(
         `INSERT INTO route_assignments
-           (route_id, agent_id, type, status, valid_from, created_by, accepted_at, reason)
-         VALUES ($1, $2, 'PERMANENT', 'ACTIVE', '2026-01-01', 'seed', NOW(), 'Seeded route owner')`,
+           (route_id, factory_id, agent_id, type, status, valid_from, created_by, accepted_at, reason)
+         VALUES ($1, (SELECT factory_id FROM routes WHERE id = $1), $2, 'PERMANENT', 'ACTIVE',
+                 '2026-01-01', 'seed', NOW(), 'Seeded route owner')`,
         [routeId, agentId],
       );
     }
@@ -2548,8 +2568,8 @@ async function seed() {
         client,
         `SELECT id FROM routes WHERE factory_id = $1 AND name = $2`,
         [factoryId, routeName],
-        `INSERT INTO routes (factory_id, name) VALUES ($1, $2) RETURNING id`,
-        [factoryId, routeName],
+        `INSERT INTO routes (factory_id, name, code) VALUES ($1, $2, $3) RETURNING id`,
+        [factoryId, routeName, defaultRouteCode(routeName)],
       );
     }
 
@@ -2588,6 +2608,7 @@ async function seed() {
       await client.query(
         `UPDATE estates SET
            location = $2, address = $3, route_id = $4, route_name = $5,
+           route_stop_order = ${STOP_ORDER_SQL},
            self_delivery = $6, status = $7, ytd_deliveries_kg = $8,
            bank_name = $9, bank_branch = $10, bank_account = $11,
            last_updated_by = $12, last_updated_on = $13, registered_on = $14
@@ -2633,7 +2654,9 @@ async function seed() {
     // supplier of its route's factory (supplier number = estate number; an inactive estate's link is
     // suspended), as the migration does.
     await client.query(
-      `UPDATE estates SET route_id = $2, route_name = $3
+      `UPDATE estates SET route_id = $2, route_name = $3,
+              route_stop_order = (SELECT COALESCE(MAX(s.route_stop_order), 0) + 1
+                                    FROM estates s WHERE s.route_id = $2)
         WHERE name = 'Sandaru Tea Estate' AND route_id IS NULL
           AND owner_id IN (SELECT o.id FROM tea_estate_owners o JOIN users u ON u.id = o.user_id
                             WHERE u.phone = $1)`,
@@ -2686,8 +2709,10 @@ async function seed() {
         `INSERT INTO settlements
            (id, estate_id, estate_name, period, super_kg, normal_kg, super_rate, normal_rate,
             transport_cost, fertilizer_deduction, advance_deduction, status, self_delivery,
-            missing_bank, processed_by, processed_on, legacy_reason)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            missing_bank, processed_by, processed_on, legacy_reason, route_id, route_name)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                 (SELECT route_id FROM estates WHERE id = $2),
+                 (SELECT route_name FROM estates WHERE id = $2))
          ON CONFLICT (id) DO UPDATE SET
            estate_id = EXCLUDED.estate_id, estate_name = EXCLUDED.estate_name,
            period = EXCLUDED.period, super_kg = EXCLUDED.super_kg, normal_kg = EXCLUDED.normal_kg,
@@ -2697,7 +2722,8 @@ async function seed() {
            advance_deduction = EXCLUDED.advance_deduction, status = EXCLUDED.status,
            self_delivery = EXCLUDED.self_delivery, missing_bank = EXCLUDED.missing_bank,
            processed_by = EXCLUDED.processed_by, processed_on = EXCLUDED.processed_on,
-           legacy_reason = EXCLUDED.legacy_reason`,
+           legacy_reason = EXCLUDED.legacy_reason,
+           route_id = EXCLUDED.route_id, route_name = EXCLUDED.route_name`,
         [
           s.id,
           estateIds[s.estateName],

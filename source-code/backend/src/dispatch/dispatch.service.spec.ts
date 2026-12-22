@@ -270,7 +270,7 @@ describe('route reassignment', () => {
     expect((await h.resolver.getAgentForRoute(2, TODAY))?.agentId).toBe(5);
   });
 
-  it('is blocked once the route has started collecting today', async () => {
+  it('once the route has started collecting today: "today only" is refused, "from now on" starts tomorrow', async () => {
     const h = scenario();
     h.record({ routeId: 2, agentId: 2, kg: 80, status: 'collected' });
     await expect(
@@ -278,8 +278,8 @@ describe('route reassignment', () => {
     ).rejects.toThrow(/already started collecting/);
     await expect(
       h.dispatch.reassign(2, { agentId: 5, scope: 'permanent' }, officer, NOW),
-    ).rejects.toThrow(ConflictException);
-    expect((await h.resolver.getAgentForRoute(2, TODAY))?.agentId).toBe(2); // unchanged
+    ).resolves.toMatchObject({ validFrom: '2026-10-10' });
+    expect((await h.resolver.getAgentForRoute(2, TODAY))?.agentId).toBe(2); // today unchanged
   });
 
   it('is allowed while the route’s stops are all still pending', async () => {

@@ -116,6 +116,8 @@ export function toSettlementRow(
   estate: EstateFacts | undefined,
 ): SettlementRow {
   const gross = round2(settlementGross(s));
+  // processed and legacy rows keep the route they were settled on; pending ones follow the estate
+  const frozen = s.status !== 'Pending' && s.routeId !== undefined;
   const deductions = {
     transport: s.transportCost,
     fertilizer: s.fertilizerDeduction,
@@ -125,8 +127,8 @@ export function toSettlementRow(
     ...s,
     month: labelToKey(s.period),
     ownerName: estate?.ownerName ?? 'Unknown',
-    routeId: estate?.routeId ?? null,
-    route: estate?.route ?? '',
+    routeId: frozen ? (s.routeId ?? null) : (estate?.routeId ?? null),
+    route: frozen ? (s.routeName ?? '') : (estate?.route ?? ''),
     paymentMethod: estate?.paymentMethod ?? 'bank',
     gross,
     deductions,

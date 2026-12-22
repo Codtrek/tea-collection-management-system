@@ -252,8 +252,8 @@ async function build(db: Db, now: Date): Promise<string[]> {
   const rng = mulberry32(Number(today.replace(/-/g, '')));
 
   // ── the facts the scenario is chosen from ──
-  const routes = await all<{ id: number; name: string }>(
-    'SELECT id, name FROM routes ORDER BY id',
+  const routes = await all<{ id: number; name: string; factory_id: number }>(
+    'SELECT id, name, factory_id FROM routes ORDER BY id',
   );
   const weekdays = await all<{ route_id: number; weekday: number }>(
     'SELECT route_id, weekday FROM route_schedule_weekdays',
@@ -403,6 +403,7 @@ async function build(db: Db, now: Date): Promise<string[]> {
       }
       await insert(db, 'route_assignments', {
         route_id: route.id,
+        factory_id: routes.find((r) => r.id === route.id)!.factory_id,
         agent_id: cover,
         type: 'COVER',
         status: 'ACTIVE',

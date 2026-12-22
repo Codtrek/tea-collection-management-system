@@ -18,6 +18,7 @@ import {
 import { EstateOwnerEntity } from './estate-owner.entity';
 import { EstateEntity } from './estate.entity';
 import { RouteEntity } from './route.entity';
+import { routeRow } from '../route-management/testing/route-row';
 
 /** The slice of EntityManager the service uses: getRepository + transaction. */
 class FakeManager {
@@ -77,9 +78,16 @@ describe('EstateMembershipService (Multi-Factory-Addendum §4)', () => {
       { ...factory(3, 'Closed Co'), status: 'inactive' },
     );
     const routes = new FakeRepository<RouteEntity>().seed(
-      { id: 10, factoryId: 1, name: 'North' },
-      { id: 11, factoryId: 1, name: 'South' },
-      { id: 20, factoryId: 2, name: 'East' },
+      routeRow({ id: 10, factoryId: 1, name: 'North' }),
+      routeRow({ id: 11, factoryId: 1, name: 'South' }),
+      routeRow({ id: 20, factoryId: 2, name: 'East' }),
+      routeRow({
+        id: 12,
+        factoryId: 1,
+        name: 'Old West',
+        status: 'archived',
+        archivedAt: new Date('2026-11-01T00:00:00Z'),
+      }),
     );
     const owners = new FakeRepository<EstateOwnerEntity>().seed(
       owner(1, OWNER, 'K. Perera'),
@@ -282,6 +290,30 @@ describe('EstateMembershipService (Multi-Factory-Addendum §4)', () => {
       ).resolves.toMatchObject({ status: 'approved' });
     });
 
+    it("puts the estate at the end of the route's stops", async () => {
+      estates.seed({
+        ...estate(8, 2, 'Already On North'),
+        routeId: 10,
+        routeName: 'North',
+        routeStopOrder: 3,
+      });
+      const { id } = await ask(5, 1);
+      await service.approve(officerA, id, terms, T0);
+      expect(estates.rows.find((x) => x.id === 5)).toMatchObject({
+        routeId: 10,
+        routeStopOrder: 4,
+      });
+    });
+
+    it('refuses an archived route and leaves the request pending', async () => {
+      const { id } = await ask(5, 1);
+      await expect(
+        service.approve(officerA, id, { ...terms, routeId: 12 }),
+      ).rejects.toThrow('Old West is archived. Pick an active route.');
+      expect(links.rows[0].status).toBe('pending');
+      expect(estates.rows.find((x) => x.id === 5)?.routeId).toBeNull();
+    });
+
     it("refuses another factory's route", async () => {
       const { id } = await ask(5, 1);
       await expect(
@@ -426,7 +458,7 @@ describe('EstateMembershipService (Multi-Factory-Addendum §4)', () => {
   });
 
   describe('lookups', () => {
-    it("approval options: the factory's own routes and the next free supplier number", async () => {
+    it("approval options: the factory's own active routes and the next free supplier number", async () => {
       const { id } = await ask(5, 1);
       await service.approve(
         officerA,
@@ -585,6 +617,7 @@ function estate(id: number, ownerId: number, name: string): EstateEntity {
     address: 'Main Rd',
     routeId: null,
     routeName: null,
+    routeStopOrder: null,
     selfDelivery: false,
     status: 'active',
     ytdDeliveriesKg: '0',

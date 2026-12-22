@@ -87,6 +87,11 @@ export class FakeRepository<T extends object> {
       ) {
         (item as Record<keyof T, unknown>)[this.idKey] = this.seq++;
       }
+      // an explicitly seeded id moves the counter past it, so a later insert never reuses it
+      const id = this.idKey
+        ? (item as Record<keyof T, unknown>)[this.idKey]
+        : null;
+      if (typeof id === 'number' && id >= this.seq) this.seq = id + 1;
       if (!this.rows.includes(item)) this.rows.push(item);
     }
     return Promise.resolve(entity);

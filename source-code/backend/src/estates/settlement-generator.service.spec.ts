@@ -24,6 +24,12 @@ import { SettlementDeliveryExclusionEntity } from './settlement-delivery-exclusi
 import type { SettlementCalculation } from './settlement-generator';
 import { SettlementGeneratorService } from './settlement-generator.service';
 import { SettlementEntity } from './settlement.entity';
+import { settlementToPublic } from './estate-map';
+import {
+  applyFilters,
+  type SettlementQuery,
+  toSettlementRow,
+} from './settlement-view';
 import type { TransportStatusService } from './transport-status.service';
 
 const officer = { name: 'S. Fernando', role: 'Officer' as const };
@@ -79,6 +85,7 @@ const estate = (
     id,
     ownerId: id,
     name,
+    routeId: 1,
     routeName: 'Route 1',
     selfDelivery: false,
     status: 'active',
@@ -228,6 +235,9 @@ function build() {
     status: 'legacy',
     legacyReason: 'Seeded snapshot',
     calculation: null,
+    // what migration 38000 backfills: the estate's route at the time
+    routeId: 1,
+    routeName: 'Route 1',
   } as SettlementEntity);
 
   return {
@@ -403,6 +413,74 @@ describe('SettlementGeneratorService — process', () => {
     await expect(
       service.process(officer, '2026-07', undefined, NOW),
     ).rejects.toThrow(ConflictException);
+  });
+});
+
+describe('SettlementGeneratorService — the route a settlement belongs to (Routes-Addendum §6)', () => {
+  it('moving an estate to another route never changes an earlier settlement: its route and every amount stay', async () => {
+    const { service, r } = build();
+    await service.prepare(officer, '2026-07', NOW);
+    await service.exclude(
+      manager,
+      'GV-0718',
+      '2026-07',
+      'Scale fault at intake',
+    );
+    const run = await service.run('2026-07', NOW);
+    await service.process(officer, '2026-07', run.totals.net, NOW);
+    const snapshot = (x: SettlementEntity) =>
+      JSON.stringify({ ...x, calculation: x.calculation });
+    const earlier = r.settlements.rows
+      .filter((x) => x.status !== 'pending')
+      .map((x) => [x.id, snapshot(x)] as const);
+    expect(earlier.map(([id]) => id).sort()).toEqual([
+      'SET-2026-07-001',
+      'SET-2026-07-003',
+      'SET-2026-07-004',
+      'SET-2026-07-005',
+    ]);
+    for (const x of r.settlements.rows) {
+      expect(x).toMatchObject({ routeId: 1, routeName: 'Route 1' });
+    }
+
+    // every estate moves to Route 7, then the month is prepared again
+    for (const e of r.estates.rows) {
+      e.routeId = 7;
+      e.routeName = 'Route 7';
+    }
+    await service.prepare(officer, '2026-07', NOW);
+
+    for (const [id, was] of earlier) {
+      expect(snapshot(r.settlements.rows.find((x) => x.id === id)!)).toBe(was);
+    }
+    // the bank-less draft is still pending: it follows the estate
+    expect(
+      r.settlements.rows.find((x) => x.id === 'SET-2026-07-002'),
+    ).toMatchObject({ status: 'pending', routeId: 7, routeName: 'Route 7' });
+
+    // the settlement list: processed and legacy rows show the route they were settled on
+    const now = {
+      ownerName: 'Owner',
+      routeId: 7,
+      route: 'Route 7',
+      paymentMethod: 'bank' as const,
+      active: true,
+    };
+    const rows = r.settlements.rows.map((x) =>
+      toSettlementRow(settlementToPublic(x), now),
+    );
+    expect(rows.map((x) => [x.id, x.status, x.routeId, x.route])).toEqual(
+      expect.arrayContaining([
+        ['SET-2026-07-001', 'Legacy', 1, 'Route 1'],
+        ['SET-2026-07-002', 'Pending', 7, 'Route 7'],
+        ['SET-2026-07-003', 'Processed', 1, 'Route 1'],
+        ['SET-2026-07-004', 'Processed', 1, 'Route 1'],
+        ['SET-2026-07-005', 'Processed', 1, 'Route 1'],
+      ]),
+    );
+    expect(applyFilters(rows, { routeId: 1 } as SettlementQuery)).toHaveLength(
+      4,
+    );
   });
 });
 
