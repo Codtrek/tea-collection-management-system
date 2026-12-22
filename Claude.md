@@ -1625,7 +1625,7 @@ Factories manage their own routes: details, days, ordered stops, one primary age
 
 ## Routes management, portal (2026-12-21/22, `feat/routes-portal`, PR B; `docs/specs/Routes-Addendum.md` §7–8)
 
-Branched from `feat/routes-management` (PR A, not merged yet), with #148's commit cherry-picked on top for the agent profile. Once #148 and #150 merge: `git rebase --onto origin/dev df57f45` and drop the cherry-pick.
+Based on dev: PR A (#150) and #148 are merged, and the #148 cherry-pick is gone. No migration.
 
 - **Two read-only backend endpoints, approved by the user for PR B:**
   - `GET /routes/:id/move-preview`:
