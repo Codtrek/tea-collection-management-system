@@ -1647,6 +1647,7 @@ Branched from `feat/routes-management` (PR A, not merged yet), with #148's commi
   - Data: `GET /employees/:id/route-assignments`, which now 404s for another factory's agent.
   - `assignmentEnd` (features/routes/assignment-labels.ts) is the one rule for the "To" column: a date, "Current", or the status for a row cancelled before it began.
   - A replacement's reason sits on the new agent's row.
+  - How an ended row ended (`route-management/assignment-ends.ts`, `endedBy`): "Replaced by X: <reason>" is read from the replacement's row; "Ended: <reason>" is read from the "Unassigned route agent" audit entry, which lists the ended assignments in `before.assignmentIds`. Never store the reason a second time. Deactivation gives no reason, so nothing is shown.
 - **Dropped:** no "Unassigned estates" indicator (the DB CHECK covers it).
 - **E2E:** `admin/e2e/routes.spec.ts` (journey, agent profile, view-only), on a throwaway DB with the backend on 3099. The agent-profile test replaces Route 4's agent, so it needs a fresh copy every run.
 - **Known failures, not from this branch** (issue drafts in `~/tea-merge-drafts/`; CI runs neither):

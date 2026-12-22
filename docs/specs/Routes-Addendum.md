@@ -172,6 +172,10 @@ Code: `source-code/admin/src/features/routes/`. The sidebar entry **Routes** sit
   - **"Routes" tab (after Employment):** the same current routes, then the history: Route, Type (Primary/Cover), From, To (or "Current"), Assigned by, Reason. Newest first, 25 per page from the server, dates through `formatDate`.
     - An assignment replaced on the day it began is cancelled, not ended, so it shows "Cancelled", never "Current" (`assignmentEnd` in `features/routes/assignment-labels.ts`, shared with the route's Agent history tab).
     - The reason for a replacement is stored on the **new** agent's assignment. The ended row keeps its own reason and gains a "To" date (his last day).
+    - **How it ended** shows under the ended row's "To" date. It is read from where the reason already lives and is never stored twice (`route-management/assignment-ends.ts`, `endedBy` on the agent's history):
+      - **"Replaced by K. Perera: <reason>":** the reason comes from the replacement's own row. The replacement is the route's next primary: it starts the day after this one ended, or, for one cancelled before it ran, on or before the day it would have started.
+      - **"Ended: <reason>":** the agent was removed with no replacement (Remove agent, or archive with "Route archived"). That reason lives only in the audit log, so the "Unassigned route agent" entry lists the assignments it ended in `before.assignmentIds`, and the history reads the reason from there. Matching by time would be unreliable: the audit's `created_at` is the database clock and `responded_at` is the app clock.
+      - **Nothing:** the employee stopped being an agent (deactivated, or role changed). Neither action asks for a reason, and the Employee audit entry doesn't say which assignments it ended.
   - On a route's page, agent names link to their profile only for viewers with `employees` view.
 
 ## 9. Mobile follow-ups (not built)

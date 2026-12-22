@@ -196,7 +196,6 @@ test("an agent's profile shows his routes, and the history keeps the route he ha
   const r4 = page.getByRole('row').filter({ hasText: 'R4 · Route 4' })
   await expect(r4).toContainText('Primary')
   await expect(r4).toContainText('Current')
-  await shot(page, '13-agent-routes-tab')
 
   // replace him on Route 4, with a reason
   await page.goto(`${routeUrl.split('?')[0]}/edit?step=agent`)
@@ -221,6 +220,9 @@ test("an agent's profile shows his routes, and the history keeps the route he ha
   const ended = page.getByRole('row').filter({ hasText: 'R4 · Route 4' })
   await expect(ended).not.toContainText('Current')
   await expect(ended).toContainText(/Primary\s*\d{2} \w{3} \d{4}\s*\d{2} \w{3} \d{4}/)
+  // and says why it ended: replaced by Kalana, with the reason read from Kalana's row
+  await expect(ended).toContainText(/Replaced by [^:]*Kalana[^:]*: Moved to the factory floor/)
+  await shot(page, '13-agent-routes-tab')
   // and Route 4 is gone from his current routes
   await page.getByRole('tab', { name: 'Overview' }).click()
   await expect(page.getByRole('region', { name: 'Current routes' })).not.toContainText('R4 · Route 4')
