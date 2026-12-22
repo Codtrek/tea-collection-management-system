@@ -131,6 +131,20 @@ describe('EstateAdvanceViewService', () => {
       estateName: id === 'EST-0001' ? 'Green Valley' : 'Mount Rest',
       status: id === 'EST-0001' ? 'Inactive' : 'Active',
     } as never);
+  // the issuing limit itself is tested in advances/advance-limits.spec.ts and estates.service
+  const verdict = {
+    ok: true,
+    limitRs: 100_000,
+    limitText:
+      'You can issue up to Rs. 100,000: the maximum for an estate advance.',
+    refusal: null,
+  };
+  const selfIssue = { blocked: false, reason: null, identityChecked: true };
+  const issueCheck = jest.fn(() =>
+    Promise.resolve({ estate: {} as never, limit: verdict, selfIssue }),
+  );
+  estates.advanceIssueCheck = issueCheck;
+  const viewer = { name: 'Officer', role: 'Officer' as const, sub: 2 };
   const service = new EstateAdvanceViewService(
     estates,
     {
@@ -232,11 +246,16 @@ describe('EstateAdvanceViewService', () => {
   });
 
   it('advance context: open balance and the average net of the last 3 processed settlements', async () => {
-    const c = await service.context('EST-0003');
+    const c = await service.context('EST-0003', viewer);
     expect(c.outstandingAdvanceRs).toBe(0);
+    expect(c.limit).toEqual(verdict);
+    expect(c.selfIssue).toEqual(selfIssue);
+    // the typed amount goes to the same issuing check the issue runs
+    await service.context('EST-0003', viewer, 32500);
+    expect(issueCheck).toHaveBeenLastCalledWith('EST-0003', viewer, 32500);
     expect(c.averagePeriods).toEqual(['June 2026', 'May 2026', 'April 2026']);
     expect(c.averageNetRs).toBe(Math.round((40000 + 40000 + 30000) / 3));
-    const g = await service.context('EST-0001');
+    const g = await service.context('EST-0001', viewer);
     expect(g.active).toBe(false);
     expect(g.openAdvances).toEqual([
       { id: 'EADV-2026-0031', remaining: 45000, nextPeriod: 'August 2026' },

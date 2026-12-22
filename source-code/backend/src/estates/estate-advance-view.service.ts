@@ -1,6 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import type {
+  AdvanceLimitVerdict,
+  SelfIssueCheck,
+} from '../advances/advance-limits';
 import type { ScheduleStatus } from '../advances/installments';
 import { labelToKey } from '../reports/reports-map';
 import { remainingOf, scheduleFor } from './estate-advance-balance';
@@ -19,7 +23,7 @@ import {
   toAdvanceRow,
 } from './estate-advance-view';
 import { parseEstateId, settlementNet } from './estate-map';
-import { EstatesService } from './estates.service';
+import { type Actor, EstatesService } from './estates.service';
 import { SettlementEntity } from './settlement.entity';
 import { SettlementViewService } from './settlement-view.service';
 
@@ -62,6 +66,10 @@ export interface EstateAdvanceContext {
   deductionCapPct: number;
   netWarnPct: number;
   maxInstallmentMonths: number;
+  /** the issuing limit with today's numbers (advances/advance-limits.ts): the form never works it out */
+  limit: AdvanceLimitVerdict;
+  /** may THIS viewer issue to this estate? (not to an estate they own) */
+  selfIssue: SelfIssueCheck;
 }
 
 /**
@@ -150,15 +158,21 @@ export class EstateAdvanceViewService {
     };
   }
 
-  async context(estateId: string): Promise<EstateAdvanceContext> {
+  async context(
+    estateId: string,
+    viewer: Actor,
+    amountRs?: number,
+  ): Promise<EstateAdvanceContext> {
     const estate = await this.estates.findById(estateId); // 404s an unknown id
     const id = parseEstateId(estate.id);
-    const [advances, recoveries, settlements, settings] = await Promise.all([
-      this.advanceRepo.find({ where: { estateId: id } }),
-      this.recoveryRepo.find(),
-      this.settlementRepo.find({ where: { estateId: id } }),
-      this.settings.get(),
-    ]);
+    const [advances, recoveries, settlements, settings, check] =
+      await Promise.all([
+        this.advanceRepo.find({ where: { estateId: id } }),
+        this.recoveryRepo.find(),
+        this.settlementRepo.find({ where: { estateId: id } }),
+        this.settings.get(),
+        this.estates.advanceIssueCheck(estateId, viewer, amountRs),
+      ]);
     const open = advances
       .filter((a) => a.estateId === id)
       .map((a) => {
@@ -190,6 +204,8 @@ export class EstateAdvanceViewService {
       deductionCapPct: settings.deductionCapPct,
       netWarnPct: settings.netWarnPct,
       maxInstallmentMonths: settings.maxInstallmentMonths,
+      limit: check.limit,
+      selfIssue: check.selfIssue,
     };
   }
 }

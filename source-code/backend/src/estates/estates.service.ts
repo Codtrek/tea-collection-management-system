@@ -1,12 +1,21 @@
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import {
+  advanceLimitError,
+  estateAdvanceLimit,
+  estateSelfIssueCheck,
+  rs,
+  selfIssueError,
+  type AdvanceLimitVerdict,
+  type SelfIssueCheck,
+} from '../advances/advance-limits';
 import { AuditService } from '../audit/audit.service';
+import { remainingOf as estateRemainingOf } from './estate-advance-balance';
 import { actorFactoryId } from '../auth/session-check';
 import { EstateMembershipService } from './estate-membership.service';
 import type { RegisterOwnedEstateDto } from './dto/register-owned-estate.dto';
@@ -72,6 +81,8 @@ export interface Actor {
   role: AppRole;
   /** users.id — for the no-self-approval check on reschedules */
   sub?: number;
+  /** the portal user's NIC (factory_employees), for the no-self-issue check */
+  nic?: string | null;
   /** the portal user's factory, from the session check (never from the token) */
   factoryId?: number;
 }
@@ -257,16 +268,66 @@ export class EstatesService {
    * (Estate-Owner-Advances-Addendum §4): one deduction (default) or one installment a period,
    * from `startMonth` (default: next calendar month). Never to an inactive estate.
    */
+  /**
+   * Issuing an estate advance IS the decision (there is no approval step), so this is the whole
+   * check, with today's numbers: nobody issues to an estate they own, then Active, one open
+   * advance per estate and the maximum (advances/advance-limits.ts). The issue form shows the same
+   * answer before submitting (GET /estates/:id/advance-context).
+   */
+  async advanceIssueCheck(
+    formattedId: string,
+    actor: Actor,
+    amountRs?: number,
+  ): Promise<{
+    estate: EstateEntity;
+    limit: AdvanceLimitVerdict;
+    selfIssue: SelfIssueCheck;
+  }> {
+    const estate = await this.findEntity(formattedId);
+    const [owner, advances, recoveries, settings] = await Promise.all([
+      this.ownerRepo.findOne({ where: { id: estate.ownerId } }),
+      this.advanceRepo.find({ where: { estateId: estate.id } }),
+      this.recoveryRepo.find(),
+      this.advanceSettings.get(),
+    ]);
+    const open = advances
+      .filter((a) => a.estateId === estate.id)
+      .sort((a, b) => b.dateIssued.localeCompare(a.dateIssued))
+      .map((a) => ({
+        id: a.id,
+        pending: false,
+        remainingRs: estateRemainingOf(a, recoveries),
+      }))
+      .filter((a) => a.remainingRs > 0);
+    return {
+      estate,
+      limit: estateAdvanceLimit(
+        {
+          estateName: estate.name,
+          active: estate.status === 'active',
+          open,
+          amountRs,
+        },
+        settings,
+      ),
+      selfIssue: estateSelfIssueCheck(
+        { userId: owner?.userId ?? null, nic: owner?.nic ?? null },
+        actor,
+      ),
+    };
+  }
+
   async issueAdvance(
     dto: IssueAdvanceDto,
     actor: Actor,
   ): Promise<PublicAdvance> {
-    const estate = await this.findEntity(dto.estateId);
-    if (estate.status !== 'active') {
-      throw new ConflictException(
-        `${estate.name} is inactive — inactive estates can't receive advances.`,
-      );
-    }
+    const { estate, limit, selfIssue } = await this.advanceIssueCheck(
+      dto.estateId,
+      actor,
+      dto.amount,
+    );
+    if (selfIssue.blocked) throw selfIssueError();
+    if (!limit.ok) throw advanceLimitError(limit);
     const { maxInstallmentMonths } = await this.advanceSettings.get();
     const installment = dto.installmentAmount ?? dto.amount;
     const error = planError(dto.amount, installment, maxInstallmentMonths);
@@ -304,7 +365,13 @@ export class EstatesService {
       module: 'Estate Owner',
       record: saved.id,
       recordHref: `/estates/${formatEstateId(estate.id)}`,
-      details: `${estate.name} — ${dto.reason} — ${planText(plan)}`,
+      details: [
+        `${estate.name} — ${dto.reason} — ${planText(plan)}`,
+        `within the limit ${rs(limit.limitRs ?? 0)}`,
+        ...(selfIssue.identityChecked
+          ? []
+          : ['identity check by NIC couldn’t run (a NIC is missing)']),
+      ].join(' — '),
     });
     return this.toPublicAdvance(saved);
   }
@@ -416,18 +483,20 @@ export class EstatesService {
   async registerForOwner(userId: number, dto: RegisterOwnedEstateDto) {
     const owner = await this.ownerRepo.findOneBy({ userId });
     if (!owner) throw new NotFoundException('Estate owner profile not found.');
-    const saved = await this.estateRepo.save(this.estateRepo.create({
-      ownerId: owner.id,
-      name: dto.name.trim(),
-      address: dto.address.trim(),
-      location: dto.address.trim(),
-      areaAcres: String(dto.areaAcres),
-      routeId: null,
-      routeName: null,
-      paymentMethod: 'cash',
-      lastUpdatedBy: owner.name,
-      lastUpdatedOn: new Date(),
-    }));
+    const saved = await this.estateRepo.save(
+      this.estateRepo.create({
+        ownerId: owner.id,
+        name: dto.name.trim(),
+        address: dto.address.trim(),
+        location: dto.address.trim(),
+        areaAcres: String(dto.areaAcres),
+        routeId: null,
+        routeName: null,
+        paymentMethod: 'cash',
+        lastUpdatedBy: owner.name,
+        lastUpdatedOn: new Date(),
+      }),
+    );
     return { id: saved.id, name: saved.name, location: saved.location };
   }
 

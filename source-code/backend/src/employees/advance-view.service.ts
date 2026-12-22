@@ -1,3 +1,4 @@
+import type { AdvanceLimitVerdict } from '../advances/advance-limits';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -45,6 +46,12 @@ export interface AdvanceDetail {
   }[];
   /** for the viewer: may they approve it? (enforced again on the server) */
   selfApproval: SelfApprovalCheck;
+  /**
+   * A Pending request checked against today's limits (advances/advance-limits.ts), so the page
+   * can say why Approve is off BEFORE the click. null once decided (approved advances are never
+   * re-checked).
+   */
+  limitCheck: AdvanceLimitVerdict | null;
 }
 
 export interface EmployeeAdvances {
@@ -116,6 +123,13 @@ export class AdvanceViewService {
           reference: r.reference,
           recordedBy: r.recordedBy,
         })),
+      limitCheck:
+        entity.status === 'Pending'
+          ? await this.employees.salaryLimitVerdict(employeeId, {
+              amountRs: Number(entity.amount),
+              excludeAdvanceId: entity.id,
+            })
+          : null,
       selfApproval: selfApprovalCheck(
         entity.requestedByUserId,
         employee?.nic ?? null,

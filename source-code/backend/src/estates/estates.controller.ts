@@ -51,6 +51,7 @@ import {
 } from './settlement-generator.service';
 import type { RunTotals } from './settlement-generator';
 import { labelToKey } from '../reports/reports-map';
+import { parseLimitAmount } from '../advances/advance-limits';
 import { UpdateEstateDto } from './dto/update-estate.dto';
 import type {
   EstateAnalytics,
@@ -401,11 +402,23 @@ export class EstatesController {
 
   // ── Estate Owner Lifetime History (EST-03 amended + EST-10) ──────
 
-  /** Issue form helper (§4–5): open advance balance, 3-period average net, plan limits. */
+  /**
+   * Issue form helper (§4–5): open advance balance, 3-period average net, plan limits, and the
+   * issuing limits for the typed `?amount=` plus the self-issue check for the viewer — the same
+   * rules the issue runs again.
+   */
   @RequirePermission('estateAdvances')
   @Get(':id/advance-context')
-  advanceContext(@Param('id') id: string): Promise<EstateAdvanceContext> {
-    return this.advanceView.context(id);
+  async advanceContext(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+    @Query('amount') amount?: string,
+  ): Promise<EstateAdvanceContext> {
+    return this.advanceView.context(
+      id,
+      await this.resolveActor(req),
+      parseLimitAmount(amount),
+    );
   }
 
   /** §3 — the shared selector every Lifetime Summary figure comes from. */
@@ -523,11 +536,16 @@ export class EstatesController {
 
   /** Resolves the JWT's `sub` to the acting user's display name + role for stamping. */
   private async resolveActor(req: AuthedRequest): Promise<Actor> {
-    const profile = await this.usersService.getProfile(Number(req.user.sub));
+    const sub = Number(req.user.sub);
+    const [profile, nic] = await Promise.all([
+      this.usersService.getProfile(sub),
+      this.usersService.getNic(sub),
+    ]);
     return {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
-      sub: Number(req.user.sub),
+      sub,
+      nic,
       factoryId: req.user.factoryId,
     };
   }
