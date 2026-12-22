@@ -53,6 +53,25 @@ CREATE TABLE admin_password_history (
 CREATE INDEX idx_admin_password_history_user_created
     ON admin_password_history (user_id, created_at DESC);
 
+-- One factory-portal sign-in: the server-enforced idle timeout (migration 1794400039000).
+-- The id comes from the app (crypto.randomUUID); last_active_at moves only on sign-in and
+-- POST /auth/activity.
+CREATE TABLE portal_sessions (
+    id              UUID PRIMARY KEY,
+    user_id         INTEGER NOT NULL
+        CONSTRAINT portal_sessions_user_id_fkey
+        REFERENCES users(id) ON DELETE CASCADE,
+    created_at      TIMESTAMPTZ NOT NULL,
+    last_active_at  TIMESTAMPTZ NOT NULL,
+    ended_at        TIMESTAMPTZ,
+    end_reason      VARCHAR(20),
+    CONSTRAINT portal_sessions_end_reason_check CHECK (
+        end_reason IS NULL
+        OR end_reason IN ('idle', 'logout', 'password_changed', 'password_reset')
+    )
+);
+CREATE INDEX idx_portal_sessions_user ON portal_sessions (user_id);
+
 -- ─── ESTATE SIDE ─────────────────────────────────────────────────
 
 CREATE TABLE tea_estate_owners (

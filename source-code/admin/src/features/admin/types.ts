@@ -101,6 +101,8 @@ export interface SystemUser {
   lastLogin: string | null // ISO or null
   lockedUntil: string | null
   linkedEmployee: { id: number; name: string } | null
+  /** a temporary password still to be changed; `expired`: it no longer signs in (Reset password) */
+  tempPassword: { expiresAt: string | null; expired: boolean } | null
   isSelf: boolean
   actions: SystemUserActions
 }
@@ -126,6 +128,8 @@ export interface LinkSuggestion {
 export interface IssuedPassword {
   user: SystemUser
   temporaryPassword: string
+  /** when it stops working (System Settings → Temporary passwords expire after) */
+  expiresAt: string
 }
 
 export interface CreateSystemUserInput {

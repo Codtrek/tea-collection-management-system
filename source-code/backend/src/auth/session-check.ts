@@ -5,9 +5,42 @@ import type { JwtPayload, PortalPrincipal } from './jwt-payload.interface';
 import { FACTORY_DB_ROLES, toPortalRole } from './role-map';
 
 /** Routes a user with a temporary password may still call (everything else → 403). */
-export const PASSWORD_CHANGE_PATHS = ['/auth/me', '/auth/change-password'];
+export const PASSWORD_CHANGE_PATHS = [
+  '/auth/me',
+  '/auth/change-password',
+  '/auth/activity',
+  '/auth/logout',
+  '/auth/session',
+];
 
 export const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED';
+
+export const TEMP_PASSWORD_EXPIRED = 'TEMP_PASSWORD_EXPIRED';
+
+/**
+ * A temporary password past `users.temp_password_expires_at` (System Settings Part 2). Null =
+ * no expiry on file. Only meaningful while the password must still be changed.
+ */
+export function tempPasswordExpired(
+  user: Pick<User, 'must_change_password' | 'temp_password_expires_at'>,
+  now: Date,
+): boolean {
+  return (
+    user.must_change_password &&
+    !!user.temp_password_expires_at &&
+    new Date(user.temp_password_expires_at).getTime() <= now.getTime()
+  );
+}
+
+/** 401 at sign-in, and on any request of a session still waiting for the change. */
+export function tempPasswordExpiredError(): UnauthorizedException {
+  return new UnauthorizedException({
+    statusCode: 401,
+    code: TEMP_PASSWORD_EXPIRED,
+    message:
+      'This temporary password has expired. Ask your Administrator for a new one.',
+  });
+}
 
 /** The portal user's factory (`factory_employees.factory_id`), read from the database. */
 export type PortalFactory = Pick<Factory, 'id' | 'status'>;
@@ -47,11 +80,17 @@ export function actorFactoryId(actor: { factoryId?: number }): number {
 export function checkPortalSession(
   user: Pick<
     User,
-    'id' | 'role' | 'status' | 'token_version' | 'must_change_password'
+    | 'id'
+    | 'role'
+    | 'status'
+    | 'token_version'
+    | 'must_change_password'
+    | 'temp_password_expires_at'
   > | null,
   payload: JwtPayload,
   path: string,
   factory: PortalFactory | null,
+  now: Date = new Date(),
 ): PortalPrincipal {
   if (!user) throw new UnauthorizedException('Account no longer exists.');
   // allow-list: only an active login may use the portal (never pending / rejected / suspended)
@@ -70,6 +109,7 @@ export function checkPortalSession(
   }
   const factoryId = assertFactoryOpen(factory);
   if (user.must_change_password) {
+    if (tempPasswordExpired(user, now)) throw tempPasswordExpiredError();
     const p = path.split('?')[0].replace(/\/+$/, '').toLowerCase();
     if (!PASSWORD_CHANGE_PATHS.includes(p)) {
       throw new ForbiddenException({
@@ -84,5 +124,6 @@ export function checkPortalSession(
     role: toPortalRole(user.role),
     tv: user.token_version ?? 0,
     factoryId,
+    ...(payload.sid ? { sid: payload.sid } : {}),
   };
 }

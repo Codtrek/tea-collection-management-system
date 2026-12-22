@@ -2,11 +2,14 @@ import { useState } from 'react'
 import { Check, Copy, KeyRound } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
+import { formatDateTime } from '@/lib/format'
 
 interface InitialPasswordModalProps {
   name: string
   phone: string
   password: string
+  /** when it stops working (System Settings → Temporary passwords expire after) */
+  expiresAt?: string
   onDone: () => void
 }
 
@@ -15,7 +18,7 @@ interface InitialPasswordModalProps {
   never stored in plain text and is not shown again — the admin hands it to the agent, who must
   change it on first sign-in in the mobile app.
 */
-export function InitialPasswordModal({ name, phone, password, onDone }: InitialPasswordModalProps) {
+export function InitialPasswordModal({ name, phone, password, expiresAt, onDone }: InitialPasswordModalProps) {
   const [copied, setCopied] = useState(false)
 
   const copy = async () => {
@@ -59,6 +62,12 @@ export function InitialPasswordModal({ name, phone, password, onDone }: InitialP
                 {copied ? <Check className="size-4 text-success-fg" /> : <Copy className="size-4" />}
               </button>
             </dd>
+            {expiresAt && (
+              <>
+                <dt className="text-text-muted">Expires</dt>
+                <dd className="tabular text-text">{formatDateTime(expiresAt)}</dd>
+              </>
+            )}
           </dl>
         </div>
       </div>

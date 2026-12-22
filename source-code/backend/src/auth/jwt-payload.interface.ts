@@ -7,6 +7,11 @@ export interface JwtPayload {
   role: AppRole;
   /** `users.token_version` when the token was issued; a mismatch ends the session. */
   tv?: number;
+  /**
+   * Factory portal only: the `portal_sessions` row this token belongs to (idle timeout,
+   * Users-Roles-Addendum §4b). A portal token without one is refused.
+   */
+  sid?: string;
 }
 
 /** Platform-only token. The factory JWT strategy never accepts this role. */

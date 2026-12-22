@@ -6,6 +6,11 @@ import {
 import * as bcrypt from 'bcrypt';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
+import type { PortalSessionService } from '../auth/portal-session.service';
+import {
+  DEFAULT_SECURITY_SETTINGS,
+  type SecuritySettingsService,
+} from '../auth/security-settings';
 import { FakeManager, FakeRepo } from '../collections/testing/fake-repo';
 import { EmployeeEntity } from '../employees/employee.entity';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
@@ -115,13 +120,18 @@ function build() {
     } as FactoryEmployee,
   );
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  const sessions = { endAllForUser: jest.fn().mockResolvedValue(undefined) };
+  const settings = { ...DEFAULT_SECURITY_SETTINGS };
+  const security = { get: () => Promise.resolve(settings) };
   const svc = new SystemUsersService(
     users as unknown as Repository<User>,
     fes as unknown as Repository<FactoryEmployee>,
     employees as unknown as Repository<EmployeeEntity>,
     audit as unknown as AuditService,
+    sessions as unknown as PortalSessionService,
+    security as unknown as SecuritySettingsService,
   );
-  return { svc, users, fes, employees, audit };
+  return { svc, users, fes, employees, audit, sessions, settings };
 }
 
 const lastAudit = (audit: { record: jest.Mock }) =>
@@ -282,6 +292,16 @@ describe('SystemUsersService — Add user (picks an HR employee)', () => {
       true,
     );
     expect(u.must_change_password).toBe(true);
+    // expires after security.tempPasswordHours (72 by default), shown with the password
+    const hours =
+      (new Date(res.expiresAt).getTime() - Date.now()) / (60 * 60 * 1000);
+    expect(hours).toBeGreaterThan(71.9);
+    expect(hours).toBeLessThanOrEqual(72);
+    expect(u.temp_password_expires_at?.toISOString()).toBe(res.expiresAt);
+    expect(res.user.tempPassword).toEqual({
+      expiresAt: res.expiresAt,
+      expired: false,
+    });
     expect(u.email).toBe('nperera@example.com');
     expect(fes.rows.find((x) => x.user_id === u.id)).toMatchObject({
       nic: '200012345678',
@@ -403,6 +423,39 @@ describe('SystemUsersService — reset password, unlock, links', () => {
     expect(u.must_change_password).toBe(true);
     expect(u.token_version).toBe(1);
     expect(u.locked_until).toBeNull();
+  });
+
+  it('reset: the temporary password expires after the setting, and every portal session ends', async () => {
+    const { svc, users, sessions, settings, audit } = build();
+    settings.tempPasswordHours = 5;
+    const u = users.rows.find((x) => x.id === 2)!;
+    const res = await svc.resetPassword('USR-0002', admin);
+    const hours =
+      (new Date(res.expiresAt).getTime() - Date.now()) / (60 * 60 * 1000);
+    expect(hours).toBeGreaterThan(4.9);
+    expect(hours).toBeLessThanOrEqual(5);
+    expect(u.temp_password_expires_at?.toISOString()).toBe(res.expiresAt);
+    expect(sessions.endAllForUser).toHaveBeenCalledWith(
+      2,
+      'password_reset',
+      expect.any(Date),
+    );
+    expect(lastAudit(audit).after).toEqual({
+      tempPasswordExpiresAt: res.expiresAt,
+    });
+  });
+
+  it('the list flags a temporary password that has expired', async () => {
+    const { svc, users } = build();
+    const u = users.rows.find((x) => x.id === 2)!;
+    u.must_change_password = true;
+    u.temp_password_expires_at = new Date(Date.now() - 60_000);
+    const res = await svc.list(admin);
+    expect(res.find((x) => x.id === 'USR-0002')?.tempPassword).toEqual({
+      expiresAt: u.temp_password_expires_at.toISOString(),
+      expired: true,
+    });
+    expect(res.find((x) => x.id === 'USR-0003')?.tempPassword).toBeNull();
   });
 
   it('unlock clears the lock early and is audited; refused when not locked', async () => {

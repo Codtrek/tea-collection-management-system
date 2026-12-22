@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -7,8 +7,9 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { Repository } from 'typeorm';
 import { FactoryEmployee } from '../users/factory-employee.entity';
 import { User } from '../users/user.entity';
-import { checkAgentSession } from './agent-session';
+import { checkAgentSession, type AgentPrincipal } from './agent-session';
 import { factoryOf } from './factory-of';
+import { SecuritySettingsService } from './security-settings';
 import type { AgentJwtPayload } from './jwt-payload.interface';
 
 /**
@@ -22,6 +23,7 @@ export class AgentJwtStrategy extends PassportStrategy(Strategy, 'jwt-agent') {
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(FactoryEmployee)
     private readonly profiles: Repository<FactoryEmployee>,
+    @Optional() private readonly security?: SecuritySettingsService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -34,19 +36,21 @@ export class AgentJwtStrategy extends PassportStrategy(Strategy, 'jwt-agent') {
   async validate(
     req: Request,
     payload: AgentJwtPayload,
-  ): Promise<AgentJwtPayload> {
+  ): Promise<AgentPrincipal> {
     const id = Number(payload.sub);
-    const [user, factory] = Number.isInteger(id)
-      ? await Promise.all([
-          this.users.findOne({ where: { id } }),
-          factoryOf(this.profiles, id),
-        ])
-      : [null, null];
+    const now = new Date();
+    const [user, factory, settings] = await Promise.all([
+      Number.isInteger(id) ? this.users.findOne({ where: { id } }) : null,
+      Number.isInteger(id) ? factoryOf(this.profiles, id) : null,
+      this.security?.get(now),
+    ]);
     return checkAgentSession(
       user,
       payload,
       req.originalUrl ?? req.url ?? '',
       factory,
+      settings?.agentSessionDays,
+      now,
     );
   }
 }

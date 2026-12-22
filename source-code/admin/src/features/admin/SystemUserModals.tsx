@@ -9,6 +9,7 @@ import { Modal } from '@/components/ui/Modal'
 import { Select } from '@/components/ui/Select'
 import { useToast } from '@/components/ui/Toast'
 import { ApiError } from '@/lib/api'
+import { formatDateTime } from '@/lib/format'
 import * as adminService from '@/services/admin'
 import type { Role } from '@/types'
 import type { IssuedPassword, SystemUser } from './types'
@@ -67,6 +68,10 @@ export function TemporaryPasswordModal({
           </div>
           <p className="text-xs text-text-muted">
             It won’t be shown again. If it’s lost, use Reset password to issue a new one. Sign-in: {issued.user.phone}
+          </p>
+          <p className="text-xs font-medium text-text">
+            Expires <span className="tabular">{formatDateTime(issued.expiresAt)}</span> if it isn’t used to sign in and
+            changed by then.
           </p>
         </div>
       )}

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PAGES, WIDTHS, zoomed } from './pages'
+import { actAs } from './act-as'
 
 /*
   Page-Layout-Addendum: the header (breadcrumb, title, description, actions) spans the content
@@ -39,6 +40,9 @@ async function expectNoSidewaysScroll(page: Page) {
 }
 
 test('logout works when scrolling returns a promise', async ({ page }) => {
+  // Logout ends the session on the server (Users-Roles-Addendum §4b), so use a session of its
+  // own: the suite's shared token must stay signed in for every later test.
+  await actAs(page, process.env.E2E_USER!)
   await page.addInitScript(() => {
     window.scrollTo = () => Promise.resolve()
   })

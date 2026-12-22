@@ -51,11 +51,15 @@ export function setToken(token: string | null): void {
   else localStorage.removeItem(TOKEN_KEY)
 }
 
-let onUnauthorized: (() => void) | null = null
+let onUnauthorized: ((code: string | undefined, message: string) => void) | null = null
 let onForbidden: ((code: string | undefined) => void) | null = null
 
-/** Registered once by AuthContext so a 401 anywhere logs the session out. */
-export function setUnauthorizedHandler(handler: () => void): void {
+/**
+ * Registered once by AuthContext so a 401 anywhere logs the session out. It gets the server's
+ * code and message (e.g. SESSION_IDLE "Signed out after 60 minutes of inactivity."), so the
+ * sign-in page can say why. A refused sign-in itself (/auth/login) isn't a session ending.
+ */
+export function setUnauthorizedHandler(handler: (code: string | undefined, message: string) => void): void {
   onUnauthorized = handler
 }
 
@@ -84,10 +88,6 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new ApiError(0, `Unable to reach the server at ${API_URL}. Please make sure the backend is running and try again.`)
   }
 
-  if (res.status === 401) {
-    onUnauthorized?.()
-  }
-
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null)
     const message =
@@ -96,6 +96,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
         : res.statusText
     const code =
       body && typeof body === 'object' && 'code' in body && typeof body.code === 'string' ? body.code : undefined
+    if (res.status === 401 && path !== '/auth/login') onUnauthorized?.(code, message)
     if (res.status === 403 && path !== '/auth/me') onForbidden?.(code)
     throw new ApiError(res.status, message, code, res.status === 429 ? retryAfterSeconds(res.headers) : undefined)
   }

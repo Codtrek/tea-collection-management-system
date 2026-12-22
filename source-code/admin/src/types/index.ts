@@ -48,6 +48,8 @@ export interface User {
   permissions?: Record<ModuleKey, PermissionLevel>
   /** a temporary password is in use: the portal sends the user to change it before anything else */
   mustChangePassword?: boolean
+  /** the live idle limit (System Settings → Session & security); the portal warns 2 minutes before */
+  idleMinutes?: number
 }
 
 export type NotificationTone = 'success' | 'warning' | 'danger' | 'info'

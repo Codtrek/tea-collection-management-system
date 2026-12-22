@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/Checkbox'
 import { useAuth } from '@/context/AuthContext'
 import { ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { clearSignoutReason, readSignoutReason } from '@/lib/idle-session'
 import logoWhite from '@/assets/brand/fullLogoWhite.svg'
 
 /*
@@ -21,6 +22,9 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(false)
+  // why the last session ended (e.g. "Signed out after 60 minutes of inactivity."), shown once
+  const [notice] = useState(readSignoutReason)
+  useEffect(() => clearSignoutReason(), [])
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -64,6 +68,11 @@ export function LoginPage() {
         <div className="animate-fade-up rounded-[var(--radius-xl)] bg-surface p-8 shadow-[var(--shadow-4)]">
           <h1 className="text-2xl font-semibold tracking-tight text-text-heading">Welcome back</h1>
           <p className="mt-1 text-sm text-text-muted">Sign in to the factory portal.</p>
+          {notice && (
+            <p role="status" className="mt-4 rounded-[var(--radius-sm)] bg-warning-bg px-3 py-2 text-[13px] text-warning-fg">
+              {notice}
+            </p>
+          )}
 
           <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-4">
             <FloatingInput id="phone" label="Phone number" type="tel" value={phone} onChange={setPhone} autoFocus />
