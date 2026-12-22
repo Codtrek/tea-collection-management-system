@@ -1005,15 +1005,17 @@ const PERMANENT_AGENT_SEEDS: Record<string, string> = {
   'Route 4': 'R. Senanayake',
   'Route 5': 'W. Gunaratne',
 };
-/* Route schedule (Route-Schedule-Addendum): weekdays as offsets from the seed
-   day's weekday, so every demo run has routes running today and one (Route 4)
-   that isn't. Route 3 and Route 4 share an agent, so they never share a day.
+/* Route schedule (Route-Schedule-Addendum): fixed weekdays (0 = Sunday), the same whatever
+   day the seed runs, because seed:demo's stories are dated (covers on Mon 7 Sep, Wed 14 Oct,
+   Thu 15 Oct; issue #149). So a plain seed does NOT promise a route today: Sunday has none.
+   seed:demo:today adds one-day overrides for the routes its scenario needs.
+   Route 3 and Route 4 share an agent, so they never share a day.
    Only written for a route that has no pattern yet. */
 const ROUTE_SCHEDULE_SEEDS: Record<string, number[]> = {
-  'Route 2': [0, 3],
-  'Route 3': [0, 3],
-  'Route 4': [1, 4],
-  'Route 5': [0, 2, 5],
+  'Route 2': [1, 4], // Mon, Thu
+  'Route 3': [1, 4], // Mon, Thu
+  'Route 4': [2, 5], // Tue, Fri
+  'Route 5': [1, 3, 6], // Mon, Wed, Sat
 };
 const NEIGHBOUR_ROUTE_SEEDS: [string, string][] = [
   ['Route 2', 'Route 3'],
@@ -2255,14 +2257,13 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
 
   // route schedule (Route-Schedule-Addendum) — written before the permanent assignments
   // (one route per agent per day). A route that already has a pattern keeps it.
-  const todayWeekday = new Date(`${today}T00:00:00Z`).getUTCDay();
   for (const [routeName, routeId] of Object.entries(routeIds)) {
-    const offsets = ROUTE_SCHEDULE_SEEDS[routeName] ?? [0, 1, 2, 3, 4, 5, 6];
+    const weekdays = ROUTE_SCHEDULE_SEEDS[routeName] ?? [0, 1, 2, 3, 4, 5, 6];
     await client.query(
       `INSERT INTO route_schedule_weekdays (route_id, weekday)
        SELECT $1, d FROM unnest($2::smallint[]) AS d
         WHERE NOT EXISTS (SELECT 1 FROM route_schedule_weekdays WHERE route_id = $1)`,
-      [routeId, offsets.map((o) => (todayWeekday + o) % 7)],
+      [routeId, weekdays],
     );
   }
   // what the seeded records below may use: does a route run on a date (overrides win)?
@@ -2390,13 +2391,20 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
     );
   }
 
-  // Live-ish state for "today": two agents are on shift with fresh-ish pings
+  // Live-ish state for "today": up to two agents are on shift with fresh-ish pings
   // (green / amber on the board); the rest haven't started, so the missed
-  // check-in alert has something to show after the shift-start cutoff.
-  const onShift: [string, number, [number, number]][] = [
-    ['R. Senanayake', 4, [6.972, 80.758]], // last seen 4 min ago → green
-    ['W. Gunaratne', 12, [7.02, 80.82]], // last seen 12 min ago → amber
-  ];
+  // check-in alert has something to show after the shift-start cutoff. Only an
+  // agent with a route running today goes on shift (none on a Sunday).
+  const onShift = (
+    [
+      ['R. Senanayake', 4, [6.972, 80.758]], // last seen 4 min ago → green
+      ['W. Gunaratne', 12, [7.02, 80.82]], // last seen 12 min ago → amber
+    ] as [string, number, [number, number]][]
+  ).filter(([name]) =>
+    owners.rows.some(
+      (o) => o.agent_id === agentIds[name] && runsOn(o.route_id, today),
+    ),
+  );
   for (const [name, lastSeenMin, [lat, lng]] of onShift) {
     const agentId = agentIds[name];
     const shiftStart = new Date(now.getTime() - 95 * 60_000);
@@ -3183,8 +3191,9 @@ async function seed() {
     // Needs review (same rule as the migration's legacy backfill).
     await client.query(SEED_FEFO_BACKFILL_SQL);
 
-    // One request already on today's route stop, so the handover → agent → delivery flow can be
-    // tried straight away (Green Valley's route runs on the seed day — see ROUTE_SCHEDULE_SEEDS).
+    // One request already on its route's next stop (today when the route runs today), so the
+    // handover → agent → delivery flow can be tried. Route days are fixed (ROUTE_SCHEDULE_SEEDS),
+    // so this is the first day from today that Green Valley's route runs.
     const demo = requestIds[requestKey('Green Valley Estate', 'Urea Fertilizer', 400)];
     const demoState = await client.query<{ status: string }>(
       `SELECT status FROM fertilizer_requests WHERE id = $1`,
@@ -3203,7 +3212,14 @@ async function seed() {
       }).format(new Date());
       await client.query(
         `INSERT INTO fertilizer_deliveries (request_id, attempt_no, estate_id, route_id, scheduled_date)
-         SELECT r.id, 1, r.estate_id, e.route_id, $2 FROM fertilizer_requests r
+         SELECT r.id, 1, r.estate_id, e.route_id,
+                COALESCE(
+                  (SELECT d::date FROM generate_series($2::date, $2::date + 6, INTERVAL '1 day') AS d
+                    WHERE EXTRACT(DOW FROM d)::int IN
+                          (SELECT w.weekday FROM route_schedule_weekdays w WHERE w.route_id = e.route_id)
+                    ORDER BY d LIMIT 1),
+                  $2::date)
+           FROM fertilizer_requests r
            JOIN estates e ON e.id = r.estate_id WHERE r.id = $1`,
         [demo, today],
       );
