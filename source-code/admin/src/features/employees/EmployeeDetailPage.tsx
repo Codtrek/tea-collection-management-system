@@ -22,19 +22,11 @@ import { AgentFertilizerTab } from './AgentFertilizerTab'
 import { netPay } from './calc'
 import { COLLECTIONS_TAB, FERTILIZER_TAB, resolveEmployeeTab } from './links'
 import { useEmployeeRoles } from './useEmployeeRoles'
+import { Field, OptionalDate } from './EmployeeField'
 import type { PayrollRow } from './types'
 import { formatCurrency, formatDate, initials, maskAccount } from '@/lib/format'
 
 const statusTone: Record<string, BadgeTone> = { Active: 'success', Suspended: 'warning', Inactive: 'danger' }
-
-function Field({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <dt className="text-xs uppercase tracking-wide text-text-muted">{label}</dt>
-      <dd className="text-sm text-text">{value}</dd>
-    </div>
-  )
-}
 
 /* EMP-03 — DetailPageWithTabs: Overview | Employment | Bank | Attendance History | Salary History | Documents. */
 export function EmployeeDetailPage() {
@@ -152,7 +144,7 @@ export function EmployeeDetailPage() {
         <div className="rounded-[var(--radius-lg)] bg-surface p-6 shadow-[var(--shadow-1)]">
           <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="NIC" value={employee.nic} />
-            <Field label="Date of birth" value={formatDate(employee.dob)} />
+            <Field label="Date of birth" value={<OptionalDate value={employee.dob} />} />
             <Field label="Contact" value={employee.contact} />
             <Field label="Address" value={employee.address} />
             <Field label="Employment type" value={employee.employmentType} />
@@ -179,7 +171,7 @@ export function EmployeeDetailPage() {
           <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="Role" value={employee.role} />
             <Field label="Department" value={employee.department} />
-            <Field label="Hire date" value={formatDate(employee.hireDate)} />
+            <Field label="Hire date" value={<OptionalDate value={employee.hireDate} />} />
             {employee.rates && (
               <Field
                 label="Pay rates (Rs./hr)"
