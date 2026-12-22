@@ -28,6 +28,8 @@ export interface ScenarioAgent {
   name: string;
   /** has a day status or GPS fixes today that this command didn't make (the app, seed:today-pings) */
   busyToday: boolean;
+  /** the demo's own spare agent (seed:demo's DEMO_SPARE_AGENT): preferred as the cover */
+  spare?: boolean;
 }
 
 export type Role = 'A' | 'B' | 'C';
@@ -81,12 +83,14 @@ export function pickScenario(
             (r) => r.id !== except && r.owner?.agentId === agentId,
           );
         if (chosen.some((r) => holdsOther(r.owner!.agentId, r.id))) continue;
-        const cover = agents.find(
+        const free = agents.filter(
           (a) =>
             !busy.has(a.id) &&
             !owners.includes(a.id) &&
             ![...running].some((r) => r.owner?.agentId === a.id),
         );
+        // the demo's spare first: then who seed.ts put on shift today doesn't matter
+        const cover = free.find((a) => a.spare) ?? free[0];
         if (!cover) continue;
         return {
           roles: (['A', 'B', 'C'] as Role[]).map((role, n) => ({
@@ -103,7 +107,9 @@ export function pickScenario(
   throw new Error(
     'Could not build today’s scenario: it needs three routes with a permanent agent each (different agents, ' +
       `none already active today) with at least ${STOPS_NEEDED} demo estates on the map, and one more agent with no ` +
-      'route today to cover. Agents with a status or GPS fixes today from the app or seed:today-pings are left alone.',
+      'route today to cover (seed:demo adds its own spare agent for this; a demo seeded before it has none: ' +
+      'run npm run seed:demo:reset then npm run seed:demo). Agents with a status or GPS fixes today from the app ' +
+      'or seed:today-pings are left alone.',
   );
 }
 

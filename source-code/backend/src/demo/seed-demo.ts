@@ -15,6 +15,8 @@
  * audit rows are created.
  */
 import 'dotenv/config';
+import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'crypto';
 import { mkdirSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { Client } from 'pg';
@@ -24,12 +26,14 @@ import {
   type Assignment,
   buildPlan,
   DEMO_ACTOR,
+  DEMO_SPARE_AGENT,
   type DemoContext,
   mulberry32,
 } from './demo-plan';
 import { loadFacts, loadRows } from './demo-db';
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
+import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 
 const START = '2026-05-01';
 const ATTENDANCE_START = '2026-08-01';
@@ -611,11 +615,54 @@ async function seed(db: Client): Promise<void> {
     }
   }
 
+  await seedSpareAgent(db, factory.id);
+
   const count = await registryCount(db);
   console.log(
     `Seeded ${count} rows: ${plan.collections.length} collections (${plan.collections.filter((c) => !c.visited).length} missed), ` +
       `${plan.attendance.length} attendance marks, ${plan.covers.length} cover requests, ${plan.fertilizer.length} fertilizer requests, ${estates.length} estates, 2 routes, ${asking.length} estates asking to join.\n`,
   );
+}
+
+/**
+ * The demo's own spare agent (DEMO_SPARE_AGENT): the same four rows the app's provisioning makes
+ * (login, factory employee, collection agent, HR record), all in the registry, so reset removes
+ * them. Inserted last, after the plan: he has no route and no history. Nobody knows the
+ * password (a random one, never printed).
+ */
+async function seedSpareAgent(db: Client, factoryId: number): Promise<void> {
+  const a = DEMO_SPARE_AGENT;
+  const user = await insert(db, 'users', {
+    phone: a.phone,
+    password_hash: await bcrypt.hash(randomBytes(24).toString('hex'), 10),
+    role: 'collection_agent',
+    name: a.name,
+  });
+  const fe = await insert(db, 'factory_employees', {
+    user_id: user.id,
+    factory_id: factoryId,
+    name: a.name,
+    nic: a.nic,
+    role: 'collection_agent',
+  });
+  const hr = await insert(db, 'employees', {
+    user_id: user.id,
+    name: a.name,
+    nic: a.nic,
+    contact: a.phone,
+    role: AGENT_JOB_ROLE,
+    department: 'Logistics',
+    hire_date: END,
+    employment_type: 'Permanent',
+    status: 'Active',
+    has_login: true,
+  });
+  await insert(db, 'collection_agents', {
+    employee_id: fe.id,
+    factory_id: factoryId,
+    is_available: true,
+    hr_employee_id: hr.id,
+  });
 }
 
 // ── reset ─────────────────────────────────────────────────────────────────
@@ -644,14 +691,20 @@ async function foreignReferences(db: Client): Promise<string[]> {
         [fk.child],
       )
     ).rows;
-    // the same shape the registry stores: dates as 'YYYY-MM-DD', the rest as-is
-    const keyExpr = pk.length
-      ? `jsonb_build_object(${pk.map((c) => `'${c.attname}', ${c.type === 'date' ? `to_char(x.${c.attname}, 'YYYY-MM-DD')` : `x.${c.attname}`}`).join(', ')})`
-      : `'{}'::jsonb`;
+    // compared as text: the registry stores a bigint key as a string ("100") and an int as a
+    // number (5), and dates as 'YYYY-MM-DD'
+    const sameKey = pk.length
+      ? pk
+          .map(
+            (c) =>
+              `r.row_key->>'${c.attname}' = ${c.type === 'date' ? `to_char(x.${c.attname}, 'YYYY-MM-DD')` : `x.${c.attname}::text`}`,
+          )
+          .join(' AND ')
+      : `r.row_key = '{}'::jsonb`;
     const res = await db.query<{ count: string }>(
       `SELECT count(*) FROM ${fk.child} x
        WHERE x.${fk.child_col}::text IN (SELECT r.row_key->>'${fk.parent_col}' FROM demo_seed_rows r WHERE r.table_name = '${fk.parent}')
-         AND NOT EXISTS (SELECT 1 FROM demo_seed_rows r WHERE r.table_name = '${fk.child}' AND r.row_key = ${keyExpr})`,
+         AND NOT EXISTS (SELECT 1 FROM demo_seed_rows r WHERE r.table_name = '${fk.child}' AND ${sameKey})`,
     );
     const c = Number(res.rows[0].count);
     if (c > 0)

@@ -21,6 +21,17 @@ import {
 export const DEMO_SEED = 2026;
 export const DEMO_ACTOR = 'Demo seed';
 
+/**
+ * A 6th agent that only the demo uses: no route, no history, no login anyone knows. He is
+ * today's cover in seed:demo:today, so the scenario never depends on which of the five seeded
+ * agents seed.ts happened to put on shift (issue #149). Left out of the expected figures.
+ */
+export const DEMO_SPARE_AGENT = {
+  name: 'N. Jayasinghe (demo)',
+  phone: '0700000149',
+  nic: '200000000149',
+};
+
 // ── deterministic randomness ──────────────────────────────────────────────
 
 export function mulberry32(seed: number): () => number {

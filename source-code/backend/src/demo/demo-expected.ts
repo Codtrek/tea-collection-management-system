@@ -9,6 +9,7 @@ import {
   datesBetween,
   dayInfo,
 } from '../holidays/working-days';
+import { DEMO_SPARE_AGENT } from './demo-plan';
 
 export interface Rows {
   facts: CalendarFacts;
@@ -142,7 +143,8 @@ export function expectedFor(
   const out: PersonExpected[] = [];
 
   for (const e of rows.employees
-    .filter((x) => x.status === 'Active')
+    // the demo's spare agent has no stories to check (DEMO_SPARE_AGENT)
+    .filter((x) => x.status === 'Active' && x.name !== DEMO_SPARE_AGENT.name)
     .sort((a, b) => a.name.localeCompare(b.name))) {
     // attendance
     let present = 0;
