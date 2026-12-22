@@ -117,6 +117,10 @@ export interface EstateAdvanceContext {
   deductionCapPct: number
   netWarnPct: number
   maxInstallmentMonths: number
+}
+
+/** `GET /estates/:id/advance-limit` (edit, like issuing): what the issue form shows under the amount. */
+export interface EstateAdvanceLimit {
   /** the issuing limits for the typed amount (max, one open advance per estate, active) */
   limit: AdvanceLimitVerdict
   /** the viewer may not issue to an estate they own (same login or NIC) */

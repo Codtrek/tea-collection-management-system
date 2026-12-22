@@ -4,6 +4,7 @@ import type { RunTotals, SettlementRun } from '@/features/estates/settlement-run
 import type {
   EstateAdvance,
   EstateAdvanceContext,
+  EstateAdvanceLimit,
   EstateAdvanceReschedule,
   EstateAdvanceDetail,
   EstateAdvanceListResult,
@@ -103,10 +104,14 @@ export function getAdvance(id: string): Promise<EstateAdvanceDetail> {
 }
 
 /** Issue form helper: open advance balance, 3-period average net, plan limits. */
-/** `amount` (optional) is checked against the issuing limits by the server. */
-export function getAdvanceContext(estateId: string, amount?: number): Promise<EstateAdvanceContext> {
+export function getAdvanceContext(estateId: string): Promise<EstateAdvanceContext> {
+  return apiFetch<EstateAdvanceContext>(`/estates/${encodeURIComponent(estateId)}/advance-context`)
+}
+
+/** The issuing limits for `amount` and the self-issue check (needs edit, like issuing). */
+export function getAdvanceLimit(estateId: string, amount?: number): Promise<EstateAdvanceLimit> {
   const q = amount && amount > 0 ? `?amount=${amount}` : ''
-  return apiFetch<EstateAdvanceContext>(`/estates/${encodeURIComponent(estateId)}/advance-context${q}`)
+  return apiFetch<EstateAdvanceLimit>(`/estates/${encodeURIComponent(estateId)}/advance-limit${q}`)
 }
 
 export function requestAdvanceReschedule(

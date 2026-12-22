@@ -102,7 +102,8 @@ export function AdvanceDetailPage() {
 
   const { advance, previous, outstanding, schedule, reschedules, cashRepayments, selfApproval, limitCheck } = data
   // a Pending request is checked again with today's numbers (requests made before the limits
-  // existed too): the server's reason shows before Approve is clicked; Reject stays available
+  // existed too): the server's reason shows before Approve is clicked; Reject stays available.
+  // The server sends the check only to someone who may approve (null for view-only users).
   const limitRefusal = advance.status === 'Pending' ? (limitCheck?.refusal ?? null) : null
   const approveBlockedBy = selfApproval.blocked ? selfApproval.reason : (limitRefusal?.message ?? null)
   const pending = advance.status === 'Pending'
@@ -171,9 +172,7 @@ export function AdvanceDetailPage() {
           <div>
             <p className="font-medium">{limitRefusal.message}</p>
             <p className="mt-0.5 text-xs">
-              {canApprove
-                ? 'This request can’t be approved as it stands. Reject it with a reason, or ask for a new request within the limit.'
-                : 'This request can’t be approved as it stands.'}
+              This request can’t be approved as it stands. Reject it with a reason, or ask for a new request within the limit.
             </p>
           </div>
         </div>

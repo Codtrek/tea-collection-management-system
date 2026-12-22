@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
@@ -55,20 +55,22 @@ export function IssueAdvancePage() {
   // the picked estate's open advance balance, 3-period average net and the plan limits (§4),
   // plus the issuing limits for the typed amount and the self-issue check — worked out by the
   // server, which runs the same rules again on Issue
-  const limitAmount = useDebounced(parsedAmount > 0 ? parsedAmount : 0, 400)
   const { data: context } = useQuery({
-    queryKey: ['estates', 'advance-context', estate?.id, limitAmount],
-    queryFn: () => estatesService.getAdvanceContext(estate!.id, limitAmount || undefined),
+    queryKey: ['estates', 'advance-context', estate?.id],
+    queryFn: () => estatesService.getAdvanceContext(estate!.id),
     enabled: !!estate,
-    placeholderData: keepPreviousData,
   })
-  const line = estate && context?.estateId === estate.id ? limitLine(context.limit) : null
-  const blockedBy =
-    estate && context?.estateId === estate.id
-      ? context.selfIssue.blocked
-        ? context.selfIssue.reason
-        : (context.limit.refusal?.message ?? null)
-      : null
+  const limitAmount = useDebounced(parsedAmount > 0 ? parsedAmount : 0, 300)
+  const { data: limitCheck } = useQuery({
+    queryKey: ['estates', 'advance-limit', estate?.id, limitAmount],
+    queryFn: () => estatesService.getAdvanceLimit(estate!.id, limitAmount || undefined),
+    enabled: !!estate,
+    // while the amount settles, keep showing this estate's last answer — never another estate's
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === estate?.id ? prev : undefined),
+  })
+  const check = estate ? limitCheck : undefined
+  const line = check ? limitLine(check.limit) : null
+  const blockedBy = check ? (check.selfIssue.blocked ? check.selfIssue.reason : (check.limit.refusal?.message ?? null)) : null
   const maxMonths = context?.maxInstallmentMonths ?? 6
   const installment = parsedAmount > 0 ? planInstallment(parsedAmount, plan) : 0
   const planProblem = parsedAmount > 0 ? planValueError(parsedAmount, plan, maxMonths) : null
@@ -148,9 +150,9 @@ export function IssueAdvancePage() {
             onChange={(e) => setAmount(e.target.value)}
             placeholder="50000"
           />
-          {estate && context?.selfIssue.blocked ? (
+          {check?.selfIssue.blocked ? (
             <p role="alert" data-testid="advance-limit" className="-mt-3 text-[13px] font-medium text-danger-fg">
-              {context.selfIssue.reason}
+              {check.selfIssue.reason}
             </p>
           ) : (
             line && (

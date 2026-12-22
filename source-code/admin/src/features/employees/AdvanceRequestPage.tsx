@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/Card'
@@ -50,12 +50,13 @@ export function AdvanceRequestPage() {
   const parsedAmount = Number(amount)
   // the limit as the server works it out (Active only, one open advance, the cap) — shown before
   // submitting; the same rule runs again on submit and at approval
-  const limitAmount = useDebounced(parsedAmount > 0 ? parsedAmount : 0, 400)
+  const limitAmount = useDebounced(parsedAmount > 0 ? parsedAmount : 0, 300)
   const { data: limit } = useQuery({
     queryKey: ['employees', 'advances', 'limit', employeeId, limitAmount],
     queryFn: () => employeesService.getAdvanceLimit(employeeId, limitAmount || undefined),
     enabled: !!employeeId,
-    placeholderData: keepPreviousData,
+    // while the amount settles, keep showing this employee's last answer — never another employee's
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[3] === employeeId ? prev : undefined),
   })
   const line = employeeId ? limitLine(limit) : null
   const refused = !!limit?.refusal && !!employeeId
