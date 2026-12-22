@@ -61,6 +61,17 @@ calls and paper records with a coordinated mobile + web system.
 - **i18n**: English, Sinhala, Tamil (react-i18next) — mobile only; the web portal ships
   English-only in v1 (see `source-code/admin/AGENTS.md`)
 
+## Git rules
+
+- New branch from up-to-date dev. Commit locally; ask before every push (a normal push for a branch whose push I already approved is fine; always ask before a force push or anything touching a migration).
+- PRs open as draft → CI green → ready → review from Sandaru-Ruwaneka. Never approve or merge yourself.
+- Merge only with an approving review, green CI, branch up to date with dev, and no changes requested.
+- Stacked PRs: before merging the upper PR, change its base to dev (`gh pr edit <n> --base dev`) and wait for CI. Never merge a PR whose base isn't dev.
+- Migrations: TypeORM, init.sql in sync, migration:generate --dryrun empty, up/down/up on a throwaway DB, and an Azure-copy test with a read-only check script (counts only) before merge.
+- Migrations, seeds and e2e runs use local or throwaway databases only. Never Azure, never through a tunnel (a tunnel to Azure uses port 15432 only).
+- Never print or log .env values or secrets.
+- Break-glass (admin:recover) and platform scripts are run only by hand over SSH on the Azure VM. Never from CI, never in .env or pipeline variables.
+
 ## User roles (system logins)
 
 Only roles that create, approve, or consume workflow data get accounts:
