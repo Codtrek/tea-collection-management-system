@@ -8,11 +8,9 @@ import type { DispatchService } from './dispatch.service';
 import type { RouteScheduleService } from './route-schedule.service';
 import type {
   CreateCoverRequestDto,
-  MarkAbsentDto,
   MoveScheduleDateDto,
   ReassignRouteDto,
   ScheduleOverrideDto,
-  SetWeekdaysDto,
 } from './dto/dispatch.dto';
 
 type Level = 'none' | 'view' | 'edit' | 'approve';
@@ -59,8 +57,7 @@ function controllerFor(levels: { dispatch: Level; routes: Level }) {
   );
   const req = { user: { role: 'Tester', sub: 1 } } as never;
   return {
-    weekdays: () =>
-      controller.setWeekdays(1, { weekdays: [1, 4] } as SetWeekdaysDto, req),
+    weekdays: () => controller.setWeekdays(1, { weekdays: [1, 4] }, req),
     permanent: () =>
       controller.reassign(
         1,
@@ -73,7 +70,7 @@ function controllerFor(levels: { dispatch: Level; routes: Level }) {
         { toAgentId: 2, scope: 'today' } as unknown as ReassignRouteDto,
         req,
       ),
-    absent: () => controller.markAbsent(1, {} as MarkAbsentDto, req),
+    absent: () => controller.markAbsent(1, {}, req),
     cover: () => controller.createCover({} as CreateCoverRequestDto, req),
     override: () => controller.addOverride(1, {} as ScheduleOverrideDto, req),
     move: () => controller.moveDate(1, {} as MoveScheduleDateDto, req),
