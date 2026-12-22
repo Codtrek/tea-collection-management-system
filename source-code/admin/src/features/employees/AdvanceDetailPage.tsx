@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Banknote, CalendarClock, Check, Info, Loader2, X } from 'lucide-react'
+import { Ban, Banknote, CalendarClock, Check, Info, Loader2, X } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
@@ -100,7 +100,11 @@ export function AdvanceDetailPage() {
     return <ErrorState title="Advance request not found" description={`No advance request with ID “${id}”.`} onRetry={() => void refetch()} />
   }
 
-  const { advance, previous, outstanding, schedule, reschedules, cashRepayments, selfApproval } = data
+  const { advance, previous, outstanding, schedule, reschedules, cashRepayments, selfApproval, limitCheck } = data
+  // a Pending request is checked again with today's numbers (requests made before the limits
+  // existed too): the server's reason shows before Approve is clicked; Reject stays available
+  const limitRefusal = advance.status === 'Pending' ? (limitCheck?.refusal ?? null) : null
+  const approveBlockedBy = selfApproval.blocked ? selfApproval.reason : (limitRefusal?.message ?? null)
   const pending = advance.status === 'Pending'
   const approved = advance.status === 'Approved'
   const pendingReschedule = reschedules.find((r) => r.status === 'Pending')
@@ -140,7 +144,7 @@ export function AdvanceDetailPage() {
               <Button variant="secondary" onClick={() => open('reject')}>
                 <X className="size-4" /> Reject
               </Button>
-              <Button onClick={() => open('approve')} disabled={selfApproval.blocked} title={selfApproval.reason ?? undefined}>
+              <Button onClick={() => open('approve')} disabled={!!approveBlockedBy} title={approveBlockedBy ?? undefined}>
                 <Check className="size-4" /> Approve
               </Button>
             </div>
@@ -156,6 +160,24 @@ export function AdvanceDetailPage() {
           ) : undefined
         }
       />
+
+      {limitRefusal && (
+        <div
+          role="alert"
+          data-testid="advance-limit-refusal"
+          className="mb-4 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger-bg px-4 py-3 text-sm text-danger-fg"
+        >
+          <Ban className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div>
+            <p className="font-medium">{limitRefusal.message}</p>
+            <p className="mt-0.5 text-xs">
+              {canApprove
+                ? 'This request can’t be approved as it stands. Reject it with a reason, or ask for a new request within the limit.'
+                : 'This request can’t be approved as it stands.'}
+            </p>
+          </div>
+        </div>
+      )}
 
       {pending && canApprove && !selfApproval.identityChecked && (
         <p className="mb-4 flex items-start gap-1.5 text-xs text-text-muted">

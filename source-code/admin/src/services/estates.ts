@@ -103,8 +103,10 @@ export function getAdvance(id: string): Promise<EstateAdvanceDetail> {
 }
 
 /** Issue form helper: open advance balance, 3-period average net, plan limits. */
-export function getAdvanceContext(estateId: string): Promise<EstateAdvanceContext> {
-  return apiFetch<EstateAdvanceContext>(`/estates/${encodeURIComponent(estateId)}/advance-context`)
+/** `amount` (optional) is checked against the issuing limits by the server. */
+export function getAdvanceContext(estateId: string, amount?: number): Promise<EstateAdvanceContext> {
+  const q = amount && amount > 0 ? `?amount=${amount}` : ''
+  return apiFetch<EstateAdvanceContext>(`/estates/${encodeURIComponent(estateId)}/advance-context${q}`)
 }
 
 export function requestAdvanceReschedule(
