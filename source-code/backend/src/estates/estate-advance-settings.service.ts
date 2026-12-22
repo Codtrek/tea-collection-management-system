@@ -14,6 +14,11 @@ export interface EstateAdvanceSettings {
   deductionCapPct: number;
   /** the longest a repayment plan may run, in settlement periods */
   maxInstallmentMonths: number;
+  /**
+   * ISSUING limit (advances/advance-limits.ts): the most one estate advance may be. Rs. 100,000
+   * is a PLACEHOLDER until the factory confirms it.
+   */
+  maxAmount: number;
   /** warn (never block) when an installment is above this % of the 3-period average net */
   netWarnPct: number;
   deductionOrder: SettlementDeductionStep[];
@@ -22,6 +27,7 @@ export interface EstateAdvanceSettings {
 export const DEFAULT_ESTATE_ADVANCE_SETTINGS: EstateAdvanceSettings = {
   deductionCapPct: 50,
   maxInstallmentMonths: 6,
+  maxAmount: 100_000,
   netWarnPct: 50,
   // agreed 2026-11-01: transport first, then fertilizer the owner chose to deduct, then advances
   deductionOrder: ['transport', 'fertilizer', 'advances'],
@@ -72,6 +78,7 @@ export function readEstateAdvanceSettings(
       (n) => Number.isInteger(n) && n >= 1 && n <= 60,
       d.maxInstallmentMonths,
     ),
+    maxAmount: num(v.maxAmount, (n) => n > 0 && n <= 10_000_000, d.maxAmount),
     netWarnPct: num(v.netWarnPct, (n) => n > 0 && n <= 100, d.netWarnPct),
     deductionOrder: validOrder
       ? (order as SettlementDeductionStep[])

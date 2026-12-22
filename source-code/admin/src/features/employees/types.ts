@@ -1,3 +1,5 @@
+import type { AdvanceLimitVerdict } from '@/features/advances/advance-limit'
+
 export type EmployeeStatus = 'Active' | 'Suspended' | 'Inactive'
 export type EmploymentType = 'Permanent' | 'Contract' | 'Casual'
 
@@ -186,6 +188,8 @@ export interface AdvanceDetail {
   cashRepayments: { amount: number; paidOn: string | null; reference: string | null; recordedBy: string | null }[]
   /** for the logged-in user — Approve is disabled when blocked (the server enforces it too) */
   selfApproval: SelfApprovalCheck
+  /** Pending requests only: the limits checked again with today's numbers (null otherwise) */
+  limitCheck: AdvanceLimitVerdict | null
 }
 
 export interface EmployeeAdvances {
