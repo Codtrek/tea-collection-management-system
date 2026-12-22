@@ -18,6 +18,16 @@ export function me(): Promise<User> {
   return apiFetch<User>('/auth/me')
 }
 
+/** The idle-timeout heartbeat: sent only after real user input (lib/idle-session.ts). */
+export function activity(): Promise<{ ok: true; idleMinutes: number }> {
+  return apiFetch('/auth/activity', { method: 'POST' })
+}
+
+/** Ends this session on the server (not only in the browser). */
+export function logout(): Promise<{ ok: true }> {
+  return apiFetch('/auth/logout', { method: 'POST' })
+}
+
 /** Also replaces a temporary password; returns a fresh token (every other session is signed out). */
 export function changePassword(currentPassword: string, newPassword: string): Promise<LoginResponse> {
   return apiFetch<LoginResponse>('/auth/change-password', {
