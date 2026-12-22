@@ -162,7 +162,9 @@ With the default matrix only the Officer has None on any key (`administration`, 
 - **Sliding:** once a token is over a day old, every **successful** agent response carries a fresh 30-day token in `X-Session-Token` (`AgentSessionInterceptor`, exposed via CORS). Refused, revoked or failed calls never get one.
 - **Revocation:** `token_version` is bumped by the password change (`POST /auth/agent/change-password` returns `{ ok, accessToken }` for this device), by the new `POST /auth/agent/logout`, and by deactivation.
 - Tokens from before this release have no `tv` (it counts as 0) and expire after 7 days as before. Nobody is signed out by the deploy, and the first successful call after a day upgrades the token.
-- **Length is a setting (2026-12-22, §4b):** `system_settings.security.agentSessionDays` (default 30, 7–90) sets both the expiry of each new or renewed token and a server check: a token whose `iat` is older than the setting is refused (401 "Your session has ended…"). So shortening applies at once to tokens already issued; lengthening applies from the next renewal.
+- **Length is a setting (2026-12-22, §4b):** `system_settings.security.agentSessionDays` (default 30, 7–90) sets both the expiry of each new or renewed token and a server check: a token whose `iat` is older than the setting is refused (401 "Your session has ended…").
+  - **Shortening applies at once** to tokens already issued, counted from each token's issue or last renewal. An agent who uses the app daily is renewed daily, so only agents away longer than the new length sign in again.
+  - **Lengthening applies from each agent's next renewal**; until then a token keeps the expiry it was signed with.
 
 ## 4b. Idle sign-out, agent session length and temporary-password expiry (2026-12-22, `feat/system-settings-2`)
 
@@ -181,7 +183,10 @@ All three are in `system_settings.security`, edited on System Settings → Sessi
 - **How the server tells them apart:** it doesn't classify requests. The portal (`components/session/IdleWatcher.tsx`) sends the heartbeat only from real input (`pointerdown`, `keydown`, navigation), at most once a minute, and from "Stay signed in". The time of the last heartbeat is shared across tabs in localStorage.
 - **Honest limit:** the server trusts the heartbeat. This protects an unattended PC; it does not stop a modified client from staying signed in.
 - **Check** (`JwtStrategy`, pure rules in `auth/portal-session.ts`): if `now − last_active_at` is over the limit, the session is ended (`idle`), audited once as "Signed out after inactivity" (module Administration, actor = the user), and the request gets 401 `SESSION_IDLE` "Signed out after N minutes of inactivity." An ended session never revives.
-- **Warning:** 2 minutes before the limit the portal shows "Are you still there?" with a countdown, **Stay signed in** and **Sign out**. At the limit it signs out itself. The sign-in page then says why (`SESSION_IDLE`, `SESSION_ENDED`, `TEMP_PASSWORD_EXPIRED`).
+- **Warning:** 2 minutes before the limit the portal shows "Are you still there?" with a countdown, **Stay signed in** and **Sign out**. The sign-in page says why a session ended (`SESSION_IDLE`, `SESSION_ENDED`, `TEMP_PASSWORD_EXPIRED`).
+- **Before a tab signs itself out it asks the server** (`GET /auth/session`, read-only: `{ lastActiveAt, idleMinutes, serverNow }`, never counts as activity). If the server still holds the session (another tab's activity this tab missed, or a browser clock that is off), the tab takes the server's time and carries on; only the server's own "minutes ago" is used, so browser clock skew doesn't matter. It asks again at most every 10 s. A 401 signs out; no answer at all signs out locally with the idle message.
+- **Several tabs:** tabs share one token and so one session. The last heartbeat time is shared through localStorage (`harboost.lastActivity`, read every second and on the `storage` event), so activity in one tab keeps the others from warning, and "Stay signed in" in one closes the warning in all. **Signing out in one tab signs out every tab, with the reason:** the tab writes `harboost.signoutNotice` (`{ reason, at }`) and then removes the token; the others see the token go (`storage` event) and read the notice. Covered by `admin/e2e/idle-session.spec.ts`.
+- **Changing the limit applies at once** to everyone signed in.
 - **Ending a session:** `POST /auth/logout` (the portal's Sign out), a password change (ends the user's *other* sessions, keeps this one), a password reset by an Administrator (ends all of them). `token_version` still works as before.
 - **At deploy:** portal tokens issued before this release have no `sid`, so they get 401 `SESSION_ENDED` once and the user signs in again.
 
@@ -190,7 +195,10 @@ All three are in `system_settings.security`, edited on System Settings → Sessi
 - Portal and agent sign-in refuse an expired temporary password: 401 `TEMP_PASSWORD_EXPIRED` "This temporary password has expired. Ask your Administrator for a new one." Audited as "Sign-in refused: temporary password expired" (actor System). The check runs after the password and status checks, so it reveals nothing to a wrong guess.
 - A must-change session past the expiry is refused the same way.
 - Platform admins keep their own fixed 24 h (Multi-Factory-Addendum); that realm doesn't read factory settings.
-- Migration 39000 gives every existing portal/agent temporary password with no expiry `now() + 72 h`, so none lives forever. Its `down` clears those expiries.
+- **Changing the hours applies to passwords issued from then on;** ones already issued keep their expiry.
+- **Temporary passwords issued before the deploy:** migration 39000 gives every existing portal/agent one with no expiry `now() + 72 h` at the moment it runs (the deploy), so they expire 72 hours after the deploy: not never, and not at once.
+- **Revert caveat:** `down` clears `temp_password_expires_at` for those 4 roles, including expiries the app set after the deploy; after a revert they never expire again, exactly as before this release.
+- Read-only check for the Azure copy: `source-code/database/checks/portal-sessions.sql`.
 - The one-time password dialogs (System Users, Employees) show "Expires …". The System Users list shows "Temp password until …" or "Temp password expired — reset it".
 
 ## 5. System users
