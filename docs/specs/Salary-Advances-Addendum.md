@@ -111,8 +111,8 @@ Money is written "Rs. 32,500", the portal's format.
 - No migration goes with this. Before merge, run `source-code/database/checks/advance-limits-pending.sql` once on the Azure copy. It is read-only and prints counts only, so we know how many approvers will meet a refusal.
 
 **Screens**
-- **New request form:** under the amount it shows "You can request up to Rs. 38,250: 50% of last processed gross Rs. 76,500 (June 2026)." It asks `GET /employees/:id/advance-limit?amount=` when an employee is picked and as the amount is typed (debounced). If a rule refuses, the server's message replaces that line and **Submit Request** is disabled. The old client-side "open advance" hint is gone.
-- **Detail page (Pending):** the server checks the request again with today's numbers (`limitCheck`). If a rule refuses, the reason shows in a banner **before** anyone clicks: e.g. "Over the limit: limit is Rs. 22,950, 30% of last processed gross Rs. 76,500 (June 2026)." **Approve** is disabled with that reason as its tooltip, the same way as for self-approval (§10). **Reject** stays available.
+- **New request form:** under the amount it shows "You can request up to Rs. 38,250: 50% of last processed gross Rs. 76,500 (June 2026)." It asks `GET /employees/:id/advance-limit?amount=` when an employee is picked and as the amount is typed (debounced, 300 ms). That endpoint needs **edit** on Salary Advances, the same as making the request; a view-only user gets 403. If a rule refuses, the server's message replaces that line and **Submit Request** is disabled. The old client-side "open advance" hint is gone.
+- **Detail page (Pending):** the server checks the request again with today's numbers (`limitCheck`), **for a viewer who may approve** (approve on Salary Advances). A view-only user gets `null` and sees no banner. If a rule refuses, the reason shows in a banner **before** anyone clicks: e.g. "Over the limit: limit is Rs. 38,250, 50% of last processed gross Rs. 76,500 (June 2026)." **Approve** is disabled with that reason as its tooltip, the same way as for self-approval (§10). **Reject** stays available.
 - **Audit:** a successful request adds "— limit Rs. X" to its audit details; an approval adds "— within the limit Rs. X". Refusals write nothing, because nothing changed.
 
 **Tests**
@@ -136,10 +136,10 @@ Money is written "Rs. 32,500", the portal's format.
 | Endpoint | Purpose |
 |---|---|
 | `GET /employees/advances?tab&from&to&search&role&routeId&min&max&sort&dir&page&limit` | Returns `{rows, total, page, limit, hasMore, summary, tabCounts, roles, routes}` |
-| `GET /employees/advances/:id` | Returns `{advance, previous, outstanding}` |
+| `GET /employees/advances/:id` | Returns `{advance, previous, outstanding, …, selfApproval, limitCheck}`; `limitCheck` only for a viewer with approve, else `null` |
 | `GET /employees/:id/advances` | Returns `{outstanding, advances}` |
 | `PATCH /employees/advances/:id/decide` | Body `{decision, reason?}`; a reason is required to reject. Approve runs the §6 rules again (409 `ADVANCE_LIMIT`) |
-| `GET /employees/:id/advance-limit?amount=` | The §6 verdict for a new request: `{ok, limitRs, limitText, refusal}`. `advances` view permission |
+| `GET /employees/:id/advance-limit?amount=` | The §6 verdict for a new request: `{ok, limitRs, limitText, refusal}`. Needs **edit** on `advances`, like `POST /employees/advances` (a view-only user gets 403) |
 
 ## 8. Tests
 

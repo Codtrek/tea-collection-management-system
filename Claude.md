@@ -1611,8 +1611,9 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
   - `estateSelfIssueCheck` matches the same login or the same NIC (`normalizeNic`).
   - The figures are **placeholders** (50,000 / 50% / 100,000). The one-open and Active rules are fixed, not settings.
 - **Where they run:**
-  - Salary rules: `requestAdvance` **and** `decideAdvance` approve (excluding the advance itself); `GET /employees/:id/advance-limit?amount=`; `AdvanceDetail.limitCheck` (Pending only).
-  - Estate rules: `issueAdvance` (self-issue 403 first, then limits 409); `GET /estates/:id/advance-context?amount=` returns `limit` + `selfIssue`. `resolveActor` there now carries `nic`.
+  - Salary rules: `requestAdvance` **and** `decideAdvance` approve (excluding the advance itself); `GET /employees/:id/advance-limit?amount=` (edit, like the request); `AdvanceDetail.limitCheck` (Pending only, and only for a viewer with approve on `advances` — `AdvanceViewService` reads `role_permissions`).
+  - Estate rules: `issueAdvance` (self-issue 403 first, then limits 409); `GET /estates/:id/advance-limit?amount=` (edit, like issuing) returns `{limit, selfIssue}`; `advance-context` stays view-level and unchanged (the detail page uses it). `resolveActor` there now carries `nic`.
+  - **A limit read needs the same permission as its write** — pinned in `auth/permissions.coverage.spec.ts` (view-only → 403).
   - **The portal never works out a limit.** It shows `limitText` or `refusal.message` and disables the button.
 - **Errors:** 409 `{code:'ADVANCE_LIMIT', rule, limitRs, message}`; 403 `{code:'SELF_ISSUE'}`. Money is written "Rs. 32,500" (`rs()`).
 - **Existing advances:** Approved or recovering advances are never re-checked; they only count as "the open advance" for a new request. Pending salary requests (pre-release ones too) are checked again at approval. Before-merge read-only count: `database/checks/advance-limits-pending.sql`.

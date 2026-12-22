@@ -157,7 +157,7 @@ Rules 2–4 refuse with a **409** `{code: 'ADVANCE_LIMIT', rule, limitRs, messag
 **Placeholder.** Rs. 100,000 is a placeholder until the factory confirms it. It is edited on System Settings → *Estate owner advances* (Administration-Addendum §2). The one-open rule is fixed.
 
 **Issue form**
-- `GET /estates/:id/advance-context?amount=` returns `limit` (the verdict for the typed amount, debounced) and `selfIssue` for the signed-in user.
+- `GET /estates/:id/advance-limit?amount=` returns `{limit, selfIssue}`: the verdict for the typed amount (debounced, 300 ms) and the self-issue check for the signed-in user. It needs **edit** on Estate Owner Advances, the same as issuing; a view-only user gets 403. `GET /estates/:id/advance-context` is unchanged (view), so the advance detail page still works for view-only users.
 - The form shows "You can issue up to Rs. 100,000: the maximum for an estate advance." under the amount.
 - A refusal, or the self-issue message, replaces that line and disables **Issue Advance**.
 - The old "already open — this one is deducted on top" note is gone: a second open advance is now refused.
@@ -178,7 +178,7 @@ Rules 2–4 refuse with a **409** `{code: 'ADVANCE_LIMIT', rule, limitRs, messag
   - **Search:** typing filters by estate name, owner, EST- ID or route, anywhere, ignoring case.
   - **Each option:** estate name, then "owner · EST-ID · Route".
 - **Inactive estates:** listed greyed with an "Inactive" badge and the tooltip "Inactive estates can't receive advances". They can't be picked by mouse or keyboard (`Combobox` `getDisabledReason`; `comboboxKey` skips them).
-- **After picking:** the outstanding advance balance, a warning if an advance is already open, and the 3-period average net (`GET /estates/:id/advance-context`).
+- **After picking:** the outstanding advance balance and the 3-period average net (`GET /estates/:id/advance-context`). An open advance now refuses the issue (§4.8).
 - **Pre-fill:** from an estate row's action (`?estate=EST-…`) still works.
 
 ## 6. Deduction order: what it was before
