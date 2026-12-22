@@ -46,7 +46,7 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 | System Settings (behaviour) | Contents |
 |---|---|
 | Notifications | Per-event toggles, default channel |
-| Session & security | Session timeout, password policy |
+| Session & security | Sign out after inactivity (minutes), agent app session length (days), temporary password expiry (hours): Users-Roles-Addendum §4b |
 | Payroll rules | **Standard hours per day** (8); **minimum daily pay** for factory and for office (blank = not entered) |
 | Daily expense entries | Edit window (days) |
 
@@ -60,6 +60,13 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 - `holidays.weekStartsOn`, which is edited on the Holiday Calendar page
 
 **Proposal (not done):** surface these in System Settings, grouped by module, with the same Save.
+
+**Validated write (2026-12-22, `feat/system-settings-2`).** `PUT /admin/settings` used to upsert any key with any JSON. Now (`admin/settings-schema.ts`):
+- Only the keys System Settings edits are accepted: `security`, `payroll`, `expenses`, `notifications`, `defaultChannel`. Any other key, including the retired ones, is a 400.
+- Each value is a patch merged into what is stored, so a save never drops a field another screen set. Every field is range-checked; a field the page doesn't know is accepted only if unchanged.
+- One bad field refuses the whole save (400 naming the field and range); nothing is written.
+- Only keys whose value actually changed are written, in one transaction. Each gets its own audit row: "Updated system setting", record "System settings · <label>", details "Changed: <fields>", with before → after.
+- **Removed controls:** "Session timeout" (replaced by Sign out after inactivity) and "Password policy" (a real policy is a later item). Their old rows (`sessionTimeout`, `passwordPolicy`) are left in the table but are no longer read back or accepted.
 
 **The bank account** is stored in `system_settings.factoryProfile`:
 - It is read and written only through `GET` / `PUT /admin/factory-profile`, Administrator only.

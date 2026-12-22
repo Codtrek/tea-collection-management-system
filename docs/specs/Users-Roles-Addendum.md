@@ -79,7 +79,8 @@ Every portal request re-reads the user (`JwtStrategy.validate`, then `auth/sessi
 | Matrix reduction (or raise) on a key the server checks | **The user's next request.** Matrix checks read `role_permissions` live; nothing is cached |
 | Role change | Next request: the role handed to controllers comes from the DB, not the token. `token_version` is also bumped, so the user signs in again |
 | Deactivate / reset password / change password | Next request: `token_version` is bumped, and a token whose `tv` differs gets a 401 |
-| Temporary password | Every route except `/auth/me` and `/auth/change-password` returns 403 `PASSWORD_CHANGE_REQUIRED` |
+| Temporary password | Every route except `/auth/me`, `/auth/change-password`, `/auth/activity` and `/auth/logout` returns 403 `PASSWORD_CHANGE_REQUIRED`. Past its expiry (§5) it is 401 `TEMP_PASSWORD_EXPIRED` instead |
+| Idle limit (§4b) lowered in System Settings | The next request of every session already past the new limit (cached at most 10 s) |
 | Portal UI | Re-reads `/auth/me` when the window regains focus (at most every 30 s) and after any 403, so menus catch up without a sign-out |
 
 - Tokens issued before this release carry no `tv`. They match `token_version = 0` until it is first bumped.
@@ -161,6 +162,36 @@ With the default matrix only the Officer has None on any key (`administration`, 
 - **Sliding:** once a token is over a day old, every **successful** agent response carries a fresh 30-day token in `X-Session-Token` (`AgentSessionInterceptor`, exposed via CORS). Refused, revoked or failed calls never get one.
 - **Revocation:** `token_version` is bumped by the password change (`POST /auth/agent/change-password` returns `{ ok, accessToken }` for this device), by the new `POST /auth/agent/logout`, and by deactivation.
 - Tokens from before this release have no `tv` (it counts as 0) and expire after 7 days as before. Nobody is signed out by the deploy, and the first successful call after a day upgrades the token.
+- **Length is a setting (2026-12-22, §4b):** `system_settings.security.agentSessionDays` (default 30, 7–90) sets both the expiry of each new or renewed token and a server check: a token whose `iat` is older than the setting is refused (401 "Your session has ended…"). So shortening applies at once to tokens already issued; lengthening applies from the next renewal.
+
+## 4b. Idle sign-out, agent session length and temporary-password expiry (2026-12-22, `feat/system-settings-2`)
+
+All three are in `system_settings.security`, edited on System Settings → Session & security (Administrator only), read through `SecuritySettingsService` (cached 10 s, cleared on save, per-field fallback to the default):
+
+| Field | Default | Range |
+|---|---|---|
+| `portalIdleMinutes` | 60 | 5–240 |
+| `agentSessionDays` | 30 | 7–90 |
+| `tempPasswordHours` | 72 | 1–168 |
+
+### Portal idle sign-out (per session)
+- **Data:** migration `1794400039000-PortalSessions` adds `portal_sessions` (id uuid, user_id → users ON DELETE CASCADE, created_at, last_active_at, ended_at, end_reason ∈ idle / logout / password_changed / password_reset). Mirrored in `init.sql`.
+- Sign-in creates a row and the token carries its id as `sid`. Each browser sign-in is its own session; tabs of one browser share it.
+- **What counts as activity:** only sign-in and `POST /auth/activity` move `last_active_at`. Every other request, GET or write, is *checked* against the limit but never extends it. So TanStack focus refetches, polling and `/auth/me` re-reads cannot keep a session alive.
+- **How the server tells them apart:** it doesn't classify requests. The portal (`components/session/IdleWatcher.tsx`) sends the heartbeat only from real input (`pointerdown`, `keydown`, navigation), at most once a minute, and from "Stay signed in". The time of the last heartbeat is shared across tabs in localStorage.
+- **Honest limit:** the server trusts the heartbeat. This protects an unattended PC; it does not stop a modified client from staying signed in.
+- **Check** (`JwtStrategy`, pure rules in `auth/portal-session.ts`): if `now − last_active_at` is over the limit, the session is ended (`idle`), audited once as "Signed out after inactivity" (module Administration, actor = the user), and the request gets 401 `SESSION_IDLE` "Signed out after N minutes of inactivity." An ended session never revives.
+- **Warning:** 2 minutes before the limit the portal shows "Are you still there?" with a countdown, **Stay signed in** and **Sign out**. At the limit it signs out itself. The sign-in page then says why (`SESSION_IDLE`, `SESSION_ENDED`, `TEMP_PASSWORD_EXPIRED`).
+- **Ending a session:** `POST /auth/logout` (the portal's Sign out), a password change (ends the user's *other* sessions, keeps this one), a password reset by an Administrator (ends all of them). `token_version` still works as before.
+- **At deploy:** portal tokens issued before this release have no `sid`, so they get 401 `SESSION_ENDED` once and the user signs in again.
+
+### Temporary-password expiry
+- Add user, Reset password and agent provisioning set `users.temp_password_expires_at = now + tempPasswordHours`. Changing the password clears it.
+- Portal and agent sign-in refuse an expired temporary password: 401 `TEMP_PASSWORD_EXPIRED` "This temporary password has expired. Ask your Administrator for a new one." Audited as "Sign-in refused: temporary password expired" (actor System). The check runs after the password and status checks, so it reveals nothing to a wrong guess.
+- A must-change session past the expiry is refused the same way.
+- Platform admins keep their own fixed 24 h (Multi-Factory-Addendum); that realm doesn't read factory settings.
+- Migration 39000 gives every existing portal/agent temporary password with no expiry `now() + 72 h`, so none lives forever. Its `down` clears those expiries.
+- The one-time password dialogs (System Users, Employees) show "Expires …". The System Users list shows "Temp password until …" or "Temp password expired — reset it".
 
 ## 5. System users
 
@@ -190,6 +221,7 @@ With the default matrix only the Officer has None on any key (`administration`, 
 - Never stored or logged in plain text, and never in the audit trail.
 - The portal shows it once in a dialog with Copy. The mutation uses `gcTime: 0`, so the query cache never keeps it.
 - First sign-in goes to `/change-password`. The server refuses everything else until the change is made.
+- They expire after `security.tempPasswordHours` (default 72, §4b).
 
 **Agents' mobile logins:**
 - Same `users` table, `role = 'collection_agent'`. They are provisioned by `AgentProvisioningService` from Employees.
@@ -199,8 +231,9 @@ With the default matrix only the Officer has None on any key (`administration`, 
 ## 6. Passwords
 
 - `POST /auth/change-password` (portal): current password + new (8–72 characters, different from the current one).
-  - Bumps `token_version`, so every other session ends.
-  - Returns a fresh token for this session.
+  - Bumps `token_version`, so every other session ends (their `portal_sessions` rows are ended as `password_changed`).
+  - Returns a fresh token for this session, which keeps its `sid`.
+- **No configurable password policy yet.** The dead "Password policy" control was removed from System Settings on 2026-12-22; a real policy is a later item.
   - Audited.
 - The login and `/auth/me` responses carry `user.mustChangePassword`. The portal routes to `/change-password` (outside the shell) while it is set.
 
