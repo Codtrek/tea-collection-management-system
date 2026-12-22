@@ -2,7 +2,8 @@
  * Demo data for testing Performance (and Attendance, Dispatch history, Collections, Fertilizer)
  * — LOCAL DATABASE ONLY.
  *
- *   npm run seed:demo         create (idempotent: already seeded → only re-prints the report)
+ *   npm run seed:demo         create (idempotent: already seeded → only re-prints the figures)
+ *   npm run seed:demo -- --write-expected   also rewrite docs/demo-seed-expected.md
  *   npm run seed:demo:reset   delete exactly the demo rows
  *
  * Every row it inserts is recorded in `demo_seed_rows` (created here, outside migrations), so
@@ -43,7 +44,7 @@ import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 const START = '2026-05-01';
 const ATTENDANCE_START = '2026-08-01';
 const END = '2026-11-05';
-const REPORT = join(
+export const REPORT = join(
   __dirname,
   '..',
   '..',
@@ -856,25 +857,43 @@ export async function reset(db: Client): Promise<void> {
 
 // ── report ────────────────────────────────────────────────────────────────
 
-async function report(db: Client): Promise<void> {
+/** The expected-figures document, computed from the rows now in the database. */
+export async function expectedReport(db: Client): Promise<string> {
   const rows = await loadRows(db, END);
-  const text = renderReport(
-    [
-      {
-        title: 'October 2026',
-        people: expectedFor(rows, '2026-10-01', '2026-10-31'),
-      },
-      {
-        title: 'Last 3 months (August – October 2026)',
-        people: expectedFor(rows, '2026-08-01', '2026-10-31'),
-      },
-    ],
-    rows.tolerancePct,
+  return (
+    renderReport(
+      [
+        {
+          title: 'October 2026',
+          people: expectedFor(rows, '2026-10-01', '2026-10-31'),
+        },
+        {
+          title: 'Last 3 months (August – October 2026)',
+          people: expectedFor(rows, '2026-08-01', '2026-10-31'),
+        },
+      ],
+      rows.tolerancePct,
+    ) + '\n'
   );
+}
+
+/**
+ * Prints the figures. Writes docs/demo-seed-expected.md only with --write-expected: the file
+ * changes on purpose, never as a side effect of seeding (demo-expected.check.spec.ts compares it
+ * with a fresh seed).
+ */
+async function report(db: Client): Promise<void> {
+  const text = await expectedReport(db);
   console.log(text);
-  mkdirSync(dirname(REPORT), { recursive: true });
-  writeFileSync(REPORT, text + '\n');
-  console.log(`\nSaved to ${REPORT}`);
+  if (process.argv.includes('--write-expected')) {
+    mkdirSync(dirname(REPORT), { recursive: true });
+    writeFileSync(REPORT, text);
+    console.log(`Saved to ${REPORT}`);
+  } else {
+    console.log(
+      `Not saved. To update ${REPORT} on purpose: npm run seed:demo -- --write-expected`,
+    );
+  }
 }
 
 async function main(): Promise<void> {
