@@ -327,6 +327,25 @@ describe('AuthService — portal sessions and temporary-password expiry', () => 
     });
   });
 
+  it('a wrong password with an expired temporary password gets the normal message (reveals nothing)', async () => {
+    const { svc, audit } = await setup({
+      must_change_password: true,
+      temp_password_expires_at: new Date(Date.now() - MIN),
+    });
+    const e = (await svc
+      .login('0771234567', 'Wrong-pass-1')
+      .catch((x: unknown) => x)) as UnauthorizedException;
+    expect(e).toBeInstanceOf(UnauthorizedException);
+    expect(e.getResponse()).not.toMatchObject({ code: TEMP_PASSWORD_EXPIRED });
+    expect(e.message).toBe('Incorrect phone number or password.');
+    expect(audit.record).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'Sign-in refused: temporary password expired',
+      }),
+    );
+  });
+
   it('agent sign-in refuses an expired temporary password too (after the right password)', async () => {
     const { svc } = await setup({
       role: 'collection_agent',
