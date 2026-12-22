@@ -16,7 +16,8 @@ import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import * as employeesService from '@/services/employees'
 import type { Employee, EmployeeStatus } from './types'
-import { formatDate, initials } from '@/lib/format'
+import { initials } from '@/lib/format'
+import { OptionalDate } from './EmployeeField'
 
 const statusTone: Record<EmployeeStatus, BadgeTone> = {
   Active: 'success',
@@ -98,7 +99,7 @@ export function EmployeeListPage() {
     { key: 'role', header: 'Role' },
     { key: 'department', header: 'Department' },
     { key: 'status', header: 'Status', render: (e) => <StatusBadge tone={statusTone[e.status]}>{e.status}</StatusBadge> },
-    { key: 'hireDate', header: 'Hire Date', render: (e) => formatDate(e.hireDate) },
+    { key: 'hireDate', header: 'Hire Date', render: (e) => <OptionalDate value={e.hireDate} /> },
   ]
 
   return (
