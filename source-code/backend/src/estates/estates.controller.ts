@@ -51,7 +51,11 @@ import {
 } from './settlement-generator.service';
 import type { RunTotals } from './settlement-generator';
 import { labelToKey } from '../reports/reports-map';
-import { parseLimitAmount } from '../advances/advance-limits';
+import {
+  parseLimitAmount,
+  type AdvanceLimitVerdict,
+  type SelfIssueCheck,
+} from '../advances/advance-limits';
 import { UpdateEstateDto } from './dto/update-estate.dto';
 import type {
   EstateAnalytics,
@@ -95,6 +99,12 @@ const ESTATE_ADVANCE_STATUSES: EstateAdvanceRecoveryStatus[] = [
   'Recovering',
   'Deducted',
 ];
+
+/** `GET /estates/:id/advance-limit` — what the issue form shows under the amount. */
+export interface EstateAdvanceLimit {
+  limit: AdvanceLimitVerdict;
+  selfIssue: SelfIssueCheck;
+}
 
 @Controller('estates')
 @UseGuards(JwtAuthGuard)
@@ -402,23 +412,31 @@ export class EstatesController {
 
   // ── Estate Owner Lifetime History (EST-03 amended + EST-10) ──────
 
-  /**
-   * Issue form helper (§4–5): open advance balance, 3-period average net, plan limits, and the
-   * issuing limits for the typed `?amount=` plus the self-issue check for the viewer — the same
-   * rules the issue runs again.
-   */
+  /** Issue form helper (§4–5): open advance balance, 3-period average net, plan limits. */
   @RequirePermission('estateAdvances')
   @Get(':id/advance-context')
-  async advanceContext(
+  advanceContext(@Param('id') id: string): Promise<EstateAdvanceContext> {
+    return this.advanceView.context(id);
+  }
+
+  /**
+   * The issuing limits for the typed `?amount=` and the self-issue check for the caller
+   * (Estate-Owner-Advances-Addendum §4.8) — the same rules the issue runs again, so it needs the
+   * same permission as issuing.
+   */
+  @RequirePermissionLevel('edit', 'estateAdvances')
+  @Get(':id/advance-limit')
+  async advanceLimit(
     @Param('id') id: string,
     @Req() req: AuthedRequest,
     @Query('amount') amount?: string,
-  ): Promise<EstateAdvanceContext> {
-    return this.advanceView.context(
+  ): Promise<EstateAdvanceLimit> {
+    const { limit, selfIssue } = await this.estatesService.advanceIssueCheck(
       id,
       await this.resolveActor(req),
       parseLimitAmount(amount),
     );
+    return { limit, selfIssue };
   }
 
   /** §3 — the shared selector every Lifetime Summary figure comes from. */

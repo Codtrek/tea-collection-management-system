@@ -526,7 +526,7 @@ export class EmployeesController {
    * before submitting: "You can request up to Rs. 32,500: …", or why not. The request is checked
    * again on submit and at approval.
    */
-  @RequirePermission('advances')
+  @RequirePermissionLevel('edit', 'advances')
   @Get(':id/advance-limit')
   advanceLimit(
     @Param('id') id: string,

@@ -16,6 +16,8 @@ import {
   selfApprovalCheck,
 } from './advance-schedule';
 import { localDate } from '../dispatch/dispatch-map';
+import { RolePermissionEntity } from '../admin/role-permission.entity';
+import { levelAtLeast } from '../auth/permissions';
 import { keyToLabel } from '../reports/reports-map';
 import {
   type AdvanceListResult,
@@ -76,7 +78,17 @@ export class AdvanceViewService {
     private readonly employees: EmployeesService,
     private readonly employeeRoutes: EmployeeRoutesService,
     private readonly plans: AdvancePlanService,
+    @InjectRepository(RolePermissionEntity)
+    private readonly permissions: Repository<RolePermissionEntity>,
   ) {}
+
+  /** Only someone who may approve sees the approval check (System Settings Part 2 PR 2). */
+  private async canApprove(viewer: Actor): Promise<boolean> {
+    const row = await this.permissions.findOne({
+      where: { role: viewer.role, module: 'advances' },
+    });
+    return levelAtLeast(row?.level, 'approve');
+  }
 
   async list(q: AdvanceQuery): Promise<AdvanceListResult> {
     const [rows, routes] = await Promise.all([
@@ -124,7 +136,7 @@ export class AdvanceViewService {
           recordedBy: r.recordedBy,
         })),
       limitCheck:
-        entity.status === 'Pending'
+        entity.status === 'Pending' && (await this.canApprove(viewer))
           ? await this.employees.salaryLimitVerdict(employeeId, {
               amountRs: Number(entity.amount),
               excludeAdvanceId: entity.id,
