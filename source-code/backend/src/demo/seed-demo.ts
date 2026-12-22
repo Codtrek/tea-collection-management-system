@@ -13,6 +13,10 @@
  * entries). Rows go in with plain SQL in ONE transaction, after demo-plan.ts has checked them
  * against the business rules. No payroll, settlements, stock movements, notifications or
  * audit rows are created.
+ *
+ * The one exception to "exactly the demo rows": the demo's spare agent is an Active employee, so
+ * the app itself writes rows for him (a Pending payroll row, his day status…). Reset clears those
+ * first — see spare-cleanup.ts for which, and when it refuses instead.
  */
 import 'dotenv/config';
 import * as bcrypt from 'bcrypt';
@@ -33,6 +37,7 @@ import {
 import { loadFacts, loadRows } from './demo-db';
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
+import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 
 const START = '2026-05-01';
@@ -148,7 +153,7 @@ const at = (date: string, time: string) => `${date}T${time}:00+05:30`;
 
 // ── seed ──────────────────────────────────────────────────────────────────
 
-async function seed(db: Client): Promise<void> {
+export async function seed(db: Client): Promise<void> {
   await ensureRegistry(db);
   if ((await registryCount(db)) > 0) {
     console.log(
@@ -667,6 +672,83 @@ async function seedSpareAgent(db: Client, factoryId: number): Promise<void> {
 
 // ── reset ─────────────────────────────────────────────────────────────────
 
+/**
+ * SQL that is true when row `x` of `table` is in the registry. Keys are compared as text: the
+ * registry stores a bigint key as a string ("100") and an int as a number (5), and dates as
+ * 'YYYY-MM-DD'.
+ */
+async function registeredSql(db: Client, table: string): Promise<string> {
+  const pk = (
+    await db.query<{ attname: string; type: string }>(
+      `SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS type FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) WHERE i.indrelid = $1::regclass AND i.indisprimary`,
+      [table],
+    )
+  ).rows;
+  const sameKey = pk.length
+    ? pk
+        .map(
+          (c) =>
+            `r.row_key->>'${c.attname}' = ${c.type === 'date' ? `to_char(x.${c.attname}, 'YYYY-MM-DD')` : `x.${c.attname}::text`}`,
+        )
+        .join(' AND ')
+    : `r.row_key = '{}'::jsonb`;
+  return `EXISTS (SELECT 1 FROM demo_seed_rows r WHERE r.table_name = '${table}' AND ${sameKey})`;
+}
+
+/**
+ * Rows the app made for the demo's spare agent that describe only him (spare-cleanup.ts):
+ * removed before the reset so they don't block it. Refuses, changing nothing, when he is in a
+ * Processed payroll. Returns what it cleared, for the log.
+ */
+async function clearSpareRows(db: Client): Promise<string | null> {
+  const ids = (
+    await db.query<{
+      user: number;
+      employee: number | null;
+      agent: number | null;
+    }>(
+      `SELECT u.id AS "user", e.id AS employee, ca.id AS agent
+         FROM users u
+         JOIN demo_seed_rows r ON r.table_name = 'users' AND r.row_key->>'id' = u.id::text
+         LEFT JOIN employees e ON e.user_id = u.id
+         LEFT JOIN collection_agents ca ON ca.hr_employee_id = e.id
+        WHERE u.phone = $1`,
+      [DEMO_SPARE_AGENT.phone],
+    )
+  ).rows[0];
+  if (!ids) return null; // demo seeded before the spare existed
+  const payroll = ids.employee
+    ? (
+        await db.query<{ period: string; status: string }>(
+          'SELECT period, status FROM payroll_runs WHERE employee_id = $1',
+          [ids.employee],
+        )
+      ).rows
+    : [];
+  const refusal = spareRefusal(payroll);
+  if (refusal) throw new Error(refusal);
+
+  const cleared: string[] = [];
+  for (const t of SPARE_OWN_ROWS) {
+    const id = ids[t.of];
+    if (id === null) continue;
+    const res = await db.query(
+      `DELETE FROM ${t.table} x WHERE x.${t.column} = $1${t.onlyWhere ? ` AND x.${t.onlyWhere}` : ''}
+          AND NOT ${await registeredSql(db, t.table)}`,
+      [id],
+    );
+    if (res.rowCount) cleared.push(`${t.table}: ${res.rowCount}`);
+  }
+  if (cleared.length === 0) return null;
+  const months = [...new Set(payroll.map((p) => p.period))];
+  return (
+    `Cleared rows the app made for the demo's spare agent (${cleared.join(', ')})` +
+    (months.length
+      ? `, including his Pending payroll for ${months.join(', ')}.`
+      : '.')
+  );
+}
+
 /** Rows NOT in the registry that point (by foreign key) at rows that are. */
 async function foreignReferences(db: Client): Promise<string[]> {
   const fks = (
@@ -685,26 +767,10 @@ async function foreignReferences(db: Client): Promise<string[]> {
   }[];
   const out: string[] = [];
   for (const fk of fks) {
-    const pk = (
-      await db.query<{ attname: string; type: string }>(
-        `SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS type FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) WHERE i.indrelid = $1::regclass AND i.indisprimary`,
-        [fk.child],
-      )
-    ).rows;
-    // compared as text: the registry stores a bigint key as a string ("100") and an int as a
-    // number (5), and dates as 'YYYY-MM-DD'
-    const sameKey = pk.length
-      ? pk
-          .map(
-            (c) =>
-              `r.row_key->>'${c.attname}' = ${c.type === 'date' ? `to_char(x.${c.attname}, 'YYYY-MM-DD')` : `x.${c.attname}::text`}`,
-          )
-          .join(' AND ')
-      : `r.row_key = '{}'::jsonb`;
     const res = await db.query<{ count: string }>(
       `SELECT count(*) FROM ${fk.child} x
        WHERE x.${fk.child_col}::text IN (SELECT r.row_key->>'${fk.parent_col}' FROM demo_seed_rows r WHERE r.table_name = '${fk.parent}')
-         AND NOT EXISTS (SELECT 1 FROM demo_seed_rows r WHERE r.table_name = '${fk.child}' AND ${sameKey})`,
+         AND NOT ${await registeredSql(db, fk.child)}`,
     );
     const c = Number(res.rows[0].count);
     if (c > 0)
@@ -741,7 +807,7 @@ async function softReferences(db: Client): Promise<string[]> {
   return out;
 }
 
-async function reset(db: Client): Promise<void> {
+export async function reset(db: Client): Promise<void> {
   if ((await registryCount(db)) === 0) {
     console.log('No demo data to remove.');
     return;
@@ -756,6 +822,8 @@ async function reset(db: Client): Promise<void> {
                          WHERE x.table_name = 'estate_factory_memberships'
                            AND (x.row_key->>'id')::int = m.id)`,
   );
+  const clearedSpare = await clearSpareRows(db);
+  if (clearedSpare) console.log(clearedSpare);
   const refs = await foreignReferences(db);
   if (refs.length > 0) {
     throw new Error(
@@ -829,4 +897,5 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+// run as a script; imported by the opt-in checks without running
+if (require.main === module) void main();
