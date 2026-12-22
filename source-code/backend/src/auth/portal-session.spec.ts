@@ -22,7 +22,7 @@ import {
   DEFAULT_SECURITY_SETTINGS,
   type SecuritySettingsService,
 } from './security-settings';
-import { TEMP_PASSWORD_EXPIRED } from './session-check';
+import { PASSWORD_CHANGE_PATHS, TEMP_PASSWORD_EXPIRED } from './session-check';
 
 const MIN = 60_000;
 
@@ -352,5 +352,22 @@ describe('AuthService — portal sessions and temporary-password expiry', () => 
     );
     await svc.portalLogout(sid);
     expect(sessions.rows.get(sid)).toMatchObject({ endReason: 'logout' });
+  });
+
+  it('GET /auth/session reports the server view and never counts as activity', async () => {
+    const { svc, sessions } = await setup({}, 30);
+    const at = new Date(Date.now() - 10 * MIN);
+    const sid = await sessions.start(1, at);
+    const res = await svc.portalSession(sid);
+    expect(res).toMatchObject({
+      lastActiveAt: at.toISOString(),
+      idleMinutes: 30,
+    });
+    expect(Date.parse(res.serverNow)).toBeGreaterThanOrEqual(at.getTime());
+    expect(sessions.rows.get(sid)!.lastActiveAt.getTime()).toBe(at.getTime());
+  });
+
+  it('/auth/session is reachable while a password change is pending (like activity and logout)', () => {
+    expect(PASSWORD_CHANGE_PATHS).toContain('/auth/session');
   });
 });

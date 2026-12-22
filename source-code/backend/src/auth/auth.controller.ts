@@ -15,6 +15,7 @@ import {
   type LoginResult,
   type PlatformLoginResult,
   type PlatformPublicUser,
+  type PortalSessionState,
   type PublicUser,
 } from './auth.service';
 import { AgentJwtGuard } from './agent-jwt.guard';
@@ -148,6 +149,20 @@ export class AuthController {
   ): Promise<{ ok: true }> {
     await this.authService.portalLogout(req.user.sid);
     return { ok: true };
+  }
+
+  /**
+   * Is this session still alive, and when did the server last see activity? Read-only: it never
+   * counts as activity. A tab asks before signing itself out for inactivity, so a wrong browser
+   * clock (or a heartbeat it missed) can't sign out a session the server still holds.
+   */
+  @PortalOnly()
+  @UseGuards(JwtAuthGuard)
+  @Get('session')
+  session(
+    @Req() req: Request & { user: JwtPayload },
+  ): Promise<PortalSessionState> {
+    return this.authService.portalSession(req.user.sid);
   }
 
   @PortalOnly()

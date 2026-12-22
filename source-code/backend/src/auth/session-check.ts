@@ -10,6 +10,7 @@ export const PASSWORD_CHANGE_PATHS = [
   '/auth/change-password',
   '/auth/activity',
   '/auth/logout',
+  '/auth/session',
 ];
 
 export const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED';

@@ -41,6 +41,13 @@ import {
   tempPasswordExpiredError,
 } from './session-check';
 
+/** GET /auth/session: what the portal compares its idle timer with (ISO times, server clock). */
+export interface PortalSessionState {
+  lastActiveAt: string;
+  idleMinutes: number;
+  serverNow: string;
+}
+
 export interface PublicUser {
   id: string;
   name: string;
@@ -777,6 +784,23 @@ export class AuthService {
     return {
       ok: true,
       idleMinutes: (await this.securitySettings()).portalIdleMinutes,
+    };
+  }
+
+  /**
+   * The session as the server sees it (GET /auth/session). The guard has already refused an idle
+   * or ended one, so this only reports; it never moves `last_active_at`.
+   */
+  async portalSession(sid: string | undefined): Promise<PortalSessionState> {
+    const now = new Date();
+    const [session, settings] = await Promise.all([
+      sid ? this.sessions?.find(sid) : null,
+      this.securitySettings(),
+    ]);
+    return {
+      lastActiveAt: (session?.lastActiveAt ?? now).toISOString(),
+      idleMinutes: settings.portalIdleMinutes,
+      serverNow: now.toISOString(),
     };
   }
 
