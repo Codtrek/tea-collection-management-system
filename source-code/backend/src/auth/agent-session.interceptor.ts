@@ -11,11 +11,12 @@ import {
   needsRefresh,
   SESSION_TOKEN_HEADER,
   signAgentToken,
+  type AgentPrincipal,
 } from './agent-session';
-import { AGENT_ROLE, type AgentJwtPayload } from './jwt-payload.interface';
+import { AGENT_ROLE } from './jwt-payload.interface';
 
 /**
- * The sliding half of the 30-day agent session (agent-session.ts). Registered globally, it acts
+ * The sliding half of the agent session (agent-session.ts). Registered globally, it acts
  * only on requests the agent guard has already accepted (`req.user` is a validated agent payload
  * whose `tv` matched the database), and only when the handler SUCCEEDS: a refused, revoked or
  * failed call never gets a new token.
@@ -27,7 +28,7 @@ export class AgentSessionInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (context.getType() !== 'http') return next.handle();
     const http = context.switchToHttp();
-    const user = http.getRequest<{ user?: AgentJwtPayload }>().user;
+    const user = http.getRequest<{ user?: AgentPrincipal }>().user;
     return next.handle().pipe(
       tap(() => {
         if (
@@ -40,7 +41,12 @@ export class AgentSessionInterceptor implements NestInterceptor {
         if (res.headersSent) return;
         res.setHeader(
           SESSION_TOKEN_HEADER,
-          signAgentToken(this.jwt, Number(user.sub), user.tv ?? 0),
+          signAgentToken(
+            this.jwt,
+            Number(user.sub),
+            user.tv ?? 0,
+            user.sessionDays,
+          ),
         );
       }),
     );

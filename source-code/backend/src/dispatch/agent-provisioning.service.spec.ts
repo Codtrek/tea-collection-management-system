@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import type { DataSource } from 'typeorm';
+import { SystemSettingEntity } from '../admin/system-setting.entity';
 import { EmployeeEntity } from '../employees/employee.entity';
 import { User } from '../users/user.entity';
 import { AgentProvisioningService } from './agent-provisioning.service';
@@ -16,6 +17,16 @@ function setup() {
   const employees = new FakeRepository<EmployeeEntity>();
   const assignments = new FakeRepository<RouteAssignmentEntity>();
   const inserted: unknown[][] = [];
+  // system_settings: only `security` is read here (the temporary password's lifetime)
+  const settingRows = new Map<string, unknown>();
+  const settings = {
+    findOne: ({ where }: { where: { key: string } }) =>
+      Promise.resolve(
+        settingRows.has(where.key)
+          ? { key: where.key, value: settingRows.get(where.key) }
+          : null,
+      ),
+  };
 
   // User.update isn't part of FakeRepository — add the bit provisioning needs
   const userRepo = Object.assign(users, {
@@ -30,6 +41,7 @@ function setup() {
     [CollectionAgentEntity, agents],
     [EmployeeEntity, employees],
     [RouteAssignmentEntity, assignments],
+    [SystemSettingEntity, settings],
   ]);
   const manager = {
     getRepository: (e: unknown) => repos.get(e),
@@ -45,6 +57,7 @@ function setup() {
   } as unknown as DataSource;
   return {
     svc: new AgentProvisioningService(ds),
+    settingRows,
     users: userRepo,
     agents,
     employees,
@@ -67,6 +80,26 @@ const employee = (o: Partial<EmployeeEntity> = {}) =>
   }) as EmployeeEntity;
 
 describe('AgentProvisioningService.provision — registering an agent', () => {
+  it('the temporary password expires after security.tempPasswordHours (default 72)', async () => {
+    const { svc, users, settingRows } = setup();
+    const before = Date.now();
+    const first = await svc.provision(employee(), 1);
+    const h = (d?: Date) => ((d?.getTime() ?? 0) - before) / (60 * 60 * 1000);
+    expect(h(first.initialPasswordExpiresAt)).toBeGreaterThanOrEqual(72);
+    expect(h(first.initialPasswordExpiresAt)).toBeLessThan(72.1);
+    expect(users.rows[0].temp_password_expires_at).toEqual(
+      first.initialPasswordExpiresAt,
+    );
+
+    settingRows.set('security', { tempPasswordHours: 24 });
+    const second = await svc.provision(
+      employee({ id: 41, nic: '199312345707', contact: '0777000017' }),
+      1,
+    );
+    expect(h(second.initialPasswordExpiresAt)).toBeGreaterThanOrEqual(24);
+    expect(h(second.initialPasswordExpiresAt)).toBeLessThan(24.1);
+  });
+
   it('creates login + dispatch identity together and returns a one-time password that works', async () => {
     const { svc, users, agents, employees, inserted } = setup();
     const emp = employee();

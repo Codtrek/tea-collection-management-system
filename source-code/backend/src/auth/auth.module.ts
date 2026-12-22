@@ -6,6 +6,7 @@ import { PassportModule } from '@nestjs/passport';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import type { SignOptions } from 'jsonwebtoken';
 import { RolePermissionEntity } from '../admin/role-permission.entity';
+import { SystemSettingEntity } from '../admin/system-setting.entity';
 import { AuditModule } from '../audit/audit.module';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
@@ -21,6 +22,9 @@ import { AuthService } from './auth.service';
 import { PasswordResetService } from './password-reset.service';
 import { JwtStrategy } from './jwt.strategy';
 import { PlatformJwtStrategy } from './platform-jwt.strategy';
+import { PortalSessionEntity } from './portal-session.entity';
+import { PortalSessionService } from './portal-session.service';
+import { SecuritySettingsService } from './security-settings';
 
 @Module({
   imports: [
@@ -35,6 +39,9 @@ import { PlatformJwtStrategy } from './platform-jwt.strategy';
       EmployeeEntity,
       User,
       FactoryEmployee,
+      // idle timeout + session lengths (System Settings Part 2)
+      PortalSessionEntity,
+      SystemSettingEntity,
     ]),
     PassportModule,
     JwtModule.registerAsync({
@@ -59,6 +66,8 @@ import { PlatformJwtStrategy } from './platform-jwt.strategy';
     PlatformJwtStrategy,
     AgentJwtStrategy,
     AgentDirectoryService,
+    PortalSessionService,
+    SecuritySettingsService,
     // sliding 30-day agent sessions: renews a day-old agent token on a successful call
     { provide: APP_INTERCEPTOR, useClass: AgentSessionInterceptor },
   ],

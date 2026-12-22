@@ -10,8 +10,10 @@ import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { PortalSessionService } from '../auth/portal-session.service';
 import { FACTORY_DB_ROLES, toDbRole, toPortalRole } from '../auth/role-map';
-import { actorFactoryId } from '../auth/session-check';
+import { SecuritySettingsService } from '../auth/security-settings';
+import { actorFactoryId, tempPasswordExpired } from '../auth/session-check';
 import { EmployeeEntity } from '../employees/employee.entity';
 import { isAgentRole } from '../employees/employee-roles';
 import { FactoryEmployee } from '../users/factory-employee.entity';
@@ -63,6 +65,8 @@ export interface LinkSuggestion {
 export interface IssuedPassword {
   user: PublicSystemUser;
   temporaryPassword: string;
+  /** when it stops working (ISO): `system_settings.security.tempPasswordHours` from now */
+  expiresAt: string;
 }
 
 /** 12 chars from a CSPRNG (≈72 bits) — the same generator agent provisioning uses. */
@@ -87,7 +91,15 @@ export class SystemUsersService {
     @InjectRepository(EmployeeEntity)
     private readonly employeeRepo: Repository<EmployeeEntity>,
     private readonly audit: AuditService,
+    private readonly sessions: PortalSessionService,
+    private readonly security: SecuritySettingsService,
   ) {}
+
+  /** A temporary password issued now expires after `security.tempPasswordHours`. */
+  private async tempExpiry(now: Date): Promise<Date> {
+    const { tempPasswordHours } = await this.security.get(now);
+    return new Date(now.getTime() + tempPasswordHours * 60 * 60 * 1000);
+  }
 
   // ── reads ────────────────────────────────────────────────────────
 
@@ -219,6 +231,7 @@ export class SystemUsersService {
     const temporaryPassword = generateTemporaryPassword();
     const passwordHash = await bcrypt.hash(temporaryPassword, BCRYPT_COST);
     const dbRole = toDbRole(dto.role);
+    const expiresAt = await this.tempExpiry(new Date());
 
     // the new login joins the Administrator's own factory (never "the first factory")
     const factory = actorFactoryId(actor);
@@ -232,6 +245,7 @@ export class SystemUsersService {
           role: dbRole,
           status: 'active',
           must_change_password: true,
+          temp_password_expires_at: expiresAt,
           token_version: 0,
           failed_login_count: 0,
           locked_until: null,
@@ -261,10 +275,15 @@ export class SystemUsersService {
         phone,
         email,
         employeeId: employee.id,
+        tempPasswordExpiresAt: expiresAt.toISOString(),
       },
       details: `${pub.name} · ${pub.role} · linked to employee ${employee.name}`,
     });
-    return { user: pub, temporaryPassword };
+    return {
+      user: pub,
+      temporaryPassword,
+      expiresAt: expiresAt.toISOString(),
+    };
   }
 
   async update(
@@ -396,22 +415,32 @@ export class SystemUsersService {
     const { user, target } = await this.load(formattedId);
     refuse(resetRefusal(ruleActor(actor), target));
     const temporaryPassword = generateTemporaryPassword();
+    const now = new Date();
+    const expiresAt = await this.tempExpiry(now);
     await this.userRepo.update(
       { id: user.id },
       {
         password_hash: await bcrypt.hash(temporaryPassword, BCRYPT_COST),
         must_change_password: true,
+        temp_password_expires_at: expiresAt,
         token_version: user.token_version + 1,
         failed_login_count: 0,
         locked_until: null,
       },
     );
+    // the version bump already refuses their tokens; this closes the session rows too
+    await this.sessions.endAllForUser(user.id, 'password_reset', now);
     const pub = await this.publicOf(user.id, actor);
     await this.record(actor, 'Reset password', pub, {
+      after: { tempPasswordExpiresAt: expiresAt.toISOString() },
       details:
         'Temporary password issued; change required at next sign-in; signed out everywhere',
     });
-    return { user: pub, temporaryPassword };
+    return {
+      user: pub,
+      temporaryPassword,
+      expiresAt: expiresAt.toISOString(),
+    };
   }
 
   async unlock(formattedId: string, actor: Actor) {
@@ -563,6 +592,14 @@ export class SystemUsersService {
           : null,
       linkedEmployee: extra.employee
         ? { id: extra.employee.id, name: extra.employee.name }
+        : null,
+      tempPassword: u.must_change_password
+        ? {
+            expiresAt: u.temp_password_expires_at
+              ? new Date(u.temp_password_expires_at).toISOString()
+              : null,
+            expired: tempPasswordExpired(u, now),
+          }
         : null,
       isSelf: u.id === actor.id,
       actions: actionsFor(actor, target, activeAdmins),

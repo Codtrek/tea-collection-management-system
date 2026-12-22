@@ -18,6 +18,7 @@ import {
   checkAgentSession,
   needsRefresh,
   SESSION_TOKEN_HEADER,
+  sessionTooOld,
   signAgentToken,
 } from './agent-session';
 import { AgentSessionInterceptor } from './agent-session.interceptor';
@@ -53,11 +54,12 @@ describe('checkAgentSession (every agent request)', () => {
     ...p,
   });
 
-  it('accepts a current token and returns the DB version', () => {
+  it('accepts a current token and returns the DB version (and the session length)', () => {
+    const iat = Math.floor(Date.now() / 1000) - 100;
     expect(
       checkAgentSession(
         agentUser(),
-        payload({ iat: 100 }),
+        payload({ iat }),
         '/dispatch/me/stops',
         open,
       ),
@@ -65,8 +67,59 @@ describe('checkAgentSession (every agent request)', () => {
       sub: '11',
       role: AGENT_ROLE,
       tv: 3,
-      iat: 100,
+      iat,
+      sessionDays: 30,
     });
+  });
+
+  it('refuses a token older than security.agentSessionDays, so shortening it applies at once', () => {
+    const now = new Date('2026-12-22T08:00:00Z');
+    const nowS = Math.floor(now.getTime() / 1000);
+    const at = (days: number) => payload({ iat: nowS - days * DAY });
+    // 20 days old: fine at 30, ended once the setting drops to 14
+    expect(
+      checkAgentSession(agentUser(), at(20), '/x', open, 30, now).sessionDays,
+    ).toBe(30);
+    expect(() =>
+      checkAgentSession(agentUser(), at(20), '/x', open, 14, now),
+    ).toThrow(/session has ended/);
+    expect(sessionTooOld({ iat: nowS - 7 * DAY + 1 }, 7, now)).toBe(false);
+    expect(sessionTooOld({ iat: nowS - 7 * DAY - 1 }, 7, now)).toBe(true);
+    // a token without iat is left to its own exp
+    expect(sessionTooOld({}, 7, now)).toBe(false);
+  });
+
+  it('refuses an agent whose temporary password has expired', () => {
+    const now = new Date('2026-12-22T08:00:00Z');
+    const expired = agentUser({
+      must_change_password: true,
+      temp_password_expires_at: new Date('2026-12-22T07:59:00Z'),
+    });
+    expect(() =>
+      checkAgentSession(
+        expired,
+        payload(),
+        '/auth/agent/change-password',
+        open,
+        30,
+        now,
+      ),
+    ).toThrow(/temporary password has expired/);
+    // still valid: only the change-password routes
+    const valid = agentUser({
+      must_change_password: true,
+      temp_password_expires_at: new Date('2026-12-22T09:00:00Z'),
+    });
+    expect(
+      checkAgentSession(
+        valid,
+        payload(),
+        '/auth/agent/change-password',
+        open,
+        30,
+        now,
+      ).sub,
+    ).toBe('11');
   });
 
   it('refuses an old-version token (password changed, logged out)', () => {
@@ -130,6 +183,13 @@ describe('agent tokens: 30 days, sliding', () => {
     expect(t.exp - t.iat).toBe(30 * DAY);
   });
 
+  it('the length follows security.agentSessionDays', () => {
+    const t = jwt.decode<AgentJwtPayload & { exp: number; iat: number }>(
+      signAgentToken(jwt, 11, 3, 7),
+    );
+    expect(t.exp - t.iat).toBe(7 * DAY);
+  });
+
   it('an expired token is refused by the strategy (passport-jwt verifies exp)', async () => {
     const expired = jwt.sign(
       { sub: '11', role: AGENT_ROLE, tv: 3 },
@@ -185,6 +245,23 @@ describe('AgentSessionInterceptor', () => {
       h[SESSION_TOKEN_HEADER],
     );
     expect(fresh).toMatchObject({ sub: '11', role: AGENT_ROLE, tv: 3 });
+  });
+
+  it('the renewed token uses the session length the strategy read', async () => {
+    const h = await run(
+      {
+        sub: '11',
+        role: AGENT_ROLE,
+        tv: 3,
+        iat: nowS() - 2 * DAY,
+        sessionDays: 14,
+      } as AgentJwtPayload,
+      ok,
+    );
+    const fresh = jwt.decode<{ exp: number; iat: number }>(
+      h[SESSION_TOKEN_HEADER],
+    );
+    expect(fresh.exp - fresh.iat).toBe(14 * DAY);
   });
 
   it('no refresh for a young token, a failed call, or a non-agent request', async () => {

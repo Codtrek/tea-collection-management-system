@@ -306,6 +306,11 @@ export interface PublicSystemUser {
   /** until when a Locked account stays locked (ISO) */
   lockedUntil: string | null;
   linkedEmployee: { id: number; name: string } | null;
+  /**
+   * A temporary password still waiting to be changed, and when it expires (ISO). `expired`:
+   * it no longer signs in — the Administrator issues a new one (Reset password).
+   */
+  tempPassword: { expiresAt: string | null; expired: boolean } | null;
   isSelf: boolean;
   actions: SystemUserActions;
 }

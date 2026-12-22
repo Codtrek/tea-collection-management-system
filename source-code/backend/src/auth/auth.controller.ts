@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import {
   AuthService,
@@ -24,7 +32,7 @@ import type { PlatformPrincipal } from './jwt-payload.interface';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  @SkipThrottle({ short: true, medium: true, long:true })
+  @SkipThrottle({ short: true, medium: true, long: true })
   @Post('login')
   login(@Body() dto: LoginDto): Promise<LoginResult> {
     return this.authService.login(dto.phone, dto.password);
@@ -111,13 +119,41 @@ export class AuthController {
       Number(req.user.sub),
       dto.currentPassword,
       dto.newPassword,
+      req.user.sid,
     );
+  }
+
+  /**
+   * Portal heartbeat (idle timeout, Users-Roles-Addendum §4b). The portal sends it only after
+   * real user input — never from a refetch or poll — so it is the one request that counts as
+   * activity. An idle or ended session is refused by the guard before it gets here.
+   */
+  @PortalOnly()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  @Post('activity')
+  activity(
+    @Req() req: Request & { user: JwtPayload },
+  ): Promise<{ ok: true; idleMinutes: number }> {
+    return this.authService.portalActivity(req.user.sid);
+  }
+
+  /** Portal sign-out: ends this session on the server, not only in the browser. */
+  @PortalOnly()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  @Post('logout')
+  async logout(
+    @Req() req: Request & { user: JwtPayload },
+  ): Promise<{ ok: true }> {
+    await this.authService.portalLogout(req.user.sid);
+    return { ok: true };
   }
 
   @PortalOnly()
   @UseGuards(JwtAuthGuard)
   @Get('me')
-  me(@Req() req: Request & { user: JwtPayload }): Promise<PublicUser > {
+  me(@Req() req: Request & { user: JwtPayload }): Promise<PublicUser> {
     return this.authService.me(Number(req.user.sub));
   }
 }
