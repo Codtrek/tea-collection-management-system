@@ -2,14 +2,19 @@ import { mkdirSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 /*
-  Collection routes (Routes-Addendum): one journey through the editor against a throwaway copy of
-  the seeded database. It changes routes, so never point it at a database you want to keep.
+  Collection routes (Routes-Addendum): one journey through the editor against a throwaway
+  database. It changes routes, so never point it at a database you want to keep.
 
-  Needs: nothing collected today on routes 1, 2 and 4 (so changes apply at once), Green Valley,
-  Mount Rest and Hilltop estates on other routes, D. Silva holding a Saturday route, R. Senanayake
-  the primary agent of Route 4 since before today, and Kalana an agent with no route.
+  Needs only `npm run seed` then `npm run seed:demo`: nothing collected today on routes 1, 2 and 4
+  (so changes apply at once), Green Valley, Mount Rest and Hilltop estates on other routes and
+  R. Senanayake the primary agent of Route 4 since before today (seed), D. Silva on Route 7 (demo)
+  on Saturdays and the demo's spare agent with no route (seed:demo).
   SHOTS_DIR=<folder> also saves screenshots of each screen.
 */
+
+/** seed:demo's agent with no route: DEMO_SPARE_AGENT in backend/src/demo/demo-plan.ts */
+const SPARE = 'N. Jayasinghe (demo)'
+const SPARE_RE = SPARE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const SHOTS = process.env.SHOTS_DIR
 async function shot(page: Page, name: string) {
@@ -202,8 +207,10 @@ test("an agent's profile shows his routes, and the history keeps the route he ha
   await ready(page)
   const picker = page.getByRole('combobox', { name: 'Primary agent' })
   await picker.click()
-  await picker.fill('Kalana')
-  await page.getByRole('option', { name: /Kalana/ }).click()
+  await picker.fill('Jayasinghe')
+  const spare = page.getByRole('option', { name: new RegExp(SPARE_RE) })
+  await expect(spare, `${SPARE} not found. Run seed:demo first`).toHaveCount(1)
+  await spare.click()
   await page.getByLabel('Reason for replacing the agent').fill('Moved to the factory floor')
   await page.getByRole('button', { name: 'Next' }).click()
   await page.getByRole('button', { name: 'Save changes' }).click()
@@ -212,7 +219,7 @@ test("an agent's profile shows his routes, and the history keeps the route he ha
 
   // the reason for the change is kept on the new agent's assignment
   await page.getByRole('tab', { name: 'Agent history' }).click()
-  await expect(page.getByRole('row').filter({ hasText: 'Kalana' })).toContainText('Moved to the factory floor')
+  await expect(page.getByRole('row').filter({ hasText: SPARE })).toContainText('Moved to the factory floor')
 
   // his history now gives Route 4 an end date (his last day), no longer "Current"
   await page.goto(`${profileUrl}?tab=routes`)
@@ -220,8 +227,8 @@ test("an agent's profile shows his routes, and the history keeps the route he ha
   const ended = page.getByRole('row').filter({ hasText: 'R4 · Route 4' })
   await expect(ended).not.toContainText('Current')
   await expect(ended).toContainText(/Primary\s*\d{2} \w{3} \d{4}\s*\d{2} \w{3} \d{4}/)
-  // and says why it ended: replaced by Kalana, with the reason read from Kalana's row
-  await expect(ended).toContainText(/Replaced by [^:]*Kalana[^:]*: Moved to the factory floor/)
+  // and says why it ended: replaced by the spare agent, with the reason read from his own row
+  await expect(ended).toContainText(new RegExp(`Replaced by ${SPARE_RE}: Moved to the factory floor`))
   await shot(page, '13-agent-routes-tab')
   // and Route 4 is gone from his current routes
   await page.getByRole('tab', { name: 'Overview' }).click()
