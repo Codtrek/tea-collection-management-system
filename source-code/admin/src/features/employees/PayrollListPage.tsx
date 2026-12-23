@@ -1,6 +1,6 @@
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, PlayCircle, RefreshCw, FileSpreadsheet, FileText, Loader2 } from 'lucide-react'
+import { AlertTriangle, PlayCircle, RefreshCw, FileText, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable, RowAction, type Column } from '@/components/data/DataTable'
 import { EmptyState } from '@/components/data/EmptyState'
@@ -132,12 +132,6 @@ export function PayrollListPage() {
         description={`${period} run`}
         actions={
           <div className="flex flex-wrap gap-2">
-            {/* the bank file doesn't exist yet — say so instead of a button that does nothing */}
-            <span title="Coming soon — the bank payment file isn't built yet">
-              <Button variant="secondary" size="sm" disabled aria-label="Bank File (coming soon)">
-                <FileSpreadsheet className="size-4" /> Bank File
-              </Button>
-            </span>
             {canGenerate && (
               <Button variant="secondary" size="sm" onClick={() => generateMutation.mutate()} loading={generateMutation.isPending}>
                 <RefreshCw className="size-4" /> {summary.employees ? 'Recalculate from Attendance' : 'Generate from Attendance'}

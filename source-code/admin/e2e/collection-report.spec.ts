@@ -58,11 +58,14 @@ test('Export Excel downloads the table as computed, rows then totals', async ({ 
   expect(Number(table.at(-1)!.split(',')[4]).toLocaleString('en-US', { minimumFractionDigits: 1 })).toBe(factoryCard!.replace(' kg', ''))
 })
 
-test('PDF, scheduling and sharing say "Coming soon" instead of pretending', async ({ page }) => {
+test('only working actions: Export Excel and Print, no placeholders', async ({ page }) => {
   await page.goto('/reports/collection')
   await ready(page)
+  // only actions that work: no disabled "coming soon" placeholders
   for (const name of ['Export PDF', 'Schedule Report', 'Share Report']) {
-    await expect(page.getByRole('button', { name: `${name} (coming soon)` })).toBeDisabled()
+    await expect(page.getByRole('button', { name: new RegExp(name) })).toHaveCount(0)
   }
+  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Print' })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0)
 })

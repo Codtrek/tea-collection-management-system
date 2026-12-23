@@ -3,7 +3,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Banknote, Loader2, Paperclip, Wallet } from 'lucide-react'
+import { Banknote, Loader2, Wallet } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
@@ -240,12 +240,6 @@ function EntryForm({ entry, categories }: { entry?: ExpenseEntry; categories: Ex
               error={errors.description?.message}
               {...register('description')}
             />
-
-            {/* Receipts wait for the shared file-storage task: nothing is stored in the database. */}
-            <p className="flex items-center gap-2 text-sm text-text-muted">
-              <Paperclip className="size-4" strokeWidth={1.5} aria-hidden />
-              Receipts: coming soon (file storage)
-            </p>
 
             {needsReason && (
               <Input

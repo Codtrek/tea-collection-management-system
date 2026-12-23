@@ -68,7 +68,7 @@ The team table, the employee tab and any report read it; no screen recalculates.
   - Tabs: Collection agents (default) / Other staff. Other staff get attendance rate, unplanned absences and leave, with **one table per role**.
   - The month (default: the last complete month) and "This month / Last 3 months" are in the URL (`?tab=&month=&span=`).
   - The table is sortable, with every percentage and its counts. Each header has an **(i)** popover (formula, data, what can affect it, exclusions, minimum) and the average.
-  - Measures that can't be computed yet are listed as **Coming soon** with the reason.
+  - Measures that can't be computed yet are not shown (see §8 for the future ones).
   - A row opens the employee's Performance tab.
 - **Employee tab** (`/employees/:id?tab=performance`):
   - the same measures for the last 6 complete months: a small trend line from real months only, and each month's figure with counts;
