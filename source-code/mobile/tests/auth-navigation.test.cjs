@@ -183,6 +183,33 @@ test("estate-owner Request Collection navigation resolves to the shared request 
   assert.match(requestScreen, /useState\(estateIdParam\)/);
 });
 
+test("estate collection requests are newest-first, limited to three, and expandable", () => {
+  const { visibleCollectionRequests } = loadTypeScriptModule(
+    "src/utils/collectionRequestList.ts",
+  );
+  const requests = [
+    { id: "older", createdAt: "2026-12-29T10:00:00.000Z" },
+    { id: "newest", createdAt: "2026-12-31T10:00:00.000Z" },
+    { id: "middle", createdAt: "2026-12-30T10:00:00.000Z" },
+    { id: "second-oldest", createdAt: "2026-12-28T10:00:00.000Z" },
+  ];
+
+  assert.deepEqual(
+    visibleCollectionRequests(requests, false).map(({ id }) => id),
+    ["newest", "middle", "older"],
+  );
+  assert.deepEqual(
+    visibleCollectionRequests(requests, true).map(({ id }) => id),
+    ["newest", "middle", "older", "second-oldest"],
+  );
+  assert.deepEqual(requests.map(({ id }) => id), [
+    "older",
+    "newest",
+    "middle",
+    "second-oldest",
+  ]);
+});
+
 test("password recovery uses the mobile API client for request, verify, and confirm", async (t) => {
   const requests = [];
   const originalFetch = global.fetch;
