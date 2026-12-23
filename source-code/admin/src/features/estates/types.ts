@@ -1,3 +1,4 @@
+import type { AdvanceLimitVerdict, SelfIssueCheck } from '@/features/advances/advance-limit'
 import type { SettlementCalculation } from './settlement-run-types'
 export type EstateStatus = 'Active' | 'Inactive'
 
@@ -116,6 +117,14 @@ export interface EstateAdvanceContext {
   deductionCapPct: number
   netWarnPct: number
   maxInstallmentMonths: number
+}
+
+/** `GET /estates/:id/advance-limit` (edit, like issuing): what the issue form shows under the amount. */
+export interface EstateAdvanceLimit {
+  /** the issuing limits for the typed amount (max, one open advance per estate, active) */
+  limit: AdvanceLimitVerdict
+  /** the viewer may not issue to an estate they own (same login or NIC) */
+  selfIssue: SelfIssueCheck
 }
 
 /** 'Legacy' = a seeded snapshot kept read-only and never processed (Settlement-Addendum). */

@@ -1,4 +1,13 @@
-import { RequestMethod } from '@nestjs/common';
+import {
+  ForbiddenException,
+  RequestMethod,
+  type ExecutionContext,
+} from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { AuthGuard } from '@nestjs/passport';
+import type { DataSource } from 'typeorm';
+import { EmployeesController } from '../employees/employees.controller';
+import { EstatesController } from '../estates/estates.controller';
 import {
   GUARDS_METADATA,
   METHOD_METADATA,
@@ -7,7 +16,11 @@ import {
 import { readdirSync } from 'fs';
 import { join, relative } from 'path';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import { PERMISSION_META, SERVICE_CHECKED_META } from './permissions';
+import {
+  PERMISSION_META,
+  SERVICE_CHECKED_META,
+  type PermissionRequirement,
+} from './permissions';
 
 /**
  * Every portal route (anything behind JwtAuthGuard) that READS data must say who may read it:
@@ -84,4 +97,81 @@ describe('portal read permissions — coverage', () => {
       .map((r) => r.where);
     expect(missing).toEqual([]);
   });
+});
+
+/*
+ * The advance-limit reads (System Settings Part 2 PR 2) answer "may I submit this?", so they need
+ * the same permission as the write they come before — a view-only user gets 403, not the limit.
+ */
+describe('advance-limit reads need the same permission as the write', () => {
+  type Ctl = { prototype: object; name: string };
+  const meta = (ctor: Ctl, handler: string): PermissionRequirement => {
+    const fn = Object.getOwnPropertyDescriptor(ctor.prototype, handler)
+      ?.value as object;
+    return Reflect.getMetadata(PERMISSION_META, fn) as PermissionRequirement;
+  };
+  const pairs: Array<[Ctl, string, string]> = [
+    [EmployeesController, 'advanceLimit', 'requestAdvance'],
+    [EstatesController, 'advanceLimit', 'issueAdvance'],
+  ];
+
+  it.each(pairs)('%p.%s needs what %s needs', (ctor, read, write) => {
+    expect(meta(ctor, read)).toEqual(meta(ctor, write));
+    expect(meta(ctor, read).level).toBe('edit');
+  });
+
+  // the default matrix for these two keys (Manager: view only)
+  const matrix = [
+    { role: 'Manager', module: 'advances', level: 'view' },
+    { role: 'Manager', module: 'estateAdvances', level: 'view' },
+    { role: 'Officer', module: 'advances', level: 'approve' },
+    { role: 'Officer', module: 'estateAdvances', level: 'edit' },
+  ];
+  const find = ({
+    where,
+  }: {
+    where: { role: string; module: { _value: string[] } };
+  }) =>
+    Promise.resolve(
+      matrix.filter(
+        (r) => r.role === where.role && where.module._value.includes(r.module),
+      ),
+    );
+  const guard = new JwtAuthGuard(new Reflector(), {
+    getRepository: () => ({ find }),
+  } as unknown as DataSource);
+  const ctx = (ctor: Ctl, handler: string, role: string) =>
+    ({
+      getHandler: () =>
+        Object.getOwnPropertyDescriptor(ctor.prototype, handler)
+          ?.value as object,
+      getClass: () => ctor,
+      switchToHttp: () => ({
+        getRequest: () => ({ user: { sub: '1', role } }),
+      }),
+    }) as unknown as ExecutionContext;
+
+  beforeAll(() => {
+    // authentication itself (passport) is tested elsewhere; here it always succeeds
+    jest
+      .spyOn(
+        Object.getPrototypeOf(JwtAuthGuard.prototype) as InstanceType<
+          ReturnType<typeof AuthGuard>
+        >,
+        'canActivate',
+      )
+      .mockResolvedValue(true);
+  });
+
+  it.each(pairs)(
+    '%p.%s: a view-only user (Manager) gets 403; an Officer gets through',
+    async (ctor, read) => {
+      await expect(
+        guard.canActivate(ctx(ctor, read, 'Manager')),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(guard.canActivate(ctx(ctor, read, 'Officer'))).resolves.toBe(
+        true,
+      );
+    },
+  );
 });

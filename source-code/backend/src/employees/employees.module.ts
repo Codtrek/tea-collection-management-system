@@ -1,6 +1,7 @@
 import { HolidaysModule } from '../holidays/holidays.module';
 import { AttendanceService } from './attendance.service';
 import { Module } from '@nestjs/common';
+import { RolePermissionEntity } from '../admin/role-permission.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from '../audit/audit.module';
 import { DispatchModule } from '../dispatch/dispatch.module';
@@ -40,6 +41,8 @@ import { SystemSettingEntity } from '../admin/system-setting.entity';
       AdvanceRecoveryEntity,
       AdvanceRescheduleEntity,
       SystemSettingEntity,
+      // the viewer's level on advances (who sees the approval limit check)
+      RolePermissionEntity,
       // pay history (Administration-Addendum §6)
       PayRateEntity,
       PayAdjustmentEntity,

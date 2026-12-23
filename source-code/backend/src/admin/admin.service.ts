@@ -41,6 +41,8 @@ import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { GradeRateEntity } from './grade-rate.entity';
 import { RolePermissionEntity } from './role-permission.entity';
 import { SystemSettingEntity } from './system-setting.entity';
+import { readPayrollSettings } from '../employees/payroll-settings.service';
+import { readEstateAdvanceSettings } from '../estates/estate-advance-settings.service';
 import {
   SECURITY_SETTINGS_KEY,
   SecuritySettingsService,
@@ -415,6 +417,13 @@ export class AdminService {
     out[SECURITY_SETTINGS_KEY] = securitySettingsFrom(
       out[SECURITY_SETTINGS_KEY],
     );
+    // the advance limits as they are applied (the placeholder defaults where nothing is
+    // stored), so the page shows the figure the server uses; other fields stay as stored
+    out.payroll = withEffectiveAdvanceLimits(out.payroll);
+    out.estateAdvances = {
+      ...asObject(out.estateAdvances),
+      maxAmount: readEstateAdvanceSettings(out.estateAdvances).maxAmount,
+    };
     return out;
   }
 
@@ -540,4 +549,16 @@ function toPublicProfile(p: FactoryProfile): PublicFactoryProfile {
       accountNumberMasked: maskAccount(p.bank.accountNumber),
     },
   };
+}
+
+const asObject = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
+
+/** The stored payroll rules with the two advance-limit figures as the server applies them. */
+function withEffectiveAdvanceLimits(stored: unknown): Record<string, unknown> {
+  const { advanceMaxAmount, advanceMaxPctOfGross } =
+    readPayrollSettings(stored);
+  return { ...asObject(stored), advanceMaxAmount, advanceMaxPctOfGross };
 }

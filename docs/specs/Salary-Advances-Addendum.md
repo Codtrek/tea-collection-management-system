@@ -79,29 +79,67 @@ The portal only displays these figures. An approved advance is recovered **in fu
 
 **Migration** (`2026-11-01-salary-advances.sql`): it backfills `payroll_period` from existing Pending rows. Example: K. Perera's EMP-ADV-0230 becomes reserved for July 2026.
 
-## 6. Check: are there rules? There are none.
+## 6. Issuing rules (built 2026-12-22, System Settings Part 2 PR 2)
 
-| Rule | Today |
+Before this there were none: the DTO only asked for an amount above 0, and nothing checked the employee's status or other advances. The rules below were decided on 2026-12-22.
+
+| Rule | What is checked |
 |---|---|
-| Maximum amount (fixed, or % of salary) | **None.** The DTO only requires an amount greater than 0. |
-| One open advance at a time | **None.** |
-| Employee must be Active | **Not checked** by the API. The form lists Active employees only. |
+| **1. Active employees only** | A Suspended or Inactive employee can't get an advance. |
+| **2. One open advance at a time** | Refused while the employee has another request **Pending**, or an **Approved** advance with a balance left. A fully recovered advance doesn't count. |
+| **3. The cap** | The lower of `payroll.advanceMaxAmount` (**Rs. 50,000**) and `payroll.advanceMaxPctOfGross` (**50%**) of the employee's **last processed gross**: the latest Processed payroll row with a gross above 0 that was not left out of its run. With no processed payroll yet, the fixed amount alone. 50% of the gross is rounded down to the rupee. The limit itself is allowed; a paisa over is refused. |
 
-### Proposed rules (not built; waiting for approval)
+**Placeholders.** Rs. 50,000 and 50% are placeholders until the factory confirms them. Both are edited on System Settings → *Salary advances (employees)* (Administration-Addendum §2). Rules 1 and 2 are fixed: they are rules, not figures.
 
-1. **Cap:** the lower of **Rs 50,000** or **50% of the employee's last processed gross pay**. With no processed payroll, use the fixed cap only.
-2. **One open advance:** refuse a new request while the employee has a Pending request or an approved advance that is not yet Recovered.
-3. **Active employees only.**
-4. **Rejection message:** each rule rejects the request with a message naming the rule. The limits live in system settings, so they can change without code.
+**Where they run.** Everything is in one function, `salaryAdvanceLimit` in `backend/src/advances/advance-limits.ts`. It is used by:
+- the request (`POST /employees/advances`);
+- the approval (`PATCH /employees/advances/:id/decide`, approve only). The request being approved isn't counted as "the other open advance". Reject is never limited;
+- the read endpoints the screens use. The portal never works a limit out.
+
+The rules are checked in order, and the first one that fails is the answer.
+
+**A refusal names the rule and the numbers.** It is a 409 with `{code: 'ADVANCE_LIMIT', rule, limitRs, message}` and nothing is written. Examples:
+- "Over the limit: limit is Rs. 32,500, 50% of last processed gross Rs. 65,000 (November 2026)."
+- "K. Perera already has an open advance (EMP-ADV-0230, Rs. 12,000 left). One open advance at a time." For a Pending one, the brackets read "(EMP-ADV-0231, waiting for a decision)".
+- "D. Wijesinghe is Suspended — only Active employees can get an advance."
+
+Money is written "Rs. 32,500", the portal's format.
+
+**Existing advances**
+- **Approved or recovering advances are never re-checked**, even if they are over a new limit. Their deductions and settlements are unchanged. They only count as "the open advance" when someone makes a new request.
+- **A Pending request is not money yet**, so approval checks it again with **today's** numbers. That includes requests made before this release.
+- No migration goes with this. Before merge, run `source-code/database/checks/advance-limits-pending.sql` once on the Azure copy. It is read-only and prints counts only, so we know how many approvers will meet a refusal.
+
+**Screens**
+- **New request form:** under the amount it shows "You can request up to Rs. 38,250: 50% of last processed gross Rs. 76,500 (June 2026)." It asks `GET /employees/:id/advance-limit?amount=` when an employee is picked and as the amount is typed (debounced, 300 ms). That endpoint needs **edit** on Salary Advances, the same as making the request; a view-only user gets 403. If a rule refuses, the server's message replaces that line and **Submit Request** is disabled. The old client-side "open advance" hint is gone.
+- **Detail page (Pending):** the server checks the request again with today's numbers (`limitCheck`), **for a viewer who may approve** (approve on Salary Advances). A view-only user gets `null` and sees no banner. If a rule refuses, the reason shows in a banner **before** anyone clicks: e.g. "Over the limit: limit is Rs. 38,250, 50% of last processed gross Rs. 76,500 (June 2026)." **Approve** is disabled with that reason as its tooltip, the same way as for self-approval (§10). **Reject** stays available.
+- **Audit:** a successful request adds "— limit Rs. X" to its audit details; an approval adds "— within the limit Rs. X". Refusals write nothing, because nothing changed.
+
+**Tests**
+- `advances/advance-limits.spec.ts`:
+  - each rule and the rule order;
+  - the boundaries: the limit itself is allowed, +0.01 is refused, an odd gross rounds down, and at a gross of 100,000 the two caps tie;
+  - the settings-driven figures;
+  - advances that existed before the rules;
+  - the `?amount=` parser.
+- `employees.service.spec.ts`:
+  - which month counts as the last gross: Pending, excluded, zero-gross and other employees' rows are skipped;
+  - a refusal saves nothing;
+  - Suspended employees and a second open advance are refused;
+  - a recovered advance doesn't block;
+  - approval checks again: a request over the cap stays Pending, and Reject still works;
+  - approval doesn't count the request itself;
+  - an approved advance is never touched.
 
 ## 7. API
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /employees/advances?tab&from&to&search&role&routeId&min&max&sort&dir&page&limit` | Returns `{rows, total, page, limit, hasMore, summary, tabCounts, roles, routes}` |
-| `GET /employees/advances/:id` | Returns `{advance, previous, outstanding}` |
+| `GET /employees/advances/:id` | Returns `{advance, previous, outstanding, …, selfApproval, limitCheck}`; `limitCheck` only for a viewer with approve, else `null` |
 | `GET /employees/:id/advances` | Returns `{outstanding, advances}` |
-| `PATCH /employees/advances/:id/decide` | Body `{decision, reason?}`; a reason is required to reject |
+| `PATCH /employees/advances/:id/decide` | Body `{decision, reason?}`; a reason is required to reject. Approve runs the §6 rules again (409 `ADVANCE_LIMIT`) |
+| `GET /employees/:id/advance-limit?amount=` | The §6 verdict for a new request: `{ok, limitRs, limitText, refusal}`. Needs **edit** on `advances`, like `POST /employees/advances` (a view-only user gets 403) |
 
 ## 8. Tests
 

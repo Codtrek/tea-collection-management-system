@@ -14,6 +14,8 @@ import { formatCurrency } from '@/lib/format'
 import { currentMonth } from '@/lib/month'
 import { defaultStartMonth, planInstallment, planValueError, type PlanValue } from '@/features/advances/advance-plan'
 import { RepaymentPlanFields } from '@/features/advances/RepaymentPlanFields'
+import { limitLine } from '@/features/advances/advance-limit'
+import { useDebounced } from '@/hooks/useDebounced'
 
 /*
   New salary advance request, entered by staff on an employee's behalf
@@ -45,8 +47,19 @@ export function AdvanceRequestPage() {
     queryFn: () => employeesService.getEmployeeAdvances(employeeId),
     enabled: !!employeeId,
   })
-  const openAdvance = balance?.advances.find((a) => a.status === 'Pending' || (a.status === 'Approved' && a.remaining > 0))
   const parsedAmount = Number(amount)
+  // the limit as the server works it out (Active only, one open advance, the cap) — shown before
+  // submitting; the same rule runs again on submit and at approval
+  const limitAmount = useDebounced(parsedAmount > 0 ? parsedAmount : 0, 300)
+  const { data: limit } = useQuery({
+    queryKey: ['employees', 'advances', 'limit', employeeId, limitAmount],
+    queryFn: () => employeesService.getAdvanceLimit(employeeId, limitAmount || undefined),
+    enabled: !!employeeId,
+    // while the amount settles, keep showing this employee's last answer — never another employee's
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[3] === employeeId ? prev : undefined),
+  })
+  const line = employeeId ? limitLine(limit) : null
+  const refused = !!limit?.refusal && !!employeeId
 
   const requestMutation = useMutation({
     mutationFn: () =>
@@ -118,26 +131,29 @@ export function AdvanceRequestPage() {
             getLabel={(e) => e.name}
             getMeta={(e) => `${e.id} · ${e.role}`}
             error={errors.employee}
-            hint={
-              employeeId && balance ? (
-                <span className={openAdvance ? 'text-warning-fg' : undefined}>
-                  Outstanding advances: {formatCurrency(balance.outstanding)}
-                  {openAdvance &&
-                    ` — they already have an open advance (${openAdvance.id}, ${openAdvance.status === 'Pending' ? 'waiting for a decision' : `${formatCurrency(openAdvance.remaining)} left`}).`}
-                </span>
-              ) : undefined
-            }
+            hint={employeeId && balance ? <span>Outstanding advances: {formatCurrency(balance.outstanding)}</span> : undefined}
           />
-          <Input
-            label="Amount (Rs.)"
-            type="number"
-            min="0"
-            inputMode="numeric"
-            value={amount}
-            error={errors.amount}
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="15000"
-          />
+          <div className="flex flex-col gap-1.5">
+            <Input
+              label="Amount (Rs.)"
+              type="number"
+              min="0"
+              inputMode="numeric"
+              value={amount}
+              error={errors.amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="15000"
+            />
+            {line && (
+              <p
+                role="status"
+                data-testid="advance-limit"
+                className={line.refused ? 'text-[13px] font-medium text-danger-fg' : 'text-[13px] text-text-muted'}
+              >
+                {line.text}
+              </p>
+            )}
+          </div>
           <Input
             label="Reason"
             value={reason}
@@ -155,7 +171,13 @@ export function AdvanceRequestPage() {
             <Button variant="secondary" onClick={() => navigate('/employees/advances')} disabled={requestMutation.isPending}>
               Cancel
             </Button>
-            <Button size="lg" onClick={submit} loading={requestMutation.isPending}>
+            <Button
+              size="lg"
+              onClick={submit}
+              loading={requestMutation.isPending}
+              disabled={refused}
+              title={refused ? limit?.refusal?.message : undefined}
+            >
               Submit Request
             </Button>
           </div>

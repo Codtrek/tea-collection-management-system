@@ -20,9 +20,16 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
+      // The platform-admin panel (admin.localhost) calls /admin/auth/* and
+      // /admin/platform-admins same-origin through this proxy, so its HttpOnly
+      // session cookie works when VITE_API_URL is empty.
       '/admin': {
         target: 'http://localhost:3001',
         changeOrigin: true,
+        // The portal also has pages under /admin (/admin/users, /admin/factory-setup).
+        // A page load or refresh asks for text/html: serve the app, not the backend.
+        // fetch/XHR API calls don't, so they still go to the backend.
+        bypass: (req) => (req.headers.accept?.includes('text/html') ? '/index.html' : undefined),
       },
     },
   },

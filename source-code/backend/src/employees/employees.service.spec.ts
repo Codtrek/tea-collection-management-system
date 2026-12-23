@@ -23,8 +23,19 @@ class FakeRepository<T extends { id: string | number }> {
     this.store.set(record.id, record);
   }
 
-  find(): Promise<T[]> {
-    return Promise.resolve([...this.store.values()]);
+  /** Plain equality `where` only (what the limit facts use); no where → everything. */
+  find(opts?: { where?: Partial<T> }): Promise<T[]> {
+    const where = opts?.where;
+    return Promise.resolve(
+      [...this.store.values()].filter(
+        (r) =>
+          !where ||
+          Array.isArray(where) ||
+          (Object.entries(where) as [keyof T, unknown][]).every(
+            ([k, v]) => typeof v === 'object' || r[k] === v,
+          ),
+      ),
+    );
   }
 
   findOne({ where }: { where: Partial<T> }): Promise<T | null> {
@@ -456,6 +467,7 @@ describe('EmployeesService', () => {
 
   describe('advances — request + decide', () => {
     it('allows Officer to decide (approve)', async () => {
+      employeeRepo.seed(makeEmployee());
       advanceRepo.seed(makeAdvance());
       const result = await service.decideAdvance(
         'EMP-ADV-0001',
@@ -857,6 +869,8 @@ describe('EmployeesService', () => {
         officer,
       );
       expect(byMonths.plan).toMatchObject({ installment: 3334, months: 6 });
+      // one open advance at a time: clear the first before the second request
+      await advanceRepo.delete({ id: byMonths.id });
       const single = await service.requestAdvance(
         {
           employeeId: 'EMP-0001',
@@ -887,6 +901,7 @@ describe('EmployeesService', () => {
     });
 
     it('SELF-APPROVAL IS BLOCKED ON THE SERVER — the requester can’t approve it', async () => {
+      employeeRepo.seed(makeEmployee());
       advanceRepo.seed(makeAdvance({ requestedByUserId: 2 }));
       await expect(
         service.decideAdvance(
@@ -918,6 +933,7 @@ describe('EmployeesService', () => {
     });
 
     it('an approver may change the plan, but only with a note', async () => {
+      employeeRepo.seed(makeEmployee());
       advanceRepo.seed(
         makeAdvance({
           amount: '20000',
@@ -1018,6 +1034,196 @@ describe('EmployeesService', () => {
 
     it('rejects a malformed employee id', async () => {
       await expect(service.findById('nope')).rejects.toThrow();
+    });
+  });
+
+  describe('advance limits — checked at request and again at approval', () => {
+    const body = (e: unknown) =>
+      (e as ConflictException).getResponse() as {
+        code: string;
+        rule: string;
+        limitRs: number | null;
+        message: string;
+      };
+    const processed = (id: string, period: string, gross: string, o = {}) =>
+      makePayroll({ id, period, gross, status: 'Processed', ...o });
+
+    it('takes the latest processed month that paid something (Pending and excluded rows skipped)', async () => {
+      employeeRepo.seed(makeEmployee());
+      payrollRepo.seed(processed('PR-1', 'October 2026', '100000.00'));
+      payrollRepo.seed(processed('PR-2', 'November 2026', '65000.00'));
+      payrollRepo.seed(
+        makePayroll({
+          id: 'PR-3',
+          period: 'December 2026',
+          gross: '200000.00',
+        }),
+      );
+      payrollRepo.seed(
+        processed('PR-4', 'January 2027', '90000.00', {
+          excludedReason: 'Left out',
+        }),
+      );
+      payrollRepo.seed(processed('PR-5', 'February 2027', '0.00'));
+      // another employee's run never counts
+      payrollRepo.seed(
+        processed('PR-6', 'March 2027', '20000.00', { employeeId: 2 }),
+      );
+      const v = await service.salaryLimitVerdict(1);
+      expect(v.limitRs).toBe(32500);
+      expect(v.limitText).toContain('Rs. 65,000 (November 2026)');
+    });
+
+    it('a request over the cap is refused with the numbers and nothing is saved; the limit itself is allowed', async () => {
+      employeeRepo.seed(makeEmployee());
+      payrollRepo.seed(processed('PR-1', 'November 2026', '60000.00'));
+      const req = (amount: number) =>
+        service.requestAdvance(
+          { employeeId: 'EMP-0001', amount, reason: 'x' },
+          officer,
+        );
+      const err: unknown = await req(30000.01).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(body(err)).toMatchObject({
+        code: 'ADVANCE_LIMIT',
+        rule: 'cap',
+        limitRs: 30000,
+      });
+      expect(body(err).message).toBe(
+        'Over the limit: limit is Rs. 30,000, 50% of last processed gross Rs. 60,000 (November 2026).',
+      );
+      expect(advanceRepo.size).toBe(0);
+      await expect(req(30000)).resolves.toMatchObject({ amount: 30000 });
+      expect(auditRecord).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          details: expect.stringContaining('limit Rs. 30,000') as string,
+        }),
+      );
+    });
+
+    it('refuses an employee who isn’t Active, and a second open advance', async () => {
+      employeeRepo.seed(makeEmployee({ status: 'Suspended' }));
+      const err: unknown = await service
+        .requestAdvance(
+          { employeeId: 'EMP-0001', amount: 1000, reason: 'x' },
+          officer,
+        )
+        .catch((e: unknown) => e);
+      expect(body(err).rule).toBe('inactive');
+
+      employeeRepo.seed(makeEmployee({ status: 'Active' }));
+      advanceRepo.seed(
+        makeAdvance({
+          id: 'EMP-ADV-0230',
+          status: 'Approved',
+          amount: '12000.00',
+        }),
+      );
+      const err2: unknown = await service
+        .requestAdvance(
+          { employeeId: 'EMP-0001', amount: 1000, reason: 'x' },
+          officer,
+        )
+        .catch((e: unknown) => e);
+      expect(body(err2).rule).toBe('one_open');
+      expect(body(err2).message).toContain('EMP-ADV-0230, Rs. 12,000 left');
+      expect(advanceRepo.size).toBe(1);
+    });
+
+    it('a fully recovered advance no longer blocks a new request', async () => {
+      employeeRepo.seed(makeEmployee());
+      advanceRepo.seed(
+        makeAdvance({
+          id: 'EMP-ADV-0230',
+          status: 'Approved',
+          amount: '8000.00',
+        }),
+      );
+      recoveryRepo.seed({
+        id: 1,
+        advanceId: 'EMP-ADV-0230',
+        kind: 'payroll',
+        period: 'August 2026',
+        payrollRunId: null,
+        status: 'recovered',
+        plannedAmount: '8000.00',
+        amount: '8000.00',
+        reference: null,
+        paidOn: null,
+        recordedBy: null,
+        createdAt: new Date(),
+      });
+      await expect(
+        service.requestAdvance(
+          { employeeId: 'EMP-0001', amount: 5000, reason: 'x' },
+          officer,
+        ),
+      ).resolves.toMatchObject({ status: 'Pending' });
+    });
+
+    it('approval re-checks with today’s numbers: over the cap stays Pending, Reject still works', async () => {
+      employeeRepo.seed(makeEmployee());
+      payrollRepo.seed(processed('PR-1', 'November 2026', '60000.00'));
+      // a request made before the release, above today's cap
+      advanceRepo.seed(makeAdvance({ amount: '40000.00' }));
+      const err: unknown = await service
+        .decideAdvance('EMP-ADV-0001', { decision: 'approve' }, admin)
+        .catch((e: unknown) => e);
+      expect(body(err)).toMatchObject({ rule: 'cap', limitRs: 30000 });
+      expect((await advanceRepo.find())[0].status).toBe('Pending');
+      const rejected = await service.decideAdvance(
+        'EMP-ADV-0001',
+        { decision: 'reject', reason: 'Over the new limit' },
+        admin,
+      );
+      expect(rejected.status).toBe('Rejected');
+    });
+
+    it('approval doesn’t count the request itself, but a second pending request blocks it', async () => {
+      employeeRepo.seed(makeEmployee());
+      advanceRepo.seed(makeAdvance());
+      advanceRepo.seed(
+        makeAdvance({ id: 'EMP-ADV-0002', dateRequested: '2026-07-06' }),
+      );
+      const err: unknown = await service
+        .decideAdvance('EMP-ADV-0001', { decision: 'approve' }, admin)
+        .catch((e: unknown) => e);
+      expect(body(err).rule).toBe('one_open');
+      expect(body(err).message).toContain(
+        'EMP-ADV-0002, waiting for a decision',
+      );
+      await service.decideAdvance(
+        'EMP-ADV-0002',
+        { decision: 'reject', reason: 'Duplicate' },
+        admin,
+      );
+      const ok = await service.decideAdvance(
+        'EMP-ADV-0001',
+        { decision: 'approve' },
+        admin,
+      );
+      expect(ok.status).toBe('Approved');
+      expect(auditRecord).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          details: expect.stringContaining(
+            'within the limit Rs. 50,000',
+          ) as string,
+        }),
+      );
+    });
+
+    it('an approved advance above today’s cap is never re-checked or changed', async () => {
+      employeeRepo.seed(makeEmployee());
+      payrollRepo.seed(processed('PR-1', 'November 2026', '20000.00'));
+      advanceRepo.seed(makeAdvance({ status: 'Approved', amount: '45000.00' }));
+      const v = await service.salaryLimitVerdict(1, {
+        excludeAdvanceId: 'EMP-ADV-0001',
+      });
+      expect(v).toMatchObject({ ok: true, limitRs: 10000 });
+      const [a] = await advanceRepo.find();
+      expect([a.status, a.amount]).toEqual(['Approved', '45000.00']);
     });
   });
 });
