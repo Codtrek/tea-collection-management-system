@@ -167,7 +167,6 @@ function build() {
       ...adjustmentRepo,
       manager: { transaction },
     } as unknown as Repository<PayAdjustmentEntity>,
-    rateRepo as unknown as Repository<PayRateEntity>,
     {
       find: () => Promise.resolve(people),
     } as unknown as Repository<EmployeeEntity>,
@@ -281,9 +280,13 @@ describe('PayAdjustmentService', () => {
       ['role', 'Machine Operator', '420', '2026-12-01', 'adjustment', adj.id],
     ]);
     expect(h.refreshCache).toHaveBeenCalledWith([6, 2], NOW);
+    // written inside the decision's transaction
     expect(h.audit.record).toHaveBeenLastCalledWith(
       other,
       expect.objectContaining({ action: 'Approved pay change' }),
+      expect.objectContaining({
+        getRepository: expect.any(Function) as unknown,
+      }),
     );
   });
 
