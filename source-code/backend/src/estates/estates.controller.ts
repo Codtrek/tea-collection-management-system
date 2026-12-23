@@ -83,6 +83,7 @@ import {
 } from './settlement-view.service';
 import { RequirePermission, RequirePermissionLevel } from '../auth/permissions';
 import { actorFactoryId } from '../auth/session-check';
+import { DispatchSettingsService } from '../dispatch/dispatch-settings.service';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -119,6 +120,7 @@ export class EstatesController {
     private readonly transport: TransportStatusService,
     private readonly generator: SettlementGeneratorService,
     private readonly memberships: EstateMembershipService,
+    private readonly dispatchSettings: DispatchSettingsService,
   ) {}
 
   // Static segments (advances/settlements) are registered before the `:id`
@@ -376,6 +378,16 @@ export class EstatesController {
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
     return this.estatesService.create(dto, await this.resolveActor(req));
+  }
+
+  /**
+   * Where the estate form's map opens when the estate has no pin: the factory's location from
+   * Factory Setup (null when none is set). Registered before `:id`.
+   */
+  @RequirePermission('estateOwners')
+  @Get('map-centre')
+  async mapCentre(): Promise<{ factory: { lat: number; lng: number } | null }> {
+    return { factory: await this.dispatchSettings.factoryLocation() };
   }
 
   @RequirePermission('estateOwners')

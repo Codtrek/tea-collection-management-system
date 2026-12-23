@@ -1,4 +1,5 @@
 import type { VersionStatus } from './types'
+import { SRI_LANKA_BOUNDS } from '@/lib/coordinates'
 
 /*
   Factory Setup's pure helpers (Administration-Addendum §1) — effective-dated versions as the
@@ -79,8 +80,8 @@ export function transportMonthOptions(nextMonth: string, firstVersionFrom: strin
   return out
 }
 
-/** Sri Lanka's bounding box (mirrors the server's SRI_LANKA_BOUNDS). */
-export const SRI_LANKA = { latMin: 5.85, latMax: 9.9, lngMin: 79.5, lngMax: 81.95 }
+/** Sri Lanka's bounding box (mirrors the server's SRI_LANKA_BOUNDS): the one copy is in lib/coordinates. */
+export const SRI_LANKA = SRI_LANKA_BOUNDS
 
 /**
  * The factory location typed in General Info: both empty (fine — not set), or both decimal

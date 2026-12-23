@@ -31,6 +31,9 @@ export interface EstateInput {
   estateName: string
   address: string
   location: string
+  /** the map pin: both numbers, or both null for none */
+  lat: number | null
+  lng: number | null
   selfDelivery: boolean
   paymentMethod: OwnerPaymentMethod
   bank: string
@@ -63,6 +66,17 @@ export function getDirectory(): Promise<EstateDirectoryRow[]> {
 
 export function getById(id: string): Promise<EstateOwner> {
   return apiFetch<EstateOwner>(`/estates/${id}`)
+}
+
+/** Where the estate form's map opens when the estate has no pin: the factory's location, if set. */
+export function getMapCentre(): Promise<{ factory: { lat: number; lng: number } | null }> {
+  return apiFetch<{ factory: { lat: number; lng: number } | null }>('/estates/map-centre')
+}
+
+/** The form's values as the API takes them: the pin as lat/lng, an empty email left out. */
+export function toEstateInput(form: Omit<EstateInput, 'lat' | 'lng' | 'email'> & { email?: string; pin: { lat: number; lng: number } | null }): EstateInput {
+  const { pin, email, ...rest } = form
+  return { ...rest, email: email || undefined, lat: pin?.lat ?? null, lng: pin?.lng ?? null }
 }
 
 export function create(input: EstateInput): Promise<EstateOwner> {
