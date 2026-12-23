@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { toRequester } from '../inbox/portal-inbox';
 import {
   earlyRepayable,
   lastProcessedKey,
@@ -164,13 +165,28 @@ export class AdvancePlanService {
         remaining,
         Number(r.installmentAmount),
       );
-      await this.advanceRepo.save(advance);
     }
     r.status = dto.decision === 'approve' ? 'Approved' : 'Rejected';
     r.decidedBy = actor.name;
     r.decidedOn = new Date();
     r.decisionReason = why || null;
-    await this.rescheduleRepo.save(r);
+    // the new plan, the decision and the requester's inbox item commit together
+    await this.rescheduleRepo.manager.transaction(async (m) => {
+      if (dto.decision === 'approve') {
+        await m.getRepository(SalaryAdvanceEntity).save(advance);
+      }
+      await m.getRepository(AdvanceRescheduleEntity).save(r);
+      await toRequester(m, actor, r.requestedByUserId, {
+        type: 'advance_reschedule_decided',
+        title: `Advance reschedule ${r.status.toLowerCase()} — ${advance.employeeName}`,
+        body:
+          dto.decision === 'approve'
+            ? `Rs. ${Number(r.installmentAmount).toLocaleString('en-US')} a month from ${r.startPeriod}, approved by ${actor.name}.`
+            : `Rejected by ${actor.name}: ${why}`,
+        refType: 'salary_advance',
+        refKey: advance.id,
+      });
+    });
     await this.audit.record(actor, {
       action: `${r.status} advance reschedule`,
       module: 'Employee',

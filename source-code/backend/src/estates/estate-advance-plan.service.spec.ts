@@ -1,14 +1,15 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
+import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
 import { EstateAdvancePlanService } from './estate-advance-plan.service';
 import type { EstateAdvanceRecoveryEntity } from './estate-advance-recovery.entity';
-import type { EstateAdvanceRescheduleEntity } from './estate-advance-reschedule.entity';
+import { EstateAdvanceRescheduleEntity } from './estate-advance-reschedule.entity';
 import {
   DEFAULT_ESTATE_ADVANCE_SETTINGS,
   type EstateAdvanceSettingsService,
 } from './estate-advance-settings.service';
-import type { EstateAdvanceEntity } from './estate-advance.entity';
+import { EstateAdvanceEntity } from './estate-advance.entity';
 import type { Actor, EstatesService } from './estates.service';
 
 /** In-memory repo — SERIAL ids like the DB. */
@@ -83,6 +84,17 @@ function setup() {
   ]);
   const reschedules = fake<EstateAdvanceRescheduleEntity>();
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  const world = inboxWorld({
+    people: [
+      { id: 11, role: 'factory_officer', factoryId: 1 },
+      { id: 12, role: 'factory_officer', factoryId: 1 },
+    ],
+  });
+  attachTx([
+    [EstateAdvanceEntity, advances],
+    [EstateAdvanceRescheduleEntity, reschedules],
+    ...world.entries,
+  ]);
   const service = new EstateAdvancePlanService(
     advances as unknown as Repository<EstateAdvanceEntity>,
     recoveries as unknown as Repository<EstateAdvanceRecoveryEntity>,
@@ -93,7 +105,7 @@ function setup() {
     } as unknown as EstateAdvanceSettingsService,
     audit as unknown as AuditService,
   );
-  return { service, advances, recoveries, audit };
+  return { service, advances, recoveries, audit, world };
 }
 
 describe('EstateAdvancePlanService — reschedule', () => {
@@ -111,7 +123,7 @@ describe('EstateAdvancePlanService — reschedule', () => {
   });
 
   it('the requester can’t approve their own; someone else can, and the plan changes', async () => {
-    const { service, advances, audit } = setup();
+    const { service, advances, audit, world } = setup();
     const r = await service.requestReschedule(
       'EADV-1',
       { installmentAmount: 8000, startMonth: '2027-02', note: 'Poor season' },
@@ -143,6 +155,17 @@ describe('EstateAdvancePlanService — reschedule', () => {
       'February 2027',
     ]);
     expect(audit.record).toHaveBeenCalledTimes(2);
+    // the officer who asked hears the decision in their inbox; the decider doesn't
+    expect(world.notifications.rows).toEqual([
+      expect.objectContaining({
+        userId: 11,
+        factoryId: 1,
+        type: 'estate_advance_reschedule_decided',
+        title: 'Estate advance reschedule approved — Green Valley Estate',
+        referenceType: 'estate_advance',
+        referenceKey: 'EADV-1',
+      }),
+    ]);
   });
 });
 

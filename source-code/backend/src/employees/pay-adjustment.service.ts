@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { toRequester } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { labelToKey } from '../reports/reports-map';
@@ -232,7 +233,11 @@ export class PayAdjustmentService {
         decidedAt: now,
         decisionReason: reason.trim(),
       });
-      await this.adjustments.save(adj);
+      await this.saveDecision(
+        adj,
+        actor,
+        `Rejected by ${actor.name}: ${reason.trim()}`,
+      );
       await this.audit.record(actor, {
         action: 'Rejected pay change',
         module: 'Employee',
@@ -271,7 +276,11 @@ export class PayAdjustmentService {
       decisionReason: reason?.trim() || null,
       totalMonthlyChange: String(p.totalMonthlyChange),
     });
-    await this.adjustments.save(adj);
+    await this.saveDecision(
+      adj,
+      actor,
+      `Approved by ${actor.name}: ${describeChange(this.spec(adj))} from ${adj.effectiveDate}.`,
+    );
     await this.payRates.refreshCache(
       adj.lines.map((l) => l.employeeId),
       now,
@@ -287,6 +296,24 @@ export class PayAdjustmentService {
   }
 
   /* ── helpers ── */
+
+  /** The decision and the preparer's inbox item commit together (or neither does). */
+  private async saveDecision(
+    adj: PayAdjustmentEntity,
+    actor: Actor,
+    body: string,
+  ): Promise<void> {
+    await this.adjustments.manager.transaction(async (m) => {
+      await m.getRepository(PayAdjustmentEntity).save(adj);
+      await toRequester(m, actor, adj.requestedByUserId, {
+        type: 'pay_change_decided',
+        title: `Pay change #${adj.id} ${adj.status}`,
+        body,
+        refType: 'pay_change',
+        refKey: String(adj.id),
+      });
+    });
+  }
 
   /**
    * Writes the approved change to pay history. A role-wide change moves the ROLE rate for everyone

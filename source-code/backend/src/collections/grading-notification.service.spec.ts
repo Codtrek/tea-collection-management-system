@@ -20,7 +20,8 @@ const LINES = [
 
 describe('owner notification outbox', () => {
   let h: ReturnType<typeof buildGradingHarness>;
-  const sentRows = () => h.notifications.rows;
+  /** The owner's notices (user 77); the officer's portal inbox item is not one of them. */
+  const sentRows = () => h.notifications.rows.filter((n) => n.userId === 77);
 
   beforeEach(async () => {
     freezeClock(T0);

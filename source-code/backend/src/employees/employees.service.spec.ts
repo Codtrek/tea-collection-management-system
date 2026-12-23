@@ -1,14 +1,15 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { AGENT_JOB_ROLE } from './employee-roles';
+import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
 import type { Repository } from 'typeorm';
 import type { EmployeeAttendanceEntity } from './employee-attendance.entity';
 import type { EmployeeEntity } from './employee.entity';
 import { type Actor, EmployeesService } from './employees.service';
 import type { PayRatesService } from './pay-rates.service';
 import type { CreateEmployeeDto } from './dto/create-employee.dto';
-import type { PayrollRunEntity } from './payroll-run.entity';
-import type { SalaryAdvanceEntity } from './salary-advance.entity';
-import type { AdvanceRecoveryEntity } from './advance-recovery.entity';
+import { PayrollRunEntity } from './payroll-run.entity';
+import { SalaryAdvanceEntity } from './salary-advance.entity';
+import { AdvanceRecoveryEntity } from './advance-recovery.entity';
 import {
   DEFAULT_PAYROLL_SETTINGS,
   type PayrollSettingsService,
@@ -201,6 +202,7 @@ describe('EmployeesService', () => {
   let payrollRepo: FakeRepository<PayrollRunEntity>;
   let recoveryRepo: FakeRepository<AdvanceRecoveryEntity>;
   let service: EmployeesService;
+  let world: ReturnType<typeof inboxWorld>;
   let auditRecord: jest.Mock;
   let recordRegistration: jest.Mock;
   let provisioning: {
@@ -223,6 +225,26 @@ describe('EmployeesService', () => {
     advanceRepo = new FakeRepository();
     payrollRepo = new FakeRepository();
     recoveryRepo = new FakeRepository();
+    // portal staff: three in factory 1, one in factory 2; payroll is edit for Officers and up
+    world = inboxWorld({
+      people: [
+        { id: 21, role: 'factory_admin', factoryId: 1 },
+        { id: 22, role: 'factory_officer', factoryId: 1 },
+        { id: 23, role: 'factory_manager', factoryId: 1 },
+        { id: 31, role: 'factory_officer', factoryId: 2 },
+      ],
+      grants: [
+        { role: 'Administrator', module: 'payroll', level: 'approve' },
+        { role: 'Officer', module: 'payroll', level: 'edit' },
+        { role: 'Manager', module: 'payroll', level: 'view' },
+      ],
+    });
+    attachTx([
+      [SalaryAdvanceEntity, advanceRepo],
+      [PayrollRunEntity, payrollRepo],
+      [AdvanceRecoveryEntity, recoveryRepo],
+      ...world.entries,
+    ]);
     provisioning = {
       assertContactFree: jest.fn().mockResolvedValue(undefined),
       provision: jest
@@ -464,6 +486,26 @@ describe('EmployeesService', () => {
       );
       expect(result.status).toBe('Approved');
       expect(result.decidedBy).toBe(officer.name);
+    });
+
+    it('the decision reaches the person who asked, in their inbox', async () => {
+      advanceRepo.seed(makeAdvance({ requestedByUserId: 22 }));
+      await service.decideAdvance(
+        'EMP-ADV-0001',
+        { decision: 'reject', reason: 'Over the limit' },
+        { ...admin, sub: 21 },
+      );
+      expect(world.notifications.rows).toEqual([
+        expect.objectContaining({
+          userId: 22,
+          factoryId: 1,
+          type: 'advance_decided',
+          title: 'Salary advance rejected — N. Silva',
+          body: 'Rejected by A. Bandara: Over the limit',
+          referenceType: 'salary_advance',
+          referenceKey: 'EMP-ADV-0001',
+        }),
+      ]);
     });
 
     it('allows Administrator to decide (reject) — the reason is stored and audited', async () => {
@@ -728,6 +770,24 @@ describe('EmployeesService', () => {
           details: 'T. Rajapaksa: Bank form pending',
         }),
       );
+    });
+
+    it('a processed run reaches payroll: edit holders in the same factory, not the one who ran it', async () => {
+      employeeRepo.seed(makeEmployee());
+      payrollRepo.seed(makePayroll({ id: 'PR-A', employeeId: 1 }));
+      await service.processPayroll(
+        { period: 'July 2026' },
+        { ...officer, sub: 22 },
+      );
+      expect(
+        world.notifications.rows.map((n) => [n.userId, n.factoryId, n.type]),
+      ).toEqual([[21, 1, 'payroll_processed']]);
+      expect(world.notifications.rows[0]).toMatchObject({
+        title: 'Payroll processed — July 2026',
+        body: '1 employee(s) processed by S. Fernando.',
+        referenceType: 'payroll_period',
+        referenceKey: 'July 2026',
+      });
     });
 
     it('checks bank details LIVE: cash-paid, or fixed since Generate, is processed', async () => {

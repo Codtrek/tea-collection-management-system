@@ -12,6 +12,7 @@ import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
 import { actorFactoryId } from '../auth/session-check';
 import { AgentProvisioningService } from '../dispatch/agent-provisioning.service';
+import { toHolders, toRequester } from '../inbox/portal-inbox';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { GeneratePayrollDto } from './dto/generate-payroll.dto';
 import { ProcessPayrollDto } from './dto/process-payroll.dto';
@@ -463,7 +464,21 @@ export class EmployeesService {
     advance.decidedOn = new Date();
     advance.decisionReason = why || null;
 
-    const saved = await this.advanceRepo.save(advance);
+    // the decision and the requester's inbox item commit together (or neither does)
+    const saved = await this.advanceRepo.manager.transaction(async (m) => {
+      const row = await m.getRepository(SalaryAdvanceEntity).save(advance);
+      await toRequester(m, actor, advance.requestedByUserId, {
+        type: 'advance_decided',
+        title: `Salary advance ${decision === 'approve' ? 'approved' : 'rejected'} — ${advance.employeeName}`,
+        body:
+          decision === 'approve'
+            ? `Rs. ${Number(advance.amount).toLocaleString('en-US')} approved by ${actor.name}.`
+            : `Rejected by ${actor.name}: ${why}`,
+        refType: 'salary_advance',
+        refKey: advance.id,
+      });
+      return row;
+    });
     await this.audit.record(actor, {
       action: `${decision === 'approve' ? 'Approved' : 'Rejected'} advance Rs. ${Number(advance.amount)}`,
       module: 'Employee',
@@ -733,13 +748,75 @@ export class EmployeesService {
     }
 
     const now = new Date();
-    for (const row of blocked) {
-      row.missingBank = true;
-      row.excludedReason = reasons.get(formatEmployeeId(row.employeeId))!;
-      row.excludedBy = actor.name;
-      row.excludedOn = now;
-      await this.payrollRepo.save(row);
-    }
+    const processed: PayrollRunEntity[] = [];
+    const allAdvances = await this.advanceRepo.find();
+    const allRecoveries = await this.recoveryRepo.find();
+
+    // one transaction: the run's rows, the recoveries it takes, and the inbox items saying it
+    // was processed — a run that fails part-way leaves none of them
+    await this.payrollRepo.manager.transaction(async (m) => {
+      const payroll = m.getRepository(PayrollRunEntity);
+      const recoveriesTx = m.getRepository(AdvanceRecoveryEntity);
+      const advancesTx = m.getRepository(SalaryAdvanceEntity);
+      for (const row of blocked) {
+        row.missingBank = true;
+        row.excludedReason = reasons.get(formatEmployeeId(row.employeeId))!;
+        row.excludedBy = actor.name;
+        row.excludedOn = now;
+        await payroll.save(row);
+      }
+
+      for (const row of eligible) {
+        row.status = 'Processed';
+        row.processedBy = actor.name;
+        row.processedOn = now;
+        row.missingBank = false;
+        row.excludedReason = null;
+        row.excludedBy = null;
+        row.excludedOn = null;
+        processed.push(await payroll.save(row));
+
+        // only what this row reserved — an advance approved after Generate waits for the next run
+        const own = new Set(
+          allAdvances
+            .filter((a) => a.employeeId === row.employeeId)
+            .map((a) => a.id),
+        );
+        for (const rec of allRecoveries.filter(
+          (r) =>
+            r.kind === 'payroll' &&
+            r.status === 'reserved' &&
+            r.period === row.period &&
+            own.has(r.advanceId),
+        )) {
+          rec.status = 'recovered';
+          rec.payrollRunId = row.id;
+          await recoveriesTx.save(rec);
+          const advance = allAdvances.find((a) => a.id === rec.advanceId)!;
+          if (remainingOf(advance, allRecoveries) === 0 && !advance.deducted) {
+            advance.deducted = true; // fully recovered
+            await advancesTx.save(advance);
+          }
+        }
+      }
+
+      if (processed.length > 0) {
+        const period = dto.period ?? 'every pending month';
+        await toHolders(
+          m,
+          actor,
+          { module: 'payroll', level: 'edit' },
+          {
+            type: 'payroll_processed',
+            title: `Payroll processed — ${period}`,
+            body: `${processed.length} employee(s) processed by ${actor.name}.`,
+            refType: 'payroll_period',
+            refKey: dto.period ?? 'all',
+          },
+        );
+      }
+    });
+
     if (blocked.length > 0) {
       await this.audit.record(actor, {
         action: `Excluded ${blocked.length} employee(s) from payroll run`,
@@ -750,44 +827,6 @@ export class EmployeesService {
           .map((r) => `${r.employeeName}: ${r.excludedReason}`)
           .join('; '),
       });
-    }
-
-    const processed: PayrollRunEntity[] = [];
-    const allAdvances = await this.advanceRepo.find();
-    const allRecoveries = await this.recoveryRepo.find();
-
-    for (const row of eligible) {
-      row.status = 'Processed';
-      row.processedBy = actor.name;
-      row.processedOn = now;
-      row.missingBank = false;
-      row.excludedReason = null;
-      row.excludedBy = null;
-      row.excludedOn = null;
-      processed.push(await this.payrollRepo.save(row));
-
-      // only what this row reserved — an advance approved after Generate waits for the next run
-      const own = new Set(
-        allAdvances
-          .filter((a) => a.employeeId === row.employeeId)
-          .map((a) => a.id),
-      );
-      for (const rec of allRecoveries.filter(
-        (r) =>
-          r.kind === 'payroll' &&
-          r.status === 'reserved' &&
-          r.period === row.period &&
-          own.has(r.advanceId),
-      )) {
-        rec.status = 'recovered';
-        rec.payrollRunId = row.id;
-        await this.recoveryRepo.save(rec);
-        const advance = allAdvances.find((a) => a.id === rec.advanceId)!;
-        if (remainingOf(advance, allRecoveries) === 0 && !advance.deducted) {
-          advance.deducted = true; // fully recovered
-          await this.advanceRepo.save(advance);
-        }
-      }
     }
 
     if (processed.length > 0) {

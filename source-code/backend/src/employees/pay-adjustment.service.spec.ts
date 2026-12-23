@@ -6,12 +6,13 @@ import {
 import type { Repository } from 'typeorm';
 import type { PermissionLevel } from '../admin/admin-map';
 import type { AuditService } from '../audit/audit.service';
+import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
 import type { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import type { PayAdjustmentDto } from './dto/pay-adjustment.dto';
 import type { EmployeeAttendanceEntity } from './employee-attendance.entity';
 import type { EmployeeEntity } from './employee.entity';
 import type { Actor } from './employees.service';
-import type { PayAdjustmentEntity } from './pay-adjustment.entity';
+import { PayAdjustmentEntity } from './pay-adjustment.entity';
 import { PayAdjustmentService } from './pay-adjustment.service';
 import type { PayRateEntity } from './pay-rate.entity';
 import type { PayRatesService } from './pay-rates.service';
@@ -106,20 +107,30 @@ function build() {
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const refreshCache = jest.fn().mockResolvedValue(undefined);
   let seq = 0;
+  const adjustmentRepo = {
+    create: (p: Partial<PayAdjustmentEntity>) => ({ ...p }),
+    save: (a: PayAdjustmentEntity) => {
+      a.id ??= ++seq;
+      const i = adjustments.findIndex((x) => x.id === a.id);
+      if (i >= 0) adjustments[i] = a;
+      else adjustments.push(a);
+      return Promise.resolve(a);
+    },
+    findOne: ({ where }: { where: { id: number } }) =>
+      Promise.resolve(adjustments.find((a) => a.id === where.id) ?? null),
+    find: () => Promise.resolve([...adjustments]),
+  };
+  // the Manager (who prepares) and both Administrators, in factory 1
+  const world = inboxWorld({
+    people: [
+      { id: 3, role: 'factory_manager', factoryId: 1 },
+      { id: 1, role: 'factory_admin', factoryId: 1 },
+      { id: 9, role: 'factory_admin', factoryId: 1 },
+    ],
+  });
+  attachTx([[PayAdjustmentEntity, adjustmentRepo], ...world.entries]);
   const service = new PayAdjustmentService(
-    {
-      create: (p: Partial<PayAdjustmentEntity>) => ({ ...p }),
-      save: (a: PayAdjustmentEntity) => {
-        a.id ??= ++seq;
-        const i = adjustments.findIndex((x) => x.id === a.id);
-        if (i >= 0) adjustments[i] = a;
-        else adjustments.push(a);
-        return Promise.resolve(a);
-      },
-      findOne: ({ where }: { where: { id: number } }) =>
-        Promise.resolve(adjustments.find((a) => a.id === where.id) ?? null),
-      find: () => Promise.resolve([...adjustments]),
-    } as unknown as Repository<PayAdjustmentEntity>,
+    adjustmentRepo as unknown as Repository<PayAdjustmentEntity>,
     {
       create: (p: Partial<PayRateEntity>) => ({ ...p }),
       save: (rows: PayRateEntity[]) => {
@@ -156,7 +167,7 @@ function build() {
     access as unknown as DispatchAccessService,
     audit as unknown as AuditService,
   );
-  return { service, rates, runs, audit, refreshCache };
+  return { service, rates, runs, audit, refreshCache, world };
 }
 
 const raise: PayAdjustmentDto = {
@@ -304,5 +315,17 @@ describe('PayAdjustmentService', () => {
       decisionReason: 'Budget not approved',
     });
     expect(h.rates).toHaveLength(2);
+    // the Manager who prepared it is told why
+    expect(h.world.notifications.rows).toEqual([
+      expect.objectContaining({
+        userId: 3,
+        factoryId: 1,
+        type: 'pay_change_decided',
+        title: `Pay change #${adj.id} rejected`,
+        body: 'Rejected by A. Bandara: Budget not approved',
+        referenceType: 'pay_change',
+        referenceKey: String(adj.id),
+      }),
+    ]);
   });
 });
