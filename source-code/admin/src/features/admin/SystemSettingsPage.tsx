@@ -6,8 +6,6 @@ import { AdminGuard } from './AdminGuard'
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
-import { Select } from '@/components/ui/Select'
-import { Toggle } from '@/components/ui/Toggle'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
@@ -21,15 +19,11 @@ import * as adminService from '@/services/admin'
   display only — Cloudinary/SMS are configured outside the UI.
 */
 
-const NOTIFICATION_TYPES = [
-  { key: 'route-assigned', label: 'Route Assigned', hint: 'Agent gets their day’s route' },
-  { key: 'advance-approved', label: 'Advance Approved', hint: 'Employee/estate advance decisions' },
-  { key: 'fertilizer-expiry', label: 'Low / Expiring Fertilizer Stock', hint: 'Feeds the fertilizer expiry alerts' },
-  { key: 'payment-processed', label: 'Payment Processed', hint: 'Settlement & payroll completion' },
-  { key: 'weight-mismatch', label: 'Weight Mismatch Complaint', hint: 'Owner-reported discrepancies' },
-]
-
-const allOn = () => Object.fromEntries(NOTIFICATION_TYPES.map((n) => [n.key, true]))
+/*
+  The "Notifications" switches and "Default delivery channel" were removed with the portal inbox
+  (System Settings Part 2, PR 3): nothing read them. The inbox is always on and in-app only; the
+  server keeps the old rows but no longer reads or accepts them (settings-schema.ts).
+*/
 
 /* Session & security (System Settings Part 2). The ranges match the server's (settings-schema.ts). */
 const SECURITY_FIELDS = [
@@ -75,8 +69,6 @@ export function SystemSettingsPage() {
     queryFn: adminService.getSettings,
   })
 
-  const [enabled, setEnabled] = useState<Record<string, boolean>>(allOn())
-  const [channel, setChannel] = useState('in-app')
   const [security, setSecurity] = useState<Record<SecurityKey, string>>(securityDefaults())
   // Finance-Reports-Addendum §7: how long the person who logged a daily expense may change it
   const [expenseWindow, setExpenseWindow] = useState('7')
@@ -96,9 +88,6 @@ export function SystemSettingsPage() {
   // changes; no effect (which the set-state-in-effect lint forbids).
   if (settings && settings !== seededFrom) {
     setSeededFrom(settings)
-    const notif = settings.notifications as Record<string, boolean> | undefined
-    setEnabled({ ...allOn(), ...(notif ?? {}) })
-    if (typeof settings.defaultChannel === 'string') setChannel(settings.defaultChannel)
     const sec = settings.security as Partial<Record<SecurityKey, unknown>> | undefined
     setSecurity(
       Object.fromEntries(
@@ -130,8 +119,6 @@ export function SystemSettingsPage() {
   const saveMutation = useMutation({
     mutationFn: () =>
       adminService.updateSettings({
-        notifications: enabled,
-        defaultChannel: channel,
         security: Object.fromEntries(SECURITY_FIELDS.map((f) => [f.key, Number(security[f.key])])),
         expenses: { editWindowDays: Number(expenseWindow) },
         // merged into what's stored, so the advance caps already set are kept
@@ -180,38 +167,6 @@ export function SystemSettingsPage() {
       ) : (
         <div className="grid max-w-4xl gap-4 lg:grid-cols-2">
           <div className="flex flex-col gap-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>Notifications</CardTitle>
-              </CardHeader>
-              <ul className="flex flex-col divide-y divide-border">
-                {NOTIFICATION_TYPES.map((n) => (
-                  <li key={n.key} className="flex items-center justify-between gap-3 py-3">
-                    <div>
-                      <p className="text-sm font-medium text-text">{n.label}</p>
-                      <p className="text-xs text-text-muted">{n.hint}</p>
-                    </div>
-                    <Toggle
-                      checked={enabled[n.key] ?? true}
-                      onChange={(v) => setEnabled((prev) => ({ ...prev, [n.key]: v }))}
-                      label={enabled[n.key] ?? true ? 'On' : 'Off'}
-                    />
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-4 border-t border-border pt-4">
-                <Select
-                  label="Default delivery channel"
-                  value={channel}
-                  onChange={(e) => setChannel(e.target.value)}
-                  options={[
-                    { value: 'in-app', label: 'In-app only' },
-                    { value: 'in-app-email', label: 'In-app + Email' },
-                  ]}
-                />
-              </div>
-            </Card>
-
             <Card>
               <CardHeader>
                 <CardTitle>Salary advances (employees)</CardTitle>

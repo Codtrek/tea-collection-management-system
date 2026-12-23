@@ -45,7 +45,6 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 
 | System Settings (behaviour) | Contents |
 |---|---|
-| Notifications | Per-event toggles, default channel |
 | Session & security | Sign out after inactivity (minutes), agent app session length (days), temporary password expiry (hours): Users-Roles-Addendum §4b |
 | Payroll rules | **Standard hours per day** (8); **minimum daily pay** for factory and for office (blank = not entered) |
 | Salary advances (employees) | **Maximum amount** (Rs. 50,000) and **maximum % of last processed gross** (50%): placeholders, labelled "Placeholder — confirm with the factory". Stored in `payroll.advanceMaxAmount` / `advanceMaxPctOfGross` (Salary-Advances-Addendum §6) |
@@ -64,14 +63,14 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 **Proposal (not done):** surface these in System Settings, grouped by module, with the same Save.
 
 **Validated write (2026-12-22, `feat/system-settings-2`).** `PUT /admin/settings` used to upsert any key with any JSON. Now (`admin/settings-schema.ts`):
-- Only the keys System Settings edits are accepted: `security`, `payroll`, `estateAdvances`, `expenses`, `notifications`, `defaultChannel`. Any other key, including the retired ones, is a 400.
+- Only the keys System Settings edits are accepted: `security`, `payroll`, `estateAdvances`, `expenses`. Any other key, including the retired ones, is a 400. (`notifications` and `defaultChannel` were accepted until the portal inbox, §11, retired them.)
   - `estateAdvances` was added with the advance limits (PR 2). Only `maxAmount` may change, Rs. 1 to Rs. 10,000,000. Its other fields (deduction cap and order, months, warn %) are accepted only unchanged.
   - The salary limits are checked the same way: `payroll.advanceMaxAmount` Rs. 1 to Rs. 10,000,000; `advanceMaxPctOfGross` a whole number from 1 to 100.
 - `GET /admin/settings` returns the three advance-limit figures as the server applies them, with the placeholder default where nothing is stored. The page shows the figure in force and never fills in a default itself.
 - Each value is a patch merged into what is stored, so a save never drops a field another screen set. Every field is range-checked; a field the page doesn't know is accepted only if unchanged.
 - One bad field refuses the whole save (400 naming the field and range); nothing is written.
 - Only keys whose value actually changed are written, in one transaction. Each gets its own audit row: "Updated system setting", record "System settings · <label>", details "Changed: <fields>", with before → after.
-- **Removed controls:** "Session timeout" (replaced by Sign out after inactivity) and "Password policy" (a real policy is a later item). Their old rows (`sessionTimeout`, `passwordPolicy`) are left in the table but are no longer read back or accepted.
+- **Removed controls:** "Session timeout" (replaced by Sign out after inactivity) and "Password policy" (a real policy is a later item). With the portal inbox (§11, 2026-12-23) also the "Notifications" per-event switches and "Default delivery channel": nothing read them, and the inbox is always on and in-app only. The Profile page's "Notification Preferences" toggles (never saved anywhere) went too. Their old rows (`sessionTimeout`, `passwordPolicy`, `notifications`, `defaultChannel`) are left in the table but are no longer read back or accepted.
 
 **The bank account** is stored in `system_settings.factoryProfile`:
 - It is read and written only through `GET` / `PUT /admin/factory-profile`, Administrator only.
