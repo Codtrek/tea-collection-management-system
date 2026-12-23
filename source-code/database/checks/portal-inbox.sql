@@ -2,6 +2,7 @@
 -- Run it on the Azure COPY before the migration, after it, after the revert and after the second
 -- run:  psql "$COPY_URL" -f source-code/database/checks/portal-inbox.sql
 -- It only reads, and prints counts only (no names, titles or bodies).
+-- Using pgAdmin? Run portal-inbox-pgadmin.sql instead: the same checks as one SELECT, one result table.
 --
 -- Expected:
 --   notifications by type and by kind of recipient: the SAME counts at all four points (on a
