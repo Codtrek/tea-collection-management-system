@@ -20,6 +20,7 @@ import { RouteAssignmentEntity } from './route-assignment.entity';
 import { RouteLoadService } from './route-load.service';
 import { RouteResolverService } from './route-resolver.service';
 import { RouteScheduleService } from './route-schedule.service';
+import { UNASSIGNED_ACTION } from '../route-management/assignment-ends';
 
 export interface AssignmentActor {
   name: string;
@@ -290,11 +291,13 @@ export class RouteAssignmentService {
       });
     }
     await this.audit.record(actor, {
-      action: 'Unassigned route agent',
+      action: UNASSIGNED_ACTION,
       module: opts.module ?? 'Routes',
       record: label(route),
       recordHref: opts.recordHref,
       details: from === today ? undefined : `Applies from ${from}`,
+      // which assignments this ended: the agent's history reads the reason from here
+      before: { assignmentIds: ended.map((a) => a.id) },
       reason: opts.reason,
     });
     return from;

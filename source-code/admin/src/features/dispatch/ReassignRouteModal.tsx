@@ -15,18 +15,19 @@ interface ReassignRouteModalProps {
   routeId: number | null
   /** pre-selected agent (for an agent with no route: "move this agent to a route") */
   agentId: number | null
-  /** can the viewer make permanent changes? (dispatch = Approve) */
-  canApprove: boolean
+  /** may the viewer change the route's permanent agent? (routes = Edit, Routes-Addendum §7) */
+  canChangeRoutes: boolean
   onClose: () => void
 }
 
 /*
   Change an agent's route or give a route to another agent: pick the route, the agent who
   should handle it, and whether that is for today only (a one-day cover, effective now) or
-  from now on (a permanent change — needs Approve). A route that has already started
+  from now on (a permanent change of the route's agent — needs routes: Edit, and is not offered
+  at all without it). A route that has already started
   collecting today is BLOCKED here with a clear warning, matching the server's rule.
 */
-export function ReassignRouteModal({ open, board, routeId, agentId, canApprove, onClose }: ReassignRouteModalProps) {
+export function ReassignRouteModal({ open, board, routeId, agentId, canChangeRoutes, onClose }: ReassignRouteModalProps) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const [route, setRoute] = useState(routeId ? String(routeId) : '')
@@ -86,42 +87,7 @@ export function ReassignRouteModal({ open, board, routeId, agentId, canApprove, 
           />
         </div>
 
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-xs font-medium uppercase tracking-wide text-text-muted">For how long</legend>
-          {(
-            [
-              ['today', 'Today only', 'A one-day cover that takes effect now; tomorrow the route returns to its owner.'],
-              ['permanent', 'From now on', 'Ends the current owner’s assignment and starts a new one.'],
-            ] as const
-          ).map(([value, label, hint]) => {
-            const disabled = value === 'permanent' && !canApprove
-            return (
-              <label
-                key={value}
-                className={cn(
-                  'flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-md)] border border-border p-3',
-                  scope === value && 'border-primary bg-brand-soft',
-                  disabled && 'cursor-not-allowed opacity-60',
-                )}
-              >
-                <input
-                  type="radio"
-                  name="scope"
-                  className="mt-0.5 accent-[var(--color-primary)]"
-                  checked={scope === value}
-                  disabled={disabled}
-                  onChange={() => setScope(value)}
-                />
-                <span>
-                  <span className="block text-sm font-medium text-text">{label}</span>
-                  <span className="block text-xs text-text-muted">
-                    {disabled ? 'Needs permission to approve permanent changes.' : hint}
-                  </span>
-                </span>
-              </label>
-            )
-          })}
-        </fieldset>
+        <ReassignScope scope={scope} onChange={setScope} canChangeRoutes={canChangeRoutes} />
 
         {started && (
           <p className="flex items-start gap-2 rounded-[var(--radius-md)] border border-danger-fg/25 bg-danger-bg p-3 text-sm text-danger-fg">
@@ -142,5 +108,52 @@ export function ReassignRouteModal({ open, board, routeId, agentId, canApprove, 
         )}
       </div>
     </LightConfirmModal>
+  )
+}
+
+const SCOPES = [
+  ['today', 'Today only', 'A one-day cover that takes effect now; tomorrow the route returns to its owner.'],
+  ['permanent', 'From now on', 'Ends the current owner’s assignment and starts a new one.'],
+] as const
+
+/** "For how long": "From now on" changes the route's agent, so it only exists for routes: Edit. */
+export function ReassignScope({
+  scope,
+  onChange,
+  canChangeRoutes,
+}: {
+  scope: 'today' | 'permanent'
+  onChange: (scope: 'today' | 'permanent') => void
+  canChangeRoutes: boolean
+}) {
+  const options = SCOPES.filter(([value]) => value === 'today' || canChangeRoutes)
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-1 text-xs font-medium uppercase tracking-wide text-text-muted">For how long</legend>
+      {options.map(([value, label, hint]) => (
+        <label
+          key={value}
+          className={cn(
+            'flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-md)] border border-border p-3',
+            scope === value && 'border-primary bg-brand-soft',
+          )}
+        >
+          <input
+            type="radio"
+            name="scope"
+            className="mt-0.5 accent-[var(--color-primary)]"
+            checked={scope === value}
+            onChange={() => onChange(value)}
+          />
+          <span>
+            <span className="block text-sm font-medium text-text">{label}</span>
+            <span className="block text-xs text-text-muted">{hint}</span>
+          </span>
+        </label>
+      ))}
+      {!canChangeRoutes && (
+        <p className="text-xs text-text-muted">Lasting changes to a route’s agent are made in Routes.</p>
+      )}
+    </fieldset>
   )
 }

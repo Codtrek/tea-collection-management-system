@@ -14,13 +14,16 @@ export class ApiError extends Error {
   code?: string
   /** 429 only: seconds the server asks us to wait (its Retry-After* headers) */
   retryAfter?: number
+  /** the parsed error body, for refusals that carry more than a message (e.g. a list of blockers) */
+  body?: unknown
 
-  constructor(status: number, message: string, code?: string, retryAfter?: number) {
+  constructor(status: number, message: string, code?: string, retryAfter?: number, body?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.retryAfter = retryAfter
+    this.body = body
   }
 }
 
@@ -98,7 +101,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       body && typeof body === 'object' && 'code' in body && typeof body.code === 'string' ? body.code : undefined
     if (res.status === 401 && path !== '/auth/login') onUnauthorized?.(code, message)
     if (res.status === 403 && path !== '/auth/me') onForbidden?.(code)
-    throw new ApiError(res.status, message, code, res.status === 429 ? retryAfterSeconds(res.headers) : undefined)
+    throw new ApiError(res.status, message, code, res.status === 429 ? retryAfterSeconds(res.headers) : undefined, body ?? undefined)
   }
 
   // A void endpoint (e.g. markAttendance) returns 201/200 with an empty body;

@@ -20,8 +20,8 @@ interface RouteScheduleModalProps {
   initialRouteId: number | null
   /** dispatch = Edit: add / cancel / move a single date */
   canEdit: boolean
-  /** dispatch = Approve: change the weekly pattern */
-  canApprove: boolean
+  /** routes = Edit: change the weekly pattern (Routes-Addendum §7) */
+  canChangeRoutes: boolean
   onClose: () => void
 }
 
@@ -39,7 +39,7 @@ const CHANGE_OPTIONS = [
   place the schedule is interpreted — this dialog shows what it returns (the next four weeks,
   already resolved) and never works out "does it run that day" itself.
 */
-export function RouteScheduleModal({ open, routes, initialRouteId, canEdit, canApprove, onClose }: RouteScheduleModalProps) {
+export function RouteScheduleModal({ open, routes, initialRouteId, canEdit, canChangeRoutes, onClose }: RouteScheduleModalProps) {
   const [routeId, setRouteId] = useState(String(initialRouteId ?? routes[0]?.routeId ?? ''))
 
   const schedule = useQuery({
@@ -79,7 +79,7 @@ export function RouteScheduleModal({ open, routes, initialRouteId, canEdit, canA
             key={`${schedule.data.routeId}-${schedule.data.weekdays.join(',')}`}
             data={schedule.data}
             canEdit={canEdit}
-            canApprove={canApprove}
+            canChangeRoutes={canChangeRoutes}
           />
         )}
       </div>
@@ -87,7 +87,7 @@ export function RouteScheduleModal({ open, routes, initialRouteId, canEdit, canA
   )
 }
 
-function ScheduleBody({ data, canEdit, canApprove }: { data: RouteSchedule; canEdit: boolean; canApprove: boolean }) {
+function ScheduleBody({ data, canEdit, canChangeRoutes }: { data: RouteSchedule; canEdit: boolean; canChangeRoutes: boolean }) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const [weekdays, setWeekdays] = useState<number[]>(data.weekdays)
@@ -96,7 +96,6 @@ function ScheduleBody({ data, canEdit, canApprove }: { data: RouteSchedule; canE
   const [toDate, setToDate] = useState('')
   const [reason, setReason] = useState('')
 
-  const patternChanged = weekdays.join(',') !== data.weekdays.join(',')
   const today = factoryToday()
 
   const refresh = (updated: RouteSchedule) => {
@@ -148,48 +147,14 @@ function ScheduleBody({ data, canEdit, canApprove }: { data: RouteSchedule; canE
 
   return (
     <>
-      <section aria-labelledby="weekly-pattern">
-        <h3 id="weekly-pattern" className="mb-2 text-xs font-medium uppercase tracking-wide text-text-muted">
-          Weekly pattern
-        </h3>
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Collection weekdays">
-          {WEEKDAY_LABELS.map((label, day) => {
-            const on = weekdays.includes(day)
-            return (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={on}
-                disabled={!canApprove}
-                onClick={() => setWeekdays(on ? weekdays.filter((d) => d !== day) : [...weekdays, day].sort((a, b) => a - b))}
-                className={cn(
-                  'h-9 min-w-12 rounded-[var(--radius-md)] border px-3 text-sm font-medium',
-                  on ? 'border-primary bg-brand-soft text-primary' : 'border-border bg-surface text-text-muted',
-                  canApprove ? 'hover:border-primary' : 'cursor-not-allowed opacity-70',
-                )}
-              >
-                {label}
-              </button>
-            )
-          })}
-          {canApprove && (
-            <Button
-              size="sm"
-              className="ml-auto"
-              disabled={!patternChanged}
-              loading={patternMutation.isPending}
-              onClick={() => patternMutation.mutate()}
-            >
-              Save pattern
-            </Button>
-          )}
-        </div>
-        <p className="mt-1.5 text-xs text-text-muted">
-          {canApprove
-            ? 'An agent runs one route a day, so a pattern that puts an agent on two of his routes on the same day is refused.'
-            : 'Changing the weekly pattern needs permission to approve dispatch changes.'}
-        </p>
-      </section>
+      <WeeklyPattern
+        saved={data.weekdays}
+        weekdays={weekdays}
+        onChange={setWeekdays}
+        canChangeRoutes={canChangeRoutes}
+        saving={patternMutation.isPending}
+        onSave={() => patternMutation.mutate()}
+      />
 
       <section aria-labelledby="next-weeks">
         <h3 id="next-weeks" className="mb-2 text-xs font-medium uppercase tracking-wide text-text-muted">
@@ -303,4 +268,67 @@ function ScheduleBody({ data, canEdit, canApprove }: { data: RouteSchedule; canE
 
 function describe(days: number[]): string {
   return days.length === 0 ? 'no days' : days.map((d) => WEEKDAY_LABELS[d]).join(', ')
+}
+
+/**
+ * The route's weekly collection days. Changing them is a Routes decision (routes: Edit), so
+ * without it the days are shown as text: no chips to press, no Save.
+ */
+export function WeeklyPattern({
+  saved,
+  weekdays,
+  onChange,
+  canChangeRoutes,
+  saving,
+  onSave,
+}: {
+  saved: number[]
+  weekdays: number[]
+  onChange: (days: number[]) => void
+  canChangeRoutes: boolean
+  saving: boolean
+  onSave: () => void
+}) {
+  const changed = weekdays.join(',') !== saved.join(',')
+  return (
+    <section aria-labelledby="weekly-pattern">
+      <h3 id="weekly-pattern" className="mb-2 text-xs font-medium uppercase tracking-wide text-text-muted">
+        Weekly pattern
+      </h3>
+      {canChangeRoutes ? (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Collection weekdays">
+            {WEEKDAY_LABELS.map((label, day) => {
+              const on = weekdays.includes(day)
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => onChange(on ? weekdays.filter((d) => d !== day) : [...weekdays, day].sort((a, b) => a - b))}
+                  className={cn(
+                    'h-9 min-w-12 rounded-[var(--radius-md)] border px-3 text-sm font-medium hover:border-primary',
+                    on ? 'border-primary bg-brand-soft text-primary' : 'border-border bg-surface text-text-muted',
+                  )}
+                >
+                  {label}
+                </button>
+              )
+            })}
+            <Button size="sm" className="ml-auto" disabled={!changed} loading={saving} onClick={onSave}>
+              Save pattern
+            </Button>
+          </div>
+          <p className="mt-1.5 text-xs text-text-muted">
+            An agent runs one route a day, so a pattern that puts an agent on two of his routes on the same day is refused.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-text">Runs on {describe(saved)}</p>
+          <p className="mt-1.5 text-xs text-text-muted">A route’s collection days are changed in Routes.</p>
+        </>
+      )}
+    </section>
+  )
 }

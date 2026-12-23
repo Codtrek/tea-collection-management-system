@@ -167,7 +167,7 @@ export class DispatchController {
   }
 
   @ServiceChecked(
-    'dispatch key, edit vs approve per action (DispatchAccessService)',
+    'today only: dispatch edit; from now on: routes edit (DispatchAccessService)',
   )
   @Post('routes/:id/reassign')
   async reassign(
@@ -175,12 +175,13 @@ export class DispatchController {
     @Body() dto: ReassignRouteDto,
     @Req() req: AuthedRequest,
   ) {
-    // a permanent change is a bigger decision than a one-day swap
+    // the route's permanent agent is a Routes decision (Routes-Addendum §7), wherever it is made
     if (dto.scope === 'permanent') {
       await this.access.require(
         req.user.role,
-        'approve',
-        'reassign a route permanently',
+        'edit',
+        'change the agent of a route',
+        'routes',
       );
     } else {
       await this.access.require(req.user.role, 'edit', 'reassign a route');
@@ -200,10 +201,8 @@ export class DispatchController {
     return this.schedule.view(routeId);
   }
 
-  /** The weekly pattern is a standing decision, like a permanent reassignment. */
-  @ServiceChecked(
-    'dispatch key, edit vs approve per action (DispatchAccessService)',
-  )
+  /** The weekly pattern is part of the route, so it needs `routes: edit` here as in Routes. */
+  @ServiceChecked('routes key, edit (DispatchAccessService)')
   @Put('routes/:id/schedule/weekdays')
   async setWeekdays(
     @Param('id', ParseIntPipe) routeId: number,
@@ -212,8 +211,9 @@ export class DispatchController {
   ) {
     await this.access.require(
       req.user.role,
-      'approve',
-      "change a route's weekly schedule",
+      'edit',
+      "change a route's collection days",
+      'routes',
     );
     return this.schedule.setWeekdays(
       routeId,
