@@ -10,6 +10,34 @@ import { CollectionRequestService } from './collection-request.service';
 import type { CollectionRequestEntity } from './tea-collection-request.entity';
 import { CollectionRequestEntity as CollectionRequestEntityClass } from './tea-collection-request.entity';
 import { CollectionRequestAssignmentEntity } from './tea-collection-request-assignment.entity';
+import type { User } from '../../users/user.entity';
+
+function makeRequest(
+  overrides: Partial<CollectionRequestEntity> = {},
+): CollectionRequestEntity {
+  return {
+    id: 12,
+    estateId: 7,
+    estate: { routeId: 5 } as EstateEntity,
+    factoryId: 3,
+    factory: null,
+    pluckingReportId: null,
+    pluckingReport: null,
+    requestedByUserId: 32,
+    requestedBy: { id: 32 } as User,
+    teaWeightKg: null,
+    notes: null,
+    status: 'open',
+    createdAt: new Date('2026-12-26T08:00:00.000Z'),
+    updatedAt: new Date('2026-12-26T08:00:00.000Z'),
+    cancelledAt: null,
+    cancellationReason: null,
+    cancelledByUserId: null,
+    cancelledBy: null,
+    assignments: [],
+    ...overrides,
+  };
+}
 
 describe('CollectionRequestService', () => {
   const estateQuery = {
@@ -94,6 +122,41 @@ describe('CollectionRequestService', () => {
         userId: 12,
       },
     );
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ notes: null }));
+  });
+
+  it('persists a trimmed note and returns it with the created request', async () => {
+    estateQuery.getExists.mockResolvedValueOnce(true);
+    const request = {
+      id: 9,
+      estateId: 7,
+      factoryId: 3,
+      requestedByUserId: 12,
+      teaWeightKg: null,
+      notes: 'Please collect after 10 AM.',
+      status: 'open',
+    };
+    save.mockResolvedValueOnce(request);
+
+    await expect(
+      service.create(
+        { estateId: 7, notes: '  Please collect after 10 AM.  ' },
+        12,
+        'Estate Owner',
+      ),
+    ).resolves.toEqual(
+      expect.objectContaining({ notes: 'Please collect after 10 AM.' }),
+    );
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ notes: 'Please collect after 10 AM.' }),
+    );
+  });
+
+  it('stores an empty optional note as null', async () => {
+    estateQuery.getExists.mockResolvedValueOnce(true);
+
+    await service.create({ estateId: 7, notes: '   ' }, 12, 'Estate Owner');
+
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ notes: null }));
   });
 
@@ -245,12 +308,9 @@ describe('CollectionRequestService', () => {
   });
 
   it('does not overwrite a request that stopped being pending before cancellation', async () => {
-    jest.spyOn(service, 'getOne').mockResolvedValue({
-      id: 12,
-      status: 'open',
-    });
+    jest.spyOn(service, 'getOne').mockResolvedValue(makeRequest());
     txFindRequest.mockResolvedValueOnce({
-      id: 12,
+      ...makeRequest(),
       status: 'accepted',
     });
 

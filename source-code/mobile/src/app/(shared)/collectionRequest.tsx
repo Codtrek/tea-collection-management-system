@@ -13,7 +13,7 @@ import { createCollectionRequest } from "@/app/services/api/collection-request.a
 import { getErrorMessages } from "@/app/services/api/client";
 import { approvedFactories } from "@/utils/membershipStatus";
 import { teaGardenImage } from "@/data/estateOwnerEstates";
-import { AppButton, AppText, Dropdown, OfflineBanner, Screen, Stat } from "@/components/ui";
+import { AppButton, AppInput, AppText, Dropdown, OfflineBanner, Screen, Stat } from "@/components/ui";
 import { colors, spacing } from "@/theme";
 
 export default function CollectionRequest() {
@@ -34,6 +34,7 @@ export default function CollectionRequest() {
   const availableFactories = collectors.map(({ id, name }) => ({ label: name, value: String(id) }));
   const [sending, setSending] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [note, setNote] = useState("");
   const {
     factory,
     setFactory,
@@ -75,6 +76,7 @@ export default function CollectionRequest() {
         estateId: owned.id,
         factoryId,
         teaWeightKg: Math.round(totalWeight * 100) / 100,
+        notes: note.trim() || undefined,
       });
       router.replace({
         pathname: "/(estate-owner)/estate/[estateId]",
@@ -165,6 +167,16 @@ export default function CollectionRequest() {
             records={collectionRecords}
             onEditRecord={openEditRecord}
           />
+          <AppInput
+            label="Note (optional)"
+            accessibilityLabel="Note (optional)"
+            placeholder="Add instructions or other information"
+            multiline
+            textAlignVertical="top"
+            value={note}
+            onChangeText={setNote}
+            style={styles.noteInput}
+          />
         </View>
 
         <View style={styles.actions}>
@@ -225,6 +237,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 50,
     marginBottom: 20,
+  },
+  noteInput: {
+    minHeight: 88,
   },
   empty: { gap: spacing.md, paddingVertical: spacing.lg },
   muted: { color: colors.text.secondary },

@@ -54,7 +54,11 @@ export async function createCollectionRequest(fields: NewCollectionRequest) {
   });
 }
 
-type CollectionRequestPatch = CollectionRequestInput | { notes: string | null } | { teaWeightKg: number };
+type CollectionRequestPatch =
+  | CollectionRequestInput
+  | { notes: string | null; teaWeightKg: number }
+  | { notes: string | null }
+  | { teaWeightKg: number };
 
 async function sendRequestUpdate(id: number, method: "PUT" | "PATCH", fields: CollectionRequestPatch) {
   const token = await readSessionValue("accessToken");

@@ -210,6 +210,103 @@ test("estate collection requests are newest-first, limited to three, and expanda
   ]);
 });
 
+test("collection request API sends an optional note and omits it when blank", async () => {
+  const requestScreen = fs.readFileSync(
+    path.resolve(__dirname, "../src/app/(shared)/collectionRequest.tsx"),
+    "utf8",
+  );
+  const detailsScreen = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "../src/components/collection-request/CollectionRequestDetailsModal.tsx",
+    ),
+    "utf8",
+  );
+  const calls = [];
+  const api = loadTypeScriptModule(
+    "src/app/services/api/collection-request.api.ts",
+    {
+      "./client": {
+        apiRequest: async (...args) => {
+          calls.push(args);
+          return { id: 8, notes: args[1].body && JSON.parse(args[1].body).notes };
+        },
+      },
+      "./estate-owner.api": {
+        readSessionValue: async () => "owner-token",
+      },
+    },
+  );
+
+  await api.createCollectionRequest({
+    estateId: 7,
+    factoryId: 3,
+    teaWeightKg: 42.5,
+    notes: "Please collect after 10 AM.",
+  });
+  await api.createCollectionRequest({
+    estateId: 7,
+    factoryId: 3,
+    teaWeightKg: 42.5,
+    notes: undefined,
+  });
+
+  assert.deepEqual(JSON.parse(calls[0][1].body), {
+    estateId: 7,
+    factoryId: 3,
+    teaWeightKg: 42.5,
+    notes: "Please collect after 10 AM.",
+  });
+  assert.deepEqual(JSON.parse(calls[1][1].body), {
+    estateId: 7,
+    factoryId: 3,
+    teaWeightKg: 42.5,
+  });
+  assert.match(requestScreen, /label="Note \(optional\)"/);
+  assert.match(requestScreen, /notes:\s*note\.trim\(\)\s*\|\|\s*undefined/);
+  assert.match(detailsScreen, /request\.notes\?\.trim\(\)/);
+});
+
+test("editing a collection request saves its weight and note together", async () => {
+  const modal = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "../src/components/collection-request/CollectionRequestDetailsModal.tsx",
+    ),
+    "utf8",
+  );
+  const calls = [];
+  const api = loadTypeScriptModule(
+    "src/app/services/api/collection-request.api.ts",
+    {
+      "./client": {
+        apiRequest: async (...args) => {
+          calls.push(args);
+          return { id: 8 };
+        },
+      },
+      "./estate-owner.api": {
+        readSessionValue: async () => "owner-token",
+      },
+    },
+  );
+
+  await api.patchCollectionRequest(8, {
+    teaWeightKg: 46.25,
+    notes: "Collect after 10 AM.",
+  });
+
+  assert.equal(calls[0][0], "/collection-request/8");
+  assert.equal(calls[0][1].method, "PATCH");
+  assert.deepEqual(JSON.parse(calls[0][1].body), {
+    teaWeightKg: 46.25,
+    notes: "Collect after 10 AM.",
+  });
+  assert.match(modal, /title=\{editing \? "Save request" : "Edit request"\}/);
+  assert.match(modal, /notes:\s*updatedNotes/);
+  assert.match(modal, /accessibilityLabel="Request note"/);
+});
+
 test("password recovery uses the mobile API client for request, verify, and confirm", async (t) => {
   const requests = [];
   const originalFetch = global.fetch;
