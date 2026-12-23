@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { dbPoolSize } from './db-pool';
 import { SearchModule } from './search/search.module';
 import { AdminModule } from './admin/admin.module';
 import { AuditModule } from './audit/audit.module';
@@ -51,6 +52,10 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
       useFactory: (config: ConfigService) => ({
         type: 'postgres' as const,
         url: config.getOrThrow<string>('DATABASE_URL'),
+        // connections this process may hold (DB_POOL_SIZE, default 5; see db-pool.ts)
+        poolSize: dbPoolSize({
+          DB_POOL_SIZE: config.get<string>('DB_POOL_SIZE'),
+        }),
         autoLoadEntities: true,
         synchronize: false,
       }),
