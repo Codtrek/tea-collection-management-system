@@ -1253,6 +1253,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
   - Blocks: below the minimum blocks; an unset minimum shows "No minimum set — not checked"; a decrease needs the written-agreement checkbox.
   - Approval: Administrator only, via HighStakesConfirmFlow. Nobody approves their own change or one that includes them (NIC).
   - Re-checked at approval; written to pay_rates only then; audited.
+  - **2026-12-23 (`fix/pay-change-transaction`):** `decide()` is one transaction that locks the pay_adjustments row first. The re-check, pay_rates, status and audit commit together. `AuditService.record(actor, input, manager?)` writes inside the caller's transaction in savepoints, so it's still best-effort. The rate cache is refreshed after the commit. Leftover check: `database/checks/pay-change-orphans.sql`. The spec's fakes store copies and roll back, so a failed save really leaves nothing.
 - **Migrations** (local `tea_dev` only, mirrored in `init.sql`): `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`.
 
 ## Schema changes are TypeORM migrations now (2026-11-16, stack merge into dev)

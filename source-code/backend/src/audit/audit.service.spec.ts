@@ -27,7 +27,9 @@ class FakeRepository<T extends { id: string }> {
   /** Like Postgres: a duplicate primary key is a 23505 unique violation. */
   insert(record: T): Promise<void> {
     if (this.store.has(record.id)) {
-      return Promise.reject(Object.assign(new Error('duplicate key'), { code: '23505' }));
+      return Promise.reject(
+        Object.assign(new Error('duplicate key'), { code: '23505' }),
+      );
     }
     return this.save(record).then(() => undefined);
   }
@@ -42,7 +44,9 @@ const actor: AuditActor = { name: 'A. Bandara', role: 'Administrator', sub: 1 };
 describe('AuditService', () => {
   it('records an entry with the actor and payload, formatting a running id', async () => {
     const repo = new FakeRepository<AuditLogEntity>();
-    const service = new AuditService(repo as unknown as Repository<AuditLogEntity>);
+    const service = new AuditService(
+      repo as unknown as Repository<AuditLogEntity>,
+    );
 
     await service.record(actor, {
       action: 'Updated grade rates',
@@ -65,7 +69,9 @@ describe('AuditService', () => {
 
   it('increments the id sequence across records', async () => {
     const repo = new FakeRepository<AuditLogEntity>();
-    const service = new AuditService(repo as unknown as Repository<AuditLogEntity>);
+    const service = new AuditService(
+      repo as unknown as Repository<AuditLogEntity>,
+    );
 
     await service.record(actor, { action: 'A', module: 'Reports' });
     await service.record(actor, { action: 'B', module: 'Reports' });
@@ -91,14 +97,19 @@ describe('AuditService', () => {
 
   it('filters by module and search term', async () => {
     const repo = new FakeRepository<AuditLogEntity>();
-    const service = new AuditService(repo as unknown as Repository<AuditLogEntity>);
+    const service = new AuditService(
+      repo as unknown as Repository<AuditLogEntity>,
+    );
 
     await service.record(actor, {
       action: 'Processed settlement run',
       module: 'Estate Owner',
       details: 'June 2026',
     });
-    await service.record(actor, { action: 'Logged expense', module: 'Reports' });
+    await service.record(actor, {
+      action: 'Logged expense',
+      module: 'Reports',
+    });
 
     expect(await service.list({ module: 'Reports' })).toHaveLength(1);
     expect(await service.list({ search: 'settlement' })).toHaveLength(1);
@@ -107,7 +118,9 @@ describe('AuditService', () => {
 
   it('retries with the next id when count()+1 collides (a row was removed, or two writes raced)', async () => {
     const repo = new FakeRepository<AuditLogEntity>();
-    const service = new AuditService(repo as unknown as Repository<AuditLogEntity>);
+    const service = new AuditService(
+      repo as unknown as Repository<AuditLogEntity>,
+    );
     await service.record(actor, { action: 'A', module: 'Reports' });
     await service.record(actor, { action: 'B', module: 'Reports' });
     repo.remove('AUD-00001'); // count is now 1 → next guess AUD-00002 already exists
@@ -119,7 +132,9 @@ describe('AuditService', () => {
 
   it('stores structured before / after and the reason', async () => {
     const repo = new FakeRepository<AuditLogEntity>();
-    const service = new AuditService(repo as unknown as Repository<AuditLogEntity>);
+    const service = new AuditService(
+      repo as unknown as Repository<AuditLogEntity>,
+    );
     await service.record(actor, {
       action: 'Changed user role',
       module: 'Administration',
@@ -133,5 +148,53 @@ describe('AuditService', () => {
       after: { role: 'Manager' },
       reason: 'Promoted',
     });
+  });
+
+  it("writes inside the caller's transaction, each statement in its own savepoint", async () => {
+    const base = new FakeRepository<AuditLogEntity>();
+    const tx = new FakeRepository<AuditLogEntity>();
+    // a nested manager.transaction is a SAVEPOINT in TypeORM
+    type Run = (m: unknown) => Promise<unknown>;
+    const manager: { transaction: jest.Mock; getRepository: () => unknown } = {
+      transaction: jest.fn((run: Run) => run(manager)),
+      getRepository: () => tx,
+    };
+    const savepoint = manager.transaction;
+    const service = new AuditService(
+      base as unknown as Repository<AuditLogEntity>,
+    );
+
+    await service.record(
+      actor,
+      { action: 'Approved pay change', module: 'Employee' },
+      manager as never,
+    );
+
+    expect(await tx.count()).toBe(1);
+    expect(await base.count()).toBe(0);
+    expect(savepoint).toHaveBeenCalledTimes(2); // count, then insert
+  });
+
+  it('a failed write inside a transaction is swallowed, so the decision still commits', async () => {
+    const base = new FakeRepository<AuditLogEntity>();
+    const failing = {
+      count: () => Promise.resolve(0),
+      insert: () => Promise.reject(new Error('audit table locked')),
+    };
+    const manager = {
+      transaction: (run: (m: unknown) => Promise<unknown>) => run(manager),
+      getRepository: () => failing,
+    };
+    const service = new AuditService(
+      base as unknown as Repository<AuditLogEntity>,
+    );
+
+    await expect(
+      service.record(
+        actor,
+        { action: 'X', module: 'Employee' },
+        manager as never,
+      ),
+    ).resolves.toBeUndefined();
   });
 });
