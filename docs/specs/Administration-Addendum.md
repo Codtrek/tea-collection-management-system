@@ -221,3 +221,56 @@ That model is kept (your choice); it now has history.
 ## 10. Migrations (local `tea_dev` only; mirrored in `init.sql`)
 
 `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`, `-transport-monthly.sql`.
+
+## 11. Portal inbox (2026-12-23, `feat/portal-inbox`, migration 40000)
+
+**One rule keeps the inbox and the dashboard apart.** The dashboard's "Needs your action" queue is
+open work right now: approvals waiting, payroll due, settlements to process. It shows counts that
+go away when the work is done. The inbox is what happened to you: one-off and personal, kept as
+history. Nothing in the queue also gets an inbox item, so approvers are never told twice. A new
+holiday request no longer messages every Administrator in every factory; the queue's holiday row
+tells `holidayCalendar: approve` holders in the request's own factory.
+
+| Event | Who gets it | Opens |
+|---|---|---|
+| Salary advance approved / rejected | the requester | the advance |
+| Salary advance reschedule decided | the requester | the advance |
+| Estate advance reschedule decided | the requester | the estate advance |
+| Pay change approved / rejected | the requester | Pay Rates |
+| Holiday request approved / rejected | the requester | the calendar, on that month |
+| Holiday declared / cancelled | `holidayCalendar: view` holders | the calendar, on that month |
+| Payroll processed | `payroll: edit` holders | Payroll, on that month |
+| Settlements processed | `estateOwners: edit` holders | Estate Owner Payments, on that month |
+| Grade correction approved / rejected | the requester | the delivery |
+
+- **Recipients:** active portal users in the factory where it happened, never the person who did
+  it. Permission recipients come from `role_permissions` (the level or above) within that
+  factory's `factory_employees`. A requester with no user id (older grade correction requests
+  store only a name) gets nothing; the name is never used to guess.
+- **Same transaction:** each item is written in the transaction that saves the decision or run.
+  A decision that rolls back leaves no item. A failed inbox write fails the decision too, so it
+  can be retried.
+- **Read state** is per item (`is_read`, `read_at`). Opening an item marks it read; "Mark all as
+  read" marks every item of yours. Reading or marking works only for the item's own recipient in
+  their current factory; anyone else's item is a 404.
+- **Links:** the item stores what it is about (`reference_type` + `reference_key`), never a URL.
+  The portal maps it to a page (`features/notifications/inbox-links.ts`). A user who can't view
+  that page sees the item without a link.
+- **Refresh:** the bell asks for the unread count every 60 s while the tab is visible and stops
+  while it is hidden. These are plain GETs: they never count as activity, so an open tab doesn't
+  keep an idle session alive (Users-Roles-Addendum §4b).
+- **Retention:** a daily job at 03:30 deletes portal inbox items older than 90 days. It touches
+  only the nine inbox types with a factory set; agents' and estate owners' rows in the same table
+  are never deleted by it.
+- **API:** `GET /notifications` (`?unread=true&page=`, 25 a page, newest first),
+  `GET /notifications/unread-count`, `POST /notifications/:id/read`, `POST /notifications/read-all`.
+- **Not in v1:** per-user muting (a later item); weight-mismatch complaints from owners (a later
+  PR, as a queue row for `collection: approve`); payroll due (queue only).
+
+**Migration 40000** (`1794400040000-PortalInbox`): `notifications.factory_id` (FK, cascade),
+`read_at`, `reference_key`, a partial index for inbox reads, the nine types in the type CHECK, and
+`grade_correction_requests.requested_by_user_id` (FK, set null). No backfill: existing rows keep
+NULL, so older portal rows don't show in the inbox. **Down** first deletes the rows of the nine
+inbox types (the restored CHECK can't hold them). Agents' and owners' rows are untouched, and
+correction requests keep their rows but lose the requester id with the column. Read-only check
+for an Azure copy: `database/checks/portal-inbox.sql` (counts only).
