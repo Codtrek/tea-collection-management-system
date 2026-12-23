@@ -2,6 +2,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { ApiError, getToken, PASSWORD_CHANGE_REQUIRED, setForbiddenHandler, setToken, setUnauthorizedHandler } from '@/lib/api'
 import * as authService from '@/services/auth'
 import { nextHydrationStep } from '@/lib/session-retry'
+import { IdleWatcher } from '@/components/session/IdleWatcher'
+import {
+  clearLastActivity,
+  idleMessage,
+  readSignoutNotice,
+  setSignoutReason,
+  syncedLastActivity,
+  writeLastActivity,
+  writeSignoutNotice,
+} from '@/lib/idle-session'
 import type { ModuleKey, PermissionLevel, User } from '@/types'
 import { DEFAULT_PERMISSIONS, meets } from './permissions'
 
@@ -84,14 +94,78 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [withAvatar])
 
-  const logout = useCallback(() => {
+  /** Forget the session in this tab only. */
+  const forget = useCallback(() => {
     setToken(null)
+    clearLastActivity()
     setUser(null)
   }, [])
 
+  /**
+   * Ends the session in this browser — every tab (the server already refused it, or the user
+   * signed out). The notice goes first, so the other tabs can say why when the token disappears.
+   */
+  const endLocal = useCallback(
+    (reason: string | null = null) => {
+      if (reason) setSignoutReason(reason)
+      writeSignoutNotice(reason, Date.now())
+      forget()
+    },
+    [forget],
+  )
+
+  /** The user signs out: the server ends the session too, then this browser forgets it. */
+  const logout = useCallback(() => {
+    // the request picks up the token before it is cleared below
+    void authService.logout().catch(() => undefined)
+    endLocal()
+  }, [endLocal])
+
   useEffect(() => {
-    setUnauthorizedHandler(logout)
-  }, [logout])
+    // a refused session ends here; an idle, ended or expired one says why on the sign-in page
+    setUnauthorizedHandler((code, message) => {
+      const explained = code === 'SESSION_IDLE' || code === 'SESSION_ENDED' || code === 'TEMP_PASSWORD_EXPIRED'
+      endLocal(explained ? message : null)
+    })
+  }, [endLocal])
+
+  // another tab signed out (the shared token was removed): follow it, with its reason
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== 'harboost.token' || e.newValue !== null) return
+      const reason = readSignoutNotice(Date.now())
+      if (reason) setSignoutReason(reason)
+      forget()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [forget])
+
+  /** POST /auth/activity — only ever called from real input (IdleWatcher). */
+  const heartbeat = useCallback(async () => {
+    const r = await authService.activity()
+    writeLastActivity(Date.now())
+    setUser((prev) => (prev && prev.idleMinutes !== r.idleMinutes ? { ...prev, idleMinutes: r.idleMinutes } : prev))
+  }, [])
+
+  /**
+   * This tab's timer ran out. Ask the server first (GET /auth/session never counts as activity):
+   * - alive (another tab's heartbeat, or this browser's clock is off) → take the server's time
+   *   and stay signed in; resolves false;
+   * - refused (401) → the 401 handler has already signed every tab out with the server's reason;
+   * - no answer → sign out here with the idle message (the server will refuse it anyway).
+   */
+  const expireIdle = useCallback(async (): Promise<boolean> => {
+    try {
+      const s = await authService.session()
+      writeLastActivity(syncedLastActivity(s.lastActiveAt, s.serverNow, Date.now()))
+      setUser((prev) => (prev && prev.idleMinutes !== s.idleMinutes ? { ...prev, idleMinutes: s.idleMinutes } : prev))
+      return false
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) endLocal(idleMessage(user?.idleMinutes ?? 60))
+      return true
+    }
+  }, [user?.idleMinutes, endLocal])
 
   /*
     Permissions are checked by the server on every request (Users-Roles-Addendum §6), so the
@@ -129,6 +203,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (phone: string, password: string) => {
       const { accessToken, user: loggedInUser, mustChangePassword } = await authService.login(phone, password)
       setToken(accessToken)
+      // the server counts sign-in as activity; the idle clock starts now
+      writeLastActivity(Date.now())
       const next = withAvatar({ ...loggedInUser, mustChangePassword: loggedInUser.mustChangePassword ?? mustChangePassword })
       setUser(next)
       return next
@@ -172,7 +248,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({ user, loading, busyUntil, login, logout, setSession, updateAvatar, can, level }),
     [user, loading, busyUntil, login, logout, setSession, updateAvatar, can, level],
   )
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+      {user && (
+        <IdleWatcher
+          idleMinutes={user.idleMinutes ?? 60}
+          onHeartbeat={heartbeat}
+          onExpire={expireIdle}
+          onSignOut={logout}
+        />
+      )}
+    </AuthContext.Provider>
+  )
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

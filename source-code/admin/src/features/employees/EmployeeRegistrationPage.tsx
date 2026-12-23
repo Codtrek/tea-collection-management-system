@@ -234,6 +234,7 @@ export function EmployeeRegistrationPage() {
           name={provisioned.name}
           phone={provisioned.contact}
           password={provisioned.initialPassword}
+          expiresAt={provisioned.initialPasswordExpiresAt}
           onDone={() => navigate(`/employees/${provisioned.id}`)}
         />
       )}

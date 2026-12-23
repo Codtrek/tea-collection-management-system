@@ -36,6 +36,8 @@ export interface Employee {
    * the one-time temporary password. Show it once; it is never returned again.
    */
   initialPassword?: string
+  /** when that temporary password stops working (ISO) */
+  initialPasswordExpiresAt?: string
 }
 
 /** From GET /employees/roles — the single source for the role dropdown. */

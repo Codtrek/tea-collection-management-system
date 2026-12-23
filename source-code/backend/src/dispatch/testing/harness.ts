@@ -26,6 +26,7 @@ import type {
   AssignmentType,
   RouteAssignmentEntity,
 } from '../route-assignment.entity';
+import { RouteAssignmentService } from '../route-assignment.service';
 import { RouteLoadService } from '../route-load.service';
 import type { RouteNeighbourEntity } from '../route-neighbour.entity';
 import { RouteResolverService } from '../route-resolver.service';
@@ -38,6 +39,7 @@ import { FakeRepository } from './fake-repository';
 import { DayStopsService } from '../day-stops.service';
 import type { FertilizerDeliveryEntity } from '../../fertilizer/fertilizer-delivery.entity';
 import type { FertilizerRequestEntity } from '../../fertilizer/fertilizer-request.entity';
+import { routeRow } from '../../route-management/testing/route-row';
 
 /** "Now" for dispatch specs: 09:30 on 2026-10-09 (a Friday) in Sri Lanka (04:00Z). */
 export const NOW = new Date('2026-10-09T04:00:00.000Z');
@@ -74,7 +76,7 @@ export function buildHarness() {
   const attendanceRows = new FakeRepository<EmployeeAttendanceEntity>();
 
   [1, 2, 3, 4].forEach((id) =>
-    routes.seed({ id, factoryId: 1, name: `Route ${id}` }),
+    routes.seed(routeRow({ id, factoryId: 1, name: `Route ${id}` })),
   );
   // Every route runs daily unless a spec sets a pattern (what the migration backfills).
   [1, 2, 3, 4].forEach((routeId) =>
@@ -165,6 +167,18 @@ export function buildHarness() {
     cast<AgentDayStatusEntity>(dayStatus),
     cast<CollectionAgentEntity>(agentRows),
   );
+  const assigner = new RouteAssignmentService(
+    cast<RouteAssignmentEntity>(assignments),
+    cast<AgentDayStatusEntity>(dayStatus),
+    cast<RouteEntity>(routes),
+    resolver,
+    ranking,
+    load,
+    schedule,
+    notifier as unknown as DispatchNotifier,
+    audit as unknown as AuditService,
+    settings as unknown as DispatchSettingsService,
+  );
   const dispatch = new DispatchService(
     cast<RouteAssignmentEntity>(assignments),
     cast<AgentDayStatusEntity>(dayStatus),
@@ -187,6 +201,7 @@ export function buildHarness() {
     audit as unknown as AuditService,
     schedule,
     attendanceLink,
+    assigner,
   );
   const self = new AgentSelfService(
     cast<RouteAssignmentEntity>(assignments),
@@ -204,6 +219,7 @@ export function buildHarness() {
     audit as unknown as AuditService,
     schedule,
     hooks,
+    cast<EstateEntity>(estates),
   );
 
   let recSeq = 0;
@@ -231,6 +247,7 @@ export function buildHarness() {
     audit,
     settings,
     dispatch,
+    assigner,
     self,
     schedule,
     hooks,
@@ -308,10 +325,11 @@ export function buildHarness() {
       kg: number;
       date?: string;
       status?: CollectionRecordEntity['status'];
+      estateId?: number | null;
     }) {
       const row = {
         id: `R-${++recSeq}`,
-        estateId: null,
+        estateId: o.estateId ?? null,
         estateRef: null,
         // one estate per record (a day's stop is one estate; same-name records would merge)
         estateName: `Estate ${recSeq}`,

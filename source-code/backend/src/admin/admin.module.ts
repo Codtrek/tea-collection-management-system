@@ -19,6 +19,9 @@ import { EstateEntity } from '../estates/estate.entity';
 import { EmployeeEntity } from '../employees/employee.entity';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { SystemUsersService } from './system-users.service';
+import { PortalSessionEntity } from '../auth/portal-session.entity';
+import { PortalSessionService } from '../auth/portal-session.service';
+import { SecuritySettingsService } from '../auth/security-settings';
 
 @Module({
   imports: [
@@ -40,6 +43,8 @@ import { SystemUsersService } from './system-users.service';
       EstateEntity,
       // Factory Setup's "Accepting new suppliers" switch (Multi-Factory-Addendum §3)
       Factory,
+      // Reset password ends the user's portal sessions; temp passwords expire per security settings
+      PortalSessionEntity,
     ]),
     UsersModule,
     AuditModule,
@@ -52,6 +57,8 @@ import { SystemUsersService } from './system-users.service';
     // the matrix-driven read gate (administration:view), same check every module uses
     DispatchAccessService,
     FactoryIntakeService,
+    PortalSessionService,
+    SecuritySettingsService,
   ],
 })
 export class AdminModule {}

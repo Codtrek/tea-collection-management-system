@@ -87,6 +87,7 @@ export const KEY_LABELS: Record<ModuleKey, string> = {
   itemPrices: 'Fertilizer item prices',
   payRates: 'Pay rates and pay changes',
   dispatch: 'Agent dispatch',
+  routes: 'Collection routes',
   grading: 'Grade deliveries',
   gradingApproval: 'Approve grading corrections',
   fertilizerApproval: 'Approve fertilizer requests',

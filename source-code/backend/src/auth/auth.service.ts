@@ -29,7 +29,24 @@ import {
   COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
   ESTATE_ACCOUNT_SUSPENDED_MESSAGE,
 } from './auth-messages';
-import { assertFactoryOpen } from './session-check';
+import { PortalSessionService } from './portal-session.service';
+import {
+  DEFAULT_SECURITY_SETTINGS,
+  SecuritySettingsService,
+  type SecuritySettings,
+} from './security-settings';
+import {
+  assertFactoryOpen,
+  tempPasswordExpired,
+  tempPasswordExpiredError,
+} from './session-check';
+
+/** GET /auth/session: what the portal compares its idle timer with (ISO times, server clock). */
+export interface PortalSessionState {
+  lastActiveAt: string;
+  idleMinutes: number;
+  serverNow: string;
+}
 
 export interface PublicUser {
   id: string;
@@ -47,6 +64,8 @@ export interface PublicUser {
   estate?: string;
   /** Portal: a temporary password is in use — every route but /auth/me and change-password is refused. */
   mustChangePassword?: boolean;
+  /** Portal: the live idle limit, so the portal can warn 2 minutes before it signs out. */
+  idleMinutes?: number;
 }
 
 export interface LoginResult {
@@ -126,7 +145,36 @@ export class AuthService {
     private readonly permissionRepo: Repository<RolePermissionEntity>,
     private readonly agentDirectory: AgentDirectoryService,
     @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly sessions?: PortalSessionService,
+    @Optional() private readonly security?: SecuritySettingsService,
   ) {}
+
+  private async securitySettings(): Promise<SecuritySettings> {
+    return (await this.security?.get()) ?? DEFAULT_SECURITY_SETTINGS;
+  }
+
+  /**
+   * Refuses an expired temporary password at sign-in — only once the password itself was right,
+   * so the answer never tells a stranger anything. Audited, like the platform-admin refusal.
+   */
+  private async refuseExpiredTempPassword(
+    user: User,
+    now: Date = new Date(),
+  ): Promise<void> {
+    if (!tempPasswordExpired(user, now)) return;
+    await this.audit?.record(SYSTEM_ACTOR, {
+      action: 'Sign-in refused: temporary password expired',
+      module: 'Administration',
+      record: `USR-${String(user.id).padStart(4, '0')} ${user.name ?? ''}`
+        .trim()
+        .slice(0, 120),
+      recordHref: '/admin/users',
+      details: `Temporary password expired at ${new Date(
+        user.temp_password_expires_at as Date,
+      ).toISOString()}; a new one is needed`,
+    });
+    throw tempPasswordExpiredError();
+  }
 
   /**
    * Lockout gate shared by portal, mobile and agent sign-in: a locked login is refused even with
@@ -213,11 +261,7 @@ export class AuthService {
 
   async platformMe(userId: number): Promise<PlatformPublicUser> {
     const user = await this.usersService.findById(userId);
-    if (
-      !user ||
-      user.role !== 'SUPER_ADMIN' ||
-      user.status !== 'ACTIVE'
-    ) {
+    if (!user || user.role !== 'SUPER_ADMIN' || user.status !== 'ACTIVE') {
       throw new UnauthorizedException(
         'This platform account is no longer available.',
       );
@@ -231,11 +275,7 @@ export class AuthService {
     newPassword: string,
   ): Promise<PlatformLoginResult> {
     const user = await this.usersService.findById(userId);
-    if (
-      !user ||
-      user.role !== 'SUPER_ADMIN' ||
-      user.status !== 'ACTIVE'
-    ) {
+    if (!user || user.role !== 'SUPER_ADMIN' || user.status !== 'ACTIVE') {
       throw new UnauthorizedException(
         'This platform account is no longer available.',
       );
@@ -289,7 +329,6 @@ export class AuthService {
     };
   }
 
-
   /**
    * Unified mobile login for Estate Owners, Estate Managers,
    * and Collection Agents.
@@ -320,8 +359,6 @@ export class AuthService {
       );
     }
 
-
-
     if (user.role === 'collection_agent') {
       return this.agentLoginWithUser(user, password);
     }
@@ -329,15 +366,15 @@ export class AuthService {
     return this.loginWithUser(user, password);
   }
 
-
-
   async requireEstateSession(
     token: string | null,
   ): Promise<{ userId: number; role: 'Estate Owner' | 'Estate Manager' }> {
     if (!token) throw new UnauthorizedException();
-    const actor = await this.jwtService.verifyAsync<JwtPayload>(token).catch(() => {
-      throw new UnauthorizedException();
-    });
+    const actor = await this.jwtService
+      .verifyAsync<JwtPayload>(token)
+      .catch(() => {
+        throw new UnauthorizedException();
+      });
     const userId = Number(actor.sub);
     if (!Number.isSafeInteger(userId) || userId < 1) {
       throw new UnauthorizedException();
@@ -365,7 +402,10 @@ export class AuthService {
     return actor.userId;
   }
 
-  async registerEstateManager(token: string | null, dto: RegisterEstateManagerDto) {
+  async registerEstateManager(
+    token: string | null,
+    dto: RegisterEstateManagerDto,
+  ) {
     const ownerId = await this.requireEstateOwner(token);
     if (dto.dateOfBirth > new Date().toISOString().slice(0, 10)) {
       throw new BadRequestException('Date of birth cannot be in the future.');
@@ -419,20 +459,8 @@ export class AuthService {
    * Direct agent sign-in endpoint for clients that authenticate agents separately.
    * The mobile app uses mobileLogin() to choose the correct session by account role.
    */
-  
-  
 
-
-
-
-
-  
-   
-
-  async agentLogin(
-    phone: string,
-    password: string,
-  ): Promise<AgentLoginResult> {
+  async agentLogin(phone: string, password: string): Promise<AgentLoginResult> {
     const user = await this.usersService.findByPhone(phone);
 
     if (!user) {
@@ -480,19 +508,6 @@ export class AuthService {
     };
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
   private async loginWithUser(
     user: User,
     password: string,
@@ -506,7 +521,7 @@ export class AuthService {
           : 'This account is not active. Contact an administrator.',
       );
     }
-    
+    await this.refuseExpiredTempPassword(user);
 
     await this.usersService.markLogin(user.id);
 
@@ -556,10 +571,13 @@ export class AuthService {
           user.role,
         );
 
+        // a new portal session (idle timeout, Users-Roles-Addendum §4b); its id rides in the token
+        const sid = await this.sessions?.start(user.id);
         const payload: JwtPayload = {
           sub: String(user.id),
           role: publicUser.role,
           tv: user.token_version ?? 0,
+          ...(sid ? { sid } : {}),
         };
 
         return {
@@ -567,21 +585,13 @@ export class AuthService {
           user: {
             ...publicUser,
             mustChangePassword: user.must_change_password,
+            idleMinutes: (await this.securitySettings()).portalIdleMinutes,
           },
           mustChangePassword: user.must_change_password,
         };
       }
     }
   }
-
-
- 
-
-
-
-
-
-
 
   private async agentLoginWithUser(
     user: User,
@@ -594,6 +604,7 @@ export class AuthService {
         COLLECTION_AGENT_ACCOUNT_SUSPENDED_MESSAGE,
       );
     }
+    await this.refuseExpiredTempPassword(user);
 
     const agent =
       user.role === 'collection_agent'
@@ -614,11 +625,12 @@ export class AuthService {
     await this.usersService.markLogin(user.id);
 
     return {
-      // 30 days, sliding; carries the token version (agent-session.ts)
+      // security.agentSessionDays, sliding; carries the token version (agent-session.ts)
       accessToken: signAgentToken(
         this.jwtService,
         user.id,
         user.token_version ?? 0,
+        (await this.securitySettings()).agentSessionDays,
       ),
       agent: {
         id: agent.agentId,
@@ -629,14 +641,6 @@ export class AuthService {
       mustChangePassword: user.must_change_password,
     };
   }
- 
-
-
-
-
-
-
-
 
   /** First sign-in: swap the one-time temporary password for the agent's own. */
   /**
@@ -661,8 +665,10 @@ export class AuthService {
         );
       }
     } else {
-      if (!currentPassword ||
-          !(await bcrypt.compare(currentPassword, user.password_hash))) {
+      if (
+        !currentPassword ||
+        !(await bcrypt.compare(currentPassword, user.password_hash))
+      ) {
         throw new UnauthorizedException('The current password is incorrect.');
       }
       if (currentPassword === newPassword) {
@@ -676,7 +682,14 @@ export class AuthService {
       await bcrypt.hash(newPassword, 10),
       { bumpTokenVersion: true },
     );
-    return { accessToken: signAgentToken(this.jwtService, userId, tv) };
+    return {
+      accessToken: signAgentToken(
+        this.jwtService,
+        userId,
+        tv,
+        (await this.securitySettings()).agentSessionDays,
+      ),
+    };
   }
 
   /** Agent sign-out: ends this login's sessions (the version bump refuses every agent token). */
@@ -692,11 +705,15 @@ export class AuthService {
     userId: number,
     currentPassword: string | undefined,
     newPassword: string,
+    /** the session making the change: it carries on; every other one is ended */
+    sid?: string,
   ): Promise<LoginResult> {
     const user = await this.usersService.findById(userId);
     if (!user) throw new UnauthorizedException('Account no longer exists.');
-    if (!currentPassword ||
-        !(await bcrypt.compare(currentPassword, user.password_hash))) {
+    if (
+      !currentPassword ||
+      !(await bcrypt.compare(currentPassword, user.password_hash))
+    ) {
       throw new UnauthorizedException('The current password is incorrect.');
     }
     if (currentPassword === newPassword) {
@@ -727,15 +744,63 @@ export class AuthService {
       user.phone,
       user.role,
     );
+    const now = new Date();
+    const current = sid ? await this.sessions?.find(sid) : null;
+    const keep =
+      current && current.userId === user.id && !current.endedAt
+        ? current.id
+        : await this.sessions?.start(user.id, now);
+    await this.sessions?.endAllForUser(user.id, 'password_changed', now, keep);
     const payload: JwtPayload = {
       sub: String(user.id),
       role: publicUser.role,
       tv,
+      ...(keep ? { sid: keep } : {}),
     };
     return {
       accessToken: this.jwtService.sign(payload),
-      user: { ...publicUser, mustChangePassword: false },
+      user: {
+        ...publicUser,
+        mustChangePassword: false,
+        idleMinutes: (await this.securitySettings()).portalIdleMinutes,
+      },
       mustChangePassword: false,
+    };
+  }
+
+  /** Portal sign-out: ends this session on the server (the token stops working at once). */
+  async portalLogout(sid: string | undefined): Promise<void> {
+    if (sid) await this.sessions?.end(sid, 'logout');
+  }
+
+  /**
+   * The portal's heartbeat, sent only after real user input (and "Stay signed in"). The guard
+   * has already refused an idle or ended session, so this can never revive one.
+   */
+  async portalActivity(
+    sid: string | undefined,
+  ): Promise<{ ok: true; idleMinutes: number }> {
+    if (sid) await this.sessions?.touch(sid);
+    return {
+      ok: true,
+      idleMinutes: (await this.securitySettings()).portalIdleMinutes,
+    };
+  }
+
+  /**
+   * The session as the server sees it (GET /auth/session). The guard has already refused an idle
+   * or ended one, so this only reports; it never moves `last_active_at`.
+   */
+  async portalSession(sid: string | undefined): Promise<PortalSessionState> {
+    const now = new Date();
+    const [session, settings] = await Promise.all([
+      sid ? this.sessions?.find(sid) : null,
+      this.securitySettings(),
+    ]);
+    return {
+      lastActiveAt: (session?.lastActiveAt ?? now).toISOString(),
+      idleMinutes: settings.portalIdleMinutes,
+      serverNow: now.toISOString(),
     };
   }
 
@@ -752,6 +817,7 @@ export class AuthService {
     return {
       ...(await this.buildPublicUser(user.id, user.phone, user.role)),
       mustChangePassword: user.must_change_password,
+      idleMinutes: (await this.securitySettings()).portalIdleMinutes,
     };
   }
   private async buildEstateManagerPublicUser(

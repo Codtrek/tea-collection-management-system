@@ -160,6 +160,15 @@ export function SystemUsersTab() {
           {u.status === 'Locked' && u.lockedUntil && (
             <p className="tabular mt-1 text-xs text-text-muted">until {formatDateTime(u.lockedUntil)}</p>
           )}
+          {u.tempPassword?.expired ? (
+            <p className="mt-1 text-xs font-medium text-danger-fg">Temp password expired — reset it</p>
+          ) : (
+            u.tempPassword?.expiresAt && (
+              <p className="tabular mt-1 text-xs text-text-muted">
+                Temp password until {formatDateTime(u.tempPassword.expiresAt)}
+              </p>
+            )
+          )}
         </div>
       ),
     },

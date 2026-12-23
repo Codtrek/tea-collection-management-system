@@ -151,12 +151,11 @@ export class EmployeesService {
 
     const saved = await this.employeeRepo.save(employee);
     let initialPassword: string | null = null;
+    let initialPasswordExpiresAt: Date | undefined;
     if (agentFactoryId !== null) {
       try {
-        ({ initialPassword } = await this.agentProvisioning.provision(
-          saved,
-          agentFactoryId,
-        ));
+        ({ initialPassword, initialPasswordExpiresAt } =
+          await this.agentProvisioning.provision(saved, agentFactoryId));
       } catch (err) {
         // never leave a registered-but-unprovisioned agent behind
         await this.employeeRepo.delete({ id: saved.id });
@@ -183,7 +182,12 @@ export class EmployeesService {
     });
     return {
       ...this.toPublic(saved),
-      ...(initialPassword ? { initialPassword } : {}),
+      ...(initialPassword
+        ? {
+            initialPassword,
+            initialPasswordExpiresAt: initialPasswordExpiresAt?.toISOString(),
+          }
+        : {}),
     };
   }
 
@@ -244,13 +248,15 @@ export class EmployeesService {
     // The role decides dispatch membership: becoming an agent provisions/re-enables their
     // identity; leaving the role frees their route and suspends the mobile login.
     let initialPassword: string | null = null;
+    let initialPasswordExpiresAt: Date | undefined;
     let details: string | undefined;
     if (becomesAgent && saved.status === 'Active') {
       if (!wasAgent) {
-        ({ initialPassword } = await this.agentProvisioning.provision(
-          saved,
-          agentFactoryId ?? actorFactoryId(actor),
-        ));
+        ({ initialPassword, initialPasswordExpiresAt } =
+          await this.agentProvisioning.provision(
+            saved,
+            agentFactoryId ?? actorFactoryId(actor),
+          ));
         details = 'Now a Tea Collecting Agent — on the dispatch board';
       } else {
         await this.agentProvisioning.syncContact(saved);
@@ -268,7 +274,12 @@ export class EmployeesService {
     });
     return {
       ...this.toPublic(saved),
-      ...(initialPassword ? { initialPassword } : {}),
+      ...(initialPassword
+        ? {
+            initialPassword,
+            initialPasswordExpiresAt: initialPasswordExpiresAt?.toISOString(),
+          }
+        : {}),
     };
   }
 

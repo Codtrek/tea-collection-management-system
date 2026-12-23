@@ -88,6 +88,17 @@ export function formatDate(date: Date | string): string {
   return `${String(d.getDate()).padStart(2, '0')} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`
 }
 
+/**
+ * `formatDate` for a value that may be missing: null, `''` (the API sends empty strings for
+ * unrecorded dates) or anything that isn't a real date gives null, so the caller can show
+ * "Not recorded" instead of "NaN undefined NaN".
+ */
+export function formatOptionalDate(date: Date | string | null | undefined): string | null {
+  if (date === null || date === undefined || date === '') return null
+  const d = toDate(date)
+  return Number.isNaN(d.getTime()) ? null : formatDate(d)
+}
+
 /** `10 Jul 2026, 14:30` for audit timestamps. */
 export function formatDateTime(date: Date | string): string {
   const d = toDate(date)

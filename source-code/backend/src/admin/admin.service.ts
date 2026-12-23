@@ -41,6 +41,19 @@ import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { GradeRateEntity } from './grade-rate.entity';
 import { RolePermissionEntity } from './role-permission.entity';
 import { SystemSettingEntity } from './system-setting.entity';
+import {
+  SECURITY_SETTINGS_KEY,
+  SecuritySettingsService,
+  securitySettingsFrom,
+} from '../auth/security-settings';
+import {
+  applySettingPatch,
+  changedFields,
+  RETIRED_SETTING_KEYS,
+  SETTING_LABELS,
+  stableJson,
+  type WritableSettingKey,
+} from './settings-schema';
 
 /** Acting user — `sub` (users.id) is carried so self-suspend can be blocked. */
 export interface Actor {
@@ -387,14 +400,29 @@ export class AdminService {
 
   async getSettings(): Promise<Record<string, unknown>> {
     const rows = await this.settingRepo.find();
-    // the factory profile (bank account) has its own masked, audited endpoint
-    return Object.fromEntries(
+    // the factory profile (bank account) has its own masked, audited endpoint; retired keys
+    // (the old dead controls) are no longer shown
+    const out: Record<string, unknown> = Object.fromEntries(
       rows
-        .filter((r) => r.key !== FACTORY_PROFILE_KEY)
+        .filter(
+          (r) =>
+            r.key !== FACTORY_PROFILE_KEY &&
+            !RETIRED_SETTING_KEYS.includes(r.key),
+        )
         .map((r) => [r.key, r.value]),
     );
+    // always the full, effective security settings (defaults where nothing is stored)
+    out[SECURITY_SETTINGS_KEY] = securitySettingsFrom(
+      out[SECURITY_SETTINGS_KEY],
+    );
+    return out;
   }
 
+  /**
+   * ADM-03 — validated per key (`settings-schema.ts`): only the keys System Settings edits, each
+   * field checked and merged into what is stored. Nothing is written unless every key passes.
+   * One audit row per CHANGED key, with before → after; an unchanged key is not rewritten.
+   */
   async updateSettings(
     dto: UpdateSettingsDto,
     actor: Actor,
@@ -405,27 +433,56 @@ export class AdminService {
         'Factory details are changed in Factory Setup → General Info.',
       );
     }
-    const now = new Date();
-    for (const [key, value] of Object.entries(dto.settings)) {
-      await this.settingRepo.save(
-        this.settingRepo.create({
+    const stored = new Map(
+      (await this.settingRepo.find()).map((r) => [r.key, r.value]),
+    );
+    const changes: { key: string; before: unknown; after: unknown }[] = [];
+    for (const [key, patch] of Object.entries(dto.settings)) {
+      const res = applySettingPatch(key, patch, stored.get(key));
+      if (!res.ok) throw new BadRequestException(res.error);
+      if (stableJson(res.value) !== stableJson(stored.get(key))) {
+        changes.push({
           key,
-          value,
-          updatedBy: actor.name,
-          updatedAt: now,
-        }),
-      );
+          before: stored.get(key) ?? null,
+          after: res.value,
+        });
+      }
     }
 
-    await this.audit.record(
-      { name: actor.name, role: actor.role, sub: actor.sub },
-      {
-        action: 'Updated system settings',
-        module: 'Administration',
-        record: 'System settings',
-        details: `${Object.keys(dto.settings).length} setting(s) saved`,
-      },
-    );
+    const now = new Date();
+    await this.settingRepo.manager.transaction(async (m) => {
+      for (const c of changes) {
+        await m.save(
+          SystemSettingEntity,
+          this.settingRepo.create({
+            key: c.key,
+            value: c.after,
+            updatedBy: actor.name,
+            updatedAt: now,
+          }),
+        );
+      }
+    });
+    if (changes.some((c) => c.key === SECURITY_SETTINGS_KEY)) {
+      // a shorter idle limit or session length applies on the very next request
+      SecuritySettingsService.invalidate();
+    }
+
+    for (const c of changes) {
+      const fields = changedFields(c.before, c.after);
+      await this.audit.record(
+        { name: actor.name, role: actor.role, sub: actor.sub },
+        {
+          action: 'Updated system setting',
+          module: 'Administration',
+          record: `System settings · ${SETTING_LABELS[c.key as WritableSettingKey] ?? c.key}`,
+          recordHref: '/admin/settings',
+          details: fields.length ? `Changed: ${fields.join(', ')}` : undefined,
+          before: { [c.key]: c.before },
+          after: { [c.key]: c.after },
+        },
+      );
+    }
 
     return this.getSettings();
   }

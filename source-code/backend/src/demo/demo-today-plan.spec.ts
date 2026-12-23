@@ -31,7 +31,58 @@ const agent = (id: number, busyToday = false): ScenarioAgent => ({
   busyToday,
 });
 
+const spare = (id: number, busyToday = false): ScenarioAgent => ({
+  ...agent(id, busyToday),
+  name: 'N. Jayasinghe (demo)',
+  spare: true,
+});
+
 describe("today's scenario: routes and agents", () => {
+  it('a database seeded today (#149): the two agents seed.ts put on shift are busy, so the demo spare covers', () => {
+    // agents 1 and 2 are on shift (seed.ts) and own routes 1 and 2; 3, 4 and 5 own the rest
+    const routes = [1, 2, 3, 4, 5].map((id) =>
+      route(id, { scheduledToday: id <= 2 }),
+    );
+    const seeded = [
+      agent(1, true),
+      agent(2, true),
+      agent(3),
+      agent(4),
+      agent(5),
+    ];
+    // without the spare there is nobody left to cover: the old failure
+    expect(() => pickScenario(routes, seeded)).toThrow(
+      'Could not build today’s scenario',
+    );
+    const s = pickScenario(routes, [...seeded, spare(6)]);
+    expect(s.roles.map((r) => r.route.id)).toEqual([3, 4, 5]);
+    expect(s.coverAgentId).toBe(6);
+  });
+
+  it('the demo spare covers even when a seeded agent is free too', () => {
+    const s = pickScenario(
+      [route(1), route(2), route(3)],
+      [agent(1), agent(2), agent(3), agent(7), spare(6)],
+    );
+    expect(s.coverAgentId).toBe(6);
+    // a demo seeded before the spare existed: any free agent, as before
+    expect(
+      pickScenario(
+        [route(1), route(2), route(3)],
+        [agent(1), agent(2), agent(3), agent(7)],
+      ).coverAgentId,
+    ).toBe(7);
+  });
+
+  it('a busy spare with nobody else free still fails, with the fix in the message', () => {
+    expect(() =>
+      pickScenario(
+        [route(1), route(2), route(3)],
+        [agent(1), agent(2), agent(3), spare(6, true)],
+      ),
+    ).toThrow(/seed:demo adds its own spare agent/);
+  });
+
   it('prefers routes that already run today, adds one-day overrides for the rest, and finds a free cover', () => {
     const s = pickScenario(
       [

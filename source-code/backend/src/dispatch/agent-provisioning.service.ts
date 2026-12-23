@@ -2,6 +2,11 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { DataSource } from 'typeorm';
+import { SystemSettingEntity } from '../admin/system-setting.entity';
+import {
+  SECURITY_SETTINGS_KEY,
+  securitySettingsFrom,
+} from '../auth/security-settings';
 import { EmployeeEntity } from '../employees/employee.entity';
 import { User } from '../users/user.entity';
 import { CollectionAgentEntity } from './collection-agent.entity';
@@ -35,12 +40,16 @@ export class AgentProvisioningService {
   /**
    * Creates (or re-enables) the agent's dispatch identity + mobile login.
    * Returns the one-time temporary password, or null when an existing login was simply re-enabled.
+   * The password expires after `system_settings.security.tempPasswordHours` (default 72).
    */
   async provision(
     employee: EmployeeEntity,
     /** the acting portal user's factory: the agent joins it (never "the first factory") */
     factoryId: number,
-  ): Promise<{ initialPassword: string | null }> {
+  ): Promise<{
+    initialPassword: string | null;
+    initialPasswordExpiresAt?: Date;
+  }> {
     return this.dataSource.transaction(async (m) => {
       const existing = await m
         .getRepository(CollectionAgentEntity)
@@ -59,6 +68,17 @@ export class AgentProvisioningService {
       await this.assertContactFreeIn(m, employee.contact ?? '');
 
       const initialPassword = randomBytes(9).toString('base64url');
+      // read here, not through SecuritySettingsService, so this module needs no new provider
+      const { tempPasswordHours } = securitySettingsFrom(
+        (
+          await m
+            .getRepository(SystemSettingEntity)
+            .findOne({ where: { key: SECURITY_SETTINGS_KEY } })
+        )?.value,
+      );
+      const initialPasswordExpiresAt = new Date(
+        Date.now() + tempPasswordHours * 60 * 60 * 1000,
+      );
       const user = await m.getRepository(User).save(
         m.getRepository(User).create({
           phone: employee.contact ?? '',
@@ -68,6 +88,7 @@ export class AgentProvisioningService {
           role: 'collection_agent',
           status: 'active',
           must_change_password: true,
+          temp_password_expires_at: initialPasswordExpiresAt,
         }),
       );
       // factory_employees carries columns (nic, role) the lightweight entity doesn't map.
@@ -87,7 +108,7 @@ export class AgentProvisioningService {
       employee.userId = user.id;
       employee.hasLogin = true;
       await m.getRepository(EmployeeEntity).save(employee);
-      return { initialPassword };
+      return { initialPassword, initialPasswordExpiresAt };
     });
   }
 

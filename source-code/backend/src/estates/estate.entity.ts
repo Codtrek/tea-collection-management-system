@@ -13,7 +13,8 @@ import type { DbEstateStatus, OwnerPaymentMethod } from './estate-map';
 import { RouteEntity } from './route.entity';
 
 /**
- * EST-01..04, EST-09. Route is system-assigned and never edited after registration.
+ * EST-01..04, EST-09. The route and its stop order are managed on the Routes pages
+ * (Routes-Addendum); registration appends the estate to a route of the factory.
  *
  * The only mapping of `public.estates`. The Neon `dev` schema (captured in
  * `src/migrations/baseline.sql`) is the source of truth: types, lengths,
@@ -23,6 +24,15 @@ import { RouteEntity } from './route.entity';
 @Entity('estates')
 @Check('estates_status_check', `"status" IN ('active', 'inactive')`)
 @Index('idx_estates_owner', ['ownerId'])
+// Routes-Addendum: an estate on a route has its place in the visiting order; one per place
+@Check(
+  'estates_route_stop_check',
+  `("route_id" IS NULL AND "route_stop_order" IS NULL) OR ("route_id" IS NOT NULL AND "route_stop_order" >= 1)`,
+)
+@Index('uq_estates_route_stop', ['routeId', 'routeStopOrder'], {
+  unique: true,
+  where: `"route_id" IS NOT NULL`,
+})
 @Check(
   'estates_payment_method_check',
   `((payment_method)::text = ANY ((ARRAY['bank'::character varying, 'cash'::character varying])::text[]))`,
@@ -70,6 +80,10 @@ export class EstateEntity {
 
   @Column({ name: 'route_name', type: 'varchar', length: 100, nullable: true })
   routeName: string | null;
+
+  /** 1-based place in the route's visiting order; null exactly when there is no route. */
+  @Column({ name: 'route_stop_order', type: 'integer', nullable: true })
+  routeStopOrder: number | null;
 
   @Column({ name: 'self_delivery', type: 'boolean', default: false })
   selfDelivery: boolean;

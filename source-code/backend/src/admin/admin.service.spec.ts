@@ -519,21 +519,135 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
   });
 });
 
-describe('AdminService — system settings (ADM-03)', () => {
-  it('upserts settings and reads them back as a map', async () => {
-    const { service, audit } = build();
+describe('AdminService — system settings (ADM-03, validated per key)', () => {
+  it('merges a patch into what is stored and reads it back as a map', async () => {
+    const { service, settingRepo } = build();
+    settingRepo.seed({
+      key: 'payroll',
+      value: { advanceDeductionCapPct: 40, standardHoursPerDay: 8 },
+    } as SystemSettingEntity);
     const saved = await service.updateSettings(
       {
         settings: {
-          sessionTimeout: '30',
           notifications: { 'route-assigned': true },
+          payroll: { standardHoursPerDay: 9 },
         },
       },
       admin,
     );
-    expect(saved.sessionTimeout).toBe('30');
+    // the cap another screen set is kept
+    expect(saved.payroll).toEqual({
+      advanceDeductionCapPct: 40,
+      standardHoursPerDay: 9,
+    });
     expect(await service.getSettings()).toEqual(saved);
+  });
+
+  it('always returns the full security settings, defaults where nothing is stored', async () => {
+    const { service } = build();
+    expect((await service.getSettings()).security).toEqual({
+      portalIdleMinutes: 60,
+      agentSessionDays: 30,
+      tempPasswordHours: 72,
+    });
+  });
+
+  it('one audit row per CHANGED key, with before → after; an unchanged key is neither written nor audited', async () => {
+    const { service, settingRepo, audit } = build();
+    settingRepo.seed({
+      key: 'expenses',
+      value: { editWindowDays: 7 },
+    } as SystemSettingEntity);
+    await service.updateSettings(
+      {
+        settings: {
+          expenses: { editWindowDays: 7 },
+          security: { portalIdleMinutes: 30 },
+        },
+      },
+      admin,
+    );
     expect(audit.record).toHaveBeenCalledTimes(1);
+    const [, entry] = audit.record.mock.calls[0] as [
+      unknown,
+      Record<string, unknown>,
+    ];
+    expect(entry).toMatchObject({
+      action: 'Updated system setting',
+      module: 'Administration',
+      record: 'System settings · Session & security',
+      details: 'Changed: portalIdleMinutes',
+      before: { security: null },
+      after: { security: { portalIdleMinutes: 30 } },
+    });
+  });
+
+  it('refuses out-of-range security values, unknown and retired keys — and writes nothing', async () => {
+    const { service, settingRepo } = build();
+    const bad = [
+      { security: { portalIdleMinutes: 4 } },
+      { security: { portalIdleMinutes: 241 } },
+      { security: { agentSessionDays: 91 } },
+      { security: { tempPasswordHours: 0 } },
+      { security: { tempPasswordHours: 1.5 } },
+      { security: { idle: 10 } },
+      { sessionTimeout: '30' },
+      { passwordPolicy: 'strict' },
+      { dispatch: { shiftStartTime: '05:00' } },
+      { expenses: { editWindowDays: 32 } },
+      { payroll: { standardHoursPerDay: 0 } },
+      { defaultChannel: 'sms' },
+      { notifications: { 'route-assigned': 'yes' } },
+    ];
+    for (const settings of bad) {
+      await expect(
+        service.updateSettings(
+          // a good key alongside (the bad value wins a clash), to show nothing at all is saved
+          { settings: { expenses: { editWindowDays: 3 }, ...settings } },
+          admin,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(settingRepo.store.size).toBe(0);
+  });
+
+  it('a field the page sends back unchanged is accepted even if this screen does not edit it', async () => {
+    const { service, settingRepo } = build();
+    settingRepo.seed({
+      key: 'payroll',
+      value: { someLegacyField: 'x', standardHoursPerDay: 8 },
+    } as SystemSettingEntity);
+    await expect(
+      service.updateSettings(
+        {
+          settings: {
+            payroll: { someLegacyField: 'x', standardHoursPerDay: 8 },
+          },
+        },
+        admin,
+      ),
+    ).resolves.toBeDefined();
+    await expect(
+      service.updateSettings(
+        { settings: { payroll: { someLegacyField: 'y' } } },
+        admin,
+      ),
+    ).rejects.toThrow(/no setting "someLegacyField"/);
+  });
+
+  it('hides the retired keys from the read', async () => {
+    const { service, settingRepo } = build();
+    settingRepo.seed({
+      key: 'sessionTimeout',
+      value: '30',
+    } as SystemSettingEntity);
+    settingRepo.seed({
+      key: 'passwordPolicy',
+      value: 'standard',
+    } as SystemSettingEntity);
+    const got = await service.getSettings();
+    expect(got).not.toHaveProperty('sessionTimeout');
+    expect(got).not.toHaveProperty('passwordPolicy');
   });
 
   it('rejects a non-Administrator', async () => {

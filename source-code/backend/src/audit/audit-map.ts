@@ -14,6 +14,7 @@ export type AuditModuleName =
   | 'Employee'
   | 'Reports'
   | 'Dispatch'
+  | 'Routes'
   | 'Holidays'
   | 'Performance'
   | 'Administration';

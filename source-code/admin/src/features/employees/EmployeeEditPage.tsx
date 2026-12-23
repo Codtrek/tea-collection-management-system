@@ -109,7 +109,12 @@ function EditForm({ employee }: { employee: Employee }) {
 
   const { roles } = useEmployeeRoles()
   // set when this edit turned the employee INTO a collection agent (one-time mobile password)
-  const [provisioned, setProvisioned] = useState<{ name: string; phone: string; password: string } | null>(null)
+  const [provisioned, setProvisioned] = useState<{
+    name: string
+    phone: string
+    password: string
+    expiresAt?: string
+  } | null>(null)
 
   const updateMutation = useMutation({
     mutationFn: (data: EmployeeForm) => employeesService.update(employee.id, data),
@@ -120,7 +125,12 @@ function EditForm({ employee }: { employee: Employee }) {
       // role changes add/remove the person on the dispatch board
       void queryClient.invalidateQueries({ queryKey: ['dispatch'] })
       if (updated.initialPassword) {
-        setProvisioned({ name: updated.name, phone: updated.contact, password: updated.initialPassword })
+        setProvisioned({
+          name: updated.name,
+          phone: updated.contact,
+          password: updated.initialPassword,
+          expiresAt: updated.initialPasswordExpiresAt,
+        })
       } else {
         navigate(`/employees/${employee.id}`)
       }
@@ -203,6 +213,7 @@ function EditForm({ employee }: { employee: Employee }) {
           name={provisioned.name}
           phone={provisioned.phone}
           password={provisioned.password}
+          expiresAt={provisioned.expiresAt}
           onDone={() => navigate(`/employees/${employee.id}`)}
         />
       )}

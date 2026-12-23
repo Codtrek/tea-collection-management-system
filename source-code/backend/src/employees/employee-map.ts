@@ -72,6 +72,8 @@ export interface PublicEmployee {
    * mobile login: the one-time temporary password. Never stored in plain text, never returned again.
    */
   initialPassword?: string;
+  /** when that temporary password stops working (ISO; `system_settings.security.tempPasswordHours`) */
+  initialPasswordExpiresAt?: string;
 }
 
 export interface PublicAdvance {

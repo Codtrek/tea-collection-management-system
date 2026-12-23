@@ -31,6 +31,41 @@ const NOTIFICATION_TYPES = [
 
 const allOn = () => Object.fromEntries(NOTIFICATION_TYPES.map((n) => [n.key, true]))
 
+/* Session & security (System Settings Part 2). The ranges match the server's (settings-schema.ts). */
+const SECURITY_FIELDS = [
+  {
+    key: 'portalIdleMinutes',
+    label: 'Sign out after inactivity (minutes)',
+    min: 5,
+    max: 240,
+    fallback: 60,
+    hint: 'Only clicks, typing and navigation count — not pages refreshing their data. A warning shows 2 minutes before. Applies at once to everyone signed in.',
+  },
+  {
+    key: 'agentSessionDays',
+    label: 'Agent app: stay signed in for (days)',
+    min: 7,
+    max: 90,
+    fallback: 30,
+    hint: 'Renewed each day the app is used. Shortening it applies at once: an agent away longer than the new length signs in again. Lengthening applies from each agent’s next renewal. Password change, deactivation and sign-out end it at once.',
+  },
+  {
+    key: 'tempPasswordHours',
+    label: 'Temporary passwords expire after (hours)',
+    min: 1,
+    max: 168,
+    fallback: 72,
+    hint: 'For new users, password resets and new agent logins. Applies to passwords issued from now on; ones already issued keep their expiry. An expired one is replaced with Reset password.',
+  },
+] as const
+type SecurityKey = (typeof SECURITY_FIELDS)[number]['key']
+const securityDefaults = () =>
+  Object.fromEntries(SECURITY_FIELDS.map((f) => [f.key, String(f.fallback)])) as Record<SecurityKey, string>
+const securityValid = (key: SecurityKey, v: string) => {
+  const f = SECURITY_FIELDS.find((x) => x.key === key)!
+  return /^\d+$/.test(v) && Number(v) >= f.min && Number(v) <= f.max
+}
+
 export function SystemSettingsPage() {
   const { toast } = useToast()
   const queryClient = useQueryClient()
@@ -42,8 +77,7 @@ export function SystemSettingsPage() {
 
   const [enabled, setEnabled] = useState<Record<string, boolean>>(allOn())
   const [channel, setChannel] = useState('in-app')
-  const [sessionTimeout, setSessionTimeout] = useState('30')
-  const [passwordPolicy, setPasswordPolicy] = useState('standard')
+  const [security, setSecurity] = useState<Record<SecurityKey, string>>(securityDefaults())
   // Finance-Reports-Addendum §7: how long the person who logged a daily expense may change it
   const [expenseWindow, setExpenseWindow] = useState('7')
   // Administration-Addendum §7: payroll rules for pay changes (blank minimum = not entered yet)
@@ -60,8 +94,12 @@ export function SystemSettingsPage() {
     const notif = settings.notifications as Record<string, boolean> | undefined
     setEnabled({ ...allOn(), ...(notif ?? {}) })
     if (typeof settings.defaultChannel === 'string') setChannel(settings.defaultChannel)
-    if (typeof settings.sessionTimeout === 'string') setSessionTimeout(settings.sessionTimeout)
-    if (typeof settings.passwordPolicy === 'string') setPasswordPolicy(settings.passwordPolicy)
+    const sec = settings.security as Partial<Record<SecurityKey, unknown>> | undefined
+    setSecurity(
+      Object.fromEntries(
+        SECURITY_FIELDS.map((f) => [f.key, typeof sec?.[f.key] === 'number' ? String(sec[f.key]) : String(f.fallback)]),
+      ) as Record<SecurityKey, string>,
+    )
     const exp = settings.expenses as { editWindowDays?: unknown } | undefined
     if (typeof exp?.editWindowDays === 'number') setExpenseWindow(String(exp.editWindowDays))
     const pay = settings.payroll as { standardHoursPerDay?: unknown; minimumDailyPay?: { factory?: unknown; office?: unknown } } | undefined
@@ -74,14 +112,14 @@ export function SystemSettingsPage() {
   const hoursValid = Number(standardHours) > 0 && Number(standardHours) <= 24
   const minValid = (v: string) => v.trim() === '' || Number(v) > 0
   const payrollValid = hoursValid && minValid(minFactory) && minValid(minOffice)
+  const allSecurityValid = SECURITY_FIELDS.every((f) => securityValid(f.key, security[f.key]))
 
   const saveMutation = useMutation({
     mutationFn: () =>
       adminService.updateSettings({
         notifications: enabled,
         defaultChannel: channel,
-        sessionTimeout,
-        passwordPolicy,
+        security: Object.fromEntries(SECURITY_FIELDS.map((f) => [f.key, Number(security[f.key])])),
         expenses: { editWindowDays: Number(expenseWindow) },
         // merged into what's stored, so the advance caps already set are kept
         payroll: {
@@ -107,7 +145,7 @@ export function SystemSettingsPage() {
         title="System Settings"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Administration' }, { label: 'System Settings' }]}
         actions={
-          <Button onClick={() => saveMutation.mutate()} loading={saveMutation.isPending} disabled={isPending || isError || !windowValid || !payrollValid}>
+          <Button onClick={() => saveMutation.mutate()} loading={saveMutation.isPending} disabled={isPending || isError || !windowValid || !payrollValid || !allSecurityValid}>
             Save Settings
           </Button>
         }
@@ -159,25 +197,20 @@ export function SystemSettingsPage() {
                 <CardTitle>Session & security</CardTitle>
               </CardHeader>
               <div className="grid gap-4">
-                <Select
-                  label="Session timeout"
-                  value={sessionTimeout}
-                  onChange={(e) => setSessionTimeout(e.target.value)}
-                  options={[
-                    { value: '15', label: '15 minutes' },
-                    { value: '30', label: '30 minutes' },
-                    { value: '60', label: '1 hour' },
-                  ]}
-                />
-                <Select
-                  label="Password policy"
-                  value={passwordPolicy}
-                  onChange={(e) => setPasswordPolicy(e.target.value)}
-                  options={[
-                    { value: 'standard', label: 'Standard — 8+ chars, 1 number' },
-                    { value: 'strict', label: 'Strict — 12+ chars, mixed case, symbol' },
-                  ]}
-                />
+                {SECURITY_FIELDS.map((f) => (
+                  <Input
+                    key={f.key}
+                    label={f.label}
+                    type="number"
+                    min={f.min}
+                    max={f.max}
+                    step="1"
+                    value={security[f.key]}
+                    onChange={(e) => setSecurity((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                    error={securityValid(f.key, security[f.key]) ? undefined : `Enter a whole number from ${f.min} to ${f.max}`}
+                    hint={f.hint}
+                  />
+                ))}
               </div>
             </Card>
 

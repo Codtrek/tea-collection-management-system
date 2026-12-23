@@ -1105,8 +1105,9 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
 - **Commands:** `npm run seed:demo` / `npm run seed:demo:reset` (backend) seed realistic data for 1 May – 5 Nov 2026 (collections from May for route history; attendance, covers and fertilizer from Aug) so Performance can be tested.
 - **Safety:** it refuses any non-local `DATABASE_URL`. Every row is recorded in `demo_seed_rows` (created by the script, outside migrations), and reset deletes exactly those rows.
   - Reset refuses if a non-demo row points at demo data (made by using the app on demo data).
+  - Exception: the app writes rows for the demo spare agent by itself (payroll generation makes a Pending row for every Active employee). Reset clears his own rows first (`demo/spare-cleanup.ts`: Pending payroll, attendance, rest days, notes, notifications, push tokens, day status, pings) — never audit_logs, pay rates/adjustments/advances or route work. A **Processed** payroll row for him makes reset refuse, naming the month. Opt-in check: `DEMO_RESET_CHECK_URL=… npx jest seed-demo.int` (throwaway DB after `seed`, no demo; runs in a rolled-back transaction).
 - **How it inserts:** no services are called, so no notifications, payroll, settlements, stock movements or audit rows. The plan (`src/demo/demo-plan.ts`) is checked with `dayInfo`, `isScheduledOn` and `pickResponsible`.
-- **Checking:** `docs/demo-seed-expected.md` holds the independent expected figures (`demo-expected.ts`).
+- **Checking:** `docs/demo-seed-expected.md` holds the independent expected figures (`demo-expected.ts`). Since 2026-12-22 plain `seed:demo` only PRINTS them; `npm run seed:demo -- --write-expected` rewrites the doc (commit it alone). Drift check: `DEMO_EXPECTED_CHECK_URL=… npx jest demo-expected.check` on a fresh throwaway seed (steps in the doc's header).
 - **While seeded:** don't run payroll "Recalculate from Attendance" or a settlement run for Aug–Nov — they would pick up demo data.
 
 ## Expiry alerts, clickable fertilizer cards, page layout (2026-11-08, `feat/fertilizer-alerts-cards-layout`)
@@ -1328,6 +1329,8 @@ Settlements are calculated from the deliveries now, not typed into the seed.
 - Portal state (date, view, filters, layers) lives in the URL (`dispatch-view.ts`).
 - **Script-only CSS tokens go in `:root`, not `@theme`**: Tailwind v4 drops unused @theme vars, which made the Leaflet markers colourless.
 - The mobile app sends no GPS yet; `npm run seed:today-pings` fakes today's fixes locally. Better: **`npm run seed:demo:today`** (after `seed:demo`) builds a whole day: one route on route, one covered, one not started, with stops, deliveries and 2-minute GPS trails; rerunnable (registry `batch = 'today'`); demo estates sit on real roads (`demo/demo-estate-points.ts`). Addendum §12.3.
+- **Seed days are fixed (issue #149, 2026-12-22).** `seed.ts` writes the same route days whatever day it runs: Route 2 and 3 on Mon/Thu, Route 4 on Tue/Fri, Route 5 on Mon/Wed/Sat. They used to be relative to the seed day, and `seed:demo`'s dated stories then fitted only a Monday seed. A plain seed no longer promises a route today (Sunday has none); only agents whose route runs today go on shift. `seed:demo` adds its own cover agent, `DEMO_SPARE_AGENT` "N. Jayasinghe (demo)" (no route, an unknown password, left out of the expected figures), so `seed:demo:today` never depends on who `seed.ts` put on shift. Re-runs on the same day work. `seed:demo:reset` removes him with the rest.
+- **`docs/demo-seed-expected.md` depends on the seed DATE**, not just the weekday: `seed.ts`'s "last 10 days" collections land in October for a seed made in early November. Any seed on or after 11 Nov 2026 gives one stable doc. The doc was regenerated on 2026-12-22: the old one came from a database seeded Monday 26 Oct plus two rows a fresh seed doesn't make (6 rows differed).
 - **Overlays:** one z-scale in `:root` (`--z-sticky 10 … --z-header 30 · dropdown 40 · overlay 45 · drawer 50 · modal 60 · modal-dropdown 65 · toast 70 · tooltip 80`); use `z-[var(--z-…)]`, never a raw z number. A Leaflet map must sit in an `isolate` box. Popover/Combobox render through a portal into their dialog (else the body; `components/ui/anchored.ts`) — never leave a transform on a dialog (fixed children would break). Modals cap at `100dvh − 2rem` with a scrolling body. `e2e/overlays.spec.ts` checks it. §12.1.
 - **Factory location** (Factory Setup → General Info lat/lng, Sri Lanka bounds, audited) → board `mapCentre`; the map centres there at zoom 11 when it has nothing to show, else on the estates' middle. §12.2.
 - `seed:demo` used to crash when the DB had an agent outside its five stories (e.g. one made in the app); those agents now get no demo attendance.
@@ -1589,3 +1592,45 @@ the Administration slice — this slice didn't touch that gap).
 - **No signal:** reads go through `hooks/useOwnerData.ts` (cached copy in AsyncStorage per user via `utils/ownerCache.ts`, then the server; a `TypeError` from fetch = offline, HTTP errors = errors; retries after 5 s, 15 s, then every 30 s while focused, and on returning to the foreground) and `components/ui/OfflineBanner.tsx`. Writes are never queued: request/join buttons are disabled offline. `hooks/useOwnerOverview.ts` = one shared copy of estates + memberships + requests. Fetchers passed to `useOwnerData` must be module-level (stable). New dependency `@react-native-async-storage/async-storage` 2.2.0 (native module: rebuild the dev client); the lockfile was edited to add only its entries, because pnpm 11 re-resolves unrelated peers when adding it.
 - **Session:** a saved, unexpired owner sign-in now opens the owner app at cold start without the network (`utils/ownerSession.ts`, `app/index.tsx`); Profile has **Sign out** (clears the token, user, active role and the offline copy). `ProfileFeatureCard` now calls `featurePressed`.
 - **e2e:** `admin/e2e/owner-journey.spec.ts` drives the exported owner app on a phone viewport (project `mobile-web`, only with `E2E_MOBILE_WEB=1`; `e2e/serve-mobile.mjs` serves the export and maps dynamic routes, which `expo serve` doesn't) plus the portal for the Officer's approval. Throwaway DB copy only. On web, expo-router keeps earlier screens mounted, so app locators use `.filter({ visible: true })`. The sign-up limit (5/hour per IP) is stored in Redis, so restarting the backend doesn't reset it.
+
+## Routes management, backend (2026-12-21, `feat/routes-management`, PR A; `docs/specs/Routes-Addendum.md`)
+
+Factories manage their own routes: details, days, ordered stops, one primary agent, archive. PR B (portal and the agent profile's routes card and tab) follows after #148 merges and the branch is rebased.
+
+- **Migration `1794400038000-RoutesManagement`:**
+  - `routes` gets `code` (unique per factory), `area`, `status`, `created_by_user_id`, `created_at`, `archived_at`.
+  - `estates.route_stop_order`: unique per route; the CHECK says no route ⇒ no order.
+  - `route_assignments` gets `factory_id` (composite FK) and `created_by_user_id`.
+  - New `route_pending_stop_changes` table.
+  - `settlements` gets `route_id` and `route_name`, backfilled from the estate's route. Amounts are untouched.
+  - New `routes` permission rows.
+  - Check SQL: `source-code/database/checks/routes-backfill.sql` (counts only).
+  - Every insert that puts an estate on a route must set `route_stop_order` (seed, demo seeds, `EstatesService.create`/`assignRoute` and membership `approve` use `nextStopOrder()` from `route-management/route-stops.ts`).
+- **No new stops or agent tables.** An estate's route is still `estates.route_id`. Primary = the open `PERMANENT` row in `route_assignments`, cover = `COVER`. **`dispatch/route-assignment.service.ts` is the only writer** of `route_assignments` (`assignPrimary`, `endPrimary`, `coverToday`, `requestCover`); Dispatch's reassign and cover requests delegate to it.
+- **Routes code lives in `route-management/`:**
+  - `route-rules.ts` (pure functions);
+  - `RoutesService`;
+  - `RouteStopChangeService` (moves and reorders: two-phase renumber with PARK = 100000; changes that wait until tomorrow; the minute cron in `route-stop-changes.tasks.ts`);
+  - `RouteMapService`;
+  - `routes.controller.ts`: `/routes/*` and `GET /employees/:id/route-assignments`.
+  - Specs use `route-management/testing/routes-harness.ts` (it extends the dispatch harness and adds route 9 of factory 2).
+- **Behaviour changes:**
+  - A "from now on" reassignment on a route that is collecting today now starts tomorrow instead of being refused.
+  - Day stops (board and `/dispatch/me/stops`) follow the saved stop order; the response keys are unchanged.
+  - Settlements keep the route they were settled on (frozen at processing; pending rows follow the estate).
+  - Approval options, approval and `assignRoute` skip archived routes.
+  - `dispatch/dispatch-regression.spec.ts` pins the rest of Dispatch: change it only for an intended behaviour change, in its own commit.
+- **Permission `routes`:** GETs need view, writes need edit. Defaults: Administrator approve, Manager approve, Officer view. The portal ignores the key until PR B adds it to the catalog. The Dispatch weekly-pattern endpoint stays on `dispatch` approve until PR B.
+- **Known, not caused by this work:** `npm run seed:demo:today` fails with "Could not build today's scenario…" on dev too.
+
+## System Settings Part 2, PR 1: sessions and temporary passwords (2026-12-22, `feat/system-settings-2`, migration 1794400039000)
+
+Specs: `docs/specs/Users-Roles-Addendum.md` §4b, `Administration-Addendum.md` §2 "Validated write". Advance limits (PR 2) and the portal inbox (PR 3, migration 40000) are separate PRs.
+- **`system_settings.security`** = `portalIdleMinutes` 60 (5–240), `agentSessionDays` 30 (7–90), `tempPasswordHours` 72 (1–168). Read only through `auth/security-settings.ts` `SecuritySettingsService` (10 s module-level cache, `static invalidate()` on save, per-field fallback). Agent provisioning reads it via `manager.getRepository(SystemSettingEntity)` so `dispatch.module.ts` needn't change.
+- **Portal sessions:** `portal_sessions` table + `sid` in the portal JWT. **Only sign-in and `POST /auth/activity` move `last_active_at`**; every other request is checked, never extends. Don't add a "touch on request" anywhere (a background refetch would then keep sessions alive forever). Idle → 401 `SESSION_IDLE`, audited once (`end()` returns true only for the call that ended it). No `sid` / ended → 401 `SESSION_ENDED`. `POST /auth/logout` ends it; password change keeps this `sid` and ends the others; Administrator reset ends all.
+- **Portal client:** `lib/idle-session.ts` (pure, vitest) + `components/session/IdleWatcher.tsx` (heartbeat on pointerdown/keydown/popstate, ≤ 1/min, shared via localStorage `harboost.lastActivity`; warning modal 2 min before; at limit + 3 s it calls `onExpire`, which asks `GET /auth/session` first and stays signed in if the server still holds the session; re-asks at most every 10 s). `api.ts` passes the 401's `code` to `AuthContext`. `endLocal(reason)` writes `harboost.signoutNotice` **before** removing the token, so every other tab (storage event) signs out too and shows the same reason; `forget()` is this-tab-only. `logout()` also calls the server.
+- **e2e:** anything that clicks Logout must use its own session (`actAs`), never the suite's shared token — logout ends the server session. `e2e/idle-session.spec.ts` = two tabs in one context + `context.clock`; the fake clock moves only the browser, so `/auth/session` answers 200 (that's the re-check test); server-side idle is simulated with `route.fulfill` 401.
+- **Temporary passwords** get `temp_password_expires_at` on all three issue paths; portal + agent sign-in refuse an expired one (401 `TEMP_PASSWORD_EXPIRED`, audited, checked *after* the password). Changing the hours affects only passwords issued afterwards. Migration 39000 backfills `now()+72h` for existing ones (factory roles + agents only; i.e. 72 h after the deploy); `down` clears all expiries on those roles, including ones set after the deploy. Azure-copy check: `database/checks/portal-sessions.sql`.
+- **Agent sessions:** `checkAgentSession` also refuses `now − iat > agentSessionDays` (`sessionTooOld`), so shortening is immediate for existing tokens (counted from issue/last renewal); lengthening applies at each token's next daily renewal. The strategy puts `sessionDays` on the principal for the renewal interceptor.
+- **`PUT /admin/settings` is validated** (`admin/settings-schema.ts`): writable keys only, patch-merge, range checks, all-or-nothing, one audit row per changed key with before/after. `sessionTimeout` and `passwordPolicy` are retired (rows kept, hidden, refused). Adding a setting to the page = add it to `WRITABLE_SETTING_KEYS` + `FIELD_CHECKS` first, or the save 400s.
+- **Migration order:** 39000 is independent of #150's 38000. TypeORM **1.1.0**'s out-of-order check is commented out (`MigrationExecutor.js:158`), so both orders were run on throwaway DBs (37→38→39 and 37→39→38; revert undoes the last *executed*), plus 39000 up/down/up with the drift check.

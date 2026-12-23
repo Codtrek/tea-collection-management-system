@@ -252,8 +252,8 @@ async function build(db: Db, now: Date): Promise<string[]> {
   const rng = mulberry32(Number(today.replace(/-/g, '')));
 
   // ── the facts the scenario is chosen from ──
-  const routes = await all<{ id: number; name: string }>(
-    'SELECT id, name FROM routes ORDER BY id',
+  const routes = await all<{ id: number; name: string; factory_id: number }>(
+    'SELECT id, name, factory_id FROM routes ORDER BY id',
   );
   const weekdays = await all<{ route_id: number; weekday: number }>(
     'SELECT route_id, weekday FROM route_schedule_weekdays',
@@ -288,8 +288,11 @@ async function build(db: Db, now: Date): Promise<string[]> {
     name: string;
     employee_id: number | null;
     busy: boolean;
+    spare: boolean;
   }>(
     `SELECT ca.id, COALESCE(e.name, fe.name) AS name, ca.hr_employee_id AS employee_id,
+            ca.id::text IN (SELECT row_key->>'id' FROM demo_seed_rows
+                             WHERE table_name = 'collection_agents' AND batch IS NULL) AS spare,
             (EXISTS (SELECT 1 FROM agent_day_status d WHERE d.agent_id = ca.id AND d.day = $1)
              OR EXISTS (SELECT 1 FROM agent_location_pings p WHERE p.agent_id = ca.id AND p.recorded_at >= $2)) AS busy
        FROM collection_agents ca
@@ -338,6 +341,7 @@ async function build(db: Db, now: Date): Promise<string[]> {
     id: a.id,
     name: a.name,
     busyToday: a.busy,
+    spare: a.spare,
   }));
   const scenario = pickScenario(scenarioRoutes, scenarioAgents);
   const agentName = (id: number) => agents.find((a) => a.id === id)!.name;
@@ -399,6 +403,7 @@ async function build(db: Db, now: Date): Promise<string[]> {
       }
       await insert(db, 'route_assignments', {
         route_id: route.id,
+        factory_id: routes.find((r) => r.id === route.id)!.factory_id,
         agent_id: cover,
         type: 'COVER',
         status: 'ACTIVE',
