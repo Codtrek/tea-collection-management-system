@@ -1748,3 +1748,36 @@ INSERT INTO role_permissions (role, module, level) VALUES
     ('Administrator', 'routes', 'approve'), ('Manager', 'routes', 'approve'),
     ('Officer', 'routes', 'view'),          ('ReceivingOfficer', 'routes', 'none')
 ON CONFLICT (role, module) DO NOTHING;
+
+-- ─── Portal inbox (System Settings Part 2, PR 3; migration 1794400040000) ──────────
+-- Reuses notifications: these columns are set only on portal inbox rows; the agent app's and
+-- the owner app's rows keep them NULL. The nine inbox types join the type CHECK.
+ALTER TABLE notifications
+    ADD COLUMN factory_id INTEGER
+        CONSTRAINT notifications_factory_id_fkey
+        REFERENCES factories(id) ON DELETE CASCADE,
+    ADD COLUMN read_at TIMESTAMPTZ,
+    ADD COLUMN reference_key VARCHAR(50);
+CREATE INDEX idx_notifications_inbox
+    ON notifications (user_id, factory_id, created_at)
+    WHERE factory_id IS NOT NULL;
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_type_check
+    CHECK (type IN ('delivery_confirmation', 'otp', 'complaint',
+                    'fertilizer_approval', 'payment_update',
+                    'collection_complete', 'no_agents',
+                    'cover_request', 'cover_response', 'missed_checkin',
+                    'route_reassigned', 'exception_request',
+                    'delivery_graded', 'grade_correction', 'fertilizer_update',
+                    'holiday_declared', 'holiday_request', 'holiday_cancelled',
+                    'membership_decision',
+                    'advance_decided', 'advance_reschedule_decided',
+                    'estate_advance_reschedule_decided', 'pay_change_decided',
+                    'holiday_request_decided', 'holiday_changed',
+                    'payroll_processed', 'settlement_processed',
+                    'grade_correction_decided'));
+-- Who asked for a grade correction; older requests keep NULL (never guessed from the name).
+ALTER TABLE grade_correction_requests
+    ADD COLUMN requested_by_user_id INTEGER
+        CONSTRAINT grade_correction_requests_requested_by_user_id_fkey
+        REFERENCES users(id) ON DELETE SET NULL;
