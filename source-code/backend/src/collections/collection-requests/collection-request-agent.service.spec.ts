@@ -4,6 +4,7 @@ import { CollectionRequestAgentService } from './collection-request-agent.servic
 import { CollectionRequestEntity } from './tea-collection-request.entity';
 import { CollectionRequestAssignmentEntity } from './tea-collection-request-assignment.entity';
 import { TeaCollectionVerificationEntity } from './tea-collection-verification.entity';
+import type { User } from '../../users/user.entity';
 
 const NOW = new Date('2026-12-22T04:00:00.000Z');
 const agent = {
@@ -40,7 +41,10 @@ function makeRequest(
       id: factoryId,
       name: `Factory ${factoryId}`,
     } as CollectionRequestEntity['factory'],
+    pluckingReportId: null,
+    pluckingReport: null,
     requestedByUserId: 50,
+    requestedBy: { id: 50 } as User,
     teaWeightKg: '42.50',
     notes: 'Ready for collection',
     status,
@@ -49,6 +53,7 @@ function makeRequest(
     cancelledAt: status === 'cancelled' ? NOW : null,
     cancellationReason: status === 'cancelled' ? 'Tea is not ready' : null,
     cancelledByUserId: status === 'cancelled' ? 50 : null,
+    cancelledBy: null,
     assignments: [],
   } as CollectionRequestEntity;
 }
@@ -86,8 +91,8 @@ function makeHarness(options?: {
     .fn()
     .mockImplementation((value: CollectionRequestAssignmentEntity) => {
       const saved = {
-        id: 701,
         ...value,
+        id: 701,
         request: requestRows.find((request) => request.id === value.requestId),
       };
       assignmentRows.push(saved);

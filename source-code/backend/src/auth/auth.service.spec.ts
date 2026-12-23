@@ -316,6 +316,9 @@ describe('AuthService — shared mobile login for estate roles', () => {
     const { svc } = await ownerSetup('active', { name: 'New Owner' });
     const result = await svc.mobileLogin('0777000022', 'Owner-pass-1');
     expect(result.accessToken).toBe('owner-jwt');
+    if (!('user' in result)) {
+      throw new Error('Expected an estate-owner login result.');
+    }
     expect(result.user).toMatchObject({ id: '22', role: 'Estate Owner' });
   });
 
