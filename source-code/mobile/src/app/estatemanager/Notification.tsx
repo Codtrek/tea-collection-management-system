@@ -205,7 +205,7 @@ export default function Notifications() {
                   variant="caption"
                   style={styles.notificationDescription}
                 >
-                  3 new logs added to "Soil Health - Block A"
+                  3 new logs added to “Soil Health - Block A”
                 </AppText>
               </View>
             </View>
@@ -243,7 +243,7 @@ export default function Notifications() {
                   variant="caption"
                   style={styles.notificationDescription}
                 >
-                  Block B is at 85% completion for today's cycle.
+                  Block B is at 85% completion for today’s cycle.
                 </AppText>
               </View>
             </View>

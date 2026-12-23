@@ -12,6 +12,7 @@
  * Needs a LOCAL database with `migration:run`, `seed` and `seed:second-factory`, Redis, and
  * DATABASE_URL set explicitly (it refuses any other host). Run: `npm run test:e2e -- cross-factory`.
  */
+import { randomBytes } from 'crypto';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { Test } from '@nestjs/testing';
@@ -76,6 +77,7 @@ const fakeCloudinary = {
   uploadFile: (file: Express.Multer.File, folder: string) => {
     uploaded.push({ folder, mimetype: file.mimetype });
     return Promise.resolve({
+      secure_url: 'https://files.example.test/image/authenticated/x',
       public_id: `${folder}/3f2b8c1e-5d4a-4b6f-9a7e-1c2d3e4f5a6b`,
       format: file.mimetype === 'application/pdf' ? 'pdf' : 'png',
       resource_type: 'image',
@@ -511,9 +513,11 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       name: string,
       type: string,
     ) => {
+      // new bytes every time: the same bytes from another user are refused as a duplicate
+      const bytes = Buffer.concat([buf, randomBytes(16)]);
       const r = request(app.getHttpServer()).post('/uploads');
       if (token) void r.set('Authorization', `Bearer ${token}`);
-      return r.attach('file', buf, { filename: name, contentType: type });
+      return r.attach('file', bytes, { filename: name, contentType: type });
     };
 
     it('POST /uploads without a sign-in is 401', async () => {
@@ -532,9 +536,11 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         201,
       );
       expect(res.body).toEqual({
+        uploadedMediaId: expect.any(Number) as number,
         publicId: ID,
         format: 'png',
         resourceType: 'image',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
       });
       expect(uploaded.at(-1)).toEqual({
         folder: 'harboost/docs',

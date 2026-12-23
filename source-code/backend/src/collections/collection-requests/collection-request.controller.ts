@@ -52,13 +52,26 @@ export class CollectionRequestController {
   }
 
   @Put(':id')
-  async replace(@Param('id', ParseIntPipe) id: number, @Body() dto: CollectionRequestDto, @Req() req: Request) {
+  async replace(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CollectionRequestDto,
+    @Req() req: Request,
+  ) {
     const { userId, role } = await this.authenticate(req);
-    return this.collectionRequests.updatePending(id, { estateId: dto.estateId, notes: dto.notes ?? null }, userId, role);
+    return this.collectionRequests.updatePending(
+      id,
+      { estateId: dto.estateId, notes: dto.notes ?? null },
+      userId,
+      role,
+    );
   }
 
   @Patch(':id')
-  async patch(@Param('id', ParseIntPipe) id: number, @Body() dto: PatchCollectionRequestDto, @Req() req: Request) {
+  async patch(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: PatchCollectionRequestDto,
+    @Req() req: Request,
+  ) {
     const { userId, role } = await this.authenticate(req);
     return this.collectionRequests.updatePending(id, dto, userId, role);
   }

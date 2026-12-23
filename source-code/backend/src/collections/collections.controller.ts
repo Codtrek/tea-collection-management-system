@@ -149,7 +149,11 @@ export class CollectionsController {
     @Body() dto: RequestCorrectionDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicCorrectionRequest> {
-    return this.grading.requestCorrection(id, dto, await this.resolveActor(req));
+    return this.grading.requestCorrection(
+      id,
+      dto,
+      await this.resolveActor(req),
+    );
   }
 
   @ServiceChecked(
@@ -161,7 +165,11 @@ export class CollectionsController {
     @Body() dto: DecideCorrectionDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicCollection> {
-    const id = await this.grading.approveCorrection(requestId, dto, await this.resolveActor(req));
+    const id = await this.grading.approveCorrection(
+      requestId,
+      dto,
+      await this.resolveActor(req),
+    );
     return this.findOne(id);
   }
 
@@ -174,7 +182,11 @@ export class CollectionsController {
     @Body() dto: DecideCorrectionDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicCollection> {
-    const id = await this.grading.rejectCorrection(requestId, dto, await this.resolveActor(req));
+    const id = await this.grading.rejectCorrection(
+      requestId,
+      dto,
+      await this.resolveActor(req),
+    );
     return this.findOne(id);
   }
 
