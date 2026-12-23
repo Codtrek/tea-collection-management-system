@@ -209,6 +209,12 @@ That model is kept (your choice); it now has history.
   - Approval writes `pay_rates`.
   - A role-wide change moves the role rate once and gives each person on their own rate a new override.
   - A change for selected people gives each of them an override.
+- **One transaction (2026-12-23):**
+  - The re-check, the `pay_rates` rows, the status change and the audit entry are written together or not at all. A failure leaves no pay history and the change stays pending.
+  - The `pay_adjustments` row is locked first. A second decision on the same change (an approval or a rejection) waits, then gets 409 "already approved" / "already rejected".
+  - Two changes for the same person or role and date, approved at the same moment: the second is refused with a 409 (unique index).
+  - The `employees.*_rate` cache is refreshed after the commit.
+  - Check for rows left by the old behaviour: `database/checks/pay-change-orphans.sql` (read-only, counts only).
 - **Audit:** request, approval and rejection are all audited.
 - **Schema:** `pay_adjustments` + `pay_adjustment_lines` (old → new rates, hours basis, monthly change).
 
