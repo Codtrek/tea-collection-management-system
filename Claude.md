@@ -68,6 +68,8 @@ calls and paper records with a coordinated mobile + web system.
 - Merge only with an approving review, green CI, branch up to date with dev, and no changes requested.
 - Stacked PRs: before merging the upper PR, change its base to dev (`gh pr edit <n> --base dev`) and wait for CI. Never merge a PR whose base isn't dev.
 - Migrations: TypeORM, migration:generate --dryrun empty, up/down/up on a throwaway DB, and an Azure-copy test with a read-only check script (counts only) before merge.
+  - Create migrations with the TypeORM command so they get the real timestamp: `npm run migration:generate -- src/migrations/<Name>` (or `npx typeorm-ts-node-commonjs migration:create src/migrations/<Name>` for a data-only one). Never hand-number them, and never renumber one that is already in an open PR.
+  - Never edit a migration that has been applied on Azure; write a new one. (So old migrations may still mention `init.sql`.)
 - Migrations, seeds and e2e runs use local or throwaway databases only. Never Azure, never through a tunnel (a tunnel to Azure uses port 15432 only).
 - Never print or log .env values or secrets.
 - Break-glass (admin:recover) and platform scripts are run only by hand over SSH on the Azure VM. Never from CI, never in .env or pipeline variables.
@@ -1273,7 +1275,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
 
 dev runs `backend/src/migrations/*.ts` (`npm run migration:run`; config `src/data-source.ts`). The stack's hand-applied `database/migrations/*.sql` files are being converted PR by PR (`docs/specs/Stack-Merge-Addendum.md`).
 
-- **New schema work:** add a migration class numbered after the latest one. The migrations are the only schema (init.sql was removed on 2026-12-23), so a new database is `createdb` → `migration:run` → `seed`. Keep the entity exact: lengths, timestamptz, defaults, and CHECK / FK / UNIQUE / index **names**, which TypeORM matches by name. `migration:generate --dryrun` against a freshly migrated database must report no changes; the team's PR pipeline checks schema drift.
+- **New schema work:** create the migration with the TypeORM command (real timestamp, never hand-numbered; see Git rules). The migrations are the only schema (init.sql was removed on 2026-12-23), so a new database is `createdb` → `migration:run` → `seed`. Keep the entity exact: lengths, timestamptz, defaults, and CHECK / FK / UNIQUE / index **names**, which TypeORM matches by name. `migration:generate --dryrun` against a freshly migrated database must report no changes; the team's PR pipeline checks schema drift.
 - **Never run migrations or seeds against the hosted DB (Azure VM).** The team's pipeline does that.
 - **Local databases: port 5433 is shared.** 127.0.0.1:5433 can be an ssh tunnel to the hosted DB. Use `DATABASE_URL=postgresql://tea@localhost:5433/<db>?host=::1`. `npm run seed` refuses non-local URLs and non-local servers (`src/local-db-guard.ts`).
 - **A fresh local database:** `createdb` → `npm run migration:run` → `npm run seed`.

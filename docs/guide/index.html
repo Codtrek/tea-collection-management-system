@@ -672,7 +672,7 @@ void queryClient.invalidateQueries({ queryKey: ['estates'] })</code></pre>
   <h3>How the schema is built</h3>
   <ul>
     <li><code>backend/src/migrations/</code> holds TypeORM migration classes. <code>npm run migration:run</code> applies them in order: on a new, empty database it builds the whole schema; on an existing one it applies only the new ones. They are the only source of the schema.</li>
-    <li>To change the schema, add a new migration class numbered after the latest one, with an <code>up</code> and a <code>down</code>. Never edit one that has already run.</li>
+    <li>To change the schema, create a new migration with the TypeORM command: <code>npm run migration:generate -- src/migrations/&lt;Name&gt;</code> (or <code>migration:create</code> for a data-only one). It gets the real timestamp, so never number it by hand. It needs an <code>up</code> and a <code>down</code>. Never edit one that has already run.</li>
     <li><code>backend/src/seed.ts</code> fills a database with demo users, estates and deliveries. Run it on your local database only.</li>
   </ul>
   <div class="callout danger"><span class="tag">Careful</span><div><p>TypeORM is set to <code>synchronize: false</code>. Changing an entity class does not change the database. If you forget the SQL migration, the code will fail with "column does not exist".</p></div></div>
@@ -800,7 +800,7 @@ export class CollectionRecordEntity {
   <p>Say the factory wants a "driver note" on every delivery. Every layer you met in this guide takes part. Do the steps in this order and build or test after each.</p>
   <ol class="journey">
     <li><div class="body"><div class="what"><span class="lane db">Database</span>Add the column</div>
-      <p>Add a migration class in <code>backend/src/migrations/</code>, numbered after the latest one. Its <code>up</code> adds <code>driver_note text</code> to <code>tea_collection_records</code> and its <code>down</code> drops it. Run <code>npm run migration:run</code> on your local database.</p></div></li>
+      <p>Create an empty migration with <code>npx typeorm-ts-node-commonjs migration:create src/migrations/AddDriverNote</code> (TypeORM stamps it with the real timestamp; don’t number it by hand). Its <code>up</code> adds <code>driver_note text</code> to <code>tea_collection_records</code> and its <code>down</code> drops it. Run <code>npm run migration:run</code> on your local database.</p></div></li>
     <li><div class="body"><div class="what"><span class="lane be">API</span>Entity</div>
       <p>Add <code>@Column({ name: 'driver_note', type: 'text', nullable: true }) driverNote: string | null</code> to the entity.</p></div></li>
     <li><div class="body"><div class="what"><span class="lane be">API</span>Map, DTO and service</div>

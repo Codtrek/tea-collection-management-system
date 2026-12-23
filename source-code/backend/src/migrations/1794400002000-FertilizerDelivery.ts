@@ -19,7 +19,7 @@ export class FertilizerDelivery1794400002000 implements MigrationInterface {
 -- Targeted migration (NOT a reset). Apply AFTER 2026-10-22-route-schedule.sql:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \\
 --     -f source-code/database/migrations/2026-10-22-fertilizer-delivery.sql
--- A fresh database gets the same end state from the migrations (init.sql was removed 2026-12-23).
+-- init.sql carries the same end state for fresh databases.
 -- Idempotent (IF NOT EXISTS / ON CONFLICT / guarded updates), one transaction.
 -- ════════════════════════════════════════════════════════════════
 

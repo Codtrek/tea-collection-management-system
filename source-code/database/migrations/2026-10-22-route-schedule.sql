@@ -5,7 +5,7 @@
 -- Targeted migration (NOT a reset). Hand-applied against the dev schema, e.g.
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
 --     -f source-code/database/migrations/2026-10-22-route-schedule.sql
--- A fresh database gets the same end state from the migrations (init.sql was removed 2026-12-23).
+-- init.sql carries the same end state for fresh databases.
 -- Idempotent (IF NOT EXISTS / ON CONFLICT DO NOTHING), one transaction.
 -- ════════════════════════════════════════════════════════════════
 

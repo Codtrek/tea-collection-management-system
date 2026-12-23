@@ -22,7 +22,7 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
  *   no amount is read, recalculated or changed.
  * - `role_permissions`: the new `routes` key (Administrator and Manager approve, Officer view).
  *
- * (init.sql, which mirrored this change, was removed on 2026-12-23.)
+ * init.sql carries the same change at its end.
  */
 export class RoutesManagement1794400038000 implements MigrationInterface {
   name = 'RoutesManagement1794400038000';
