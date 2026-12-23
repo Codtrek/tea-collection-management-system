@@ -225,9 +225,10 @@ export class PayAdjustmentService {
       'approve pay changes',
       'payRates',
     );
-    // One transaction: the re-check, pay history, the status, the preparer's inbox item and the
-    // audit entry are written together or not at all. The row lock makes a second decision on the same change (another
-    // approval, or a rejection) wait for this one, then find it is no longer pending.
+    // One transaction: the re-check, pay history, the status and the preparer's inbox item are
+    // written together or not at all. The audit entry is best-effort (its own savepoint): if it
+    // fails, the decision still commits (#160). The row lock makes a second decision on the same
+    // change (another approval, or a rejection) wait for this one, then find it is no longer pending.
     const changed = await this.adjustments.manager.transaction(async (m) => {
       const repo = m.getRepository(PayAdjustmentEntity);
       // FOR UPDATE can't lock through the lines join, so lock the row first, then load it

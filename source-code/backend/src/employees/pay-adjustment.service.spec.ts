@@ -398,18 +398,27 @@ describe('PayAdjustmentService', () => {
     );
   });
 
-  it('an approval that fails after the inbox item is written leaves no inbox item (and no pay history)', async () => {
+  it('an approval whose inbox write fails leaves no decision, no pay history and no inbox item', async () => {
     const h = build();
     const adj = await h.service.prepare(raise, manager, NOW);
     const other: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
-    // the audit entry is the last write in the transaction, after the decision and the inbox item
-    h.audit.record.mockRejectedValueOnce(new Error('connection lost'));
+    // The inbox item is written in saveDecision, after pay history and the status. The audit
+    // entry is best-effort and never fails the decision (AuditService swallows its own failure;
+    // proven in audit.service.spec.ts), so it is not the failure point here.
+    jest
+      .spyOn(h.world.notifications, 'save')
+      .mockRejectedValueOnce(new Error('connection lost'));
     await expect(
       h.service.decide(adj.id, 'approve', undefined, other, NOW),
     ).rejects.toThrow('connection lost');
     expect((await h.service.list(admin))[0].status).toBe('pending');
     expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toEqual([]);
     expect(h.world.notifications.rows).toEqual([]);
+    const calls = h.audit.record.mock.calls as Array<
+      [unknown, { action: string }]
+    >;
+    const actions = calls.map((c) => c[1].action);
+    expect(actions).not.toContain('Approved pay change');
   });
 
   it('two approvals at the same time: one wins, the other is told it is already approved', async () => {
