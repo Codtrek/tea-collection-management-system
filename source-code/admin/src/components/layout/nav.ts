@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   Leaf,
   Radar,
+  Waypoints,
   Sprout,
   ClipboardList,
   Wallet,
@@ -49,6 +50,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Tea Leaf Collection', to: '/collections', icon: Leaf, module: 'collection' },
       // Agent Dispatch (COL-05) — its own page, gated by the data-driven `dispatch` module
       { label: 'Agent Dispatch', to: '/collections/dispatch', icon: Radar, module: 'dispatch' },
+      // Collection routes (Routes-Addendum): the factory's own routes, stops and primary agents
+      { label: 'Routes', to: '/routes', icon: Waypoints, module: 'routes' },
       { label: 'Fertilizer Inventory', to: '/fertilizer', icon: Sprout, module: 'fertilizer' },
       { label: 'Fertilizer Requests', to: '/fertilizer/requests', icon: ClipboardList, module: 'fertilizer' },
       { label: 'Item Prices', to: '/fertilizer/prices', icon: Tags, module: 'itemPrices' },

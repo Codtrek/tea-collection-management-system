@@ -29,6 +29,9 @@ import { HowMeasuredPage } from './features/performance/HowMeasuredPage'
 import { CollectionListPage } from './features/collections/CollectionListPage'
 import { CollectionExceptionEntryPage } from './features/collections/CollectionExceptionEntryPage'
 import { DispatchBoardPage } from './features/dispatch/DispatchBoardPage'
+import { RoutesListPage } from './features/routes/RoutesListPage'
+import { RouteEditorPage } from './features/routes/RouteEditorPage'
+import { RouteDetailPage } from './features/routes/RouteDetailPage'
 import { CollectionDetailPage } from './features/collections/CollectionDetailPage'
 import { CollectionEditPage } from './features/collections/CollectionEditPage'
 import { FertilizerStockListPage } from './features/fertilizer/FertilizerStockListPage'
@@ -81,6 +84,11 @@ export const router = createBrowserRouter([
       { path: 'collections/new', element: <AccessGuard module={'collection'}><CollectionExceptionEntryPage /></AccessGuard> },
       // Agent Dispatch (COL-05) — static path, before collections/:id
       { path: 'collections/dispatch', element: <AccessGuard module={'dispatch'}><DispatchBoardPage /></AccessGuard> },
+      // Collection routes (Routes-Addendum): /routes/:id is also what the audit log links to
+      { path: 'routes', element: <AccessGuard module={'routes'}><RoutesListPage /></AccessGuard> },
+      { path: 'routes/new', element: <AccessGuard module={'routes'} level="edit"><RouteEditorPage /></AccessGuard> },
+      { path: 'routes/:id', element: <AccessGuard module={'routes'}><RouteDetailPage /></AccessGuard> },
+      { path: 'routes/:id/edit', element: <AccessGuard module={'routes'} level="edit"><RouteEditorPage /></AccessGuard> },
       { path: 'collections/:id', element: <AccessGuard module={'collection'}><CollectionDetailPage /></AccessGuard> },
       { path: 'collections/:id/edit', element: <AccessGuard module={'collection'}><CollectionEditPage /></AccessGuard> },
 

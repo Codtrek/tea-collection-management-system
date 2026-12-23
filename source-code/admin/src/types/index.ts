@@ -22,6 +22,7 @@ export type ModuleKey =
   | 'itemPrices'
   | 'payRates'
   | 'dispatch'
+  | 'routes'
   | 'grading'
   | 'gradingApproval'
   | 'fertilizerApproval'
