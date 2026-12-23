@@ -34,9 +34,9 @@ import {
   RequestFilter,
 } from '@/components/ui/demo-teacollector-requestfilter';
 import { colors } from '@/theme/colors';
+import { isBackendCollectionStop } from './collection-request-source';
 import {
   acceptAgentCollectionRequest,
-  cancelAgentCollectionRequest,
   collectAgentCollectionRequest,
   getAgentCollectionRequests,
   rejectAgentCollectionRequest,
@@ -66,6 +66,20 @@ const formatDecisionTime = (value?: string) => {
   return Number.isNaN(date.getTime())
     ? "—"
     : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+};
+
+const formatDecisionDateTime = (value?: string) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleString([], {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
 };
 
 const TITLES: Record<string, any> = {
@@ -117,6 +131,7 @@ type CollectionStop = {
   dist?: number;
   status: string;
   acceptedAt?: string;
+  rejectedAt?: string;
   reason?: string;
   requestDate?: string;
   requestReason?: string;
@@ -304,7 +319,9 @@ export default function TeaCollectorMobile() {
             acceptedAt: request.acceptedAt
               ? formatDecisionTime(request.acceptedAt)
               : undefined,
-            rejectedAt: request.rejectedAt,
+            rejectedAt: request.rejectedAt
+              ? formatDecisionDateTime(request.rejectedAt)
+              : undefined,
             cancelledAt: request.cancelledAt
               ? formatDecisionTime(request.cancelledAt)
               : undefined,
@@ -504,7 +521,7 @@ export default function TeaCollectorMobile() {
       return;
     }
     
-    if (activeStop.backendRequestId) {
+    if (isBackendCollectionStop(activeStop)) {
       if (requestActionBusy) return;
       setRequestActionBusy(true);
       const requestId = activeStop.backendRequestId;
@@ -557,7 +574,7 @@ export default function TeaCollectorMobile() {
       return;
     }
 
-    if (activeStop.backendRequestId) {
+    if (isBackendCollectionStop(activeStop)) {
       if (requestActionBusy) return;
       setRequestActionBusy(true);
       const requestId = activeStop.backendRequestId;
@@ -658,46 +675,6 @@ export default function TeaCollectorMobile() {
   const confirmCancelPickup = (reason: string, note: string) => {
     if (!activeStop) {
       console.warn("No active stop to cancel");
-      return;
-    }
-
-    if (activeStop.backendRequestId) {
-      if (requestActionBusy) return;
-      const requestId = activeStop.backendRequestId;
-      const cancellationReason = `${reason}${note.trim() ? ` — ${note.trim()}` : ''}`;
-      setRequestActionBusy(true);
-      void cancelAgentCollectionRequest(requestId, cancellationReason)
-        .then((result) => {
-          setLiveStops((previousStops) =>
-            previousStops.map((stop) =>
-              stop.backendRequestId === requestId
-                ? {
-                    ...stop,
-                    status: 'cancelled',
-                    cancelledAt: formatDecisionTime(result.cancelledAt),
-                    reason: result.cancellationReason ?? cancellationReason,
-                  }
-                : stop,
-            ),
-          );
-          setPickupCancellationNotifications((previousNotifications) => [
-            createPickupCancellationNotification(activeStop, reason, note),
-            ...previousNotifications,
-          ]);
-          setSheet(null);
-          setLiveRequestsError(null);
-          setLiveRequestsAttempt((attempt) => attempt + 1);
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        })
-        .catch((error: unknown) => {
-          const message = getErrorMessages(
-            error,
-            'Could not cancel this collection request.',
-          ).join('\n');
-          setLiveRequestsError(message);
-          Alert.alert('Could not cancel pickup', message);
-        })
-        .finally(() => setRequestActionBusy(false));
       return;
     }
 
@@ -1130,7 +1107,18 @@ export default function TeaCollectorMobile() {
           requestLabel="fertilizer request"
           confirmationMessage="This fertilizer request will be declined and the estate owner will be notified."
         />
-        <ArrivedSheet open={sheet === "arrived"} stop={activeStop} onClose={() => setSheet(null)} onStartCollection={startCollection} onCall={handleCall} onCancelPickup={() => setSheet("cancelPickup")} />
+        <ArrivedSheet
+          open={sheet === "arrived"}
+          stop={activeStop}
+          onClose={() => setSheet(null)}
+          onStartCollection={startCollection}
+          onCall={handleCall}
+          onCancelPickup={() =>
+            setSheet(
+              isBackendCollectionStop(activeStop) ? "decline" : "cancelPickup",
+            )
+          }
+        />
         <CancelPickupSheet
           open={sheet === "cancelPickup"}
           busy={requestActionBusy}

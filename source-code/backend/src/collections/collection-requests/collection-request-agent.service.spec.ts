@@ -433,6 +433,117 @@ describe('CollectionRequestAgentService', () => {
     expect(h.audit.record).toHaveBeenCalled();
   });
 
+  it('rejects an accepted assignment and reopens the request without cancellation data', async () => {
+    const request = makeRequest(101, 5, 'accepted');
+    const h = makeHarness({ requestRows: [request] });
+    const assignment = {
+      id: 701,
+      requestId: 101,
+      agentId: agent.agentId,
+      status: 'accepted',
+      acceptedAt: NOW,
+      rejectedAt: null,
+      rejectionReason: null,
+      cancelledAt: null,
+      cancellationReason: null,
+    };
+    h.assignmentFindOne.mockResolvedValueOnce(assignment);
+
+    await expect(
+      h.service.reject(80, 101, 'Road blocked', NOW),
+    ).resolves.toMatchObject({
+      requestId: 101,
+      assignmentId: 701,
+      requestStatus: 'open',
+      assignmentStatus: 'rejected',
+      rejectedAt: NOW.toISOString(),
+      rejectionReason: 'Road blocked',
+    });
+
+    expect(h.requestFindOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 101 },
+        lock: { mode: 'pessimistic_write' },
+      }),
+    );
+    expect(h.assignmentFindOne).toHaveBeenCalledWith({
+      where: { requestId: 101, agentId: agent.agentId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    expect(h.assignmentSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'rejected',
+        acceptedAt: null,
+        rejectedAt: NOW,
+        rejectionReason: 'Road blocked',
+      }),
+    );
+    expect(request).toMatchObject({
+      status: 'open',
+      cancelledAt: null,
+      cancellationReason: null,
+      cancelledByUserId: null,
+    });
+    expect(h.requestSave).toHaveBeenCalledWith(request);
+    expect(h.audit.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'Rejected collection request',
+        details: 'Road blocked',
+      }),
+    );
+
+    await expect(h.service.listForAgent(80, NOW)).resolves.toEqual([
+      expect.objectContaining({
+        requestId: 101,
+        status: 'rejected',
+        rejectionReason: 'Road blocked',
+        rejectedAt: NOW.toISOString(),
+      }),
+    ]);
+  });
+
+  it('allows another eligible collector to see a request rejected after acceptance', async () => {
+    const request = makeRequest(101, 5, 'accepted');
+    const h = makeHarness({ requestRows: [request] });
+    h.assignmentFindOne.mockResolvedValueOnce({
+      id: 701,
+      requestId: 101,
+      agentId: agent.agentId,
+      status: 'accepted',
+      acceptedAt: NOW,
+    });
+
+    await h.service.reject(80, 101, 'Road blocked', NOW);
+
+    const otherAgent = { ...agent, agentId: 9, userId: 90 };
+    h.agents.me.mockResolvedValue(otherAgent);
+    h.routeResolver.getAgentsForRoutes.mockResolvedValue(
+      new Map([
+        [5, { agentId: otherAgent.agentId }],
+        [6, { agentId: otherAgent.agentId }],
+      ]),
+    );
+
+    await expect(h.service.listPending(90, NOW)).resolves.toEqual([
+      expect.objectContaining({ requestId: 101, status: 'pending' }),
+    ]);
+  });
+
+  it('requires an accepted assignment belonging to the rejecting collector', async () => {
+    const request = makeRequest(101, 5, 'accepted');
+    const h = makeHarness({ requestRows: [request] });
+    h.assignmentFindOne.mockResolvedValueOnce(null);
+
+    await expect(
+      h.service.reject(80, 101, 'Road blocked', NOW),
+    ).rejects.toThrow('This collection request is not assigned to you.');
+
+    expect(request.status).toBe('accepted');
+    expect(h.assignmentSave).not.toHaveBeenCalled();
+    expect(h.requestSave).not.toHaveBeenCalled();
+  });
+
   it('requires a non-blank rejection reason', async () => {
     const h = makeHarness();
     await expect(h.service.reject(80, 101, '   ', NOW)).rejects.toThrow(
@@ -542,58 +653,6 @@ describe('CollectionRequestAgentService', () => {
       }),
     );
     expect(h.audit.record).toHaveBeenCalled();
-  });
-
-  it('cancels an accepted request and persists the required reason', async () => {
-    const request = makeRequest(101, 5, 'accepted');
-    const h = makeHarness({ requestRows: [request] });
-    const assignment = {
-      id: 701,
-      requestId: 101,
-      agentId: agent.agentId,
-      status: 'accepted',
-      acceptedAt: NOW,
-      cancelledAt: null,
-      cancellationReason: null,
-    };
-    h.assignmentFindOne.mockResolvedValue(assignment);
-
-    await expect(
-      h.service.cancel(80, 101, 'Road blocked', NOW),
-    ).resolves.toEqual({
-      requestId: 101,
-      assignmentId: 701,
-      requestStatus: 'cancelled',
-      assignmentStatus: 'cancelled',
-      cancelledAt: NOW.toISOString(),
-      cancellationReason: 'Road blocked',
-    });
-
-    expect(h.assignmentSave).toHaveBeenCalledWith(
-      expect.objectContaining({
-        status: 'cancelled',
-        cancelledAt: NOW,
-        cancellationReason: 'Road blocked',
-      }),
-    );
-    expect(request).toMatchObject({
-      status: 'cancelled',
-      cancelledAt: NOW,
-      cancellationReason: 'Road blocked',
-      cancelledByUserId: 80,
-    });
-    expect(h.requestSave).toHaveBeenCalledWith(request);
-    expect(h.audit.record).toHaveBeenCalled();
-  });
-
-  it('requires a non-blank cancellation reason', async () => {
-    const h = makeHarness();
-
-    await expect(h.service.cancel(80, 101, '   ', NOW)).rejects.toThrow(
-      'A cancellation reason is required.',
-    );
-
-    expect(h.requestFindOne).not.toHaveBeenCalled();
   });
 
   it('rejects invalid collection data before opening a transaction', async () => {

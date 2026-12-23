@@ -19,7 +19,6 @@ export function getAgentRouteAssignments(): Promise<AgentRouteAssignments> {
     "/dispatch/me/route-assignment",
   );
 }
-
 export interface AgentCollectionRequest {
   id: number;
   requestId: number;
@@ -80,15 +79,6 @@ export interface AgentCollectionResult {
   collectedWeightKg: string;
 }
 
-export interface AgentCollectionCancellation {
-  requestId: number;
-  assignmentId: number;
-  requestStatus: "cancelled";
-  assignmentStatus: "cancelled";
-  cancelledAt: string;
-  cancellationReason: string | null;
-}
-
 const COLLECTION_REQUESTS_ENDPOINT = "/dispatch/me/collection-requests";
 
 export function getAgentCollectionRequests(): Promise<AgentCollectionRequest[]> {
@@ -128,19 +118,6 @@ export function collectAgentCollectionRequest(
     {
       method: "POST",
       body: JSON.stringify(capture),
-    },
-  );
-}
-
-export function cancelAgentCollectionRequest(
-  requestId: number,
-  reason: string,
-): Promise<AgentCollectionCancellation> {
-  return agentApiRequest<AgentCollectionCancellation>(
-    `${COLLECTION_REQUESTS_ENDPOINT}/${requestId}/cancel`,
-    {
-      method: "POST",
-      body: JSON.stringify({ reason }),
     },
   );
 }

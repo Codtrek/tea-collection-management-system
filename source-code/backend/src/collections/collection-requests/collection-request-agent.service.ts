@@ -349,32 +349,81 @@ export class CollectionRequestAgentService {
     if (!rejectionReason) {
       throw new BadRequestException('A rejection reason is required.');
     }
+    if (rejectionReason.length > 1000) {
+      throw new BadRequestException(
+        'The rejection reason must be 1000 characters or fewer.',
+      );
+    }
 
     const agent = await this.agents.me(userId);
     const assignment = await this.requests.manager.transaction(
       async (manager) => {
         const request = await this.lockRequest(manager, requestId);
-        this.assertOpen(request);
-        await this.assertResponsibleAgent(request, agent, now);
-        await this.assertNoPriorRejectionOrActiveAssignment(
-          manager,
-          requestId,
-          agent.agentId,
-        );
-
         const assignmentRepository = manager.getRepository(
           CollectionRequestAssignmentEntity,
         );
-        return assignmentRepository.save(
-          assignmentRepository.create({
-            requestId,
-            agentId: agent.agentId,
-            status: 'rejected',
-            acceptedAt: null,
-            rejectedAt: now,
-            rejectionReason,
-          }),
+        const requestRepository = manager.getRepository(
+          CollectionRequestEntity,
         );
+
+        if (
+          request.factoryId !== agent.factoryId ||
+          request.estate.status !== 'active'
+        ) {
+          throw new NotFoundException('Collection request not found.');
+        }
+
+        if (request.status === 'open') {
+          await this.assertResponsibleAgent(request, agent, now);
+          await this.assertNoPriorRejectionOrActiveAssignment(
+            manager,
+            requestId,
+            agent.agentId,
+          );
+
+          return assignmentRepository.save(
+            assignmentRepository.create({
+              requestId,
+              agentId: agent.agentId,
+              status: 'rejected',
+              acceptedAt: null,
+              rejectedAt: now,
+              rejectionReason,
+            }),
+          );
+        }
+
+        if (request.status !== 'accepted') {
+          throw new ConflictException(
+            'Only a pending or accepted collection request can be rejected.',
+          );
+        }
+
+        const acceptedAssignment = await assignmentRepository.findOne({
+          where: { requestId, agentId: agent.agentId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!acceptedAssignment) {
+          throw new NotFoundException(
+            'This collection request is not assigned to you.',
+          );
+        }
+        if (acceptedAssignment.status !== 'accepted') {
+          throw new ConflictException(
+            'Only your accepted collection request can be rejected.',
+          );
+        }
+
+        acceptedAssignment.status = 'rejected';
+        acceptedAssignment.acceptedAt = null;
+        acceptedAssignment.rejectedAt = now;
+        acceptedAssignment.rejectionReason = rejectionReason;
+        const savedAssignment =
+          await assignmentRepository.save(acceptedAssignment);
+
+        request.status = 'open';
+        await requestRepository.save(request);
+        return savedAssignment;
       },
     );
 
@@ -384,6 +433,7 @@ export class CollectionRequestAgentService {
         action: 'Rejected collection request',
         module: 'Collection',
         record: String(requestId),
+        details: rejectionReason,
       },
     );
 
@@ -506,90 +556,6 @@ export class CollectionRequestAgentService {
       collectedAt:
         result.assignment.collectedAt?.toISOString() ?? now.toISOString(),
       collectedWeightKg: result.assignment.collectedWeightKg,
-    };
-  }
-
-  async cancel(
-    userId: number,
-    requestId: number,
-    reason: string,
-    now: Date = new Date(),
-  ) {
-    if (typeof reason !== 'string' || !reason.trim()) {
-      throw new BadRequestException('A cancellation reason is required.');
-    }
-    const cancellationReason = reason.trim();
-    if (cancellationReason.length > 1000) {
-      throw new BadRequestException(
-        'The cancellation reason must be 1000 characters or fewer.',
-      );
-    }
-
-    const agent = await this.agents.me(userId);
-    const result = await this.requests.manager.transaction(async (manager) => {
-      const request = await this.lockRequest(manager, requestId);
-      if (
-        request.factoryId !== agent.factoryId ||
-        request.estate.status !== 'active'
-      ) {
-        throw new NotFoundException('Collection request not found.');
-      }
-
-      const assignments = manager.getRepository(
-        CollectionRequestAssignmentEntity,
-      );
-      const assignment = await assignments.findOne({
-        where: { requestId, agentId: agent.agentId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!assignment) {
-        throw new NotFoundException(
-          'This collection request is not assigned to you.',
-        );
-      }
-      if (request.status === 'cancelled' && assignment.status === 'cancelled') {
-        return { assignment, alreadyCancelled: true };
-      }
-      if (request.status !== 'accepted' || assignment.status !== 'accepted') {
-        throw new ConflictException(
-          'Only an accepted collection request can be cancelled.',
-        );
-      }
-
-      assignment.status = 'cancelled';
-      assignment.cancelledAt = now;
-      assignment.cancellationReason = cancellationReason;
-      const savedAssignment = await assignments.save(assignment);
-
-      request.status = 'cancelled';
-      request.cancelledAt = now;
-      request.cancellationReason = cancellationReason;
-      request.cancelledByUserId = userId;
-      await manager.getRepository(CollectionRequestEntity).save(request);
-
-      return { assignment: savedAssignment, alreadyCancelled: false };
-    });
-
-    if (!result.alreadyCancelled) {
-      await this.audit.record(
-        { name: agent.name, role: 'Officer', sub: userId },
-        {
-          action: 'Cancelled accepted collection request',
-          module: 'Collection',
-          record: String(requestId),
-          details: cancellationReason,
-        },
-      );
-    }
-
-    return {
-      requestId,
-      assignmentId: result.assignment.id,
-      requestStatus: 'cancelled' as const,
-      assignmentStatus: 'cancelled' as const,
-      cancelledAt:
-        result.assignment.cancelledAt?.toISOString() ?? now.toISOString(),
-      cancellationReason: result.assignment.cancellationReason,
     };
   }
 
