@@ -61,6 +61,17 @@ calls and paper records with a coordinated mobile + web system.
 - **i18n**: English, Sinhala, Tamil (react-i18next) — mobile only; the web portal ships
   English-only in v1 (see `source-code/admin/AGENTS.md`)
 
+## Git rules
+
+- New branch from up-to-date dev. Commit locally; ask before every push (a normal push for a branch whose push I already approved is fine; always ask before a force push or anything touching a migration).
+- PRs open as draft → CI green → ready → review from Sandaru-Ruwaneka. Never approve or merge yourself.
+- Merge only with an approving review, green CI, branch up to date with dev, and no changes requested.
+- Stacked PRs: before merging the upper PR, change its base to dev (`gh pr edit <n> --base dev`) and wait for CI. Never merge a PR whose base isn't dev.
+- Migrations: TypeORM, migration:generate --dryrun empty, up/down/up on a throwaway DB, and an Azure-copy test with a read-only check script (counts only) before merge.
+- Migrations, seeds and e2e runs use local or throwaway databases only. Never Azure, never through a tunnel (a tunnel to Azure uses port 15432 only).
+- Never print or log .env values or secrets.
+- Break-glass (admin:recover) and platform scripts are run only by hand over SSH on the Azure VM. Never from CI, never in .env or pipeline variables.
+
 ## User roles (system logins)
 
 Only roles that create, approve, or consume workflow data get accounts:
@@ -1253,6 +1264,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
   - Blocks: below the minimum blocks; an unset minimum shows "No minimum set — not checked"; a decrease needs the written-agreement checkbox.
   - Approval: Administrator only, via HighStakesConfirmFlow. Nobody approves their own change or one that includes them (NIC).
   - Re-checked at approval; written to pay_rates only then; audited.
+  - **2026-12-23 (`fix/pay-change-transaction`):** `decide()` is one transaction that locks the pay_adjustments row first. The re-check, pay_rates, status and audit commit together. `AuditService.record(actor, input, manager?)` writes inside the caller's transaction in savepoints, so it's still best-effort. The rate cache is refreshed after the commit. Leftover check: `database/checks/pay-change-orphans.sql`. The spec's fakes store copies and roll back, so a failed save really leaves nothing.
 - **Migrations** (local `tea_dev` only, mirrored in `init.sql`): `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`.
 
 ## Schema changes are TypeORM migrations now (2026-11-16, stack merge into dev)
@@ -1634,6 +1646,24 @@ Specs: `docs/specs/Users-Roles-Addendum.md` §4b, `Administration-Addendum.md` �
 - **Agent sessions:** `checkAgentSession` also refuses `now − iat > agentSessionDays` (`sessionTooOld`), so shortening is immediate for existing tokens (counted from issue/last renewal); lengthening applies at each token's next daily renewal. The strategy puts `sessionDays` on the principal for the renewal interceptor.
 - **`PUT /admin/settings` is validated** (`admin/settings-schema.ts`): writable keys only, patch-merge, range checks, all-or-nothing, one audit row per changed key with before/after. `sessionTimeout` and `passwordPolicy` are retired (rows kept, hidden, refused). Adding a setting to the page = add it to `WRITABLE_SETTING_KEYS` + `FIELD_CHECKS` first, or the save 400s.
 - **Migration order:** 39000 is independent of #150's 38000. TypeORM **1.1.0**'s out-of-order check is commented out (`MigrationExecutor.js:158`), so both orders were run on throwaway DBs (37→38→39 and 37→39→38; revert undoes the last *executed*), plus 39000 up/down/up with the drift check.
+
+## System Settings Part 2, PR 2: advance issuing limits (2026-12-22, `feat/advance-limits`, stacked on #153, no migration)
+
+Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §4.8, `Administration-Addendum.md` §2.
+- **One pure module:** `backend/src/advances/advance-limits.ts`.
+  - `salaryAdvanceLimit` checks: Active only → one open advance → cap = min(`payroll.advanceMaxAmount`, floor(`advanceMaxPctOfGross`% × last processed gross)).
+  - `estateAdvanceLimit` checks: active → one open advance per estate → `estateAdvances.maxAmount`.
+  - `estateSelfIssueCheck` matches the same login or the same NIC (`normalizeNic`).
+  - The figures are **placeholders** (50,000 / 50% / 100,000). The one-open and Active rules are fixed, not settings.
+- **Where they run:**
+  - Salary rules: `requestAdvance` **and** `decideAdvance` approve (excluding the advance itself); `GET /employees/:id/advance-limit?amount=` (edit, like the request); `AdvanceDetail.limitCheck` (Pending only, and only for a viewer with approve on `advances` — `AdvanceViewService` reads `role_permissions`).
+  - Estate rules: `issueAdvance` (self-issue 403 first, then limits 409); `GET /estates/:id/advance-limit?amount=` (edit, like issuing) returns `{limit, selfIssue}`; `advance-context` stays view-level and unchanged (the detail page uses it). `resolveActor` there now carries `nic`.
+  - **A limit read needs the same permission as its write** — pinned in `auth/permissions.coverage.spec.ts` (view-only → 403).
+  - **The portal never works out a limit.** It shows `limitText` or `refusal.message` and disables the button.
+- **Errors:** 409 `{code:'ADVANCE_LIMIT', rule, limitRs, message}`; 403 `{code:'SELF_ISSUE'}`. Money is written "Rs. 32,500" (`rs()`).
+- **Existing advances:** Approved or recovering advances are never re-checked; they only count as "the open advance" for a new request. Pending salary requests (pre-release ones too) are checked again at approval. Before-merge read-only count: `database/checks/advance-limits-pending.sql`.
+- **Settings:** `estateAdvances` is now in `WRITABLE_SETTING_KEYS`, but only `maxAmount` may change (other fields only unchanged). `getSettings` fills in the effective advance figures (`readPayrollSettings`, `readEstateAdvanceSettings`), so the page never invents defaults.
+- **Test fakes:** the employees spec `FakeRepository.find` now honours plain-equality `where`. Old tests that seeded two open advances, or approved without seeding the employee, had to change.
 
 ## System Settings Part 2, PR 3: portal inbox (2026-12-23, `feat/portal-inbox`, migration 1794400040000; `docs/specs/Administration-Addendum.md` §11)
 

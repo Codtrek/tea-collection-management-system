@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api'
+import type { AdvanceLimitVerdict } from '@/features/advances/advance-limit'
 import type { PaginatedResult } from '@/features/estates/types'
 import type {
   AgentFertilizerRow,
@@ -200,6 +201,12 @@ export function getAdvance(id: string): Promise<AdvanceDetail> {
 /** An employee's advances + outstanding balance — the same calculation payroll uses. */
 export function getEmployeeAdvances(employeeId: string): Promise<EmployeeAdvances> {
   return apiFetch<EmployeeAdvances>(`/employees/${employeeId}/advances`)
+}
+
+/** The server's limit for a new request (Active only, one open advance, the cap). */
+export function getAdvanceLimit(employeeId: string, amount?: number): Promise<AdvanceLimitVerdict> {
+  const q = amount && amount > 0 ? `?amount=${amount}` : ''
+  return apiFetch<AdvanceLimitVerdict>(`/employees/${employeeId}/advance-limit${q}`)
 }
 
 export function requestAdvance(input: RequestAdvanceInput): Promise<Advance> {

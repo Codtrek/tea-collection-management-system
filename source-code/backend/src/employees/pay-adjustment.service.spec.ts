@@ -6,7 +6,7 @@ import {
 import type { Repository } from 'typeorm';
 import type { PermissionLevel } from '../admin/admin-map';
 import type { AuditService } from '../audit/audit.service';
-import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
+import { inboxWorld } from '../inbox/testing/inbox-fakes';
 import type { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import type { PayAdjustmentDto } from './dto/pay-adjustment.dto';
 import type { EmployeeAttendanceEntity } from './employee-attendance.entity';
@@ -107,18 +107,35 @@ function build() {
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const refreshCache = jest.fn().mockResolvedValue(undefined);
   let seq = 0;
+  /** Set to make the save that marks a change approved fail, as a lost connection would. */
+  const faults = { approvedSave: false };
+  // Like a database: rows are stored and read back as copies, so a change made to an object
+  // in memory is not "saved" until save() succeeds.
+  const clone = <T>(x: T): T => structuredClone(x);
   const adjustmentRepo = {
     create: (p: Partial<PayAdjustmentEntity>) => ({ ...p }),
     save: (a: PayAdjustmentEntity) => {
+      if (faults.approvedSave && a.status === 'approved') {
+        return Promise.reject(new Error('connection lost'));
+      }
       a.id ??= ++seq;
       const i = adjustments.findIndex((x) => x.id === a.id);
-      if (i >= 0) adjustments[i] = a;
-      else adjustments.push(a);
+      if (i >= 0) adjustments[i] = clone(a);
+      else adjustments.push(clone(a));
       return Promise.resolve(a);
     },
-    findOne: ({ where }: { where: { id: number } }) =>
-      Promise.resolve(adjustments.find((a) => a.id === where.id) ?? null),
-    find: () => Promise.resolve([...adjustments]),
+    findOne: ({ where }: { where: { id: number } }) => {
+      const a = adjustments.find((x) => x.id === where.id);
+      return Promise.resolve(a ? clone(a) : null);
+    },
+    find: () => Promise.resolve(adjustments.map(clone)),
+  };
+  const rateRepo = {
+    create: (p: Partial<PayRateEntity>) => ({ ...p }),
+    save: (rows: PayRateEntity[]) => {
+      rows.forEach((r) => rates.push({ ...r, id: rates.length + 1 }));
+      return Promise.resolve(rows);
+    },
   };
   // the Manager (who prepares) and both Administrators, in factory 1
   const world = inboxWorld({
@@ -128,16 +145,47 @@ function build() {
       { id: 9, role: 'factory_admin', factoryId: 1 },
     ],
   });
-  attachTx([[PayAdjustmentEntity, adjustmentRepo], ...world.entries]);
+  // A transaction: rolls pay_adjustments, pay_rates and the inbox (notifications) back if the
+  // callback throws, and runs one at a time
+  // (what the row lock on pay_adjustments does for two decisions on the same change).
+  const repos: Record<string, unknown> = {
+    PayAdjustmentEntity: adjustmentRepo,
+    PayRateEntity: rateRepo,
+  };
+  for (const [entity, repo] of world.entries) {
+    repos[(entity as { name: string }).name] = repo;
+  }
+  const em = { getRepository: (e: { name: string }) => repos[e.name] };
+  let queue: Promise<unknown> = Promise.resolve();
+  const transaction = <T>(cb: (m: typeof em) => Promise<T>): Promise<T> => {
+    const run = async () => {
+      const before = {
+        adjustments: adjustments.map(clone),
+        rates: rates.map(clone),
+        notifications: world.notifications.rows.map(clone),
+      };
+      try {
+        return await cb(em);
+      } catch (err) {
+        adjustments.splice(0, adjustments.length, ...before.adjustments);
+        rates.splice(0, rates.length, ...before.rates);
+        world.notifications.rows.splice(
+          0,
+          world.notifications.rows.length,
+          ...before.notifications,
+        );
+        throw err;
+      }
+    };
+    const p = queue.then(run, run);
+    queue = p.catch(() => undefined);
+    return p;
+  };
   const service = new PayAdjustmentService(
-    adjustmentRepo as unknown as Repository<PayAdjustmentEntity>,
     {
-      create: (p: Partial<PayRateEntity>) => ({ ...p }),
-      save: (rows: PayRateEntity[]) => {
-        rows.forEach((r) => rates.push({ ...r, id: rates.length + 1 }));
-        return Promise.resolve(rows);
-      },
-    } as unknown as Repository<PayRateEntity>,
+      ...adjustmentRepo,
+      manager: { transaction },
+    } as unknown as Repository<PayAdjustmentEntity>,
     {
       find: () => Promise.resolve(people),
     } as unknown as Repository<EmployeeEntity>,
@@ -167,7 +215,7 @@ function build() {
     access as unknown as DispatchAccessService,
     audit as unknown as AuditService,
   );
-  return { service, rates, runs, audit, refreshCache, world };
+  return { service, rates, runs, audit, refreshCache, faults, world };
 }
 
 const raise: PayAdjustmentDto = {
@@ -251,9 +299,13 @@ describe('PayAdjustmentService', () => {
       ['role', 'Machine Operator', '420', '2026-12-01', 'adjustment', adj.id],
     ]);
     expect(h.refreshCache).toHaveBeenCalledWith([6, 2], NOW);
+    // written inside the decision's transaction
     expect(h.audit.record).toHaveBeenLastCalledWith(
       other,
       expect.objectContaining({ action: 'Approved pay change' }),
+      expect.objectContaining({
+        getRepository: expect.any(Function) as unknown,
+      }),
     );
   });
 
@@ -327,5 +379,78 @@ describe('PayAdjustmentService', () => {
         referenceKey: String(adj.id),
       }),
     ]);
+  });
+
+  it('an approval that fails after pay history is written leaves no pay history behind', async () => {
+    const h = build();
+    const adj = await h.service.prepare(raise, manager, NOW);
+    const other: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
+    h.faults.approvedSave = true;
+    await expect(
+      h.service.decide(adj.id, 'approve', undefined, other, NOW),
+    ).rejects.toThrow('connection lost');
+    // the change is still pending, so no pay history may point at it
+    expect((await h.service.list(admin))[0].status).toBe('pending');
+    expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toEqual([]);
+    expect(h.audit.record).not.toHaveBeenCalledWith(
+      other,
+      expect.objectContaining({ action: 'Approved pay change' }),
+    );
+  });
+
+  it('an approval that fails after the inbox item is written leaves no inbox item (and no pay history)', async () => {
+    const h = build();
+    const adj = await h.service.prepare(raise, manager, NOW);
+    const other: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
+    // the audit entry is the last write in the transaction, after the decision and the inbox item
+    h.audit.record.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(
+      h.service.decide(adj.id, 'approve', undefined, other, NOW),
+    ).rejects.toThrow('connection lost');
+    expect((await h.service.list(admin))[0].status).toBe('pending');
+    expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toEqual([]);
+    expect(h.world.notifications.rows).toEqual([]);
+  });
+
+  it('two approvals at the same time: one wins, the other is told it is already approved', async () => {
+    const h = build();
+    const adj = await h.service.prepare(raise, manager, NOW);
+    const first: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
+    const second: Actor = { ...admin, nic: null, sub: 10, name: 'K. Perera' };
+    const results = await Promise.allSettled([
+      h.service.decide(adj.id, 'approve', undefined, first, NOW),
+      h.service.decide(adj.id, 'approve', undefined, second, NOW),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    const lost = results.find((r) => r.status === 'rejected');
+    expect((lost as PromiseRejectedResult).reason).toBeInstanceOf(
+      ConflictException,
+    );
+    expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toHaveLength(2);
+    expect(
+      h.audit.record.mock.calls.filter(
+        ([, input]) =>
+          (input as { action: string }).action === 'Approved pay change',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('an approval and a rejection at the same time: only one of them happens', async () => {
+    const h = build();
+    const adj = await h.service.prepare(raise, manager, NOW);
+    const a: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
+    const b: Actor = { ...admin, nic: null, sub: 10, name: 'K. Perera' };
+    const results = await Promise.allSettled([
+      h.service.decide(adj.id, 'approve', undefined, a, NOW),
+      h.service.decide(adj.id, 'reject', 'Budget not approved', b, NOW),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const status = (await h.service.list(admin))[0].status;
+    expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toHaveLength(
+      status === 'approved' ? 2 : 0,
+    );
   });
 });

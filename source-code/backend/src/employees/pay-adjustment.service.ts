@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { toRequester } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
@@ -76,6 +76,19 @@ export interface PublicPayAdjustment {
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const DATE_KEYS = ['pay_rates_employee_date_key', 'pay_rates_role_date_key'];
+
+/** A unique violation on pay history's one-version-per-day indexes. */
+function isDateClash(err: unknown): boolean {
+  const e = err as {
+    code?: string;
+    constraint?: string;
+    driverError?: { code?: string; constraint?: string };
+  };
+  const code = e.driverError?.code ?? e.code;
+  const constraint = e.driverError?.constraint ?? e.constraint;
+  return code === '23505' && DATE_KEYS.includes(constraint ?? '');
+}
 const HREF = '/employees/pay-rates';
 
 /**
@@ -90,8 +103,6 @@ export class PayAdjustmentService {
   constructor(
     @InjectRepository(PayAdjustmentEntity)
     private readonly adjustments: Repository<PayAdjustmentEntity>,
-    @InjectRepository(PayRateEntity)
-    private readonly rates: Repository<PayRateEntity>,
     @InjectRepository(EmployeeEntity)
     private readonly employees: Repository<EmployeeEntity>,
     @InjectRepository(EmployeeAttendanceEntity)
@@ -214,104 +225,129 @@ export class PayAdjustmentService {
       'approve pay changes',
       'payRates',
     );
-    const adj = await this.find(id);
-    if (adj.status !== 'pending') {
-      throw new ConflictException(
-        `Pay change #${id} has already been ${adj.status}.`,
-      );
-    }
-    const self = await this.selfBlock(adj, actor);
-    if (self) throw new ForbiddenException(self);
+    // One transaction: the re-check, pay history, the status, the preparer's inbox item and the
+    // audit entry are written together or not at all. The row lock makes a second decision on the same change (another
+    // approval, or a rejection) wait for this one, then find it is no longer pending.
+    const changed = await this.adjustments.manager.transaction(async (m) => {
+      const repo = m.getRepository(PayAdjustmentEntity);
+      // FOR UPDATE can't lock through the lines join, so lock the row first, then load it
+      const locked = await repo.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new NotFoundException(`Pay change #${id} not found.`);
+      const adj = await this.find(id, repo);
+      if (adj.status !== 'pending') {
+        throw new ConflictException(
+          `Pay change #${id} has already been ${adj.status}.`,
+        );
+      }
+      const self = await this.selfBlock(adj, actor);
+      if (self) throw new ForbiddenException(self);
 
-    if (decision === 'reject') {
-      if (!reason?.trim())
-        throw new BadRequestException('Give a reason for rejecting it.');
+      if (decision === 'reject') {
+        if (!reason?.trim())
+          throw new BadRequestException('Give a reason for rejecting it.');
+        Object.assign(adj, {
+          status: 'rejected',
+          decidedBy: actor.name,
+          decidedByUserId: actor.sub ?? null,
+          decidedAt: now,
+          decisionReason: reason.trim(),
+        });
+        await this.saveDecision(
+          m,
+          adj,
+          actor,
+          `Rejected by ${actor.name}: ${reason.trim()}`,
+        );
+        await this.audit.record(
+          actor,
+          {
+            action: 'Rejected pay change',
+            module: 'Employee',
+            record: `Pay change #${id}`,
+            recordHref: HREF,
+            details: `${describeChange(this.spec(adj))} from ${adj.effectiveDate} — ${reason.trim()}`,
+          },
+          m,
+        );
+        return null;
+      }
+
+      // the same checks again, on today's data: processed months, minimums and the date may have moved
+      const { preview: p } = await this.compute(
+        {
+          scope: 'employees',
+          employeeIds: adj.lines.map((l) => formatEmployeeId(l.employeeId)),
+          direction: adj.direction,
+          kind: adj.kind,
+          amount: Number(adj.amount),
+          rounding: adj.rounding,
+          effectiveDate: adj.effectiveDate,
+        },
+        now,
+      );
+      const why = blockers(p, adj.decreaseAgreement);
+      if (why.length) {
+        throw new ConflictException(
+          `This change can’t be applied as it stands: ${why.join(' ')} Reject it and prepare a new one.`,
+        );
+      }
+      await this.apply(adj, p, actor, m.getRepository(PayRateEntity));
       Object.assign(adj, {
-        status: 'rejected',
+        status: 'approved',
         decidedBy: actor.name,
         decidedByUserId: actor.sub ?? null,
         decidedAt: now,
-        decisionReason: reason.trim(),
+        decisionReason: reason?.trim() || null,
+        totalMonthlyChange: String(p.totalMonthlyChange),
       });
       await this.saveDecision(
+        m,
         adj,
         actor,
-        `Rejected by ${actor.name}: ${reason.trim()}`,
+        `Approved by ${actor.name}: ${describeChange(this.spec(adj))} from ${adj.effectiveDate}.`,
       );
-      await this.audit.record(actor, {
-        action: 'Rejected pay change',
-        module: 'Employee',
-        record: `Pay change #${id}`,
-        recordHref: HREF,
-        details: `${describeChange(this.spec(adj))} from ${adj.effectiveDate} — ${reason.trim()}`,
-      });
-      return this.toPublic(adj, actor);
-    }
-
-    // the same checks again, on today's data: processed months, minimums and the date may have moved
-    const { preview: p } = await this.compute(
-      {
-        scope: 'employees',
-        employeeIds: adj.lines.map((l) => formatEmployeeId(l.employeeId)),
-        direction: adj.direction,
-        kind: adj.kind,
-        amount: Number(adj.amount),
-        rounding: adj.rounding,
-        effectiveDate: adj.effectiveDate,
-      },
-      now,
-    );
-    const why = blockers(p, adj.decreaseAgreement);
-    if (why.length) {
-      throw new ConflictException(
-        `This change can’t be applied as it stands: ${why.join(' ')} Reject it and prepare a new one.`,
+      await this.audit.record(
+        actor,
+        {
+          action: 'Approved pay change',
+          module: 'Employee',
+          record: `Pay change #${id}`,
+          recordHref: HREF,
+          details: `${describeChange(this.spec(adj))} for ${adj.lines.length} employee${adj.lines.length === 1 ? '' : 's'} from ${adj.effectiveDate}; monthly cost ${signed(p.totalMonthlyChange)}. Prepared by ${adj.requestedBy}.`,
+        },
+        m,
       );
-    }
-    await this.apply(adj, p, actor);
-    Object.assign(adj, {
-      status: 'approved',
-      decidedBy: actor.name,
-      decidedByUserId: actor.sub ?? null,
-      decidedAt: now,
-      decisionReason: reason?.trim() || null,
-      totalMonthlyChange: String(p.totalMonthlyChange),
+      return adj.lines.map((l) => l.employeeId);
     });
-    await this.saveDecision(
-      adj,
-      actor,
-      `Approved by ${actor.name}: ${describeChange(this.spec(adj))} from ${adj.effectiveDate}.`,
-    );
-    await this.payRates.refreshCache(
-      adj.lines.map((l) => l.employeeId),
-      now,
-    );
-    await this.audit.record(actor, {
-      action: 'Approved pay change',
-      module: 'Employee',
-      record: `Pay change #${id}`,
-      recordHref: HREF,
-      details: `${describeChange(this.spec(adj))} for ${adj.lines.length} employee${adj.lines.length === 1 ? '' : 's'} from ${adj.effectiveDate}; monthly cost ${signed(p.totalMonthlyChange)}. Prepared by ${adj.requestedBy}.`,
-    });
+    // `employees.*_rate` is a cache of pay history, rebuilt from pay_rates: refreshed once the
+    // decision is committed (its reads can't see uncommitted rows). If it fails, the decision
+    // stands and the next refresh repairs it.
+    if (changed) await this.payRates.refreshCache(changed, now);
     return this.toPublic(await this.find(id), actor);
   }
 
   /* ── helpers ── */
 
-  /** The decision and the preparer's inbox item commit together (or neither does). */
+  /**
+   * The decision and the preparer's inbox item, written in `decide()`'s locked transaction: they
+   * commit together with the pay history, or not at all.
+   */
   private async saveDecision(
+    m: EntityManager,
     adj: PayAdjustmentEntity,
     actor: Actor,
     body: string,
   ): Promise<void> {
-    await this.adjustments.manager.transaction(async (m) => {
-      await m.getRepository(PayAdjustmentEntity).save(adj);
-      await toRequester(m, actor, adj.requestedByUserId, {
-        type: 'pay_change_decided',
-        title: `Pay change #${adj.id} ${adj.status}`,
-        body,
-        refType: 'pay_change',
-        refKey: String(adj.id),
-      });
+    await m.getRepository(PayAdjustmentEntity).save(adj);
+    await toRequester(m, actor, adj.requestedByUserId, {
+      type: 'pay_change_decided',
+      title: `Pay change #${adj.id} ${adj.status}`,
+      body,
+      refType: 'pay_change',
+      refKey: String(adj.id),
     });
   }
 
@@ -324,6 +360,7 @@ export class PayAdjustmentService {
     adj: PayAdjustmentEntity,
     p: Preview,
     actor: Actor,
+    rates: Repository<PayRateEntity>,
   ): Promise<void> {
     const versions = await this.payRates.versions();
     const base = {
@@ -373,7 +410,17 @@ export class PayAdjustmentService {
         );
       }
     }
-    await this.rates.save(rows.map((r) => this.rates.create(r)));
+    try {
+      await rates.save(rows.map((r) => rates.create(r)));
+    } catch (err) {
+      // another change for the same person or role and date was approved at the same moment
+      if (isDateClash(err)) {
+        throw new ConflictException(
+          `Someone in this change already has a pay change starting on ${adj.effectiveDate}. Reject this one and pick another date.`,
+        );
+      }
+      throw err;
+    }
   }
 
   /** Requester, or someone included in the change (same NIC) — the advance rule, for a group. */
@@ -466,8 +513,11 @@ export class PayAdjustmentService {
     };
   }
 
-  private async find(id: number): Promise<PayAdjustmentEntity> {
-    const adj = await this.adjustments.findOne({
+  private async find(
+    id: number,
+    repo: Repository<PayAdjustmentEntity> = this.adjustments,
+  ): Promise<PayAdjustmentEntity> {
+    const adj = await repo.findOne({
       where: { id },
       relations: { lines: true },
     });

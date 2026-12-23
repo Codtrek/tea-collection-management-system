@@ -117,7 +117,7 @@
 - **Early repayment:** cash or bank transfer, recorded by an officer with amount, date and reference.
   - It reduces the balance and so shortens the schedule.
   - It is limited to what no unprocessed period has reserved, and is audited.
-- **Approval when issuing:** there is no approval step. Issuing pays out immediately (HighStakesConfirmFlow), so there is no issuer ≠ approver check.
+- **Approval when issuing:** there is no approval step. Issuing pays out immediately (HighStakesConfirmFlow). The issuer may still not be the estate's owner (§4.8).
 
 ### 4.6 Pages
 - **List:** Plan ("Rs. 10,000 × 5" / "One deduction", from …), Recovered, Remaining, Next deduction (with any carried forward), and a status filter that includes Recovering.
@@ -128,8 +128,49 @@
   - **Filter:** the Outstanding Yes/No filter counts either part.
 
 ### 4.7 Inactive estates
-- **Issuing:** refused on the server (409) and in the picker (§5).
+- **Issuing:** refused on the server (409, one of the §4.8 rules) and in the picker (§5).
 - **Existing balances:** an inactive estate with an outstanding advance is flagged **"Outstanding: estate inactive"** in the advances list and on the advance page, and "Outstanding advance: estate inactive" on the estate page. There is no automatic write-off.
+
+### 4.8 Issuing limits and the self-issue check (built 2026-12-22, System Settings Part 2 PR 2)
+
+**Before.** Issuing checked only that the estate was active and the plan was valid. There was no maximum, any number of advances could be open for one estate, and nothing stopped staff issuing to an estate they own.
+
+**Checked on issue, in this order** (`estateSelfIssueCheck` and `estateAdvanceLimit` in `backend/src/advances/advance-limits.ts`, the same module as the salary rules):
+
+1. **Not your own estate.** The issuer may not be the estate's owner. That means the same login (the owner's `user_id`), or the same NIC in either format: old `853202937V` = new `198532002937`. NICs are compared with `normalizeNic`, the salary self-approval helper.
+   - The refusal is a **403** `{code: 'SELF_ISSUE'}`: "You can’t issue an advance to an estate you own."
+   - If either NIC is missing, only the login rule can run. The issue goes ahead and its audit row says "identity check by NIC couldn’t run (a NIC is missing)".
+   - This check comes before the limits.
+2. **Active estates only** (as before, §4.7).
+3. **One open advance per estate.** Refused while any advance of the estate still has a balance: "Kandy Estate already has an advance being recovered (EADV-2026-0031, Rs. 8,000 left). One open advance per estate."
+4. **The maximum:** `estateAdvances.maxAmount`, **Rs. 100,000**.
+   - The maximum itself is allowed; a paisa over is refused.
+   - Refusal: "Over the limit: limit is Rs. 100,000, the maximum for an estate advance."
+
+Rules 2–4 refuse with a **409** `{code: 'ADVANCE_LIMIT', rule, limitRs, message}`, and nothing is written.
+
+**Unchanged**
+- An installment above `netWarnPct` (50%) of the 3-period average net stays a **warning only**.
+- **Advances already issued are never re-checked**, even when they are over a new maximum. Their settlement deductions are unchanged.
+- The before-merge check (`source-code/database/checks/advance-limits-pending.sql`) counts, for information only, estates with more than one open advance and open advances over the maximum.
+
+**Placeholder.** Rs. 100,000 is a placeholder until the factory confirms it. It is edited on System Settings → *Estate owner advances* (Administration-Addendum §2). The one-open rule is fixed.
+
+**Issue form**
+- `GET /estates/:id/advance-limit?amount=` returns `{limit, selfIssue}`: the verdict for the typed amount (debounced, 300 ms) and the self-issue check for the signed-in user. It needs **edit** on Estate Owner Advances, the same as issuing; a view-only user gets 403. `GET /estates/:id/advance-context` is unchanged (view), so the advance detail page still works for view-only users.
+- The form shows "You can issue up to Rs. 100,000: the maximum for an estate advance." under the amount.
+- A refusal, or the self-issue message, replaces that line and disables **Issue Advance**.
+- The old "already open — this one is deducted on top" note is gone: a second open advance is now refused.
+
+**Audit:** an issue adds "within the limit Rs. X" to its audit details, plus the NIC note when the NIC check couldn't run.
+
+**Tests**
+- `advance-limits.spec.ts`: the rules and the NIC check.
+- `estates.service.spec.ts`:
+  - the maximum against max + 0.01;
+  - a second open advance is refused;
+  - self-issue by login, and by NIC in the other format, is refused before the limits;
+  - a missing NIC is noted on the audit row.
 
 ## 5. Estate owner picker (Issue Advance Payment)
 - **Why some owners were missing:** the form filtered the list to Active estates in the browser. `GET /estates` already returned every estate with no limit, and the Combobox shows 50 at a time with a visible "show more", so nothing was silently capped.
@@ -137,7 +178,7 @@
   - **Search:** typing filters by estate name, owner, EST- ID or route, anywhere, ignoring case.
   - **Each option:** estate name, then "owner · EST-ID · Route".
 - **Inactive estates:** listed greyed with an "Inactive" badge and the tooltip "Inactive estates can't receive advances". They can't be picked by mouse or keyboard (`Combobox` `getDisabledReason`; `comboboxKey` skips them).
-- **After picking:** the outstanding advance balance, a warning if an advance is already open, and the 3-period average net (`GET /estates/:id/advance-context`).
+- **After picking:** the outstanding advance balance and the 3-period average net (`GET /estates/:id/advance-context`). An open advance now refuses the issue (§4.8).
 - **Pre-fill:** from an estate row's action (`?estate=EST-…`) still works.
 
 ## 6. Deduction order: what it was before
