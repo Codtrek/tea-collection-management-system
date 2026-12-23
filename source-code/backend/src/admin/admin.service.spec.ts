@@ -535,12 +535,41 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       },
       admin,
     );
-    // the cap another screen set is kept
+    // the cap another screen set is kept; the advance limits read back as applied
     expect(saved.payroll).toEqual({
       advanceDeductionCapPct: 40,
       standardHoursPerDay: 9,
+      advanceMaxAmount: 50000,
+      advanceMaxPctOfGross: 50,
     });
     expect(await service.getSettings()).toEqual(saved);
+  });
+
+  it('reads the advance limits back as the server applies them (placeholders where unset), other fields as stored', async () => {
+    const { service, settingRepo } = build();
+    settingRepo.seed({
+      key: 'estateAdvances',
+      value: { deductionCapPct: 40, maxAmount: 'lots' },
+    } as SystemSettingEntity);
+    const got = await service.getSettings();
+    expect(got.estateAdvances).toEqual({
+      deductionCapPct: 40,
+      maxAmount: 100000,
+    });
+    expect(got.payroll).toEqual({
+      advanceMaxAmount: 50000,
+      advanceMaxPctOfGross: 50,
+    });
+    const saved = await service.updateSettings(
+      {
+        settings: { estateAdvances: { deductionCapPct: 40, maxAmount: 75000 } },
+      },
+      admin,
+    );
+    expect(saved.estateAdvances).toEqual({
+      deductionCapPct: 40,
+      maxAmount: 75000,
+    });
   });
 
   it('always returns the full security settings, defaults where nothing is stored', async () => {
