@@ -55,7 +55,7 @@ function makeRequest(
     cancelledByUserId: status === 'cancelled' ? 50 : null,
     cancelledBy: null,
     assignments: [],
-  } as CollectionRequestEntity;
+  };
 }
 
 function makeHarness(options?: {
