@@ -2,7 +2,8 @@ import { ConflictException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { CollectionRequestAgentService } from './collection-request-agent.service';
 import { CollectionRequestEntity } from './tea-collection-request.entity';
-import type { CollectionRequestAssignmentEntity } from './tea-collection-request-assignment.entity';
+import { CollectionRequestAssignmentEntity } from './tea-collection-request-assignment.entity';
+import { TeaCollectionVerificationEntity } from './tea-collection-verification.entity';
 
 const NOW = new Date('2026-12-22T04:00:00.000Z');
 const agent = {
@@ -62,6 +63,12 @@ function makeHarness(options?: {
     acceptedAt?: Date | null;
     rejectedAt?: Date | null;
     rejectionReason?: string | null;
+    collectedAt?: Date | null;
+    collectedWeightKg?: string | null;
+    deliveredAt?: Date | null;
+    receivedWeightKg?: string | null;
+    cancelledAt?: Date | null;
+    cancellationReason?: string | null;
   }[];
 }) {
   const currentAgent = options?.agent ?? agent;
@@ -132,11 +139,21 @@ function makeHarness(options?: {
     save: assignmentSave,
     findOne: assignmentFindOne,
   };
+  const verificationSave = jest
+    .fn()
+    .mockImplementation((value) => Promise.resolve(value));
+  const evidenceSave = jest
+    .fn()
+    .mockImplementation((value) => Promise.resolve(value));
   const manager = {
     getRepository: jest.fn((entity) =>
       entity === CollectionRequestEntity
         ? transactionRequestRepository
-        : transactionAssignmentRepository,
+        : entity === CollectionRequestAssignmentEntity
+          ? transactionAssignmentRepository
+          : entity === TeaCollectionVerificationEntity
+            ? { save: verificationSave }
+            : { save: evidenceSave },
     ),
   };
   const transaction = <T>(callback: (manager: EntityManager) => Promise<T>) =>
@@ -236,6 +253,8 @@ function makeHarness(options?: {
     assignmentCreate,
     assignmentSave,
     assignmentFindOne,
+    verificationSave,
+    evidenceSave,
     assignmentFind,
     transaction,
     routes,
@@ -451,6 +470,192 @@ describe('CollectionRequestAgentService', () => {
         owner: 'Owner One',
         rejectionReason: 'Road blocked — unsafe access',
         rejectedAt: NOW.toISOString(),
+      }),
+    ]);
+  });
+
+  it('records a confirmed collection, owner verification, and photo evidence in one transaction', async () => {
+    const request = makeRequest(101, 5, 'accepted');
+    const h = makeHarness({ requestRows: [request] });
+    const assignment = {
+      id: 701,
+      requestId: 101,
+      agentId: agent.agentId,
+      status: 'accepted',
+      acceptedAt: NOW,
+      collectedAt: null,
+      collectedWeightKg: null,
+    };
+    h.assignmentFindOne.mockResolvedValue(assignment);
+
+    await expect(
+      h.service.collect(
+        80,
+        101,
+        {
+          weightKg: 42.5,
+          ownerConfirmed: true,
+          photoUri: 'file:///collection/tea.jpg',
+        },
+        NOW,
+      ),
+    ).resolves.toEqual({
+      requestId: 101,
+      assignmentId: 701,
+      requestStatus: 'collected',
+      assignmentStatus: 'collected',
+      collectedAt: NOW.toISOString(),
+      collectedWeightKg: '42.50',
+    });
+
+    expect(h.assignmentFindOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { requestId: 101, agentId: agent.agentId },
+        lock: { mode: 'pessimistic_write' },
+      }),
+    );
+    expect(h.assignmentSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'collected',
+        collectedAt: NOW,
+        collectedWeightKg: '42.50',
+      }),
+    );
+    expect(request.status).toBe('collected');
+    expect(h.requestSave).toHaveBeenCalledWith(request);
+    expect(h.verificationSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assignmentId: 701,
+        verificationStage: 'collection',
+        verificationMethod: 'in_app',
+        verifiedByUserId: 50,
+        verifiedWeightKg: '42.50',
+        verifiedAt: NOW,
+      }),
+    );
+    expect(h.evidenceSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assignmentId: 701,
+        uploadedByUserId: 80,
+        evidenceType: 'agent_collection_photo',
+        filePath: 'file:///collection/tea.jpg',
+      }),
+    );
+    expect(h.audit.record).toHaveBeenCalled();
+  });
+
+  it('cancels an accepted request and persists the required reason', async () => {
+    const request = makeRequest(101, 5, 'accepted');
+    const h = makeHarness({ requestRows: [request] });
+    const assignment = {
+      id: 701,
+      requestId: 101,
+      agentId: agent.agentId,
+      status: 'accepted',
+      acceptedAt: NOW,
+      cancelledAt: null,
+      cancellationReason: null,
+    };
+    h.assignmentFindOne.mockResolvedValue(assignment);
+
+    await expect(
+      h.service.cancel(80, 101, 'Road blocked', NOW),
+    ).resolves.toEqual({
+      requestId: 101,
+      assignmentId: 701,
+      requestStatus: 'cancelled',
+      assignmentStatus: 'cancelled',
+      cancelledAt: NOW.toISOString(),
+      cancellationReason: 'Road blocked',
+    });
+
+    expect(h.assignmentSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'cancelled',
+        cancelledAt: NOW,
+        cancellationReason: 'Road blocked',
+      }),
+    );
+    expect(request).toMatchObject({
+      status: 'cancelled',
+      cancelledAt: NOW,
+      cancellationReason: 'Road blocked',
+      cancelledByUserId: 80,
+    });
+    expect(h.requestSave).toHaveBeenCalledWith(request);
+    expect(h.audit.record).toHaveBeenCalled();
+  });
+
+  it('requires a non-blank cancellation reason', async () => {
+    const h = makeHarness();
+
+    await expect(h.service.cancel(80, 101, '   ', NOW)).rejects.toThrow(
+      'A cancellation reason is required.',
+    );
+
+    expect(h.requestFindOne).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid collection data before opening a transaction', async () => {
+    const h = makeHarness();
+
+    await expect(
+      h.service.collect(
+        80,
+        101,
+        {
+          weightKg: 0,
+          ownerConfirmed: true,
+          photoUri: 'file:///collection/tea.jpg',
+        },
+        NOW,
+      ),
+    ).rejects.toThrow('Collected weight must be a positive number');
+
+    expect(h.requestFindOne).not.toHaveBeenCalled();
+    expect(h.verificationSave).not.toHaveBeenCalled();
+    expect(h.evidenceSave).not.toHaveBeenCalled();
+  });
+
+  it('does not collect a request without the estate confirmation and photo', async () => {
+    const h = makeHarness();
+
+    await expect(
+      h.service.collect(
+        80,
+        101,
+        { weightKg: 10, ownerConfirmed: false, photoUri: '' },
+        NOW,
+      ),
+    ).rejects.toThrow(
+      'The estate must confirm the collected weight on this device.',
+    );
+
+    expect(h.requestFindOne).not.toHaveBeenCalled();
+  });
+
+  it('returns collected request state after a fresh agent list fetch', async () => {
+    const collected = makeRequest(104, 5, 'collected');
+    const h = makeHarness({
+      requestRows: [collected],
+      assignmentRows: [
+        {
+          requestId: 104,
+          agentId: agent.agentId,
+          status: 'collected',
+          acceptedAt: NOW,
+          collectedAt: NOW,
+          collectedWeightKg: '46.25',
+        },
+      ],
+    });
+
+    await expect(h.service.listForAgent(80, NOW)).resolves.toEqual([
+      expect.objectContaining({
+        requestId: 104,
+        status: 'collected',
+        collectedAt: NOW.toISOString(),
+        collectedWeightKg: '46.25',
       }),
     ]);
   });

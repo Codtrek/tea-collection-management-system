@@ -17,6 +17,9 @@ import {
   CollectionRequestAssignmentEntity,
   type CollectionRequestAssignmentStatus,
 } from './tea-collection-request-assignment.entity';
+import { TeaCollectionEvidenceEntity } from './tea-collection-evidence.entity';
+import { TeaCollectionVerificationEntity } from './tea-collection-verification.entity';
+import type { CollectCollectionRequestDto } from './dto/collect-collection-request.dto';
 
 const ACTIVE_ASSIGNMENT_STATUSES: CollectionRequestAssignmentStatus[] = [
   'accepted',
@@ -41,10 +44,20 @@ export interface PendingCollectionRequest {
   notes: string | null;
   requestDate: string;
   createdAt: string;
-  status: 'pending' | 'accepted' | 'rejected' | 'cancelled';
+  status:
+    | 'pending'
+    | 'accepted'
+    | 'rejected'
+    | 'collected'
+    | 'delivered'
+    | 'cancelled';
   acceptedAt?: string;
   rejectedAt?: string;
   rejectionReason?: string | null;
+  collectedAt?: string;
+  collectedWeightKg?: string;
+  deliveredAt?: string;
+  receivedWeightKg?: string;
   cancelledAt?: string;
   cancellationReason?: string | null;
 }
@@ -158,7 +171,13 @@ export class CollectionRequestAgentService {
       this.assignments.find({
         where: {
           agentId: agent.agentId,
-          status: In(['accepted', 'rejected', 'cancelled']),
+          status: In([
+            'accepted',
+            'rejected',
+            'collected',
+            'delivered',
+            'cancelled',
+          ]),
         },
         relations: { request: { estate: true, factory: true } },
         order: { createdAt: 'ASC', id: 'ASC' },
@@ -214,7 +233,7 @@ export class CollectionRequestAgentService {
         notes: request.notes,
         requestDate: createdAt,
         createdAt,
-        status: assignment.status as 'accepted' | 'rejected',
+        status: assignment.status,
         ...(assignment.acceptedAt
           ? { acceptedAt: assignment.acceptedAt.toISOString() }
           : {}),
@@ -222,6 +241,18 @@ export class CollectionRequestAgentService {
           ? { rejectedAt: assignment.rejectedAt.toISOString() }
           : {}),
         rejectionReason: assignment.rejectionReason,
+        ...(assignment.collectedAt
+          ? { collectedAt: assignment.collectedAt.toISOString() }
+          : {}),
+        ...(assignment.collectedWeightKg
+          ? { collectedWeightKg: assignment.collectedWeightKg }
+          : {}),
+        ...(assignment.deliveredAt
+          ? { deliveredAt: assignment.deliveredAt.toISOString() }
+          : {}),
+        ...(assignment.receivedWeightKg
+          ? { receivedWeightKg: assignment.receivedWeightKg }
+          : {}),
       };
     });
 
@@ -363,6 +394,202 @@ export class CollectionRequestAgentService {
       assignmentStatus: 'rejected' as const,
       rejectedAt: assignment.rejectedAt?.toISOString() ?? now.toISOString(),
       rejectionReason,
+    };
+  }
+
+  async collect(
+    userId: number,
+    requestId: number,
+    input: CollectCollectionRequestDto,
+    now: Date = new Date(),
+  ) {
+    const weightKg = input.weightKg;
+    if (
+      !Number.isFinite(weightKg) ||
+      weightKg < 0.01 ||
+      weightKg > 99999999.99 ||
+      Number(weightKg.toFixed(2)) !== weightKg
+    ) {
+      throw new BadRequestException(
+        'Collected weight must be a positive number with at most two decimal places.',
+      );
+    }
+    if (input.ownerConfirmed !== true) {
+      throw new BadRequestException(
+        'The estate must confirm the collected weight on this device.',
+      );
+    }
+    if (
+      typeof input.photoUri !== 'string' ||
+      !input.photoUri.trim() ||
+      input.photoUri.length > 2048
+    ) {
+      throw new BadRequestException(
+        'A tea-weight photo is required to record this collection.',
+      );
+    }
+
+    const agent = await this.agents.me(userId);
+    const result = await this.requests.manager.transaction(async (manager) => {
+      const request = await this.lockRequest(manager, requestId);
+      if (
+        request.factoryId !== agent.factoryId ||
+        request.estate.status !== 'active'
+      ) {
+        throw new NotFoundException('Collection request not found.');
+      }
+
+      const assignments = manager.getRepository(
+        CollectionRequestAssignmentEntity,
+      );
+      const assignment = await assignments.findOne({
+        where: { requestId, agentId: agent.agentId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!assignment) {
+        throw new NotFoundException(
+          'This collection request is not assigned to you.',
+        );
+      }
+
+      if (request.status === 'collected' && assignment.status === 'collected') {
+        return { assignment, alreadyCollected: true };
+      }
+      if (request.status !== 'accepted' || assignment.status !== 'accepted') {
+        throw new ConflictException(
+          'Only an accepted collection request can be recorded as collected.',
+        );
+      }
+
+      assignment.status = 'collected';
+      assignment.collectedAt = now;
+      assignment.collectedWeightKg = weightKg.toFixed(2);
+      const savedAssignment = await assignments.save(assignment);
+
+      request.status = 'collected';
+      await manager.getRepository(CollectionRequestEntity).save(request);
+      await manager.getRepository(TeaCollectionVerificationEntity).save({
+        assignmentId: savedAssignment.id,
+        verificationStage: 'collection',
+        verificationMethod: 'in_app',
+        verifiedByUserId: request.requestedByUserId,
+        verifiedWeightKg: weightKg.toFixed(2),
+        verifiedAt: now,
+      });
+      await manager.getRepository(TeaCollectionEvidenceEntity).save({
+        assignmentId: savedAssignment.id,
+        uploadedByUserId: userId,
+        evidenceType: 'agent_collection_photo',
+        filePath: input.photoUri.trim(),
+      });
+
+      return { assignment: savedAssignment, alreadyCollected: false };
+    });
+
+    if (!result.alreadyCollected) {
+      await this.audit.record(
+        { name: agent.name, role: 'Officer', sub: userId },
+        {
+          action: 'Recorded tea collection',
+          module: 'Collection',
+          record: String(requestId),
+          details: `${result.assignment.collectedWeightKg} kg`,
+        },
+      );
+    }
+
+    return {
+      requestId,
+      assignmentId: result.assignment.id,
+      requestStatus: 'collected' as const,
+      assignmentStatus: 'collected' as const,
+      collectedAt:
+        result.assignment.collectedAt?.toISOString() ?? now.toISOString(),
+      collectedWeightKg: result.assignment.collectedWeightKg,
+    };
+  }
+
+  async cancel(
+    userId: number,
+    requestId: number,
+    reason: string,
+    now: Date = new Date(),
+  ) {
+    if (typeof reason !== 'string' || !reason.trim()) {
+      throw new BadRequestException('A cancellation reason is required.');
+    }
+    const cancellationReason = reason.trim();
+    if (cancellationReason.length > 1000) {
+      throw new BadRequestException(
+        'The cancellation reason must be 1000 characters or fewer.',
+      );
+    }
+
+    const agent = await this.agents.me(userId);
+    const result = await this.requests.manager.transaction(async (manager) => {
+      const request = await this.lockRequest(manager, requestId);
+      if (
+        request.factoryId !== agent.factoryId ||
+        request.estate.status !== 'active'
+      ) {
+        throw new NotFoundException('Collection request not found.');
+      }
+
+      const assignments = manager.getRepository(
+        CollectionRequestAssignmentEntity,
+      );
+      const assignment = await assignments.findOne({
+        where: { requestId, agentId: agent.agentId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!assignment) {
+        throw new NotFoundException(
+          'This collection request is not assigned to you.',
+        );
+      }
+      if (request.status === 'cancelled' && assignment.status === 'cancelled') {
+        return { assignment, alreadyCancelled: true };
+      }
+      if (request.status !== 'accepted' || assignment.status !== 'accepted') {
+        throw new ConflictException(
+          'Only an accepted collection request can be cancelled.',
+        );
+      }
+
+      assignment.status = 'cancelled';
+      assignment.cancelledAt = now;
+      assignment.cancellationReason = cancellationReason;
+      const savedAssignment = await assignments.save(assignment);
+
+      request.status = 'cancelled';
+      request.cancelledAt = now;
+      request.cancellationReason = cancellationReason;
+      request.cancelledByUserId = userId;
+      await manager.getRepository(CollectionRequestEntity).save(request);
+
+      return { assignment: savedAssignment, alreadyCancelled: false };
+    });
+
+    if (!result.alreadyCancelled) {
+      await this.audit.record(
+        { name: agent.name, role: 'Officer', sub: userId },
+        {
+          action: 'Cancelled accepted collection request',
+          module: 'Collection',
+          record: String(requestId),
+          details: cancellationReason,
+        },
+      );
+    }
+
+    return {
+      requestId,
+      assignmentId: result.assignment.id,
+      requestStatus: 'cancelled' as const,
+      assignmentStatus: 'cancelled' as const,
+      cancelledAt:
+        result.assignment.cancelledAt?.toISOString() ?? now.toISOString(),
+      cancellationReason: result.assignment.cancellationReason,
     };
   }
 
