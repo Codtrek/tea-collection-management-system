@@ -280,7 +280,7 @@ export default function PlatformAdminsPage() {
               }))}
               active={tab}
               onChange={(value) => setTab(value as Tab)}
-              className="w-full overflow-x-auto overflow-y-hidden"
+              className="w-full"
             />
             <div className="flex sm:justify-end">
               <div className="w-full sm:w-80">
