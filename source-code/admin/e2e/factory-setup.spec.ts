@@ -114,7 +114,7 @@ test('transport: one monthly charge per estate — "not configured" until set, p
     // a charge covers July: no estate is blocked for transport
     await expect(page.getByText(/Transport: not configured\./)).toHaveCount(0)
   } else {
-    await expect(page.getByText(/Transport: not configured\./)).toBeVisible()
+    await expect(page.getByText(/Transport: not configured\./).first()).toBeVisible()
     await expect(page.getByRole('button', { name: /^Process \d+ Settlements$/ })).toBeDisabled()
   }
 })

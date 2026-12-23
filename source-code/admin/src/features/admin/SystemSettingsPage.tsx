@@ -84,6 +84,11 @@ export function SystemSettingsPage() {
   const [standardHours, setStandardHours] = useState('8')
   const [minFactory, setMinFactory] = useState('')
   const [minOffice, setMinOffice] = useState('')
+  // System Settings Part 2 PR 2: issuing limits (placeholders until the factory confirms them).
+  // The server sends the figures it applies; it alone works out a limit from them.
+  const [advMax, setAdvMax] = useState('')
+  const [advPct, setAdvPct] = useState('')
+  const [estMax, setEstMax] = useState('')
   const [seededFrom, setSeededFrom] = useState<unknown>(null)
 
   // Seed the form from server state when it arrives (and on refetch). React's
@@ -106,6 +111,11 @@ export function SystemSettingsPage() {
     if (typeof pay?.standardHoursPerDay === 'number') setStandardHours(String(pay.standardHoursPerDay))
     setMinFactory(typeof pay?.minimumDailyPay?.factory === 'number' ? String(pay.minimumDailyPay.factory) : '')
     setMinOffice(typeof pay?.minimumDailyPay?.office === 'number' ? String(pay.minimumDailyPay.office) : '')
+    const adv = settings.payroll as { advanceMaxAmount?: unknown; advanceMaxPctOfGross?: unknown } | undefined
+    setAdvMax(typeof adv?.advanceMaxAmount === 'number' ? String(adv.advanceMaxAmount) : '')
+    setAdvPct(typeof adv?.advanceMaxPctOfGross === 'number' ? String(adv.advanceMaxPctOfGross) : '')
+    const est = settings.estateAdvances as { maxAmount?: unknown } | undefined
+    setEstMax(typeof est?.maxAmount === 'number' ? String(est.maxAmount) : '')
   }
 
   const windowValid = /^\d+$/.test(expenseWindow) && Number(expenseWindow) <= 31
@@ -113,6 +123,9 @@ export function SystemSettingsPage() {
   const minValid = (v: string) => v.trim() === '' || Number(v) > 0
   const payrollValid = hoursValid && minValid(minFactory) && minValid(minOffice)
   const allSecurityValid = SECURITY_FIELDS.every((f) => securityValid(f.key, security[f.key]))
+  const amountValid = (v: string) => v.trim() !== '' && Number(v) >= 1 && Number(v) <= 10_000_000
+  const advPctValid = /^\d+$/.test(advPct) && Number(advPct) >= 1 && Number(advPct) <= 100
+  const limitsValid = amountValid(advMax) && advPctValid && amountValid(estMax)
 
   const saveMutation = useMutation({
     mutationFn: () =>
@@ -129,6 +142,13 @@ export function SystemSettingsPage() {
             factory: minFactory.trim() ? Number(minFactory) : null,
             office: minOffice.trim() ? Number(minOffice) : null,
           },
+          advanceMaxAmount: Number(advMax),
+          advanceMaxPctOfGross: Number(advPct),
+        },
+        // only the issuing limit is edited here; the deduction cap and order are sent back as stored
+        estateAdvances: {
+          ...((settings?.estateAdvances as Record<string, unknown> | undefined) ?? {}),
+          maxAmount: Number(estMax),
         },
       }),
     onSuccess: () => {
@@ -145,7 +165,7 @@ export function SystemSettingsPage() {
         title="System Settings"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Administration' }, { label: 'System Settings' }]}
         actions={
-          <Button onClick={() => saveMutation.mutate()} loading={saveMutation.isPending} disabled={isPending || isError || !windowValid || !payrollValid || !allSecurityValid}>
+          <Button onClick={() => saveMutation.mutate()} loading={saveMutation.isPending} disabled={isPending || isError || !windowValid || !payrollValid || !allSecurityValid || !limitsValid}>
             Save Settings
           </Button>
         }
@@ -159,37 +179,95 @@ export function SystemSettingsPage() {
         <ErrorState title="Couldn't load system settings" onRetry={() => void refetch()} />
       ) : (
         <div className="grid max-w-4xl gap-4 lg:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle>Notifications</CardTitle>
-            </CardHeader>
-            <ul className="flex flex-col divide-y divide-border">
-              {NOTIFICATION_TYPES.map((n) => (
-                <li key={n.key} className="flex items-center justify-between gap-3 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-text">{n.label}</p>
-                    <p className="text-xs text-text-muted">{n.hint}</p>
-                  </div>
-                  <Toggle
-                    checked={enabled[n.key] ?? true}
-                    onChange={(v) => setEnabled((prev) => ({ ...prev, [n.key]: v }))}
-                    label={enabled[n.key] ?? true ? 'On' : 'Off'}
-                  />
-                </li>
-              ))}
-            </ul>
-            <div className="mt-4 border-t border-border pt-4">
-              <Select
-                label="Default delivery channel"
-                value={channel}
-                onChange={(e) => setChannel(e.target.value)}
-                options={[
-                  { value: 'in-app', label: 'In-app only' },
-                  { value: 'in-app-email', label: 'In-app + Email' },
-                ]}
-              />
-            </div>
-          </Card>
+          <div className="flex flex-col gap-4">
+            <Card>
+              <CardHeader>
+                <CardTitle>Notifications</CardTitle>
+              </CardHeader>
+              <ul className="flex flex-col divide-y divide-border">
+                {NOTIFICATION_TYPES.map((n) => (
+                  <li key={n.key} className="flex items-center justify-between gap-3 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-text">{n.label}</p>
+                      <p className="text-xs text-text-muted">{n.hint}</p>
+                    </div>
+                    <Toggle
+                      checked={enabled[n.key] ?? true}
+                      onChange={(v) => setEnabled((prev) => ({ ...prev, [n.key]: v }))}
+                      label={enabled[n.key] ?? true ? 'On' : 'Off'}
+                    />
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-4 border-t border-border pt-4">
+                <Select
+                  label="Default delivery channel"
+                  value={channel}
+                  onChange={(e) => setChannel(e.target.value)}
+                  options={[
+                    { value: 'in-app', label: 'In-app only' },
+                    { value: 'in-app-email', label: 'In-app + Email' },
+                  ]}
+                />
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Salary advances (employees)</CardTitle>
+              </CardHeader>
+              <div className="grid gap-4">
+                <Input
+                  label="Maximum amount (Rs.)"
+                  type="number"
+                  min="1"
+                  max="10000000"
+                  value={advMax}
+                  onChange={(e) => setAdvMax(e.target.value)}
+                  error={amountValid(advMax) ? undefined : 'Enter an amount from Rs. 1 to Rs. 10,000,000'}
+                  hint="Placeholder — confirm with the factory."
+                />
+                <Input
+                  label="Maximum % of last processed gross"
+                  type="number"
+                  min="1"
+                  max="100"
+                  step="1"
+                  value={advPct}
+                  onChange={(e) => setAdvPct(e.target.value)}
+                  error={advPctValid ? undefined : 'Enter a whole number from 1 to 100'}
+                  hint="Placeholder — confirm with the factory."
+                />
+                <p className="text-xs text-text-muted">
+                  A request may be at most the lower of the two (just the amount when the employee has no processed payroll yet).
+                  Only Active employees, one open advance at a time. Checked when the request is made and again at approval;
+                  advances already approved are never re-checked.
+                </p>
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Estate owner advances</CardTitle>
+              </CardHeader>
+              <div className="grid gap-4">
+                <Input
+                  label="Maximum amount (Rs.)"
+                  type="number"
+                  min="1"
+                  max="10000000"
+                  value={estMax}
+                  onChange={(e) => setEstMax(e.target.value)}
+                  error={amountValid(estMax) ? undefined : 'Enter an amount from Rs. 1 to Rs. 10,000,000'}
+                  hint="Placeholder — confirm with the factory."
+                />
+                <p className="text-xs text-text-muted">
+                  One open advance per estate. An installment that is high for the estate’s average settlement net is a warning
+                  only. Advances already issued are never re-checked.
+                </p>
+              </div>
+            </Card>
+          </div>
 
           <div className="flex flex-col gap-4">
             <Card>
