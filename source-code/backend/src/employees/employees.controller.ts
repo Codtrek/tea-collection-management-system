@@ -18,6 +18,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import {
+  parseLimitAmount,
+  type AdvanceLimitVerdict,
+} from '../advances/advance-limits';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AgentHistoryService } from '../dispatch/agent-history.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
@@ -515,6 +519,22 @@ export class EmployeesController {
   @Get(':id/advances')
   employeeAdvances(@Param('id') id: string): Promise<EmployeeAdvances> {
     return this.advanceView.forEmployee(id);
+  }
+
+  /**
+   * The salary advance limit for a NEW request (advances/advance-limits.ts), shown on the form
+   * before submitting: "You can request up to Rs. 32,500: …", or why not. The request is checked
+   * again on submit and at approval.
+   */
+  @RequirePermissionLevel('edit', 'advances')
+  @Get(':id/advance-limit')
+  advanceLimit(
+    @Param('id') id: string,
+    @Query('amount') amount?: string,
+  ): Promise<AdvanceLimitVerdict> {
+    return this.employeesService.salaryLimitVerdict(parseEmployeeId(id), {
+      amountRs: parseLimitAmount(amount),
+    });
   }
 
   @RequirePermission('employees')

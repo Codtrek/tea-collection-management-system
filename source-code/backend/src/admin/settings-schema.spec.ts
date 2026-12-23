@@ -61,6 +61,66 @@ describe('settings schema (System Settings Part 2)', () => {
 
   it('factory details and other screens’ keys are not written here', () => {
     expect(applySettingPatch('dispatch', {}, undefined).ok).toBe(false);
-    expect(applySettingPatch('estateAdvances', {}, undefined).ok).toBe(false);
+  });
+
+  it('advance limits: salary maximum and % of gross, estate maximum — each in range', () => {
+    const pay = (patch: Record<string, unknown>) =>
+      applySettingPatch('payroll', patch, { standardHoursPerDay: 8 });
+    expect(pay({ advanceMaxAmount: 50000, advanceMaxPctOfGross: 50 })).toEqual({
+      ok: true,
+      value: {
+        standardHoursPerDay: 8,
+        advanceMaxAmount: 50000,
+        advanceMaxPctOfGross: 50,
+      },
+    });
+    expect(pay({ advanceMaxAmount: 1 }).ok).toBe(true);
+    expect(pay({ advanceMaxAmount: 10_000_000 }).ok).toBe(true);
+    expect(pay({ advanceMaxAmount: 0 })).toEqual({
+      ok: false,
+      error:
+        'The salary advance maximum amount must be an amount from Rs. 1 to Rs. 10,000,000.',
+    });
+    expect(pay({ advanceMaxAmount: 10_000_001 }).ok).toBe(false);
+    expect(pay({ advanceMaxAmount: '50000' }).ok).toBe(false);
+    expect(pay({ advanceMaxPctOfGross: 100 }).ok).toBe(true);
+    expect(pay({ advanceMaxPctOfGross: 0 }).ok).toBe(false);
+    expect(pay({ advanceMaxPctOfGross: 101 }).ok).toBe(false);
+    expect(pay({ advanceMaxPctOfGross: 50.5 }).ok).toBe(false);
+    const est = (patch: unknown, stored?: unknown) =>
+      applySettingPatch('estateAdvances', patch, stored);
+    expect(est({ maxAmount: 100000 }).ok).toBe(true);
+    expect(est({ maxAmount: 0 }).ok).toBe(false);
+  });
+
+  it('an estate advances patch keeps the deduction order and cap; it can’t change them', () => {
+    const stored = {
+      deductionCapPct: 50,
+      deductionOrder: ['transport', 'fertilizer', 'advances'],
+      maxAmount: 100000,
+    };
+    expect(
+      applySettingPatch(
+        'estateAdvances',
+        { ...stored, maxAmount: 80000 },
+        stored,
+      ),
+    ).toEqual({ ok: true, value: { ...stored, maxAmount: 80000 } });
+    expect(
+      applySettingPatch('estateAdvances', { maxAmount: 80000 }, stored),
+    ).toEqual({
+      ok: true,
+      value: { ...stored, maxAmount: 80000 },
+    });
+    expect(
+      applySettingPatch(
+        'estateAdvances',
+        { deductionOrder: ['advances', 'transport', 'fertilizer'] },
+        stored,
+      ),
+    ).toEqual({
+      ok: false,
+      error: 'Estate owner advances has no setting "deductionOrder".',
+    });
   });
 });

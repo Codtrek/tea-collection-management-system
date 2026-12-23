@@ -11,6 +11,13 @@ export interface PayrollSettings {
   advanceDeductionCapPct: number;
   /** the longest an advance repayment plan may run, in months */
   maxInstallmentMonths: number;
+  /**
+   * ISSUING limit (advances/advance-limits.ts): a salary advance may be at most the lower of
+   * this and `advanceMaxPctOfGross`% of the last processed gross. PLACEHOLDERS (Rs. 50,000 and
+   * 50%) until the factory confirms them.
+   */
+  advanceMaxAmount: number;
+  advanceMaxPctOfGross: number;
   /** Administration-Addendum §7: hours in a standard working day (day rate × this = a day's pay) */
   standardHoursPerDay: number;
   /**
@@ -23,6 +30,8 @@ export interface PayrollSettings {
 export const DEFAULT_PAYROLL_SETTINGS: PayrollSettings = {
   advanceDeductionCapPct: 50,
   maxInstallmentMonths: 6,
+  advanceMaxAmount: 50_000,
+  advanceMaxPctOfGross: 50,
   standardHoursPerDay: 8,
   minimumDailyPay: { factory: null, office: null },
 };
@@ -37,34 +46,47 @@ export class PayrollSettingsService {
 
   async get(): Promise<PayrollSettings> {
     const row = await this.repo.findOne({ where: { key: 'payroll' } });
-    const v = (row?.value ?? {}) as Partial<
-      Record<keyof PayrollSettings, unknown>
-    >;
-    const d = DEFAULT_PAYROLL_SETTINGS;
-    const num = (x: unknown, ok: (n: number) => boolean, fallback: number) =>
-      typeof x === 'number' && Number.isFinite(x) && ok(x) ? x : fallback;
-    return {
-      advanceDeductionCapPct: num(
-        v.advanceDeductionCapPct,
-        (n) => n > 0 && n <= 100,
-        d.advanceDeductionCapPct,
-      ),
-      maxInstallmentMonths: num(
-        v.maxInstallmentMonths,
-        (n) => Number.isInteger(n) && n >= 1 && n <= 60,
-        d.maxInstallmentMonths,
-      ),
-      standardHoursPerDay: num(
-        v.standardHoursPerDay,
-        (n) => n > 0 && n <= 24,
-        d.standardHoursPerDay,
-      ),
-      minimumDailyPay: {
-        factory: minimum(v.minimumDailyPay, 'factory'),
-        office: minimum(v.minimumDailyPay, 'office'),
-      },
-    };
+    return readPayrollSettings(row?.value);
   }
+}
+
+/** The stored `payroll` value with each field checked, the default where it isn't valid. */
+export function readPayrollSettings(value: unknown): PayrollSettings {
+  const v = (value ?? {}) as Partial<Record<keyof PayrollSettings, unknown>>;
+  const d = DEFAULT_PAYROLL_SETTINGS;
+  const num = (x: unknown, ok: (n: number) => boolean, fallback: number) =>
+    typeof x === 'number' && Number.isFinite(x) && ok(x) ? x : fallback;
+  return {
+    advanceDeductionCapPct: num(
+      v.advanceDeductionCapPct,
+      (n) => n > 0 && n <= 100,
+      d.advanceDeductionCapPct,
+    ),
+    maxInstallmentMonths: num(
+      v.maxInstallmentMonths,
+      (n) => Number.isInteger(n) && n >= 1 && n <= 60,
+      d.maxInstallmentMonths,
+    ),
+    advanceMaxAmount: num(
+      v.advanceMaxAmount,
+      (n) => n > 0 && n <= 10_000_000,
+      d.advanceMaxAmount,
+    ),
+    advanceMaxPctOfGross: num(
+      v.advanceMaxPctOfGross,
+      (n) => n > 0 && n <= 100,
+      d.advanceMaxPctOfGross,
+    ),
+    standardHoursPerDay: num(
+      v.standardHoursPerDay,
+      (n) => n > 0 && n <= 24,
+      d.standardHoursPerDay,
+    ),
+    minimumDailyPay: {
+      factory: minimum(v.minimumDailyPay, 'factory'),
+      office: minimum(v.minimumDailyPay, 'office'),
+    },
+  };
 }
 
 /** A positive minimum, or null when it hasn't been entered. */
