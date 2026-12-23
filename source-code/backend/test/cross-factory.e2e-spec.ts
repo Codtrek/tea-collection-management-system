@@ -186,6 +186,14 @@ const STRICT_404: Partial<
       as: 'agent',
       body: { reason: 'sweep' },
     },
+    'POST /dispatch/me/collection-requests/:id/collect': {
+      as: 'agent',
+      body: {
+        weightKg: 12.5,
+        ownerConfirmed: true,
+        photoUri: 'file:///cross-factory-sweep.jpg',
+      },
+    },
   },
   // F4: B's Administrator approves advances and pay changes; B's Officer records; B's Manager
   // gives the fertilizer sign-off and excludes deliveries (the default permissions)
