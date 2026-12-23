@@ -27,11 +27,17 @@ import { RouteEntity } from '../estates/route.entity';
 import { CANCELLABLE, WITH_AGENT } from '../fertilizer/fertilizer-flow';
 import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
 import {
-  defaultRouteCode,
+  nextRouteCode,
   normaliseRouteCode,
   ROUTE_CODE_PATTERN,
 } from './route-code';
 import { RoutePendingStopChangeEntity } from './route-pending-stop-change.entity';
+import {
+  type AssignmentEnd,
+  howEnded,
+  removalOf,
+  UNASSIGNED_ACTION,
+} from './assignment-ends';
 import { archiveBlockers } from './route-rules';
 import {
   type PendingStopChange,
@@ -92,6 +98,8 @@ export interface PublicRouteAssignment {
   validTo: string | null;
   createdBy: string;
   reason: string | null;
+  /** How an ended primary ended (the agent's history only; Routes-Addendum §8). */
+  endedBy?: AssignmentEnd | null;
 }
 
 export interface PublicRouteDetail extends PublicRouteRow {
@@ -120,6 +128,27 @@ export interface AgentRoutes {
   } | null;
   history: PublicRouteAssignment[];
   total: number;
+}
+
+/**
+ * One agent in the route editor's picker. Only what picking needs: no NIC, phone, address,
+ * bank details or login id.
+ */
+export interface RouteEditorAgent {
+  agentId: number;
+  /** 'EMP-0012' */
+  employeeId: string;
+  name: string;
+  /** the active routes he is the primary agent of, today or from tomorrow */
+  routes: {
+    id: number;
+    code: string;
+    name: string;
+    /** 0 = Sunday … 6 = Saturday */
+    weekdays: number[];
+    /** he takes the route over from a later day */
+    startsLater: boolean;
+  }[];
 }
 
 const label = (r: RouteEntity) => r.name ?? `Route ${r.id}`;
@@ -256,8 +285,9 @@ export class RoutesService {
     now: Date = new Date(),
   ): Promise<AgentRoutes | null> {
     const factoryId = actorFactoryId(actor);
+    // another factory's agent is "not found", like any other record of that factory
     const agent = (await this.directory.all()).find(
-      (a) => a.hrEmployeeId === hrEmployeeId,
+      (a) => a.hrEmployeeId === hrEmployeeId && a.factoryId === factoryId,
     );
     if (!agent) return null;
     const today = localDate(now);
@@ -280,9 +310,30 @@ export class RoutesService {
       (a) =>
         a.type === 'COVER' && a.status === 'ACTIVE' && windowIncludes(a, today),
     );
-    const history = (await this.toAssignments(mine, routes)).sort(
-      (a, b) => b.validFrom.localeCompare(a.validFrom) || b.id - a.id,
-    );
+    const heldIds = [...new Set(mine.map((a) => a.routeId))];
+    const [routeRows, removals] = await Promise.all([
+      heldIds.length
+        ? this.assignments.find({ where: { routeId: In(heldIds) } })
+        : Promise.resolve([]),
+      this.audit.forRecords(
+        heldIds.map((id) => `/routes/${id}`),
+        UNASSIGNED_ACTION,
+      ),
+    ]);
+    const names = await this.directory.names();
+    const nameOf = (id: number) => names.get(id) ?? `Agent ${id}`;
+    const ends = removals.map(removalOf);
+    const history = (await this.toAssignments(mine, routes))
+      .map((h) => ({
+        ...h,
+        endedBy: howEnded(
+          mine.find((a) => a.id === h.id)!,
+          routeRows.filter((a) => a.routeId === h.routeId),
+          ends,
+          nameOf,
+        ),
+      }))
+      .sort((a, b) => b.validFrom.localeCompare(a.validFrom) || b.id - a.id);
     const size = Math.min(Math.max(page.pageSize ?? 20, 1), 100);
     const start = (Math.max(page.page ?? 1, 1) - 1) * size;
     return {
@@ -307,6 +358,45 @@ export class RoutesService {
     };
   }
 
+  /**
+   * The route editor's agent picker: the factory's Active Tea Collecting Agents, each with the
+   * active routes he holds and their days, so a weekday clash shows before anything is saved.
+   */
+  async agents(
+    actor: RoutesActor,
+    now: Date = new Date(),
+  ): Promise<RouteEditorAgent[]> {
+    const factoryId = actorFactoryId(actor);
+    await this.stops.applyDue(now);
+    const agents = (await this.directory.all()).filter(
+      (a) => a.factoryId === factoryId,
+    );
+    const active = (await this.routes.find({ where: { factoryId } })).filter(
+      (r) => r.status === 'active',
+    );
+    const rows = await this.toRows(active, localDate(now));
+    return agents
+      .map((a) => ({
+        agentId: a.agentId,
+        employeeId: a.employeeId,
+        name: a.name,
+        routes: rows
+          .filter(
+            (r) =>
+              r.agent?.agentId === a.agentId ||
+              r.nextAgent?.agentId === a.agentId,
+          )
+          .map((r) => ({
+            id: r.id,
+            code: r.code,
+            name: r.name,
+            weekdays: r.weekdays,
+            startsLater: r.agent?.agentId !== a.agentId,
+          })),
+      }))
+      .sort((x, y) => x.name.localeCompare(y.name));
+  }
+
   /** The route's change history: every Routes audit entry that links to it, newest first. */
   async changes(
     actor: RoutesActor,
@@ -328,7 +418,7 @@ export class RoutesService {
     const days = this.cleanWeekdays(input.weekdays ?? []);
     const code = input.code?.trim()
       ? await this.freeCode(factoryId, this.cleanCode(input.code))
-      : await this.suggestCode(factoryId, name);
+      : await this.suggestCode(factoryId);
     const route = await this.routes.save(
       this.routes.create({
         factoryId,
@@ -743,19 +833,14 @@ export class RoutesService {
     return code;
   }
 
-  /** "R" + the name's number, else the next free "R<n>"; a clash gets "-2", "-3", … */
-  private async suggestCode(factoryId: number, name: string): Promise<string> {
-    const used = new Set(
-      (await this.routes.find({ where: { factoryId } })).map((r) => r.code),
-    );
-    let base = defaultRouteCode(name);
-    if (base === 'R') {
-      let n = used.size + 1;
-      while (used.has(`R${n}`)) n++;
-      base = `R${n}`;
-    }
-    let code = base.slice(0, 20);
-    for (let i = 2; used.has(code); i++) code = `${base.slice(0, 16)}-${i}`;
-    return code;
+  /** The next free "R<n>" of the factory (`nextRouteCode`); the route's name plays no part. */
+  private async suggestCode(factoryId: number): Promise<string> {
+    const routes = await this.routes.find({ where: { factoryId } });
+    return nextRouteCode(routes.map((r) => r.code));
+  }
+
+  /** What the New route form prefills in its Code field. Read-only. */
+  async nextCode(actor: RoutesActor): Promise<{ code: string }> {
+    return { code: await this.suggestCode(actorFactoryId(actor)) };
   }
 }
