@@ -117,7 +117,7 @@ Two data-driven keys in `role_permissions`:
   - It is stored with a **snapshot** of the attendance it touched.
   - **Keep:** closes the review.
   - **Revert:** cancels the holiday, gives back the route days still ahead, re-inserts or un-flags the attendance from the snapshot, re-runs the delivery reconcile and tells the agents collection is back on (`holiday_cancelled`).
-- **Migration:** `database/migrations/2026-11-06-holiday-approvals.sql` (mirrored in `init.sql` and `seed.ts`).
+- **Migration:** `database/migrations/2026-11-06-holiday-approvals.sql` (mirrored in `seed.ts`).
 
 ### 4.3 Calendar data
 - **Types** (`holiday_types`), each with paid yes/no and work allowed yes/no, set by the Administrator:

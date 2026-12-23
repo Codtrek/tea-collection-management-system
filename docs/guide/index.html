@@ -329,10 +329,11 @@
 │     ├─ app.module.ts   <span>plugs the modules and the database together</span>
 │     ├─ auth/ users/ collections/ dispatch/ estates/ employees/
 │     ├─ fertilizer/ reports/ audit/ admin/
+│     ├─ migrations/     <span>TypeORM classes: build and change the schema, in order</span>
 │     └─ seed.ts         <span>fills a database with demo data</span>
 ├─ <b>database/</b>
-│  ├─ init.sql           <span>creates every table (for a new database)</span>
-│  └─ migrations/        <span>small SQL files that change an existing database</span>
+│  ├─ checks/            <span>read-only SQL checks, run on a copy before and after a migration</span>
+│  └─ migrations/        <span>old hand-applied SQL, kept as history (now TypeORM classes)</span>
 └─ <b>mobile/</b>           <span>the Expo app</span></div>
   <h3>Every backend folder looks the same</h3>
   <p>Learn one module and you know them all. For example, <code>backend/src/collections/</code> contains:</p>
@@ -668,10 +669,10 @@ void queryClient.invalidateQueries({ queryKey: ['estates'] })</code></pre>
 <section id="database">
   <h2><span class="n">Chapter 10</span>The database</h2>
   <p>PostgreSQL stores everything in <b>tables</b>. A table is a spreadsheet with strict columns. A <b>row</b> is one record, and rows in different tables point to each other with ids.</p>
-  <h3>Three kinds of SQL file</h3>
+  <h3>How the schema is built</h3>
   <ul>
-    <li><code>database/init.sql</code> creates the whole schema. It runs when a database is created.</li>
-    <li><code>database/migrations/*.sql</code> are small, repeatable patches for a database that already exists. If you add a column, you add a migration and also update <code>init.sql</code>.</li>
+    <li><code>backend/src/migrations/</code> holds TypeORM migration classes. <code>npm run migration:run</code> applies them in order: on a new, empty database it builds the whole schema; on an existing one it applies only the new ones. They are the only source of the schema.</li>
+    <li>To change the schema, add a new migration class numbered after the latest one, with an <code>up</code> and a <code>down</code>. Never edit one that has already run.</li>
     <li><code>backend/src/seed.ts</code> fills a database with demo users, estates and deliveries. Run it on your local database only.</li>
   </ul>
   <div class="callout danger"><span class="tag">Careful</span><div><p>TypeORM is set to <code>synchronize: false</code>. Changing an entity class does not change the database. If you forget the SQL migration, the code will fail with "column does not exist".</p></div></div>
@@ -701,7 +702,7 @@ export class CollectionRecordEntity {
   </div>
   <p>Some values are derived and not stored. The "state" of a delivery (open, locked, settled) is worked out on every read by <code>gradingState()</code> from the timestamps and the settlement link. Fewer stored copies means fewer chances to disagree.</p>
   <h3>See it with your own eyes</h3>
-  <p>Install DBeaver, connect to <code>localhost:5432</code>, database <code>tea_db</code>, user <code>tea_user</code>. Open <code>tea_collection_records</code> and look at the rows, then change a delivery in the portal and refresh DBeaver.</p>
+  <p>Install DBeaver, connect to <code>localhost:5433</code>, database <code>tea_dev</code> (your local one). Open <code>tea_collection_records</code> and look at the rows, then change a delivery in the portal and refresh DBeaver.</p>
 </section>
 
 <!-- 11 -->
@@ -771,10 +772,10 @@ export class CollectionRecordEntity {
   <h2><span class="n">Chapter 14</span>Run it on your machine</h2>
   <ol>
     <li><b>Install</b> Node.js, PostgreSQL 17 and DBeaver (optional, for looking at tables).</li>
-    <li><b>Create the local database</b> (user <code>tea_user</code>, database <code>tea_db</code>), then load <code>database/init.sql</code> and the files in <code>database/migrations/</code>.</li>
+    <li><b>Create the local database</b> (an empty one): <code>createdb -h localhost -p 5433 tea_dev</code>. The local database runs on port 5433.</li>
     <li><b>Create <code>backend/.env</code></b> with these keys: <code>DATABASE_URL</code>, <code>JWT_SECRET</code>, <code>JWT_EXPIRES_IN</code>, <code>REDIS_URL</code>, <code>PORT</code>. Ask a teammate for the values. Never commit this file.</li>
-    <li><b>Start the API</b>: <code>cd source-code/backend &amp;&amp; npm install &amp;&amp; npm run start:dev</code></li>
-    <li><b>Fill demo data</b> (local database only): <code>npm run seed</code></li>
+    <li><b>Build the tables, then fill demo data</b> (local database only): <code>cd source-code/backend &amp;&amp; npm install</code>, then <code>npm run migration:run</code>, then <code>npm run seed</code></li>
+    <li><b>Start the API</b>: <code>npm run start:dev</code> (in <code>source-code/backend</code>)</li>
     <li><b>Point the portal at the API</b>: in <code>admin/.env.local</code> set <code>VITE_API_URL=http://localhost:3000</code> (use the same port as your backend <code>PORT</code>).</li>
     <li><b>Start the portal</b>: <code>cd source-code/admin &amp;&amp; npm install &amp;&amp; npm run dev</code> and open <code>http://localhost:5173</code>.</li>
   </ol>
@@ -787,6 +788,7 @@ export class CollectionRecordEntity {
       <tr><td>admin</td><td>npm test / npm run build</td><td>Vitest, and type-check plus production build.</td></tr>
       <tr><td>backend</td><td>npm run start:dev</td><td>API that restarts when you save a file.</td></tr>
       <tr><td>backend</td><td>npm test / npm run build</td><td>Jest, and compile to <code>dist/</code>.</td></tr>
+      <tr><td>backend</td><td>npm run migration:run</td><td>Applies the migrations the database hasn't had yet (all of them on a new database).</td></tr>
       <tr><td>backend</td><td>npm run seed</td><td>Demo data, local only.</td></tr>
     </tbody>
   </table></div>
@@ -798,7 +800,7 @@ export class CollectionRecordEntity {
   <p>Say the factory wants a "driver note" on every delivery. Every layer you met in this guide takes part. Do the steps in this order and build or test after each.</p>
   <ol class="journey">
     <li><div class="body"><div class="what"><span class="lane db">Database</span>Add the column</div>
-      <p>Create a migration file in <code>database/migrations/</code> that adds <code>driver_note text</code> to <code>tea_collection_records</code>, written so it can run twice safely (<code>ADD COLUMN IF NOT EXISTS</code>). Mirror the same line in <code>init.sql</code>.</p></div></li>
+      <p>Add a migration class in <code>backend/src/migrations/</code>, numbered after the latest one. Its <code>up</code> adds <code>driver_note text</code> to <code>tea_collection_records</code> and its <code>down</code> drops it. Run <code>npm run migration:run</code> on your local database.</p></div></li>
     <li><div class="body"><div class="what"><span class="lane be">API</span>Entity</div>
       <p>Add <code>@Column({ name: 'driver_note', type: 'text', nullable: true }) driverNote: string | null</code> to the entity.</p></div></li>
     <li><div class="body"><div class="what"><span class="lane be">API</span>Map, DTO and service</div>

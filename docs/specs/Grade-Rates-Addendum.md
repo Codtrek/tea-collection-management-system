@@ -38,8 +38,7 @@ Versions on the local DB:
   **Scheduled**. It used to show as "Current" before it took effect.
 - **No back-dating.** A new version must start **today or later**. A past start would reprice leaf
   already delivered, so the API refuses it (400) and the form blocks it (`min` = today, inline error).
-- **One version per date.** `UNIQUE (effective_date)` (migration `2026-11-15-grade-rates-unique.sql`,
-  mirrored in `init.sql`). A clash returns 409; versions are never edited.
+- **One version per date.** `UNIQUE (effective_date)` (migration `2026-11-15-grade-rates-unique.sql`). A clash returns 409; versions are never edited.
 - **Deliveries before the first version** have no rate in force. Reports show them as "No rate" and
   never give them a guessed value. The local DB has 13 such deliveries, dated 2019–2025. If those
   years matter, an Administrator adds a version for them; that is the only way past values change,

@@ -2,7 +2,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
  * Settlement generator (Settlement-Addendum). Written as a TypeORM migration from the start;
- * init.sql carries the same change at its end.
+ * (init.sql, which mirrored this change, was removed on 2026-12-23.)
  *
  *  • settlements: a 'legacy' status (seeded snapshots kept read-only, never processed); the
  *    calculation the generator made (`calculation`, frozen when processed); the gross it priced

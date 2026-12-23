@@ -3,7 +3,7 @@
 **Decided:** 2026-11-16
 **Status:** built on `feat/settlement-generator` (from `merge/pr4-reports-admin`). Local only; it becomes PR5 after PR1–PR4 are merged.
 **Amends:** EST-07 (settlement list), EST-08 (process settlement) and the Settlement Period View Addendum §3 (the summary cards).
-**Migration:** `1794400025000-SettlementGenerator` (structure only), mirrored at the end of `init.sql`.
+**Migration:** `1794400025000-SettlementGenerator` (structure only).
 
 ## 1. Why
 

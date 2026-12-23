@@ -18,7 +18,7 @@ export class RouteSchedule1794400001000 implements MigrationInterface {
 -- Targeted migration (NOT a reset). Hand-applied against the dev schema, e.g.
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \\
 --     -f source-code/database/migrations/2026-10-22-route-schedule.sql
--- init.sql carries the same end state for fresh databases.
+-- A fresh database gets the same end state from the migrations (init.sql was removed 2026-12-23).
 -- Idempotent (IF NOT EXISTS / ON CONFLICT DO NOTHING), one transaction.
 -- ════════════════════════════════════════════════════════════════
 

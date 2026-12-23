@@ -5,7 +5,7 @@
 -- Targeted migration (NOT a reset). Hand-applied against the dev schema, e.g.
 --   PGOPTIONS='-c search_path=tea_authslice' psql -d nestjs_db -v ON_ERROR_STOP=1 \
 --     -f source-code/database/migrations/2026-10-09-agent-dispatch.sql
--- init.sql carries the same end state for fresh databases.
+-- A fresh database gets the same end state from the migrations (init.sql was removed 2026-12-23).
 -- Idempotent where practical (IF NOT EXISTS / guarded DO blocks), one transaction.
 -- ════════════════════════════════════════════════════════════════
 
