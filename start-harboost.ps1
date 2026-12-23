@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 $ProjectRoot = Get-Location
 
 # 1. Ask for team member username
-$UserName = (Read-Host "Enter your username (e.g. radeesh / kalana)").Trim().ToLower()
+$UserName = (Read-Host "Enter your username (e.g. radeesh / kalana / santhosh )").Trim().ToLower()
 if ([string]::IsNullOrWhiteSpace($UserName)) {
     throw "Username cannot be empty."
 }
