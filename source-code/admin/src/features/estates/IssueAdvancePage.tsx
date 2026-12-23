@@ -13,6 +13,8 @@ import * as estatesService from '@/services/estates'
 import { currentMonth } from '@/lib/month'
 import { defaultStartMonth, planInstallment, planLabel, planValueError, scheduleText, previewSchedule, type PlanValue } from '@/features/advances/advance-plan'
 import { RepaymentPlanFields } from '@/features/advances/RepaymentPlanFields'
+import { limitLine } from '@/features/advances/advance-limit'
+import { useDebounced } from '@/hooks/useDebounced'
 import { estateOptionMeta, estateSearchText, INACTIVE_REASON } from './estate-picker'
 import { formatCurrency } from '@/lib/format'
 
@@ -50,12 +52,25 @@ export function IssueAdvancePage() {
   const estateError = errors.estate ?? (inactive ? `${inactive.estateName} is ${inactive.status} — advances go to active estate owners only` : undefined)
   const parsedAmount = Number(amount)
 
-  // the picked estate's open advance balance, 3-period average net and the plan limits (§4)
+  // the picked estate's open advance balance, 3-period average net and the plan limits (§4),
+  // plus the issuing limits for the typed amount and the self-issue check — worked out by the
+  // server, which runs the same rules again on Issue
   const { data: context } = useQuery({
     queryKey: ['estates', 'advance-context', estate?.id],
     queryFn: () => estatesService.getAdvanceContext(estate!.id),
     enabled: !!estate,
   })
+  const limitAmount = useDebounced(parsedAmount > 0 ? parsedAmount : 0, 300)
+  const { data: limitCheck } = useQuery({
+    queryKey: ['estates', 'advance-limit', estate?.id, limitAmount],
+    queryFn: () => estatesService.getAdvanceLimit(estate!.id, limitAmount || undefined),
+    enabled: !!estate,
+    // while the amount settles, keep showing this estate's last answer — never another estate's
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === estate?.id ? prev : undefined),
+  })
+  const check = estate ? limitCheck : undefined
+  const line = check ? limitLine(check.limit) : null
+  const blockedBy = check ? (check.selfIssue.blocked ? check.selfIssue.reason : (check.limit.refusal?.message ?? null)) : null
   const maxMonths = context?.maxInstallmentMonths ?? 6
   const installment = parsedAmount > 0 ? planInstallment(parsedAmount, plan) : 0
   const planProblem = parsedAmount > 0 ? planValueError(parsedAmount, plan, maxMonths) : null
@@ -135,6 +150,21 @@ export function IssueAdvancePage() {
             onChange={(e) => setAmount(e.target.value)}
             placeholder="50000"
           />
+          {check?.selfIssue.blocked ? (
+            <p role="alert" data-testid="advance-limit" className="-mt-3 text-[13px] font-medium text-danger-fg">
+              {check.selfIssue.reason}
+            </p>
+          ) : (
+            line && (
+              <p
+                role="status"
+                data-testid="advance-limit"
+                className={line.refused ? '-mt-3 text-[13px] font-medium text-danger-fg' : '-mt-3 text-[13px] text-text-muted'}
+              >
+                {line.text}
+              </p>
+            )
+          )}
           <Input
             label="Reason"
             value={reason}
@@ -157,12 +187,6 @@ export function IssueAdvancePage() {
                   </span>
                 </span>
               </div>
-              {context.openAdvances.length > 0 && (
-                <p className="mt-2 text-xs text-warning-fg">
-                  {context.openAdvances.length === 1 ? 'An advance is' : `${context.openAdvances.length} advances are`} already open (
-                  {context.openAdvances.map((o) => o.id).join(', ')}) — this one is deducted on top.
-                </p>
-              )}
             </div>
           )}
           <RepaymentPlanFields
@@ -191,7 +215,12 @@ export function IssueAdvancePage() {
             <Button variant="secondary" onClick={cancel}>
               Cancel
             </Button>
-            <Button size="lg" onClick={() => validate() && setConfirming(true)}>
+            <Button
+              size="lg"
+              onClick={() => validate() && setConfirming(true)}
+              disabled={!!blockedBy}
+              title={blockedBy ?? undefined}
+            >
               Issue Advance
             </Button>
           </div>

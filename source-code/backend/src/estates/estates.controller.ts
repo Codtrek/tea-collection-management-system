@@ -51,6 +51,11 @@ import {
 } from './settlement-generator.service';
 import type { RunTotals } from './settlement-generator';
 import { labelToKey } from '../reports/reports-map';
+import {
+  parseLimitAmount,
+  type AdvanceLimitVerdict,
+  type SelfIssueCheck,
+} from '../advances/advance-limits';
 import { UpdateEstateDto } from './dto/update-estate.dto';
 import type {
   EstateAnalytics,
@@ -94,6 +99,12 @@ const ESTATE_ADVANCE_STATUSES: EstateAdvanceRecoveryStatus[] = [
   'Recovering',
   'Deducted',
 ];
+
+/** `GET /estates/:id/advance-limit` — what the issue form shows under the amount. */
+export interface EstateAdvanceLimit {
+  limit: AdvanceLimitVerdict;
+  selfIssue: SelfIssueCheck;
+}
 
 @Controller('estates')
 @UseGuards(JwtAuthGuard)
@@ -408,6 +419,26 @@ export class EstatesController {
     return this.advanceView.context(id);
   }
 
+  /**
+   * The issuing limits for the typed `?amount=` and the self-issue check for the caller
+   * (Estate-Owner-Advances-Addendum §4.8) — the same rules the issue runs again, so it needs the
+   * same permission as issuing.
+   */
+  @RequirePermissionLevel('edit', 'estateAdvances')
+  @Get(':id/advance-limit')
+  async advanceLimit(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+    @Query('amount') amount?: string,
+  ): Promise<EstateAdvanceLimit> {
+    const { limit, selfIssue } = await this.estatesService.advanceIssueCheck(
+      id,
+      await this.resolveActor(req),
+      parseLimitAmount(amount),
+    );
+    return { limit, selfIssue };
+  }
+
   /** §3 — the shared selector every Lifetime Summary figure comes from. */
   @RequirePermission('estateOwners', 'fertilizer')
   @Get(':id/lifetime')
@@ -523,11 +554,16 @@ export class EstatesController {
 
   /** Resolves the JWT's `sub` to the acting user's display name + role for stamping. */
   private async resolveActor(req: AuthedRequest): Promise<Actor> {
-    const profile = await this.usersService.getProfile(Number(req.user.sub));
+    const sub = Number(req.user.sub);
+    const [profile, nic] = await Promise.all([
+      this.usersService.getProfile(sub),
+      this.usersService.getNic(sub),
+    ]);
     return {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
-      sub: Number(req.user.sub),
+      sub,
+      nic,
       factoryId: req.user.factoryId,
     };
   }

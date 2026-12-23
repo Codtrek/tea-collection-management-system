@@ -15,6 +15,7 @@ import {
 export const WRITABLE_SETTING_KEYS = [
   SECURITY_SETTINGS_KEY,
   'payroll',
+  'estateAdvances',
   'expenses',
   'notifications',
   'defaultChannel',
@@ -31,6 +32,7 @@ export const RETIRED_SETTING_KEYS = ['sessionTimeout', 'passwordPolicy'];
 export const SETTING_LABELS: Record<WritableSettingKey, string> = {
   security: 'Session & security',
   payroll: 'Payroll rules',
+  estateAdvances: 'Estate owner advances',
   expenses: 'Daily expense entries',
   notifications: 'Notifications',
   defaultChannel: 'Default delivery channel',
@@ -51,6 +53,14 @@ const positiveOrBlank =
     v === null || (typeof v === 'number' && Number.isFinite(v) && v > 0)
       ? null
       : `${what} must be an amount above 0, or left blank.`;
+
+/** An amount in rupees, above 0 (paisa allowed) and at most `max`. */
+const amountUpTo =
+  (max: number, what: string): Check =>
+  (v) =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= max
+      ? null
+      : `${what} must be an amount from Rs. 1 to Rs. ${max.toLocaleString('en-US')}.`;
 
 const SECURITY_LABELS: Record<keyof SecuritySettings, string> = {
   portalIdleMinutes: 'Sign out after inactivity (minutes)',
@@ -95,6 +105,21 @@ const FIELD_CHECKS: Record<
     },
     advanceDeductionCapPct: intIn(1, 100, 'The advance deduction cap (%)'),
     maxInstallmentMonths: intIn(1, 24, 'The longest repayment plan (months)'),
+    // advance limits (Part 2 PR 2) — placeholder figures until the factory confirms them
+    advanceMaxAmount: amountUpTo(
+      10_000_000,
+      'The salary advance maximum amount',
+    ),
+    advanceMaxPctOfGross: intIn(
+      1,
+      100,
+      'The salary advance maximum (% of last processed gross)',
+    ),
+  },
+  // only the issuing limit is edited here; the deduction cap, order and warning keep their
+  // stored values (a patch may repeat them unchanged)
+  estateAdvances: {
+    maxAmount: amountUpTo(10_000_000, 'The estate advance maximum amount'),
   },
   expenses: {
     editWindowDays: intIn(0, 31, 'The expense edit window (days)'),
