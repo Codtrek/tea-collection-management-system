@@ -5,6 +5,7 @@ import {
   stopsWithout,
   type StopEstate,
 } from './route-rules';
+import { nextRouteCode } from './route-code';
 
 const e = (
   id: number,
@@ -89,5 +90,19 @@ describe('route rules', () => {
       '3 collections are still waiting on this route.',
       'A stop change is scheduled for this route. Cancel it first.',
     ]);
+  });
+});
+
+describe('nextRouteCode', () => {
+  it('is one more than the highest R<n>, not a gap', () => {
+    expect(nextRouteCode(['R1', 'R2', 'R5'])).toBe('R6');
+  });
+  it('starts at R1 and ignores codes in any other form', () => {
+    expect(nextRouteCode([])).toBe('R1');
+    expect(nextRouteCode(['HS-1', 'R4-2', 'R', 'r9', 'KANDY'])).toBe('R1');
+  });
+  it('counts archived routes too: they are in the list it is given', () => {
+    // R7 is archived but still the factory's; a new route never reuses its code
+    expect(nextRouteCode(['R1', 'R7'])).toBe('R8');
   });
 });

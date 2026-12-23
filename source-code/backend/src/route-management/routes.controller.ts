@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -36,6 +37,7 @@ import {
   RouteMapService,
 } from './route-map.service';
 import {
+  type MovePreview,
   type PendingStopChange,
   type RoutesActor,
   type StopChangeResult,
@@ -45,6 +47,7 @@ import {
   type AgentRoutes,
   type PublicRouteDetail,
   type PublicRouteRow,
+  type RouteEditorAgent,
   RoutesService,
 } from './routes.service';
 
@@ -94,6 +97,20 @@ export class RoutesController {
     return this.map.unassigned(await actorOf(this.users, req));
   }
 
+  /** The code the New route form prefills: the factory's next free "R<n>". Read-only. */
+  @RequirePermissionLevel('edit', 'routes')
+  @Get('next-code')
+  async nextCode(@Req() req: AuthedRequest): Promise<{ code: string }> {
+    return this.routes.nextCode(await actorOf(this.users, req));
+  }
+
+  /** The editor's agent picker (needs routes: view, not dispatch access). */
+  @RequirePermission('routes')
+  @Get('agents')
+  async agents(@Req() req: AuthedRequest): Promise<RouteEditorAgent[]> {
+    return this.routes.agents(await actorOf(this.users, req));
+  }
+
   @RequirePermission('routes')
   @Get(':id')
   async detail(
@@ -110,6 +127,34 @@ export class RoutesController {
     @Param('id', ParseIntPipe) id: number,
   ): Promise<RouteMap> {
     return this.map.mapData(await actorOf(this.users, req), id);
+  }
+
+  /** Read-only: what would follow these estates if they moved here (the move confirmation). */
+  @RequirePermission('routes')
+  @Get(':id/move-preview')
+  async movePreview(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('estateIds') estateIds?: string,
+  ): Promise<MovePreview> {
+    const ids = (estateIds ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (
+      ids.length === 0 ||
+      ids.length > 100 ||
+      ids.some((x) => !/^\d+$/.test(x))
+    ) {
+      throw new BadRequestException(
+        'estateIds is a comma-separated list of 1–100 estate ids.',
+      );
+    }
+    return this.stops.previewMoves(
+      await actorOf(this.users, req),
+      id,
+      ids.map(Number),
+    );
   }
 
   @RequirePermission('routes')
