@@ -162,6 +162,27 @@ test("mock collection stops stay local while backend stops use the API path", ()
   assert.equal(isBackendCollectionStop(undefined), false);
 });
 
+test("estate-owner Request Collection navigation resolves to the shared request screen", () => {
+  const estateScreenPath = path.resolve(
+    __dirname,
+    "../src/app/(estate-owner)/estate/[estateId].tsx",
+  );
+  const requestScreenPath = path.resolve(
+    __dirname,
+    "../src/app/(shared)/collectionRequest.tsx",
+  );
+  const estateScreen = fs.readFileSync(estateScreenPath, "utf8");
+  const requestScreen = fs.readFileSync(requestScreenPath, "utf8");
+
+  assert.match(
+    estateScreen,
+    /pathname:\s*"\/\(shared\)\/collectionRequest",\s*params:\s*\{\s*estateId:\s*estate\.id\s*\}/,
+  );
+  assert.match(requestScreen, /export default function CollectionRequest\(/);
+  assert.match(requestScreen, /useLocalSearchParams<\{ estateId\?: string \}>\(\)/);
+  assert.match(requestScreen, /useState\(estateIdParam\)/);
+});
+
 test("password recovery uses the mobile API client for request, verify, and confirm", async (t) => {
   const requests = [];
   const originalFetch = global.fetch;
