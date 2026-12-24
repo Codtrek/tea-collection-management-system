@@ -861,8 +861,12 @@ export class AuthService {
   /**
    * PATCH /auth/me (Profile): a factory-side user saves their own contact email; add, change or
    * clear. The user is always the token's subject. Name, phone, NIC, role and factory are an
-   * Administrator's to change. Email is not used to sign in or to reset a password, so this does
-   * not ask for the current password.
+   * Administrator's to change.
+   *
+   * Email is not used to sign in or to reset a password today, so changing it doesn't ask for the
+   * current password. If email is ever used for sign-in or password reset, this must ask for the
+   * current password first (through `verifyPassword`, so wrong tries count towards the lock):
+   * otherwise anyone at an unlocked computer could point the account at their own address.
    */
   async updateOwnEmail(
     userId: number,

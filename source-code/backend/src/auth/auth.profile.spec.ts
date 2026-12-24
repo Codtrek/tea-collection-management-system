@@ -158,6 +158,29 @@ describe('Profile — change password (POST /auth/change-password)', () => {
     expect(usersService.setPassword).not.toHaveBeenCalled();
   });
 
+  it('"same as current" compares only the two typed values: never the stored password, and it adds no wrong try', async () => {
+    // the module object the service calls through (its namespace import reads it at call time)
+    const bcryptModule = jest.requireActual<typeof bcrypt>('bcrypt');
+    const compare = jest.spyOn(bcryptModule, 'compare');
+    try {
+      const { change, user } = await setup({ failed_login_count: 2 });
+      // a wrong current password typed as both: refused as "same" before the stored one is read
+      await expect(change('Guess-pass-1', 'Guess-pass-1')).rejects.toThrow(
+        new ConflictException(SAME_PASSWORD),
+      );
+      expect(compare).not.toHaveBeenCalled();
+      expect(user.failed_login_count).toBe(2);
+      // the spy does see the real check: a different new password goes on to the lockout gate
+      await expect(change('Guess-pass-1', NEW)).rejects.toThrow(
+        CURRENT_PASSWORD_WRONG,
+      );
+      expect(compare).toHaveBeenCalledTimes(1);
+      expect(user.failed_login_count).toBe(3);
+    } finally {
+      compare.mockRestore();
+    }
+  });
+
   it('refuses when the two new passwords differ', async () => {
     const { change, usersService } = await setup();
     await expect(change(OLD, NEW, 'Brand-new-pass-3')).rejects.toThrow(

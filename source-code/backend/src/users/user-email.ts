@@ -4,7 +4,10 @@ import type { User } from './user.entity';
 
 /**
  * Contact email rules shared by Users & Roles (an Administrator editing a user) and Profile (a
- * user editing their own). Email is not used to sign in to the portal or to reset a password.
+ * user editing their own). Email is not used to sign in to the portal or to reset a password
+ * today, so Profile doesn't ask for the current password to change it. If email is ever used for
+ * sign-in or password reset, Profile's change (`AuthService.updateOwnEmail`) must ask for the
+ * current password first.
  */
 export const EMAIL_TAKEN = 'Another account already uses this email.';
 
