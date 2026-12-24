@@ -221,6 +221,118 @@ describe('1. approval commits stock FEFO', () => {
   });
 });
 
+describe('decisions at the same moment, and a failed audit write', () => {
+  const officer2 = { name: 'N. Perera', role: 'Officer', sub: 110 };
+  const manager2 = { name: 'T. Silva', role: 'Manager', sub: 111 };
+  const decisions = (h: ReturnType<typeof scenario>) =>
+    (h.audit.write.mock.calls as Array<[unknown, { action: string }]>).filter(
+      ([, input]) => /approved|rejected/i.test(input.action),
+    );
+
+  it('approve and reject at the same moment: one wins, the other gets 409, stock matches the winner', async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.request(200);
+    const settled = await Promise.allSettled([
+      h.requestService.decide(id, { decision: 'approve' }, officer, NOW),
+      h.requestService.decide(
+        id,
+        { decision: 'reject', reason: 'Owner asked to cancel' },
+        officer2,
+        NOW,
+      ),
+    ]);
+    expect(settled.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const lost = settled.find((r) => r.status === 'rejected');
+    expect((lost as PromiseRejectedResult).reason).toBeInstanceOf(
+      ConflictException,
+    );
+    const approved = h.requests.rows[0].status !== 'Rejected';
+    expect(await h.position()).toMatchObject({
+      committed: approved ? 200 : 0,
+    });
+    expect(h.notices.rows).toHaveLength(1);
+    expect(decisions(h)).toHaveLength(1);
+  });
+
+  it('two approvals at the same moment commit the stock once', async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.request(200);
+    const settled = await Promise.allSettled([
+      h.requestService.decide(id, { decision: 'approve' }, officer, NOW),
+      h.requestService.decide(id, { decision: 'approve' }, officer2, NOW),
+    ]);
+    expect(settled.map((r) => r.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    expect(await h.position()).toMatchObject({ committed: 200 });
+    expect(h.allocations.rows).toHaveLength(1);
+  });
+
+  it('a failed audit write cancels an approval: still Requested, no stock committed, no notice', async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.request(200);
+    const eventsBefore = h.events.rows.length;
+    h.audit.write.mockRejectedValueOnce(new Error('audit table unavailable'));
+    await expect(
+      h.requestService.decide(id, { decision: 'approve' }, officer, NOW),
+    ).rejects.toThrow('audit table unavailable');
+    expect(h.requests.rows[0].status).toBe('Requested');
+    expect(await h.position()).toMatchObject({ committed: 0 });
+    expect(h.allocations.rows).toEqual([]);
+    expect(h.notices.rows).toEqual([]);
+    expect(h.events.rows).toHaveLength(eventsBefore);
+  });
+
+  it('manager approve and reject at the same moment: one wins, stock matches the winner', async () => {
+    const h = scenario();
+    h.batch({ qty: 1000, expiry: '2027-01-01' });
+    const id = await h.request(600);
+    await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
+    const settled = await Promise.allSettled([
+      h.requestService.managerDecide(id, { decision: 'approve' }, manager, NOW),
+      h.requestService.managerDecide(
+        id,
+        { decision: 'reject', reason: 'Over the credit limit' },
+        manager2,
+        NOW,
+      ),
+    ]);
+    expect(settled.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const lost = settled.find((r) => r.status === 'rejected');
+    expect((lost as PromiseRejectedResult).reason).toBeInstanceOf(
+      ConflictException,
+    );
+    const approved = h.requests.rows[0].status === 'Approved';
+    expect(await h.position()).toMatchObject({
+      committed: approved ? 600 : 0,
+    });
+    expect(h.notices.rows).toHaveLength(1);
+  });
+
+  it('a failed audit write cancels a manager rejection: still waiting, the stock still committed', async () => {
+    const h = scenario();
+    h.batch({ qty: 1000, expiry: '2027-01-01' });
+    const id = await h.request(600);
+    await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
+    h.audit.write.mockRejectedValueOnce(new Error('audit table unavailable'));
+    await expect(
+      h.requestService.managerDecide(
+        id,
+        { decision: 'reject', reason: 'Over the credit limit' },
+        manager,
+        NOW,
+      ),
+    ).rejects.toThrow('audit table unavailable');
+    expect(h.requests.rows[0].status).toBe('Awaiting manager approval');
+    expect(await h.position()).toMatchObject({ committed: 600 });
+    expect(h.notices.rows).toEqual([]);
+  });
+});
+
 describe('2. dispatch follows the route', () => {
   it('goes on the estate’s stop on the route’s next collection day', async () => {
     const h = scenario();
@@ -667,7 +779,7 @@ describe('7–8. price snapshot and amount owed', () => {
     expect(
       (await h.requestService.currentPrice('Urea Fertilizer', D1))?.ratePerKg,
     ).toBe('90.00');
-    expect(h.audit.record).toHaveBeenLastCalledWith(
+    expect(h.audit.write).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({ action: 'Cancelled scheduled item price' }),
     );
@@ -893,12 +1005,13 @@ describe('order, timeline and the agent’s stops', () => {
       ['S. Fernando', 'Approved'],
       ['S. Fernando', 'Ready for dispatch'],
     ]);
-    expect(h.audit.record).toHaveBeenCalledWith(
+    expect(h.audit.write).toHaveBeenCalledWith(
       officer,
       expect.objectContaining({
         action: 'Approved fertilizer request',
         module: 'Fertilizer',
       }),
+      expect.anything(), // the decision's transaction (fail-closed)
     );
   });
 });

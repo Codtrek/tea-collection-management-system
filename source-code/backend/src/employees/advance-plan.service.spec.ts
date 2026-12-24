@@ -1,11 +1,13 @@
+import { BadRequestException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
-import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
+import { inboxWorld } from '../inbox/testing/inbox-fakes';
+import { attachSerialTx, atTheSameMoment } from '../testing/tx-fakes';
 import { AdvancePlanService } from './advance-plan.service';
-import type { AdvanceRecoveryEntity } from './advance-recovery.entity';
+import { AdvanceRecoveryEntity } from './advance-recovery.entity';
 import { AdvanceRescheduleEntity } from './advance-reschedule.entity';
 import { projectSchedule } from './advance-schedule';
-import type { EmployeeEntity } from './employee.entity';
+import { EmployeeEntity } from './employee.entity';
 import type { Actor, EmployeesService } from './employees.service';
 import {
   DEFAULT_PAYROLL_SETTINGS,
@@ -45,6 +47,7 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
   let reschedules: Fake<AdvanceRescheduleEntity>;
   let world: ReturnType<typeof inboxWorld>;
   let service: AdvancePlanService;
+  let audit: jest.Mock;
 
   const processed = (period: string, amount: number) =>
     ({
@@ -82,11 +85,14 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
         { id: 1, role: 'factory_admin', factoryId: 1 },
       ],
     });
-    attachTx([
+    attachSerialTx([
+      [EmployeeEntity, employees],
       [SalaryAdvanceEntity, advances],
+      [AdvanceRecoveryEntity, recoveries],
       [AdvanceRescheduleEntity, reschedules],
       ...world.entries,
     ]);
+    audit = jest.fn().mockResolvedValue(undefined);
     service = new AdvancePlanService(
       advances as unknown as Repository<SalaryAdvanceEntity>,
       recoveries as unknown as Repository<AdvanceRecoveryEntity>,
@@ -98,7 +104,8 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
       {
         get: () => Promise.resolve({ ...DEFAULT_PAYROLL_SETTINGS }),
       } as unknown as PayrollSettingsService,
-      { record: jest.fn() } as unknown as AuditService,
+      // money decisions write their audit row fail-closed, inside the transaction
+      { record: audit, recordOrThrow: audit } as unknown as AuditService,
     );
   });
 
@@ -234,5 +241,89 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
         officer,
       ),
     ).rejects.toThrow(/At most Rs. 15,000/);
+  });
+
+  describe('at the same moment, and a failed audit write', () => {
+    const ask = () =>
+      service.requestReschedule(
+        'A1',
+        { installmentAmount: 2500, startMonth: '2027-02', note: 'Hardship' },
+        officer,
+      );
+
+    it('reschedule approve and reject at the same moment: one wins, the other gets 409, one inbox item', async () => {
+      const r = await ask();
+      audit.mockClear();
+      const { won, refused } = await atTheSameMoment(
+        () =>
+          service.decideReschedule('A1', r.id, { decision: 'approve' }, admin),
+        () =>
+          service.decideReschedule(
+            'A1',
+            r.id,
+            { decision: 'reject', reason: 'Too long' },
+            { name: 'M. Jayasuriya', role: 'Administrator', sub: 3 },
+          ),
+      );
+      expect(won).toHaveLength(1);
+      expect(refused).toEqual([expect.objectContaining({ status: 409 })]);
+      expect(world.notifications.rows).toHaveLength(1);
+      expect(audit).toHaveBeenCalledTimes(1);
+      // the plan matches the decision that won
+      const approved = reschedules.rows[0].status === 'Approved';
+      expect(advances.rows[0].installmentAmount).toBe(
+        approved ? '2500' : '5000',
+      );
+    });
+
+    it('a failed audit write cancels the reschedule decision: still Pending, old plan, no inbox item', async () => {
+      const r = await ask();
+      audit.mockRejectedValueOnce(new Error('audit table unavailable'));
+      await expect(
+        service.decideReschedule('A1', r.id, { decision: 'approve' }, admin),
+      ).rejects.toThrow('audit table unavailable');
+      expect(reschedules.rows[0].status).toBe('Pending');
+      expect(advances.rows[0]).toMatchObject({
+        installmentAmount: '5000',
+        startPeriod: 'December 2026',
+      });
+      expect(world.notifications.rows).toEqual([]);
+    });
+
+    it('two cash repayments at the same moment can’t together repay more than is owed', async () => {
+      // Rs. 15,000 is left; each alone fits, both together don't
+      const { won, refused } = await atTheSameMoment(
+        () =>
+          service.recordCashRepayment(
+            'A1',
+            { amount: 10000, paidOn: '2026-12-20', reference: 'R1' },
+            officer,
+          ),
+        () =>
+          service.recordCashRepayment(
+            'A1',
+            { amount: 10000, paidOn: '2026-12-20', reference: 'R2' },
+            admin,
+          ),
+      );
+      expect(won).toHaveLength(1);
+      expect(refused).toHaveLength(1);
+      expect(refused[0]).toBeInstanceOf(BadRequestException);
+      expect((refused[0] as Error).message).toMatch(/At most Rs\. 5,000/);
+      expect(recoveries.rows.filter((x) => x.kind === 'cash')).toHaveLength(1);
+    });
+
+    it('a failed audit write cancels a cash repayment: no recovery row, the advance unchanged', async () => {
+      audit.mockRejectedValueOnce(new Error('audit table unavailable'));
+      await expect(
+        service.recordCashRepayment(
+          'A1',
+          { amount: 15000, paidOn: '2026-12-20', reference: 'R1' },
+          officer,
+        ),
+      ).rejects.toThrow('audit table unavailable');
+      expect(recoveries.rows.filter((x) => x.kind === 'cash')).toEqual([]);
+      expect(advances.rows[0].deducted).toBe(false);
+    });
   });
 });

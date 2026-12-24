@@ -1,45 +1,52 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
-import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
+import { inboxWorld } from '../inbox/testing/inbox-fakes';
+import { attachSerialTx, atTheSameMoment } from '../testing/tx-fakes';
 import { EstateAdvancePlanService } from './estate-advance-plan.service';
-import type { EstateAdvanceRecoveryEntity } from './estate-advance-recovery.entity';
+import { EstateAdvanceRecoveryEntity } from './estate-advance-recovery.entity';
 import { EstateAdvanceRescheduleEntity } from './estate-advance-reschedule.entity';
 import {
   DEFAULT_ESTATE_ADVANCE_SETTINGS,
   type EstateAdvanceSettingsService,
 } from './estate-advance-settings.service';
 import { EstateAdvanceEntity } from './estate-advance.entity';
+import { EstateEntity } from './estate.entity';
 import type { Actor, EstatesService } from './estates.service';
 
-/** In-memory repo — SERIAL ids like the DB. */
+/** In-memory repo — SERIAL ids like the DB; like a table, reads hand out copies and only `save`
+ *  changes what is stored. */
 function fake<T extends { id: string | number }>(seed: T[] = []) {
   const rows = new Map<string | number, T>(seed.map((r) => [r.id, r]));
   return {
     rows,
     find: ({ where }: { where?: Partial<T> } = {}) =>
       Promise.resolve(
-        [...rows.values()].filter(
-          (r) =>
-            !where ||
-            Object.entries(where).every(
-              ([k, v]) => (r as Record<string, unknown>)[k] === v,
-            ),
-        ),
+        [...rows.values()]
+          .filter(
+            (r) =>
+              !where ||
+              Object.entries(where).every(
+                ([k, v]) => (r as Record<string, unknown>)[k] === v,
+              ),
+          )
+          .map((r) => ({ ...r })),
       ),
     findOne: ({ where }: { where: Partial<T> }) =>
       Promise.resolve(
-        [...rows.values()].find((r) =>
-          Object.entries(where).every(
-            ([k, v]) => (r as Record<string, unknown>)[k] === v,
+        ((r) => (r ? { ...r } : null))(
+          [...rows.values()].find((r) =>
+            Object.entries(where).every(
+              ([k, v]) => (r as Record<string, unknown>)[k] === v,
+            ),
           ),
-        ) ?? null,
+        ),
       ),
     create: (p: Partial<T>) =>
       ({ createdAt: new Date(), ...p }) as unknown as T,
     save: (r: T) => {
       if (r.id === undefined) (r as { id: number }).id = rows.size + 1;
-      rows.set(r.id, r);
+      rows.set(r.id, { ...r });
       return Promise.resolve(r);
     },
   };
@@ -83,15 +90,20 @@ function setup() {
     },
   ]);
   const reschedules = fake<EstateAdvanceRescheduleEntity>();
-  const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  // money decisions write their audit row fail-closed (recordOrThrow), inside the transaction
+  const record = jest.fn().mockResolvedValue(undefined);
+  const audit = { record, recordOrThrow: record };
+  const estates = fake<EstateEntity>([{ id: 1 } as EstateEntity]);
   const world = inboxWorld({
     people: [
       { id: 11, role: 'factory_officer', factoryId: 1 },
       { id: 12, role: 'factory_officer', factoryId: 1 },
     ],
   });
-  attachTx([
+  attachSerialTx([
+    [EstateEntity, estates],
     [EstateAdvanceEntity, advances],
+    [EstateAdvanceRecoveryEntity, recoveries],
     [EstateAdvanceRescheduleEntity, reschedules],
     ...world.entries,
   ]);
@@ -105,7 +117,7 @@ function setup() {
     } as unknown as EstateAdvanceSettingsService,
     audit as unknown as AuditService,
   );
-  return { service, advances, recoveries, audit, world };
+  return { service, advances, recoveries, reschedules, audit, world };
 }
 
 describe('EstateAdvancePlanService — reschedule', () => {
@@ -203,5 +215,116 @@ describe('EstateAdvancePlanService — early repayment', () => {
     );
     expect(done.remaining).toBe(0);
     expect(advances.rows.get('EADV-1')!.status).toBe('deducted');
+  });
+});
+
+describe('EstateAdvancePlanService — at the same moment, and a failed audit write', () => {
+  const third: Actor = {
+    name: 'M. Jayasuriya',
+    role: 'Administrator',
+    sub: 13,
+  };
+  const ask = (service: EstateAdvancePlanService) =>
+    service.requestReschedule(
+      'EADV-1',
+      { installmentAmount: 8000, startMonth: '2027-02', note: 'Poor season' },
+      officer,
+    );
+
+  it('reschedule approve and reject at the same moment: one wins, the other gets 409, one inbox item', async () => {
+    const { service, advances, reschedules, audit, world } = setup();
+    const r = await ask(service);
+    audit.record.mockClear();
+    const { won, refused } = await atTheSameMoment(
+      () =>
+        service.decideReschedule(
+          'EADV-1',
+          r.id,
+          { decision: 'approve' },
+          other,
+        ),
+      () =>
+        service.decideReschedule(
+          'EADV-1',
+          r.id,
+          { decision: 'reject', reason: 'Too long' },
+          third,
+        ),
+    );
+    expect(won).toHaveLength(1);
+    expect(refused).toEqual([expect.objectContaining({ status: 409 })]);
+    expect(world.notifications.rows).toHaveLength(1);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    const approved = reschedules.rows.get(r.id)!.status === 'Approved';
+    expect(advances.rows.get('EADV-1')!.installmentAmount).toBe(
+      approved ? '8000' : '10000',
+    );
+  });
+
+  it('a failed audit write cancels the reschedule decision: still Pending, old plan, no inbox item', async () => {
+    const { service, advances, reschedules, audit, world } = setup();
+    const r = await ask(service);
+    audit.record.mockRejectedValueOnce(new Error('audit table unavailable'));
+    await expect(
+      service.decideReschedule('EADV-1', r.id, { decision: 'approve' }, other),
+    ).rejects.toThrow('audit table unavailable');
+    expect(reschedules.rows.get(r.id)!.status).toBe('Pending');
+    expect(advances.rows.get('EADV-1')!).toMatchObject({
+      installmentAmount: '10000',
+      startPeriod: 'December 2026',
+    });
+    expect(world.notifications.rows).toEqual([]);
+  });
+
+  it('two repayments at the same moment can’t together repay more than is owed', async () => {
+    const { service, recoveries } = setup();
+    // Rs. 40,000 is left; each alone fits, both together don't
+    const { won, refused } = await atTheSameMoment(
+      () =>
+        service.recordRepayment(
+          'EADV-1',
+          {
+            kind: 'bank',
+            amount: 30000,
+            paidOn: '2027-01-10',
+            reference: 'B1',
+          },
+          other,
+        ),
+      () =>
+        service.recordRepayment(
+          'EADV-1',
+          {
+            kind: 'cash',
+            amount: 30000,
+            paidOn: '2027-01-10',
+            reference: 'C1',
+          },
+          third,
+        ),
+    );
+    expect(won).toEqual([{ remaining: 10000 }]);
+    expect(refused).toEqual([
+      expect.objectContaining({
+        message: 'At most Rs. 10,000 can be repaid.',
+      }),
+    ]);
+    expect(
+      [...recoveries.rows.values()].filter((x) => x.kind !== 'settlement'),
+    ).toHaveLength(1);
+  });
+
+  it('a failed audit write cancels a repayment: no recovery row, the status unchanged', async () => {
+    const { service, advances, recoveries, audit } = setup();
+    audit.record.mockRejectedValueOnce(new Error('audit table unavailable'));
+    await expect(
+      service.recordRepayment(
+        'EADV-1',
+        { kind: 'cash', amount: 40000, paidOn: '2027-01-10', reference: 'C1' },
+        other,
+      ),
+    ).rejects.toThrow('audit table unavailable');
+    expect(recoveries.rows.size).toBe(1);
+    expect(advances.rows.get('EADV-1')!.status).toBe('recovering');
   });
 });
