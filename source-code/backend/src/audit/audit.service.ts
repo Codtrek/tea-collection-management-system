@@ -62,8 +62,49 @@ export class AuditService {
    * decision that rolls back then takes its audit entry with it. The insert
    * runs in a savepoint (a nested `manager.transaction`), so a failed audit
    * write rolls back only itself and the decision still commits.
+   *
+   * Money decisions use `recordOrThrow` instead.
    */
   async record(
+    actor: AuditActor,
+    input: AuditRecordInput,
+    manager?: EntityManager,
+  ): Promise<void> {
+    try {
+      await this.write(actor, input, manager);
+    } catch (err) {
+      this.logger.error(
+        `Failed to record audit entry (${input.module}: ${input.action}): ${String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Fail-closed: for money decisions (pay changes, advances and their reschedules and
+   * repayments, payroll, settlements, fertilizer approvals). No money action commits without
+   * its audit row: write it as the LAST step inside the decision's transaction, through that
+   * transaction's `manager`; if the write fails, this throws and the whole transaction (money
+   * rows and inbox items included) rolls back.
+   *
+   * Each insert still runs in its own savepoint, so an id collision can be retried without
+   * aborting the caller's transaction; only a final failure reaches the caller.
+   */
+  async recordOrThrow(
+    actor: AuditActor,
+    input: AuditRecordInput,
+    manager: EntityManager,
+  ): Promise<void> {
+    try {
+      await this.write(actor, input, manager);
+    } catch (err) {
+      this.logger.error(
+        `Audit entry failed, so the decision is cancelled (${input.module}: ${input.action}): ${String(err)}`,
+      );
+      throw err;
+    }
+  }
+
+  private async write(
     actor: AuditActor,
     input: AuditRecordInput,
     manager?: EntityManager,
@@ -74,40 +115,34 @@ export class AuditService {
       manager
         ? manager.transaction((m) => run(m.getRepository(AuditLogEntity)))
         : run(this.auditRepo);
-    try {
-      // `count()+1` can collide when two writes race (or a row was removed): retry on the PK.
-      let seq = (await inTx((r) => r.count())) + 1;
-      for (let attempt = 0; ; attempt++) {
-        const entity = this.auditRepo.create({
-          id: formatAuditId(seq),
-          userId: actor.sub ?? null,
-          userName: actor.name,
-          role: actor.role,
-          action: input.action,
-          module: input.module,
-          record: input.record ?? null,
-          recordHref: input.recordHref ?? null,
-          details: input.details ?? null,
-          before: input.before ?? null,
-          after: input.after ?? null,
-          reason: input.reason ?? null,
-        });
-        try {
-          // jsonb columns: TypeORM's deep-partial type can't express `Record<string, unknown>`
-          await inTx((r) =>
-            r.insert(entity as QueryDeepPartialEntity<AuditLogEntity>),
-          );
-          return;
-        } catch (err) {
-          const code = (err as { code?: string }).code;
-          if (code !== '23505' || attempt >= 4) throw err;
-          seq += 1 + attempt;
-        }
+    // `count()+1` can collide when two writes race (or a row was removed): retry on the PK.
+    let seq = (await inTx((r) => r.count())) + 1;
+    for (let attempt = 0; ; attempt++) {
+      const entity = this.auditRepo.create({
+        id: formatAuditId(seq),
+        userId: actor.sub ?? null,
+        userName: actor.name,
+        role: actor.role,
+        action: input.action,
+        module: input.module,
+        record: input.record ?? null,
+        recordHref: input.recordHref ?? null,
+        details: input.details ?? null,
+        before: input.before ?? null,
+        after: input.after ?? null,
+        reason: input.reason ?? null,
+      });
+      try {
+        // jsonb columns: TypeORM's deep-partial type can't express `Record<string, unknown>`
+        await inTx((r) =>
+          r.insert(entity as QueryDeepPartialEntity<AuditLogEntity>),
+        );
+        return;
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code !== '23505' || attempt >= 4) throw err;
+        seq += 1 + attempt;
       }
-    } catch (err) {
-      this.logger.error(
-        `Failed to record audit entry (${input.module}: ${input.action}): ${String(err)}`,
-      );
     }
   }
 
