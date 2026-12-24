@@ -1,6 +1,6 @@
 import { lazy, Suspense, type ChangeEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Landmark, Loader2, MapPin, Upload } from 'lucide-react'
+import { Landmark, Loader2, MapPin } from 'lucide-react'
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -141,16 +141,6 @@ export function GeneralInfoTab({ draft, onDraft }: { draft: ProfileDraft | null;
                   </span>
                 </div>
               )}
-            </div>
-          </div>
-          <div className="sm:col-span-2">
-            <div
-              aria-disabled
-              className="flex flex-col items-center justify-center gap-1 rounded-[var(--radius-md)] border border-dashed border-border bg-surface-sunken px-4 py-5 text-center opacity-70"
-            >
-              <Upload className="size-5 text-text-muted" strokeWidth={1.5} aria-hidden />
-              <span className="text-sm font-medium text-text">Factory logo</span>
-              <span className="text-xs text-text-muted">Coming soon (file storage)</span>
             </div>
           </div>
         </div>

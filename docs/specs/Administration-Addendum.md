@@ -36,7 +36,7 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 
 | Factory Setup (business data) | Contents |
 |---|---|
-| General Info | Factory name, registration no., address, contact, email; **bank account** (bank, branch, account name, account number). Logo: "Coming soon (file storage)" |
+| General Info | Factory name, registration no., address, contact, email; **bank account** (bank, branch, account name, account number). No logo upload until file storage is built |
 | Grade Rates | Super / Normal Rs per kg, versioned (§3) |
 | Transport Rates | One versioned monthly transport charge per estate (§4) |
 | Item Prices | Selling prices for items given to estate owners (§5) |

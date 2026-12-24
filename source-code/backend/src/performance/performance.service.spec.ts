@@ -356,10 +356,6 @@ describe('PerformanceService', () => {
   it('no overall score, rank or combined figure exists anywhere in the answer', async () => {
     const { t } = await agentRow();
     expect(JSON.stringify(t)).not.toMatch(/score|rank|overall|top performer/i);
-    expect(t.comingSoon.map((c) => c.key)).toEqual([
-      'transportTime',
-      'punctuality',
-    ]);
   });
 
   it('other staff: attendance only, averaged within their own role', async () => {

@@ -85,7 +85,7 @@ The page links to the owner's EST-10 timeline (`/estates/:id?tab=timeline`).
 
 ### Generate Bank Payment File
 - **Before:** it only showed a toast. No file existed anywhere.
-- **Now:** it is **disabled** with a "Coming soon" tooltip.
+- **Now:** the button is not shown until the file is built.
 
 ## 8. API
 

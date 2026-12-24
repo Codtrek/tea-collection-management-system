@@ -53,6 +53,7 @@ import { CreateEstateDto } from './dto/create-estate.dto';
 import { IssueAdvanceDto } from './dto/issue-advance.dto';
 import { UpdateEstateDto } from './dto/update-estate.dto';
 import { RouteEntity } from './route.entity';
+import { pinChangeDetail, pinLabel, requestedPin } from './estate-location';
 import { nextStopOrder } from '../route-management/route-stops';
 import { SettlementEntity } from './settlement.entity';
 import {
@@ -133,6 +134,8 @@ export class EstatesService {
    */
   async create(dto: CreateEstateDto, actor: Actor): Promise<PublicEstate> {
     const factoryId = actorFactoryId(actor);
+    // checked before anything is written
+    const pin = requestedPin(dto) ?? { lat: null, lng: null };
     const ownerUser = await this.usersService.createUser(
       dto.contact,
       'estate_owner',
@@ -165,6 +168,8 @@ export class EstatesService {
       name: dto.estateName,
       location: dto.location,
       address: dto.address,
+      lat: pin.lat,
+      lng: pin.lng,
       routeId: route.id,
       routeName: route.name,
       routeStopOrder: await nextStopOrder(this.estateRepo, route.id),
@@ -191,18 +196,21 @@ export class EstatesService {
       module: 'Estate Owner',
       record: formatEstateId(saved.id),
       recordHref: `/estates/${formatEstateId(saved.id)}`,
-      details: `${dto.estateName} — ${dto.ownerName} · supplier ${supplierNo}`,
+      details: `${dto.estateName} — ${dto.ownerName} · supplier ${supplierNo}${pinLabel(pin) ? ' · map location set' : ''}`,
     });
     return this.toPublicOne(saved);
   }
 
-  /** EST-04 — same fields as EST-02. Route stays read-only regardless of what's sent. */
+  /** EST-04 — same fields as EST-02. Route stays read-only regardless of what's sent (it changes on the Routes page). */
   async update(
     id: string,
     dto: UpdateEstateDto,
     actor: Actor,
   ): Promise<PublicEstate> {
     const estate = await this.findEntity(id);
+    // checked before anything is written; neither value sent keeps the saved pin
+    const before = { lat: estate.lat, lng: estate.lng };
+    const pin = requestedPin(dto) ?? before;
 
     const owner = await this.ownerRepo.findOne({
       where: { id: estate.ownerId },
@@ -218,6 +226,8 @@ export class EstatesService {
     estate.name = dto.estateName;
     estate.location = dto.location;
     estate.address = dto.address;
+    estate.lat = pin.lat;
+    estate.lng = pin.lng;
     estate.selfDelivery = dto.selfDelivery;
     estate.bankName = dto.bank || null;
     estate.bankBranch = dto.branch || null;
@@ -227,11 +237,13 @@ export class EstatesService {
     estate.lastUpdatedOn = new Date();
 
     const saved = await this.estateRepo.save(estate);
+    const pinDetail = pinChangeDetail(before, pin);
     await this.audit.record(actor, {
       action: 'Updated estate details',
       module: 'Estate Owner',
       record: formatEstateId(saved.id),
       recordHref: `/estates/${formatEstateId(saved.id)}`,
+      ...(pinDetail ? { details: pinDetail } : {}),
     });
     return this.toPublicOne(saved);
   }
@@ -566,6 +578,9 @@ export class EstatesService {
       location: estate.location,
       address: estate.address ?? '',
       route: estate.routeName ?? '',
+      routeId: estate.routeId,
+      lat: estate.lat !== null ? Number(estate.lat) : null,
+      lng: estate.lng !== null ? Number(estate.lng) : null,
       selfDelivery: estate.selfDelivery,
       status: toAppEstateStatus(estate.status),
       ytdDeliveriesKg: Number(estate.ytdDeliveriesKg),

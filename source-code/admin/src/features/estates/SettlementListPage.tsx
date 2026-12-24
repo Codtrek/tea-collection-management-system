@@ -1,6 +1,6 @@
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Banknote, Calculator, Download, FileDown, Loader2, Play } from 'lucide-react'
+import { Banknote, Calculator, Download, Loader2, Play } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable, type Column } from '@/components/data/DataTable'
 import { EmptyState } from '@/components/data/EmptyState'
@@ -175,13 +175,6 @@ export function SettlementListPage() {
             <Button variant="secondary" onClick={() => void exportCsv()} disabled={data.total === 0}>
               <Download className="size-4" /> Export CSV
             </Button>
-            {/* the bank file doesn't exist yet — say so instead of a button that does nothing */}
-            <span title="Coming soon — the bank payment file isn't built yet">
-              <Button variant="secondary" disabled aria-label="Generate Bank Payment File (coming soon)">
-                <FileDown className="size-4" /> Generate Bank Payment File
-                <span className="rounded-full bg-surface-sunken px-1.5 py-0.5 text-[10px] font-medium uppercase">Coming soon</span>
-              </Button>
-            </span>
             {canPrepare && (
               <Button
                 variant={canRunProcess ? 'secondary' : 'primary'}

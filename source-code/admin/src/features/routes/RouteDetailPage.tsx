@@ -20,6 +20,7 @@ import { ASSIGNMENT_STATUS_LABEL, assignmentEnd, assignmentType } from './assign
 import { RouteMapPanel } from './RouteMapPanel'
 import { formatDays } from './route-logic'
 import type { RouteAssignment, RouteAuditEntry, RouteDetail, RouteStop } from './types'
+import { NoLocation } from './NoLocation'
 
 /*
   A route's page (Routes-Addendum §5): Overview, Map, Estates (in order), Agent history and
@@ -85,7 +86,7 @@ export function RouteOverview({ route, linkPeople = false }: { route: RouteDetai
   )
 }
 
-const stopColumns: Column<RouteStop>[] = [
+const stopColumns = (canEditEstates: boolean): Column<RouteStop>[] => [
   { key: 'stopOrder', header: 'Stop', render: (s) => <span className="tabular-nums">{s.stopOrder}</span> },
   {
     key: 'name',
@@ -103,7 +104,7 @@ const stopColumns: Column<RouteStop>[] = [
   {
     key: 'pin',
     header: 'Map pin',
-    render: (s) => (s.lat !== null && s.lng !== null ? 'Yes' : <span className="text-text-muted">No location</span>),
+    render: (s) => (s.lat !== null && s.lng !== null ? 'Yes' : <NoLocation estateNo={s.estateNo} estateName={s.name} canEdit={canEditEstates} />),
   },
 ]
 
@@ -165,7 +166,8 @@ function ChangesTab({ routeId }: { routeId: number }) {
 }
 
 function MapTab({ route }: { route: RouteDetail }) {
-  const q = useQuery({ queryKey: ['routes', route.id, 'map'], queryFn: () => getRouteMap(route.id) })
+  // refetched when the tab regains focus, so a pin set from a "No location" link shows at once
+  const q = useQuery({ queryKey: ['routes', route.id, 'map'], queryFn: () => getRouteMap(route.id), staleTime: 0 })
   if (q.isPending) return <Loading label="Loading the map" />
   if (q.isError) return <ErrorState title="Couldn't load the map" onRetry={() => void q.refetch()} />
   const unplaced = route.stops.filter((s) => s.lat === null || s.lng === null)
@@ -194,6 +196,7 @@ export function RouteDetailPage() {
   const { can } = useAuth()
   const canEdit = can('routes', 'edit')
   const linkPeople = can('employees', 'view')
+  const canEditEstates = can('estateOwners', 'edit')
   const qc = useQueryClient()
   const { toast } = useToast()
   const [params, setParams] = useSearchParams()
@@ -323,7 +326,7 @@ export function RouteDetailPage() {
             label: `Estates (${r.estateCount})`,
             content: (
               <DataTable
-                columns={stopColumns}
+                columns={stopColumns(canEditEstates)}
                 rows={r.stops}
                 rowKey={(s) => String(s.estateId)}
                 pageSize={50}
