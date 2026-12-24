@@ -85,7 +85,7 @@ recoveries panel with its rule.
   - Ids come from `expense_entry_seq` (`EXP-YYYY-NNNN`). The old `count()+1` could collide.
 - **Receipts: not stored (decided 2026-11-16).**
   - Database receipt storage was added on 15 Nov (commit `6af584a`) and removed on 16 Nov: the upload box, `POST` / `GET /reports/expenses/:id/receipt` and the entry's `receipt` field are gone.
-  - The page says "Receipts: coming soon (file storage)".
+  - The page shows nothing about receipts until they are built.
   - Receipts wait for the shared file-storage (Cloudinary) task. No file is stored in the database.
   - The `expense_receipts` table is kept, empty and unused, for that task to reuse (as a file reference) or drop.
 
@@ -152,7 +152,7 @@ What each source holds, by month:
 - **Hints** say what is missing but not counted, for example wages not yet processed or stock-ins without a cost.
 - **Table:** grouped by Category, Month or Entry. It is sortable, with a totals row equal to the Total card, and each row's source (Leaf / Payroll / Stock / Manual) links to its record.
 - **Empty period:** the page says why, for example "No processed payroll, no deliveries graded, no fertilizer stock bought with a recorded cost and no manual entries in September 2026."
-- **Export Excel:** a CSV with a preamble that also states what is *not* counted. **Print** shows every row and the not-expenses panel. PDF, Schedule and Share say "Coming soon".
+- **Export Excel:** a CSV with a preamble that also states what is *not* counted. **Print** shows every row and the not-expenses panel. PDF, Schedule and Share are not shown until they are built.
 
 ## 10. Open items
 

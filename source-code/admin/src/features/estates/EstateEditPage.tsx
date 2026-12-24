@@ -1,8 +1,8 @@
-import { useNavigate, useParams } from 'react-router-dom'
-import { useForm, useWatch } from 'react-hook-form'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, RouteIcon } from 'lucide-react'
+import { ExternalLink, Loader2, RouteIcon } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
@@ -13,10 +13,11 @@ import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
 import * as estatesService from '@/services/estates'
 import type { EstateOwner } from './types'
+import { EstateLocationField } from './EstateLocationField'
 import { estateOwnerSchema, type EstateOwnerForm, BANKS, BRANCHES, PAYMENT_METHOD_OPTIONS } from './schema'
 
 /* EST-04 — same fields/validation as EST-02, single pre-filled form.
-   Route stays read-only; saving appends an audit trail entry (§12). */
+   The route isn't edited here (it changes on the Routes page); saving appends an audit trail entry (§12). */
 export function EstateEditPage() {
   const { id } = useParams()
 
@@ -84,6 +85,7 @@ function EditForm({ estate }: { estate: EstateOwner }) {
       estateName: estate.estateName,
       address: estate.address,
       location: estate.location,
+      pin: estate.lat !== null && estate.lng !== null ? { lat: estate.lat, lng: estate.lng } : null,
       selfDelivery: estate.selfDelivery,
       paymentMethod: estate.paymentMethod ?? 'bank',
       bank: estate.bank.bank,
@@ -92,13 +94,16 @@ function EditForm({ estate }: { estate: EstateOwner }) {
     },
   })
   const values = useWatch({ control })
+  const { data: centre } = useQuery({ queryKey: ['estates', 'map-centre'], queryFn: estatesService.getMapCentre, staleTime: 5 * 60_000 })
 
   const updateMutation = useMutation({
-    mutationFn: (data: EstateOwnerForm) => estatesService.update(estate.id, { ...data, email: data.email || undefined }),
+    mutationFn: (data: EstateOwnerForm) => estatesService.update(estate.id, estatesService.toEstateInput(data)),
     onSuccess: () => {
       toast('Estate owner updated — audit entry recorded')
       void queryClient.invalidateQueries({ queryKey: ['estate', estate.id] })
       void queryClient.invalidateQueries({ queryKey: ['estates'] })
+      // the Routes pages show the pin
+      void queryClient.invalidateQueries({ queryKey: ['routes'] })
       navigate(`/estates/${estate.id}`)
     },
     onError: (err) => toast(err instanceof Error ? err.message : 'Could not update this estate owner', 'danger'),
@@ -124,15 +129,25 @@ function EditForm({ estate }: { estate: EstateOwner }) {
             <Input label="Estate name" error={errors.estateName?.message} {...register('estateName')} />
             <Input label="Location (town)" error={errors.location?.message} {...register('location')} />
             <div className="sm:col-span-2">
-              <Input label="Estate address / GPS" error={errors.address?.message} {...register('address')} />
+              <Input label="Estate address" error={errors.address?.message} {...register('address')} />
             </div>
             <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-border bg-surface-sunken p-4 sm:col-span-2">
               <span className="flex size-9 items-center justify-center rounded-full bg-brand-soft text-primary">
                 <RouteIcon className="size-4" />
               </span>
               <div className="flex-1">
-                <p className="text-sm font-medium text-text">Collection route: {estate.route}</p>
-                <p className="text-xs text-text-muted">System-assigned — read-only, even on edit.</p>
+                <p className="text-sm font-medium text-text">Collection route: {estate.route || 'None'}</p>
+                <p className="text-xs text-text-muted">
+                  Change an estate’s route on the{' '}
+                  <Link
+                    to={estate.routeId !== null ? `/routes/${estate.routeId}` : '/routes'}
+                    className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
+                  >
+                    Routes page
+                    <ExternalLink className="size-3" aria-hidden />
+                  </Link>
+                  .
+                </p>
               </div>
             </div>
             <div className="flex items-center justify-between rounded-[var(--radius-md)] border border-border p-4 sm:col-span-2">
@@ -146,6 +161,14 @@ function EditForm({ estate }: { estate: EstateOwner }) {
                 label={values.selfDelivery ? 'Exempt' : 'Not exempt'}
               />
             </div>
+          </section>
+
+          <section>
+            <Controller
+              control={control}
+              name="pin"
+              render={({ field }) => <EstateLocationField value={field.value} onChange={field.onChange} factory={centre?.factory ?? null} />}
+            />
           </section>
 
           <section className="grid gap-4 sm:grid-cols-2">

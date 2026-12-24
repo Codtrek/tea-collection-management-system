@@ -316,6 +316,121 @@ describe('EstatesService', () => {
     });
   });
 
+  describe('map location (the estate pin)', () => {
+    const edit = {
+      ownerName: 'K. Perera',
+      nic: '197845678123',
+      contact: '0772345678',
+      estateName: 'Green Valley Estate',
+      address: 'Kandapola Rd',
+      location: 'Nuwara Eliya',
+      selfDelivery: false,
+      bank: 'Bank of Ceylon',
+      branch: 'Nuwara Eliya',
+      account: '8802345671',
+    };
+    const saved = () => estateRepo.findOne({ where: { id: 1 } });
+    const lastAudit = () =>
+      (estateAudit.mock.calls as unknown[][]).at(-1)?.[1] as
+        | { details?: string }
+        | undefined;
+
+    it('sets a pin, returns it, and audits the change', async () => {
+      estateRepo.seed(makeEstate());
+      const result = await service.update(
+        'EST-0001',
+        { ...edit, lat: 6.8763611, lng: 79.902 },
+        officer,
+      );
+      expect(await saved()).toMatchObject({
+        lat: '6.876361',
+        lng: '79.902000',
+      });
+      expect(result).toMatchObject({ lat: 6.876361, lng: 79.902, routeId: 3 });
+      expect(lastAudit()?.details).toBe(
+        'Map location: — → 6.876361, 79.902000',
+      );
+    });
+
+    it('moves and clears a pin', async () => {
+      estateRepo.seed(makeEstate({ lat: '6.876361', lng: '79.902000' }));
+      await service.update('EST-0001', { ...edit, lat: 6.9, lng: 80.1 }, admin);
+      expect(lastAudit()?.details).toBe(
+        'Map location: 6.876361, 79.902000 → 6.900000, 80.100000',
+      );
+      const cleared = await service.update(
+        'EST-0001',
+        { ...edit, lat: null, lng: null },
+        admin,
+      );
+      expect(await saved()).toMatchObject({ lat: null, lng: null });
+      expect(cleared).toMatchObject({ lat: null, lng: null });
+      expect(lastAudit()?.details).toBe(
+        'Map location: 6.900000, 80.100000 → cleared',
+      );
+    });
+
+    it('keeps the saved pin when neither value is sent, and audits no pin change', async () => {
+      estateRepo.seed(makeEstate({ lat: '6.876361', lng: '79.902000' }));
+      await service.update('EST-0001', { ...edit, address: 'New Rd' }, admin);
+      expect(await saved()).toMatchObject({
+        lat: '6.876361',
+        lng: '79.902000',
+        address: 'New Rd',
+      });
+      expect(lastAudit()?.details).toBeUndefined();
+    });
+
+    it.each([
+      [{ lat: 6.9 }, /Enter both latitude and longitude/],
+      [{ lat: 13.08, lng: 80.27 }, /outside Sri Lanka/],
+      [{ lat: 79.902, lng: 6.876 }, /swapped/],
+    ])(
+      'refuses %j with a 400 before writing anything',
+      async (pin, message) => {
+        estateRepo.seed(makeEstate());
+        await expect(
+          service.update(
+            'EST-0001',
+            { ...edit, ownerName: 'Changed', ...pin },
+            admin,
+          ),
+        ).rejects.toThrow(message);
+        expect((await ownerRepo.findOne({ where: { id: 1 } }))?.name).toBe(
+          'K. Perera',
+        );
+        expect(await saved()).toMatchObject({ lat: null, lng: null });
+        expect(estateAudit).not.toHaveBeenCalled();
+      },
+    );
+
+    it('registration saves a pin and notes it in the audit', async () => {
+      await service.create(
+        {
+          ...edit,
+          ownerName: 'N. Silva',
+          contact: '0771234567',
+          lat: 7.2906,
+          lng: 80.6337,
+        },
+        admin,
+      );
+      const added = (await estateRepo.find())[0];
+      expect(added).toMatchObject({ lat: '7.290600', lng: '80.633700' });
+      expect(lastAudit()?.details).toMatch(/· map location set$/);
+    });
+
+    it('registration refuses a bad pin before creating the owner login', async () => {
+      await expect(
+        service.create(
+          { ...edit, ownerName: 'N. Silva', lat: 79.9, lng: 6.9 },
+          admin,
+        ),
+      ).rejects.toThrow(/swapped/);
+      expect(createUser).not.toHaveBeenCalled();
+    });
+  });
+
   describe('issueAdvance — Manager read-only', () => {
     it('allows Officer and stamps issuedBy', async () => {
       estateRepo.seed(makeEstate());

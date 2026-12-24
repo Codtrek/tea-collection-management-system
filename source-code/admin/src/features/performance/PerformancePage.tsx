@@ -1,8 +1,8 @@
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { BookOpen, Clock, Loader2 } from 'lucide-react'
+import { BookOpen, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { Card, CardTitle } from '@/components/ui/Card'
+import { Card } from '@/components/ui/Card'
 import { Tabs } from '@/components/ui/Tabs'
 import { DataTable, type Column } from '@/components/data/DataTable'
 import { ErrorState } from '@/components/data/ErrorState'
@@ -166,35 +166,18 @@ const notesColumn: Column<PersonMeasures> = {
 
 function AgentsView({ data, onOpen }: { data: TeamPerformance; onOpen: (r: PersonMeasures) => void }) {
   return (
-    <>
-      <Card className="p-0">
-        <DataTable
-          columns={[nameColumn('Agent'), ...measureColumns(data, 'Collection agents'), notesColumn]}
-          rows={data.rows}
-          rowKey={(r) => r.employeeId}
-          onRowClick={onOpen}
-          stickyFirstColumn
-          valign="top"
-          defaultSort={{ key: 'name', direction: 'asc' }}
-          emptyState={<EmptyState title="No collection agents" description="Agents appear here once they're linked to an employee record." />}
-        />
-      </Card>
-      {data.comingSoon.length > 0 && (
-        <Card className="mt-4">
-          <CardTitle className="mb-2">Coming soon</CardTitle>
-          <ul className="flex flex-col gap-1.5 text-sm">
-            {data.comingSoon.map((c) => (
-              <li key={c.key} className="flex items-start gap-2">
-                <Clock className="mt-0.5 size-4 shrink-0 text-text-muted" aria-hidden />
-                <span>
-                  <span className="font-medium text-text">{c.label}</span> <span className="text-text-muted">— {c.reason}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-    </>
+    <Card className="p-0">
+      <DataTable
+        columns={[nameColumn('Agent'), ...measureColumns(data, 'Collection agents'), notesColumn]}
+        rows={data.rows}
+        rowKey={(r) => r.employeeId}
+        onRowClick={onOpen}
+        stickyFirstColumn
+        valign="top"
+        defaultSort={{ key: 'name', direction: 'asc' }}
+        emptyState={<EmptyState title="No collection agents" description="Agents appear here once they're linked to an employee record." />}
+      />
+    </Card>
   )
 }
 

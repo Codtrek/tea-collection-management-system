@@ -32,6 +32,8 @@ import { RouteMapPanel } from './RouteMapPanel'
 import { diffStops, formatDays, normaliseCode, validateDetails, type DetailsDraft, type DetailsErrors } from './route-logic'
 import { StopList } from './StopList'
 import type { EditorAgent, MapEstate, RouteDetail, RouteMap } from './types'
+import { NoLocation } from './NoLocation'
+import { useAuth } from '@/context/AuthContext'
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback)
 
@@ -125,7 +127,9 @@ function NewRouteForm({ suggestedCode }: { suggestedCode?: string }) {
 
 function EditRoute({ id }: { id: number }) {
   const route = useQuery({ queryKey: ['routes', id], queryFn: () => getRoute(id) })
-  const map = useQuery({ queryKey: ['routes', id, 'map'], queryFn: () => getRouteMap(id) })
+  // always refetched when the tab regains focus: a pin set in another tab (the "No location" link)
+  // then shows at once; the drafts below are kept
+  const map = useQuery({ queryKey: ['routes', id, 'map'], queryFn: () => getRouteMap(id), staleTime: 0 })
   const header = (name?: string) => (
     <PageHeader
       title={name ? `Edit ${name}` : 'Edit route'}
@@ -195,6 +199,8 @@ function EditRoute({ id }: { id: number }) {
 
 function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
   const navigate = useNavigate()
+  const { can } = useAuth()
+  const canEditEstates = can('estateOwners', 'edit')
   const qc = useQueryClient()
   const { toast } = useToast()
   const [params, setParams] = useSearchParams()
@@ -235,6 +241,11 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
   const locked = route.pendingChange !== null
 
   const inDraft = new Set(stops.map((s) => s.estateId))
+  // the draft keeps its stops and order; a pin set meanwhile (in another tab) shows once the map reloads
+  const shownStops = stops.map((s) => {
+    const e = byId.get(s.estateId)
+    return e && (e.lat !== s.lat || e.lng !== s.lng) ? { ...s, lat: e.lat, lng: e.lng } : s
+  })
   const pick = (e: MapEstate) => {
     if (locked || inDraft.has(e.estateId)) return
     if (e.routeId !== null && e.routeId !== route.id) setMoveTarget(e)
@@ -323,7 +334,7 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
                 <RouteMapPanel
                   factory={map.factory}
                   routeName={details.name || route.name}
-                  stops={stops}
+                  stops={shownStops}
                   others={map.estates}
                   onPick={locked ? undefined : pick}
                 />
@@ -333,7 +344,8 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
                       Stops in visiting order <span className="font-normal text-text-muted">({stops.length})</span>
                     </h3>
                     <StopList
-                      stops={stops}
+                      stops={shownStops}
+                      canEditEstates={canEditEstates}
                       disabled={locked}
                       onChange={setStops}
                       onUndo={(id) => setStops((s) => s.filter((x) => x.estateId !== id))}
@@ -371,7 +383,7 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
                       <p className="mb-2 text-xs text-text-muted">These estates have no map pin, so they can’t be picked on the map.</p>
                       <ul className="flex max-h-60 flex-col gap-1 overflow-y-auto">
                         {noLocation.map((e) => (
-                          <EstatePickRow key={e.estateId} estate={e} routeId={route.id} onPick={pick} disabled={locked} />
+                          <EstatePickRow key={e.estateId} estate={e} routeId={route.id} onPick={pick} disabled={locked} noLocation canEditEstates={canEditEstates} />
                         ))}
                       </ul>
                     </div>
@@ -466,7 +478,22 @@ function RouteEditor({ route, map }: { route: RouteDetail; map: RouteMap }) {
   )
 }
 
-function EstatePickRow({ estate, routeId, onPick, disabled }: { estate: MapEstate; routeId: number; onPick: (e: MapEstate) => void; disabled?: boolean }) {
+function EstatePickRow({
+  estate,
+  routeId,
+  onPick,
+  disabled,
+  noLocation = false,
+  canEditEstates = false,
+}: {
+  estate: MapEstate
+  routeId: number
+  onPick: (e: MapEstate) => void
+  disabled?: boolean
+  /** in the "No location" list: says so, and links to the estate's form for someone who may edit it */
+  noLocation?: boolean
+  canEditEstates?: boolean
+}) {
   const elsewhere = estate.routeId !== null && estate.routeId !== routeId
   return (
     <li className="flex items-center gap-2 rounded-[var(--radius-md)] border border-border px-2 py-1.5">
@@ -476,6 +503,7 @@ function EstatePickRow({ estate, routeId, onPick, disabled }: { estate: MapEstat
           {estate.estateNo}
           {estate.ownerName ? ` · ${estate.ownerName}` : ''} · {elsewhere ? `on ${estate.routeName}` : 'on no route'}
         </p>
+        {noLocation && <NoLocation estateNo={estate.estateNo} estateName={estate.name} canEdit={canEditEstates} />}
       </div>
       <Button size="sm" variant="secondary" onClick={() => onPick(estate)} disabled={disabled}>
         {elsewhere ? 'Move here' : 'Add'}

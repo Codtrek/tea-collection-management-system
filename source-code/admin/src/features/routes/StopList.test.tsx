@@ -51,6 +51,19 @@ describe('stop reorder', () => {
     expect(html).toContain('draggable="true"')
   })
 
+  it('"No location" links to the estate form in a new tab, only for someone who may edit estates', () => {
+    const stops = [stop(11), stop(12, { estateNo: 'EST-0012', lat: null, lng: null })]
+    const canEdit = htmlOf(<StopList stops={stops} onChange={() => {}} canEditEstates />)
+    const link = /<a[^>]*href="\/estates\/EST-0012\/edit"[^>]*>/.exec(canEdit)?.[0]
+    expect(link).toContain('target="_blank"')
+    expect(link).toContain('rel="noopener noreferrer"')
+    expect(link).toContain('aria-label="No location: set the map location of Estate 12 (opens in a new tab)"')
+    expect(canEdit.match(/\/edit"/g)).toHaveLength(1)
+    const viewOnly = htmlOf(<StopList stops={stops} onChange={() => {}} />)
+    expect(viewOnly).not.toContain('/estates/EST-0012/edit')
+    expect(textOf(<StopList stops={stops} onChange={() => {}} />)).toContain('No location')
+  })
+
   it('a locked list can\'t be dragged', () => {
     expect(htmlOf(<StopList stops={list} onChange={() => {}} disabled />)).toContain('draggable="false"')
   })

@@ -26,7 +26,6 @@ export interface PerformanceDefinitions {
   tolerancePct: number
   minimums: { workingDays: number; routeDays: number; deliveries: number; routeHistoryDays: number }
   sameWithinPoints: number
-  comingSoon: { key: string; label: string; reason: string }[]
 }
 
 /** The live tolerance and minimums behind "How performance is measured". */

@@ -1,16 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { FileDown, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { AdminGuard } from './AdminGuard'
 import { DataTable, type Column } from '@/components/data/DataTable'
 import { EmptyState } from '@/components/data/EmptyState'
 import { ErrorState } from '@/components/data/ErrorState'
-import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
-import { useToast } from '@/components/ui/Toast'
 import * as adminService from '@/services/admin'
 import { AUDIT_MODULES, type AuditEntry } from './types'
 import { formatDateTime } from '@/lib/format'
@@ -22,7 +20,6 @@ import { formatDateTime } from '@/lib/format'
   endpoint is Administrator-only server-side too, matching this AdminGuard.
 */
 export function AuditLogsPage() {
-  const { toast } = useToast()
   const [search, setSearch] = useState('')
   const [module, setModule] = useState('')
   const [user, setUser] = useState('')
@@ -99,11 +96,6 @@ export function AuditLogsPage() {
         title="Audit Logs"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Administration' }, { label: 'Audit Logs' }]}
         description="Read-only. Every processed / approved / updated entry across the system lives here."
-        actions={
-          <Button variant="secondary" onClick={() => toast('Audit log exported (demo)')}>
-            <FileDown className="size-4" /> Export CSV / PDF
-          </Button>
-        }
       />
 
       {isPending ? (
