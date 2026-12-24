@@ -1723,3 +1723,40 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
 - **"Route 2" on `/routes/1` is not a bug:** the seed names routes "Route 2"…"Route 5", so route id 1 is "Route 2".
 - **E2E:** `admin/e2e/estate-location.spec.ts` (throwaway DB; it gives the factory a point if the seed has none and puts EST-0003's pin back after).
   - On a low-memory machine the dev server stalls on module requests. Run against a build instead: a local `vite preview` config, not committed.
+
+## Multi-factory separation, F0 (2026-12-24, `feat/factory-scope-f0`, no migration)
+
+Step 0 of keeping each factory's data separate. It logs; it refuses nothing and changes no answer.
+- **Every endpoint declares `@Scope(kind, area?)`** (`auth/factory-scope.ts`), on the class or the method (the method wins). This includes new ones: `factory-scope.coverage.spec.ts` fails without it.
+  - Kinds:
+    - `factory`: portal staff, the caller's factory only;
+    - `agent`: the agent's factory;
+    - `owner`: estates the caller owns or manages;
+    - `platform`: the factory registry and platform admins, never factory records;
+    - `public`: before sign-in;
+    - `self`: the caller's own session.
+  - `factory` and `agent` routes name an area: routes, memberships, estates-core, collections, files, dispatch, money, people, fertilizer, holidays, insight or settings.
+  - The scope must match the guard: JwtAuthGuard is factory/self, AgentJwtGuard is agent/self, and the admin/platform guards are platform/self.
+- **`SCOPE_ENFORCED`** lists the areas whose routes refuse other factories' records. An area joins it in the PR that separates it; the sweep then covers it.
+- **Logging only:**
+  - `FactoryScopeInterceptor` (global) keeps `{ route, kind, area, actorFactoryId }` in an AsyncLocalStorage context. It logs a route without `@Scope` and a factory/agent caller without a factory.
+  - `FactoryLeakSubscriber` (TypeORM `afterLoad`) counts loaded rows whose `factoryId`/`factory_id` isn't the caller's. The interceptor logs the counts, at most once a minute per route.
+  - Wrap reads that may legitimately see another factory (e.g. "is this estate approved elsewhere?") in `allowCrossFactory()`.
+- **The factory always comes from the server** (`factoryOf()` → `actorFactoryId()`). The agent principal carries `factoryId` from the database; it never goes into a token.
+  - `factory-input.spec.ts` fails if a DTO, `@Query`, `@Param`, header or path takes a factory.
+  - The only exceptions are the two owner-app targets: `create-collection-request.dto.ts` and `membership.dto.ts`.
+- **Helpers for the next PRs** (`common/factory-scope.helpers.ts`):
+  - `scopedWhere`;
+  - `loadOwned`: another factory's row is a 404, like a missing one;
+  - `loadOwnedForUpdate`: the factory check and `FOR UPDATE` in one query;
+  - `runPerFactory`: a scheduled job runs once per factory, each in its own transaction, and one factory's failure doesn't stop the others;
+  - `factoryCacheKey` → `f:<id>:…`.
+- **Redis:** a value that differs per factory is keyed with `factoryCacheKey()`. `cache-keys.spec.ts` lists the files that use Redis and the allowed key prefixes.
+- **Second factory, locally:** `npm run seed:second-factory` (after `seed`) adds factory "XFB Second Factory".
+  - It has an Administrator, Manager, Officer, an agent, a route and an approved estate, on phones 0779000001–05 with the seeds' dev password.
+  - It runs on local databases only. It writes the factory row as active directly, so it is for testing only.
+- **Cross-factory sweep:** `test/cross-factory.e2e-spec.ts`, run with `npm run test:e2e -- cross-factory` and an explicit local `DATABASE_URL`.
+  - It signs in as B and calls every `SCOPE_ENFORCED` route with A's ids, which come from `test/cross-factory.fixtures.ts` (one lookup per kind of id).
+  - It expects 400/403/404 or an empty answer, no A names or ids in lists, and A's rows unchanged.
+  - CI: `.github/workflows/cross-factory.yml`, job "Cross-factory isolation". PostgreSQL 18 runs on the runner itself, because `local-db-guard` refuses a container's address.
+  - `test/jest-e2e.json` lets ts-jest load `@nestjs/schedule`, which is ESM only.
