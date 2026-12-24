@@ -100,20 +100,6 @@ export function HowMeasuredPage() {
           <li>Punctuality and task completion — there is no arrival-time or task data, so they were removed.</li>
         </ul>
       </Card>
-
-      <Card className="mt-4">
-        <CardTitle className="mb-2">Coming later</CardTitle>
-        <ul className="list-disc space-y-1 pl-5 text-sm text-text">
-          {(data?.comingSoon ?? []).map((c) => (
-            <li key={c.key}>
-              <span className="font-medium">{c.label}</span> — {c.reason}
-              {c.key === 'transportTime' && ' This is the main way an agent affects leaf quality.'}
-            </li>
-          ))}
-          <li>Reasons for a skipped stop, recorded in the agent app.</li>
-          <li>Agents seeing their own measures in the mobile app (the same figures, only their own).</li>
-        </ul>
-      </Card>
     </div>
   )
 }
