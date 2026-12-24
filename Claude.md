@@ -1742,6 +1742,8 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
   - `FactoryScopeInterceptor` (global) keeps `{ route, kind, area, actorFactoryId }` in an AsyncLocalStorage context. It logs a route without `@Scope` and a factory/agent caller without a factory.
   - `FactoryLeakSubscriber` (TypeORM `afterLoad`) counts loaded rows whose `factoryId`/`factory_id` isn't the caller's. The interceptor logs the counts, at most once a minute per route.
   - Wrap reads that may legitimately see another factory (e.g. "is this estate approved elsewhere?") in `allowCrossFactory()`.
+  - Log lines hold only the method, the route template (never the URL), the scope, entity class names and counts. "No @Scope" is logged once per route; the other two warnings at most once a minute per route.
+  - `FACTORY_SCOPE_LOG=off` switches all of it off. It is logging only: separation is enforced in the services, never by this switch.
 - **The factory always comes from the server** (`factoryOf()` → `actorFactoryId()`). The agent principal carries `factoryId` from the database; it never goes into a token.
   - `factory-input.spec.ts` fails if a DTO, `@Query`, `@Param`, header or path takes a factory.
   - The only exceptions are the two owner-app targets: `create-collection-request.dto.ts` and `membership.dto.ts`.

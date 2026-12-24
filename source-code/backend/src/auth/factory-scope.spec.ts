@@ -3,6 +3,7 @@ import {
   type CallHandler,
   type ExecutionContext,
 } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { lastValueFrom, of, throwError } from 'rxjs';
 import { delay, map } from 'rxjs/operators';
@@ -65,7 +66,92 @@ describe('FactoryScopeInterceptor (log only)', () => {
   });
   afterEach(() => warn.mockRestore());
 
-  const interceptor = () => new FactoryScopeInterceptor(new Reflector());
+  const config = (log?: string) =>
+    ({ get: () => log }) as unknown as ConfigService;
+  const interceptor = (log?: string) =>
+    new FactoryScopeInterceptor(new Reflector(), config(log));
+
+  /** Every log line: method, route template, then fixed words, entity names and counts. */
+  const SAFE_LINE =
+    /^(GET|POST|PUT|PATCH|DELETE|\?) (\/[A-Za-z0-9/:_-]*|\(unmatched route\)) (declares no @Scope\.|is a (factory|agent) route, but the caller has no factory\.|\([a-z-]+\) read rows of another factory: [A-Za-z]+ x\d+(, [A-Za-z]+ x\d+)*\.)$/;
+
+  it('FACTORY_SCOPE_LOG=off: no context, nothing logged, answer unchanged', async () => {
+    let seen: FactoryScopeContext | undefined = baseCtx();
+    const out = await lastValueFrom(
+      interceptor(' OFF ').intercept(
+        ctxFor({ kind: 'factory', area: 'routes' }, {}),
+        {
+          handle: () => {
+            seen = currentFactoryScope();
+            return of('answer');
+          },
+        },
+      ),
+    );
+    expect(out).toBe('answer');
+    expect(seen).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('logs "caller has no factory" at most once a minute per route', async () => {
+    const i = interceptor();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const run = () =>
+      lastValueFrom(
+        i.intercept(
+          ctxFor({ kind: 'factory', area: 'files' }, {}, '/uploads'),
+          {
+            handle: () => of(1),
+          },
+        ),
+      );
+    for (let n = 0; n < 50; n++) await run();
+    expect(warn).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(1_000_000 + 60_000);
+    await run();
+    expect(warn).toHaveBeenCalledTimes(2);
+    now.mockRestore();
+  });
+
+  it('logs the route template only, never the URL, ids or names', async () => {
+    const i = interceptor();
+    const unmatched = {
+      getType: () => 'http',
+      getHandler: () => () => undefined,
+      getClass: () => class {},
+      switchToHttp: () => ({
+        getRequest: () => ({
+          method: 'GET',
+          url: '/estates/EST-0042?owner=Perera',
+          user: { factoryId: 3 },
+        }),
+      }),
+    } as unknown as ExecutionContext;
+    await lastValueFrom(i.intercept(unmatched, { handle: () => of(1) }));
+    await lastValueFrom(
+      i.intercept(ctxFor({ kind: 'agent', area: 'dispatch' }, {}), {
+        handle: () => of(1),
+      }),
+    );
+    await lastValueFrom(
+      i.intercept(
+        ctxFor({ kind: 'factory', area: 'routes' }, { factoryId: 1 }, '/x/:id'),
+        {
+          handle: () =>
+            of(1).pipe(
+              map(() => {
+                currentFactoryScope()!.crossFactoryReads.set('RouteEntity', 3);
+                return 1;
+              }),
+            ),
+        },
+      ),
+    );
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines).toHaveLength(3);
+    for (const line of lines) expect(line).toMatch(SAFE_LINE);
+    expect(lines.join(' ')).not.toMatch(/EST-0042|Perera|owner=|\b3\b/);
+  });
 
   it("gives the handler the caller's factory and route, and returns its answer unchanged", async () => {
     let seen: FactoryScopeContext | undefined;
