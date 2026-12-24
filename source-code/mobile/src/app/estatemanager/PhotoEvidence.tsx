@@ -27,11 +27,12 @@ import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
 import {
   getOfflinePhotoQueue,
+  removeQueuedPhoto,
   syncOfflinePhotoQueue,
   uploadOrQueuePhoto,
 } from "@/utils/offlinePhotoQueue";
 
-type UploadStatus = "uploading" | "uploaded" | "pending" | "failed";
+type UploadStatus = "uploading" | "uploaded" | "pending" | "rejected" | "failed";
 
 type EvidenceItem = {
   id: string;
@@ -80,6 +81,7 @@ const STATUS_LABELS: Record<UploadStatus, string> = {
   uploading: "Uploading...",
   uploaded: "Uploaded",
   pending: "Saved Offline",
+  rejected: "Rejected",
   failed: "Upload Failed",
 };
 
@@ -93,6 +95,11 @@ export default function PhotoEvidence() {
   const pendingCount = capturedEvidence.filter(
     (item) => item.uploadStatus === "pending",
   ).length;
+
+  const dismissRejectedPhoto = useCallback(async (id: string) => {
+    await removeQueuedPhoto(id);
+    setCapturedEvidence((current) => current.filter((item) => item.id !== id));
+  }, []);
 
   const syncPendingPhotos = useCallback(async () => {
     setSyncing(true);
@@ -124,7 +131,7 @@ export default function PhotoEvidence() {
           if (failure) {
             return {
               ...item,
-              uploadStatus: failure.retryable ? "pending" : "failed",
+              uploadStatus: failure.retryable ? "pending" : "rejected",
               errorMessage: failure.error,
             };
           }
@@ -136,7 +143,7 @@ export default function PhotoEvidence() {
     }
   }, []);
 
-  // Load saved offline photos and attempt to sync on mount
+  // Load saved offline photos (pending and rejected) and attempt to sync on mount
   useEffect(() => {
     let active = true;
 
@@ -157,7 +164,7 @@ export default function PhotoEvidence() {
             date: item.date,
             time: item.time,
             uri: item.uri,
-            uploadStatus: "pending",
+            uploadStatus: item.status === "rejected" ? "rejected" : "pending",
             errorMessage: item.lastError,
           }));
         return [...restored, ...current];
@@ -465,7 +472,8 @@ export default function PhotoEvidence() {
                             styles.statusBadge,
                             item.uploadStatus === "pending" &&
                               styles.statusPending,
-                            item.uploadStatus === "failed" &&
+                            (item.uploadStatus === "failed" ||
+                              item.uploadStatus === "rejected") &&
                               styles.statusFailed,
                             item.uploadStatus === "uploaded" &&
                               styles.statusUploaded,
@@ -477,7 +485,8 @@ export default function PhotoEvidence() {
                               styles.statusText,
                               item.uploadStatus === "pending" &&
                                 styles.statusPendingText,
-                              item.uploadStatus === "failed" &&
+                              (item.uploadStatus === "failed" ||
+                                item.uploadStatus === "rejected") &&
                                 styles.statusFailedText,
                             ]}
                           >
@@ -509,6 +518,31 @@ export default function PhotoEvidence() {
                         {item.date} · {item.time}
                       </AppText>
                     </View>
+
+                    {item.uploadStatus === "rejected" && item.errorMessage && (
+                      <View style={styles.rejectedRow}>
+                        <AppText
+                          variant="caption"
+                          style={styles.rejectedReasonText}
+                          numberOfLines={2}
+                        >
+                          {item.errorMessage}
+                        </AppText>
+                        <Pressable
+                          style={styles.dismissButton}
+                          onPress={() => void dismissRejectedPhoto(item.id)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Dismiss rejected photo ${item.title}`}
+                        >
+                          <AppText
+                            variant="caption"
+                            style={styles.dismissButtonText}
+                          >
+                            Dismiss
+                          </AppText>
+                        </Pressable>
+                      </View>
+                    )}
                   </View>
 
                   {/* MORE BUTTON */}
@@ -752,6 +786,31 @@ const styles = StyleSheet.create({
   dateText: {
     color: colors.text.secondary,
     marginLeft: 3,
+  },
+
+  rejectedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.xs,
+    marginTop: 4,
+  },
+
+  rejectedReasonText: {
+    color: colors.error,
+    flex: 1,
+  },
+
+  dismissButton: {
+    borderWidth: 1,
+    borderColor: colors.error,
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+
+  dismissButtonText: {
+    color: colors.error,
   },
 
   moreButton: {
