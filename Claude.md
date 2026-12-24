@@ -70,6 +70,7 @@ calls and paper records with a coordinated mobile + web system.
 - Migrations: TypeORM, migration:generate --dryrun empty, up/down/up on a throwaway DB, and an Azure-copy test with a read-only check script (counts only) before merge.
   - Create migrations with the TypeORM command so they get the real timestamp: `npm run migration:generate -- src/migrations/<Name>` (or `npx typeorm-ts-node-commonjs migration:create src/migrations/<Name>` for a data-only one). Never hand-number them, and never renumber one that is already in an open PR.
   - Never edit a migration that has been applied on Azure; write a new one. (So old migrations may still mention `init.sql`.)
+  - A PR that needs an Azure-copy test stays a **draft** until its results are posted on the PR (GitHub can't merge a draft). Mark it ready only after that, even if it is already approved.
 - Migrations, seeds and e2e runs use local or throwaway databases only. Never Azure, never through a tunnel (a tunnel to Azure uses port 15432 only).
 - Never print or log .env values or secrets.
 - Break-glass (admin:recover) and platform scripts are run only by hand over SSH on the Azure VM. Never from CI, never in .env or pipeline variables.
