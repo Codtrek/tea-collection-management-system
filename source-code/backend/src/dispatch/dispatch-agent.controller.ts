@@ -14,6 +14,7 @@ import { AgentJwtGuard } from '../auth/agent-jwt.guard';
 import type { AgentJwtPayload } from '../auth/jwt-payload.interface';
 import { AgentSelfService } from './agent-self.service';
 import { MarkAbsentDto, PingBatchDto, PushTokenDto } from './dto/dispatch.dto';
+import { Scope } from '../auth/factory-scope';
 
 type AgentRequest = Request & { user: AgentJwtPayload };
 
@@ -22,6 +23,7 @@ type AgentRequest = Request & { user: AgentJwtPayload };
  * token (audience-separated from portal tokens), so an agent can never reach the
  * portal API and a portal user can never post pings as an agent.
  */
+@Scope('agent', 'dispatch')
 @Controller('dispatch/me')
 @UseGuards(AgentJwtGuard)
 export class DispatchAgentController {

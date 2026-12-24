@@ -34,9 +34,11 @@ import { FinanceService, type ExpenseReportQuery } from './finance.service';
 import type { PublicExpenseCategory, PublicExpenseEntry } from './reports-map';
 import { type Actor, ReportsService } from './reports.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
+@Scope('factory', 'insight')
 @Controller('reports')
 @UseGuards(JwtAuthGuard)
 export class ReportsController {

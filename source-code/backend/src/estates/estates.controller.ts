@@ -84,6 +84,7 @@ import {
 import { RequirePermission, RequirePermissionLevel } from '../auth/permissions';
 import { actorFactoryId } from '../auth/session-check';
 import { DispatchSettingsService } from '../dispatch/dispatch-settings.service';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -107,6 +108,7 @@ export interface EstateAdvanceLimit {
   selfIssue: SelfIssueCheck;
 }
 
+@Scope('factory', 'estates-core')
 @Controller('estates')
 @UseGuards(JwtAuthGuard)
 export class EstatesController {
@@ -131,6 +133,7 @@ export class EstatesController {
    * issued, but advances still pending deduction always show. `summary` covers the range only.
    */
   @RequirePermission('estateAdvances')
+  @Scope('factory', 'money')
   @Get('advances')
   listAdvances(
     @Query('search') search?: string,
@@ -162,6 +165,7 @@ export class EstatesController {
 
   /** One advance: its deduction schedule and which settlement recovered each part. */
   @RequirePermission('estateAdvances')
+  @Scope('factory', 'money')
   @Get('advances/:aid')
   advanceDetail(@Param('aid') aid: string): Promise<EstateAdvanceDetail> {
     return this.advanceView.detail(aid);
@@ -169,6 +173,7 @@ export class EstatesController {
 
   /** §4 — ask to change the plan; someone else approves. Processed periods never change. */
   @RequirePermissionLevel('edit', 'estateAdvances')
+  @Scope('factory', 'money')
   @Post('advances/:aid/reschedules')
   async requestReschedule(
     @Param('aid') aid: string,
@@ -183,6 +188,7 @@ export class EstatesController {
   }
 
   @RequirePermissionLevel('approve', 'estateAdvances')
+  @Scope('factory', 'money')
   @Patch('advances/:aid/reschedules/:rid')
   async decideReschedule(
     @Param('aid') aid: string,
@@ -200,6 +206,7 @@ export class EstatesController {
 
   /** §4 — an early repayment in cash or by bank transfer. */
   @RequirePermissionLevel('edit', 'estateAdvances')
+  @Scope('factory', 'money')
   @Post('advances/:aid/repayments')
   async recordRepayment(
     @Param('aid') aid: string,
@@ -214,6 +221,7 @@ export class EstatesController {
   }
 
   @RequirePermissionLevel('edit', 'estateAdvances')
+  @Scope('factory', 'money')
   @Post('advances')
   async issueAdvance(
     @Body() dto: IssueAdvanceDto,
@@ -228,6 +236,7 @@ export class EstatesController {
    * `limit=0` returns every filtered row (the CSV export).
    */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'money')
   @Get('settlements')
   listSettlements(
     @Query('month') month?: string,
@@ -265,6 +274,7 @@ export class EstatesController {
 
   /** "Owners not yet settled" — active owners who delivered in `month` with no settlement row. */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'money')
   @Get('settlements/unsettled')
   unsettledOwners(@Query('month') month: string): Promise<UnsettledOwner[]> {
     return this.settlementView.unsettled(month);
@@ -272,6 +282,7 @@ export class EstatesController {
 
   /** Whether transport can be charged for a settlement period (Administration-Addendum §4). */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'money')
   @Get('settlements/transport-status')
   transportStatus(
     @Query('period') period: string | undefined,
@@ -285,6 +296,7 @@ export class EstatesController {
    * run would take. Read-only.
    */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'money')
   @Get('settlements/run')
   settlementRun(@Query('month') month: string): Promise<SettlementRun> {
     return this.generator.run(month);
@@ -292,6 +304,7 @@ export class EstatesController {
 
   /** "Prepare settlements for <month>": create or recalculate the drafts. */
   @RequirePermissionLevel('edit', 'estateOwners')
+  @Scope('factory', 'money')
   @Post('settlements/prepare')
   async prepareSettlements(
     @Body() dto: PrepareSettlementsDto,
@@ -302,6 +315,7 @@ export class EstatesController {
 
   /** A Manager leaves an ungraded delivery out of a month, with a reason (it rolls on). */
   @RequirePermissionLevel('approve', 'gradingApproval')
+  @Scope('factory', 'money')
   @Post('settlements/deliveries/:deliveryId/exclude')
   async excludeDelivery(
     @Param('deliveryId') deliveryId: string,
@@ -318,6 +332,7 @@ export class EstatesController {
 
   /** One settlement: deliveries + grade lines, each deduction line, net. */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'money')
   @Get('settlements/:sid')
   settlementDetail(@Param('sid') sid: string): Promise<SettlementDetail> {
     return this.settlementView.detail(sid);
@@ -345,6 +360,7 @@ export class EstatesController {
 
   /** Processes the month's ready drafts in one run — freezing each calculation. */
   @RequirePermissionLevel('approve', 'estateOwners')
+  @Scope('factory', 'money')
   @Post('settlements/process')
   async processSettlements(
     @Body() dto: ProcessSettlementsDto,
@@ -385,6 +401,7 @@ export class EstatesController {
    * Factory Setup (null when none is set). Registered before `:id`.
    */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'settings')
   @Get('map-centre')
   async mapCentre(): Promise<{ factory: { lat: number; lng: number } | null }> {
     return { factory: await this.dispatchSettings.factoryLocation() };
@@ -425,6 +442,7 @@ export class EstatesController {
 
   /** Issue form helper (§4–5): open advance balance, 3-period average net, plan limits. */
   @RequirePermission('estateAdvances')
+  @Scope('factory', 'insight')
   @Get(':id/advance-context')
   advanceContext(@Param('id') id: string): Promise<EstateAdvanceContext> {
     return this.advanceView.context(id);
@@ -436,6 +454,7 @@ export class EstatesController {
    * same permission as issuing.
    */
   @RequirePermissionLevel('edit', 'estateAdvances')
+  @Scope('factory', 'insight')
   @Get(':id/advance-limit')
   async advanceLimit(
     @Param('id') id: string,
@@ -452,6 +471,7 @@ export class EstatesController {
 
   /** §3 — the shared selector every Lifetime Summary figure comes from. */
   @RequirePermission('estateOwners', 'fertilizer')
+  @Scope('factory', 'insight')
   @Get(':id/lifetime')
   lifetimeMetrics(@Param('id') id: string): Promise<EstateLifetimeMetrics> {
     return this.lifetimeService.lifetime(id);
@@ -459,6 +479,7 @@ export class EstatesController {
 
   /** §5 — the merged Delivery/Fertilizer/Settlement/Advance/Account feed. */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'insight')
   @Get(':id/timeline')
   timeline(
     @Param('id') id: string,
@@ -479,6 +500,7 @@ export class EstatesController {
 
   /** §9 — EST-09 pre-scoped to this owner. */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'insight')
   @Get(':id/analytics')
   analytics(@Param('id') id: string): Promise<EstateAnalytics> {
     return this.lifetimeService.analytics(id);
@@ -486,6 +508,7 @@ export class EstatesController {
 
   /** §7 — paginated Deliveries tab, default window last 90 days. */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'insight')
   @Get(':id/deliveries')
   deliveries(
     @Param('id') id: string,
@@ -504,6 +527,7 @@ export class EstatesController {
 
   /** §7 — paginated Payments tab, default window last 90 days. */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'insight')
   @Get(':id/payments')
   payments(
     @Param('id') id: string,
@@ -526,6 +550,7 @@ export class EstatesController {
    * segment), so there's no ordering conflict between the two.
    */
   @RequirePermission('estateAdvances')
+  @Scope('factory', 'insight')
   @Get(':id/advances')
   advancesForEstate(
     @Param('id') id: string,
@@ -547,6 +572,7 @@ export class EstatesController {
    * The Timeline's Fertilizer entries' `recordHref` deep-links here.
    */
   @RequirePermission('estateOwners')
+  @Scope('factory', 'insight')
   @Get(':id/fertilizer')
   fertilizerForEstate(
     @Param('id') id: string,

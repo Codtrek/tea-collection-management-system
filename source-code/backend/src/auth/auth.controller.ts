@@ -28,23 +28,28 @@ import { PortalOnly } from './permissions';
 import { PlatformLoginDto } from './dto/platform-login.dto';
 import { PlatformJwtGuard } from './platform-jwt.guard';
 import type { PlatformPrincipal } from './jwt-payload.interface';
+import { Scope } from './factory-scope';
 
+@Scope('self')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @SkipThrottle({ short: true, medium: true, long: true })
+  @Scope('public')
   @Post('login')
   login(@Body() dto: LoginDto): Promise<LoginResult> {
     return this.authService.login(dto.phone, dto.password);
   }
 
+  @Scope('public')
   @Post('platform/login')
   platformLogin(@Body() dto: PlatformLoginDto): Promise<PlatformLoginResult> {
     return this.authService.platformLogin(dto.email, dto.password);
   }
 
   @UseGuards(PlatformJwtGuard)
+  @Scope('platform')
   @Get('platform/me')
   platformMe(
     @Req() req: Request & { user: PlatformPrincipal },
@@ -53,6 +58,7 @@ export class AuthController {
   }
 
   @UseGuards(PlatformJwtGuard)
+  @Scope('platform')
   @Post('platform/change-password')
   changePlatformPassword(
     @Body() dto: ChangePasswordDto,
@@ -66,6 +72,7 @@ export class AuthController {
   }
 
   /** Mobile collection-agent sign-in — a separate token audience from the portal. */
+  @Scope('public')
   @Post('agent/login')
   agentLogin(@Body() dto: LoginDto): Promise<AgentLoginResult> {
     return this.authService.agentLogin(dto.phone, dto.password);
