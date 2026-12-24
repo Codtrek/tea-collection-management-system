@@ -1,4 +1,3 @@
-
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -14,42 +13,45 @@ import { CollectionRequestEntity } from './tea-collection-request.entity';
 import { CollectionAgentEntity } from '../../dispatch/collection-agent.entity';
 
 export type CollectionRequestAssignmentStatus =
+  | 'rejected'
   | 'accepted'
   | 'collected'
   | 'delivered'
   | 'cancelled';
 
 @Entity('tea_collection_request_assignments')
-
-@Index(
-  'idx_request_assignments_request_status',
-  ['requestId', 'status'],
-)
-@Index(
-  'idx_request_assignments_agent_status',
-  ['agentId', 'status'],
-)
-
+@Index('idx_request_assignments_request_status', ['requestId', 'status'])
+@Index('idx_request_assignments_agent_status', ['agentId', 'status'])
 @Index('uq_request_active_assignment', ['requestId'], {
   unique: true,
   where: `"status" IN ('accepted', 'collected', 'delivered')`,
 })
-
+@Index('uq_request_rejection_by_agent', ['requestId', 'agentId'], {
+  unique: true,
+  where: `"status" = 'rejected'`,
+})
 @Check(
   'chk_request_assignments_status',
-  `"status" IN ('accepted', 'collected', 'delivered', 'cancelled')`,
+  `"status" IN ('rejected', 'accepted', 'collected', 'delivered', 'cancelled')`,
 )
-
+@Check(
+  'chk_assignment_accepted_data',
+  `"status" NOT IN ('accepted', 'collected', 'delivered')
+   OR "accepted_at" IS NOT NULL`,
+)
+@Check(
+  'chk_assignment_rejected_data',
+  `("status" = 'rejected') = ("rejected_at" IS NOT NULL)
+   AND ("status" <> 'rejected' OR "accepted_at" IS NULL)`,
+)
 @Check(
   'chk_assignment_collected_weight',
   `"collected_weight_kg" IS NULL OR "collected_weight_kg" > 0`,
 )
-
 @Check(
   'chk_assignment_received_weight',
   `"received_weight_kg" IS NULL OR "received_weight_kg" > 0`,
 )
-
 @Check(
   'chk_assignment_collected_data',
   `"status" NOT IN ('collected', 'delivered')
@@ -58,7 +60,6 @@ export type CollectionRequestAssignmentStatus =
      AND "collected_weight_kg" IS NOT NULL
    )`,
 )
-
 @Check(
   'chk_assignment_delivered_data',
   `"status" <> 'delivered'
@@ -67,14 +68,11 @@ export type CollectionRequestAssignmentStatus =
      AND "received_weight_kg" IS NOT NULL
    )`,
 )
-
 @Check(
   'chk_assignment_cancelled_data',
   `("status" = 'cancelled') = ("cancelled_at" IS NOT NULL)`,
 )
-
 export class CollectionRequestAssignmentEntity {
-
   @PrimaryGeneratedColumn('increment', {
     type: 'integer',
     name: 'id',
@@ -88,14 +86,10 @@ export class CollectionRequestAssignmentEntity {
   })
   requestId!: number;
 
-  @ManyToOne(
-    () => CollectionRequestEntity,
-    (request) => request.assignments,
-    {
-      nullable: false,
-      onDelete: 'CASCADE',
-    },
-  )
+  @ManyToOne(() => CollectionRequestEntity, (request) => request.assignments, {
+    nullable: false,
+    onDelete: 'CASCADE',
+  })
   @JoinColumn({
     name: 'request_id',
     referencedColumnName: 'id',
@@ -134,9 +128,16 @@ export class CollectionRequestAssignmentEntity {
   @Column({
     name: 'accepted_at',
     type: 'timestamptz',
-    default: () => 'NOW()',
+    nullable: true,
   })
-  acceptedAt!: Date;
+  acceptedAt!: Date | null;
+
+  @Column({
+    name: 'rejected_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  rejectedAt!: Date | null;
 
   // Collection information
   @Column({

@@ -1,0 +1,40 @@
+import {
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
+import type { AgentJwtPayload } from '../../auth/jwt-payload.interface';
+import { CollectionRequestAgentService } from './collection-request-agent.service';
+
+type AgentRequest = Request & { user: AgentJwtPayload };
+
+@Controller('dispatch/me/collection-requests')
+@UseGuards(AgentJwtGuard)
+export class CollectionRequestAgentController {
+  constructor(private readonly requests: CollectionRequestAgentService) {}
+
+  private uid(req: AgentRequest): number {
+    return Number(req.user.sub);
+  }
+
+  @Get()
+  listPending(@Req() req: AgentRequest) {
+    return this.requests.listPending(this.uid(req));
+  }
+
+  @Post(':id/accept')
+  accept(@Param('id', ParseIntPipe) id: number, @Req() req: AgentRequest) {
+    return this.requests.accept(this.uid(req), id);
+  }
+
+  @Post(':id/reject')
+  reject(@Param('id', ParseIntPipe) id: number, @Req() req: AgentRequest) {
+    return this.requests.reject(this.uid(req), id);
+  }
+}
