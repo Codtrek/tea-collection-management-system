@@ -96,7 +96,7 @@ export default function FactoriesPage() {
           }))}
           active={tab}
           onChange={(v) => setTab(v as Tab)}
-          className="w-full overflow-x-auto overflow-y-hidden"
+          className="w-full"
         />
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
           <div className="sm:w-72">

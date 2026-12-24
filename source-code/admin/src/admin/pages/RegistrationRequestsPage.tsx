@@ -100,7 +100,7 @@ export default function RegistrationRequestsPage() {
           tabs={TABS.map((t) => ({ id: t.value, label: `${t.label} (${counts[t.value]})` }))}
           active={tab}
           onChange={(v) => setParams(v === 'pending' ? {} : { status: v })}
-          className="w-full overflow-x-auto overflow-y-hidden"
+          className="w-full"
         />
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">

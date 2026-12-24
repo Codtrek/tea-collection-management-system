@@ -585,7 +585,7 @@ but the page didn't move.** The first cut of the above seeded state at mount
 on first mount, and clicking View while already on `/estates/:id` is a **same-route** navigation:
 React Router updates the query string, `EstateDetailPage` stays mounted, neither initializer
 re-runs, and the tab silently never switches. Fixed by making the URL the actual source of truth
-instead of a one-time seed: `DetailPageWithTabs` gained an opt-in **controlled mode**
+instead of a one-time seed (**tab rows, 2026-12-24:** the shared `components/ui/Tabs` never widens the page — a row that doesn't fit scrolls sideways with a fade and an arrow on each side that has hidden tabs; every tab stays in the Tab order, ArrowLeft/Right/Home/End move focus, and the focused or selected tab is scrolled fully into view; a row that fits looks exactly as before; `e2e/tabs.spec.ts`): `DetailPageWithTabs` gained an opt-in **controlled mode**
 (`activeTab`/`onTabChange` props, standard controlled/uncontrolled split — its other two consumers,
 EMP-03 and the fertilizer batch page, pass neither and are untouched); `EstateDetailPage` now
 *derives* `activeTab`, `highlightRecord`, and `fertilizerShowAll` from `searchParams` every render
