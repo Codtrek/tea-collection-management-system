@@ -433,7 +433,8 @@ lived inline in the page files), and the Public* shapes were lifted into a new
   the new `AuditModule`, imported by every write module) inserts one `audit_logs` row after each
   successful mutation across Collections, Estates, Employees, Fertilizer, Reports, and Admin. It
   is **best-effort** — wrapped in try/catch so an audit-insert failure can never roll back or
-  break the business mutation. `GET /audit` (Administrator-only, matching `AdminGuard`) feeds
+  break the business mutation. Exception since 2026-12-24: money decisions use the fail-closed
+  `recordOrThrow` (see "Money decisions: locks and a fail-closed audit" below). `GET /audit` (Administrator-only, matching `AdminGuard`) feeds
   ADM-04. This closed the temporary "no audit_logs table yet" note in `CollectionsService.flag`.
 
 ADM-01 grade rates are a real effective-dated `grade_rates` table (newest `effective_date` is
@@ -683,7 +684,8 @@ class-validator. Built:
 - **Audit** (`src/audit/`): cross-cutting `AuditModule` exporting `AuditService`; imported by
   every write module. `record(actor, {action, module, record?, recordHref?, details?})` is
   **best-effort** (try/catch swallows failures — an audit write never breaks the mutation) and
-  formats a running `AUD-NNNNN` id. `GET /audit` (module/user/search filters) is
+  formats a running `AUD-NNNNN` id. Money decisions use `recordOrThrow(actor, input, manager)`
+  instead: written in the decision's transaction, a failure cancels the decision. `GET /audit` (module/user/search filters) is
   **Administrator-only** (checked off `req.user.role`, matching the portal's `AdminGuard`). Unit
   tests in `audit.service.spec.ts` cover the shape, the id sequence, the swallow-on-failure
   contract, and filtering.
@@ -1268,7 +1270,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
   - Blocks: below the minimum blocks; an unset minimum shows "No minimum set — not checked"; a decrease needs the written-agreement checkbox.
   - Approval: Administrator only, via HighStakesConfirmFlow. Nobody approves their own change or one that includes them (NIC).
   - Re-checked at approval; written to pay_rates only then; audited.
-  - **2026-12-23 (`fix/pay-change-transaction`):** `decide()` is one transaction that locks the pay_adjustments row first. The re-check, pay_rates, status and audit commit together. `AuditService.record(actor, input, manager?)` writes inside the caller's transaction in savepoints, so it's still best-effort. The rate cache is refreshed after the commit. Leftover check: `database/checks/pay-change-orphans.sql`. The spec's fakes store copies and roll back, so a failed save really leaves nothing.
+  - **2026-12-23 (`fix/pay-change-transaction`):** `decide()` is one transaction that locks the pay_adjustments row first. The re-check, pay_rates, status and audit commit together. `AuditService.record(actor, input, manager?)` writes inside the caller's transaction in savepoints, so it's still best-effort. Since 2026-12-24 `decide()` uses `recordOrThrow` instead (fail-closed; see "Money decisions" below). The rate cache is refreshed after the commit. Leftover check: `database/checks/pay-change-orphans.sql`. The spec's fakes store copies and roll back, so a failed save really leaves nothing.
 - **Migrations** (local `tea_dev` only): `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`.
 
 ## Schema changes are TypeORM migrations now (2026-11-16, stack merge into dev)
@@ -1711,7 +1713,7 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
 - **Portal:** `components/layout/NotificationBell.tsx` + `features/notifications/` (`inbox-queries.ts` `INBOX_REFRESH`: 60 s, paused while hidden). Inbox GETs never extend the idle session; don't add anything to them that calls `/auth/activity`.
 - **Tests:** `inbox/testing/inbox-fakes.ts` (`inboxWorld`, `attachTx` with real rollback) for unit specs; `admin/e2e/inbox.spec.ts` signs in once per user (the `auth` throttle is 5 sign-ins a minute per IP; `actAs` signs in again each call).
 - **Removed (after #155 merged):** the System Settings "Notifications" switches and "Default delivery channel" (keys `notifications` / `defaultChannel` retired like `sessionTimeout`: rows kept, hidden from `GET /admin/settings`, refused on `PUT`), and the Profile page's "Notification Preferences" toggles plus the now-unused `admin/src/data/notifications.ts`.
-- **Pay changes:** after #160 the decision, pay history and the preparer's inbox item are written in `decide()`'s one locked transaction (`saveDecision(m, …)`), together or not at all; the spec "an approval whose inbox write fails leaves no decision, no pay history and no inbox item" proves it. The audit row is best-effort, as on dev: `AuditService.record` writes it under its own savepoint and swallows a failure, so a failed audit write never blocks or rolls back the decision.
+- **Pay changes:** after #160 the decision, pay history and the preparer's inbox item are written in `decide()`'s one locked transaction (`saveDecision(m, …)`), together or not at all; the spec "an approval whose inbox write fails leaves no decision, no pay history and no inbox item" proves it. Since 2026-12-24 (`fix/money-approval-locks`) its audit row is fail-closed (`recordOrThrow`): a failed audit write rolls the decision back.
 
 ## Estate map location (2026-12-23, `feat/estate-location`, no migration)
 
@@ -1733,3 +1735,13 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
 - **"Route 2" on `/routes/1` is not a bug:** the seed names routes "Route 2"…"Route 5", so route id 1 is "Route 2".
 - **E2E:** `admin/e2e/estate-location.spec.ts` (throwaway DB; it gives the factory a point if the seed has none and puts EST-0003's pin back after).
   - On a low-memory machine the dev server stalls on module requests. Run against a build instead: a local `vite preview` config, not committed.
+
+## Money decisions: locks and a fail-closed audit (2026-12-24, `fix/money-approval-locks`, no migration)
+
+- **Covered:** salary advance decide; salary and estate reschedule decide; salary cash and estate repayments; payroll Generate and Process; settlement Process; fertilizer Officer decision and manager step; pay-change decide.
+- **One fixed lock order** (`src/common/money-locks.ts`): 1. the person (employee or estate row), 2. the action's own row (advance, reschedule, payroll rows, settlement rows, fertilizer request), 3. stock (batches, in `fertilizer-stock-ledger.service.ts`). `lockPeople(m, { employeeIds?, estateIds? })` takes step 1 in ascending id order. Each row is locked with its own `findOne/find({ lock: { mode: 'pessimistic_write' } })` (FOR UPDATE can't cover a join). Read the person's id unlocked first (it never changes), then open the transaction, lock, and re-read and re-check everything inside it. A new money action must follow the same order, or two actions can deadlock.
+- **Fail-closed audit:** `AuditService.recordOrThrow(actor, input, m)` is the last write inside the transaction; a failure rolls back the status, money rows and inbox items, and the caller gets the error. `record()` stays best-effort for everything else. Don't use `recordOrThrow` outside a money decision.
+- **Settlement Process:** a 23505 from a duplicate recovery or exclusion becomes a 409, as a backstop. A second run gets "…that were ready have already been processed".
+- **Unit tests:** `src/testing/tx-fakes.ts`: `attachSerialTx(entries)` runs transactions one at a time and rolls back registered fakes (`rows` array or Map, or `store` Map); `atTheSameMoment(...calls)` splits results into won/refused. Fakes must hand out copies (like a table) or a race is hidden: the estate-advance spec fake and the fertilizer harness's request repo (`CopyingFakeRepo`) do. Audit stubs: `record` swallows failures like the real one, `recordOrThrow` throws, so a failed-audit test is red on the old code. Limit: the serial fake can't show a race where the reads happen inside an unlocked transaction (settlement Process, payroll Generate vs Process); those were proven on a real DB.
+- **Real-DB proof:** two requests at the same moment against a backend on a throwaway DB. Before the fix, 5 of 5 runs double-succeeded for advance/reschedule decisions, repayments and fertilizer approval; payroll Process recorded two runs; settlement Process gave a 500. After: one wins and the other gets 409/400 every time; advance approval + payroll Generate 20 times gave no deadlock and no 500.
+- **Leftover check:** `database/checks/money-approval-leftovers.sql` (read-only, counts only): over-recovered advances, over-reserved fertilizer, decisions recorded twice, months with 2+ runs (for review).

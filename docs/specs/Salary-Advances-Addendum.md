@@ -239,6 +239,12 @@ The New Advance Request form has a **repayment plan**:
   - an officer records the amount, the date and a reference; it is audited;
   - stored as a `cash` recovery row, so it reduces the balance and **shortens the schedule**;
   - it can't exceed what isn't already reserved by a Pending payroll month.
+- **Two people at the same moment (2026-12-24, `fix/money-approval-locks`):**
+  - Every money action locks its rows in one fixed order: the employee, then its own row (the advance, the reschedule, the payroll rows). Every check is made again on the locked rows.
+  - Approve + reject of the same advance or reschedule: one wins, the other gets 409 "already decided".
+  - Two cash repayments: the second is refused when together they would repay more than is owed.
+  - Payroll Generate and Process for the same month run one after the other, never interleaved. A second Process finds nothing left to process (409); a row processed meanwhile is never regenerated.
+  - The audit row is the last write of each decision and is fail-closed: if it can't be written, the decision (status, plan, recoveries, inbox items) is cancelled and the caller gets the error.
 - **Leavers:**
   - deactivating an employee stores `deactivated_on`;
   - Generate for that month includes them once, as their **final payroll** (`payroll_runs.is_final`);

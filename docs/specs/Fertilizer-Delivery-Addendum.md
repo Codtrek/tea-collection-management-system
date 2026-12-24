@@ -112,6 +112,11 @@ Requested … Rescheduled / Needs review ─▶ Cancelled   (anything not with a
     **Awaiting manager approval**. The stock is already committed at the Officer's approval.
   - Manager approval leads to Approved / Partially approved.
   - Manager rejection needs a reason and releases the stock.
+- **Two people at the same moment (2026-12-24, `fix/money-approval-locks`):** the Officer
+  decision and the manager step lock the request row first (then the batches, as below) and
+  check its status again, so a second decision gets 409 "already decided" and stock is
+  committed once. Their audit row is written last inside the transaction and is fail-closed:
+  if it fails, the decision and its stock commitment are cancelled.
 - **Stock commitment:**
   - FEFO: earliest expiry first, then lowest id, live batches only, never more than a batch's
     uncommitted stock.
