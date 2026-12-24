@@ -35,7 +35,10 @@ import {
   SecuritySettingsService,
   type SecuritySettings,
 } from './security-settings';
+import { passwordRuleError } from './password-rule';
+import { assertEmailFree, cleanEmail } from '../users/user-email';
 import {
+  PASSWORD_CHANGE_REQUIRED,
   assertFactoryOpen,
   tempPasswordExpired,
   tempPasswordExpiredError,
@@ -66,7 +69,23 @@ export interface PublicUser {
   mustChangePassword?: boolean;
   /** Portal: the live idle limit, so the portal can warn 2 minutes before it signs out. */
   idleMinutes?: number;
+  /** GET /auth/me, factory-side roles only (Profile): the login's contact email, or null. */
+  email?: string | null;
+  /** GET /auth/me, factory-side roles only (Profile): the HR record's NIC, or null. */
+  nic?: string | null;
 }
+
+/** POST /auth/change-password (portal): every field is checked on the server. */
+export interface PortalPasswordChange {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
+export const PASSWORDS_DONT_MATCH = "The two new passwords don't match.";
+export const CURRENT_PASSWORD_WRONG = 'The current password is incorrect.';
+export const SAME_PASSWORD =
+  'Choose a new password different from the current one.';
 
 export interface LoginResult {
   accessToken: string;
@@ -184,6 +203,8 @@ export class AuthService {
     user: User,
     password: string,
     now: Date = new Date(),
+    /** what a wrong password answers: sign-in's neutral message, or Profile's own */
+    wrongMessage: string = SIGN_IN_FAILED,
   ): Promise<void> {
     const left = lockedMinutesLeft(user, now);
     if (left > 0) {
@@ -211,7 +232,7 @@ export class AuthService {
         );
       }
       await this.usersService.setLoginFailures(user.id, failures, null);
-      throw new UnauthorizedException(SIGN_IN_FAILED);
+      throw new UnauthorizedException(wrongMessage);
     }
     if ((user.failed_login_count ?? 0) > 0 || user.locked_until) {
       await this.usersService.setLoginFailures(user.id, 0, null);
@@ -703,23 +724,36 @@ export class AuthService {
    */
   async changePortalPassword(
     userId: number,
-    currentPassword: string | undefined,
-    newPassword: string,
+    input: PortalPasswordChange,
     /** the session making the change: it carries on; every other one is ended */
     sid?: string,
   ): Promise<LoginResult> {
+    const { currentPassword, newPassword, confirmPassword } = input;
     const user = await this.usersService.findById(userId);
     if (!user) throw new UnauthorizedException('Account no longer exists.');
-    if (
-      !currentPassword ||
-      !(await bcrypt.compare(currentPassword, user.password_hash))
-    ) {
-      throw new UnauthorizedException('The current password is incorrect.');
+    if (newPassword !== confirmPassword) {
+      throw new BadRequestException(PASSWORDS_DONT_MATCH);
     }
+    const ruleError = passwordRuleError(newPassword);
+    if (ruleError) throw new BadRequestException(ruleError);
     if (currentPassword === newPassword) {
-      throw new ConflictException(
-        'Choose a new password different from the current one.',
+      throw new ConflictException(SAME_PASSWORD);
+    }
+    // the sign-in lockout gate: wrong current passwords count towards the same 5-in-a-row lock,
+    // a locked login is refused with the minutes left, and a right one resets the count. Answered
+    // as 400, not 401: the session itself is fine, and the portal signs out on any 401.
+    try {
+      await this.verifyPassword(
+        user,
+        currentPassword,
+        new Date(),
+        CURRENT_PASSWORD_WRONG,
       );
+    } catch (err) {
+      if (err instanceof UnauthorizedException) {
+        throw new BadRequestException(err.message);
+      }
+      throw err;
     }
     const tv = await this.usersService.setPassword(
       userId,
@@ -814,11 +848,70 @@ export class AuthService {
     } else if (user.role === 'estate_manager') {
       return this.buildEstateManagerPublicUser(user.id, user.phone, user.role);
     }
+    const contact = await this.usersService.getStaffContact(user.id);
     return {
       ...(await this.buildPublicUser(user.id, user.phone, user.role)),
       mustChangePassword: user.must_change_password,
       idleMinutes: (await this.securitySettings()).portalIdleMinutes,
+      email: contact?.email ?? null,
+      nic: contact?.nic ?? null,
     };
+  }
+
+  /**
+   * PATCH /auth/me (Profile): a factory-side user saves their own contact email; add, change or
+   * clear. The user is always the token's subject. Name, phone, NIC, role and factory are an
+   * Administrator's to change. Email is not used to sign in or to reset a password, so this does
+   * not ask for the current password.
+   */
+  async updateOwnEmail(
+    userId: number,
+    rawEmail: string | null | undefined,
+  ): Promise<PublicUser> {
+    const user = await this.usersService.findById(userId);
+    if (!user) throw new UnauthorizedException('Account no longer exists.');
+    // GET /auth/me stays open during a temporary password; saving anything does not
+    if (user.must_change_password) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: PASSWORD_CHANGE_REQUIRED,
+        message: 'Change your temporary password to continue.',
+      });
+    }
+    const contact = await this.usersService.getStaffContact(user.id);
+    if (!contact) {
+      throw new ForbiddenException(
+        'Only factory staff can edit their profile here.',
+      );
+    }
+    const email = cleanEmail(rawEmail);
+    if (email !== (contact.email ?? null)) {
+      await assertEmailFree(
+        { find: () => this.usersService.allUsers() },
+        email,
+        user.id,
+      );
+      await this.usersService.setOwnEmail(user.id, email);
+      await this.audit?.record(
+        { name: user.name, role: toPortalRole(user.role), sub: user.id },
+        {
+          action: 'Updated own email',
+          module: 'Administration',
+          record: `USR-${String(user.id).padStart(4, '0')} ${user.name ?? ''}`
+            .trim()
+            .slice(0, 120),
+          recordHref: '/admin/users',
+          details: email
+            ? contact.email
+              ? 'Contact email changed on Profile'
+              : 'Contact email added on Profile'
+            : 'Contact email removed on Profile',
+          before: { email: contact.email ?? null },
+          after: { email },
+        },
+      );
+    }
+    return this.me(user.id);
   }
   private async buildEstateManagerPublicUser(
     id: number,

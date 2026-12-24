@@ -536,11 +536,11 @@ describe('AuthService — lockout after 5 wrong passwords (Users-Roles-Addendum 
     const { svc, sign, usersService } = await portal({
       must_change_password: true,
     });
-    const res = await svc.changePortalPassword(
-      2,
-      'Right-pass-1',
-      'Brand-new-pass-2',
-    );
+    const res = await svc.changePortalPassword(2, {
+      currentPassword: 'Right-pass-1',
+      newPassword: 'Brand-new-pass-2',
+      confirmPassword: 'Brand-new-pass-2',
+    });
     expect(usersService.setPassword).toHaveBeenCalledWith(
       2,
       expect.any(String),
@@ -553,7 +553,11 @@ describe('AuthService — lockout after 5 wrong passwords (Users-Roles-Addendum 
     expect(sign).toHaveBeenLastCalledWith({ sub: '2', role: 'Officer', tv: 4 });
     expect(res.mustChangePassword).toBe(false);
     await expect(
-      svc.changePortalPassword(2, 'nope', 'Another-pass-3'),
+      svc.changePortalPassword(2, {
+        currentPassword: 'nope',
+        newPassword: 'Another-pass-3',
+        confirmPassword: 'Another-pass-3',
+      }),
     ).rejects.toThrow(/incorrect/);
   });
 });

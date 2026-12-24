@@ -12,3 +12,23 @@ export class ChangePasswordDto {
   @MaxLength(72) // bcrypt's input limit
   newPassword: string;
 }
+
+/**
+ * Portal password change (Profile, and the first sign-in after a temporary password). All three
+ * fields are required; the match, the password rule and "different from the current one" are
+ * checked in `AuthService.changePortalPassword`, so every client gets the same answers.
+ */
+export class PortalChangePasswordDto {
+  @IsString()
+  @MinLength(1, { message: 'Enter your current password' })
+  @MaxLength(200)
+  currentPassword: string;
+
+  @IsString()
+  @MaxLength(200)
+  newPassword: string;
+
+  @IsString()
+  @MaxLength(200)
+  confirmPassword: string;
+}
