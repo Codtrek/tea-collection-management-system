@@ -1,10 +1,14 @@
 // app/_layout.tsx
-import { Stack } from "expo-router";
+import { useEffect } from "react";
+import { Stack, useSegments } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import {
   CollectorAuthProvider,
   useCollectorAuth,
 } from "@/context/CollectorAuthContext";
 import { PasswordRecoveryProvider } from "@/context/PasswordRecoveryContext";
+
+void SplashScreen.preventAutoHideAsync();
 
 function RootNavigator() {
   const { status, estateRole } = useCollectorAuth();
@@ -13,6 +17,15 @@ function RootNavigator() {
   const isEstateManager = estateRole === "Estate Manager";
   const isAuthenticated =
     isCollectorAuthenticated || isEstateOwner || isEstateManager;
+
+  const segments: string[] = useSegments();
+  // The index route ("/") only restores the session and redirects. Keep the native splash up
+  // until it has moved on, or until it has a notice to show.
+  const isStarting = segments.length === 0 && status !== "unavailable";
+
+  useEffect(() => {
+    if (!isStarting) SplashScreen.hide();
+  }, [isStarting]);
 
   return (
     <Stack

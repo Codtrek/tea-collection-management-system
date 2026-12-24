@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { getOnboardingPalette } from "./onboardingTheme";
 
@@ -15,7 +16,8 @@ export default function ConnectedArtwork({ isDark = false }: ArtworkProps) {
       preserveAspectRatio="xMidYMid slice"
       width="100%"
       height="100%"
-      accessible
+      // Native only: on web, react-native-svg would write this onto the <svg> element.
+      accessible={Platform.OS === "web" ? undefined : true}
       accessibilityLabel="A smartphone showing tea collection status, a ringing notification bell, a map pin and a green truck loaded with tea sacks, linked by a dotted route"
     >
       <Defs>
