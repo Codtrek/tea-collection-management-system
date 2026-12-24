@@ -45,7 +45,6 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 
 | System Settings (behaviour) | Contents |
 |---|---|
-| Notifications | Per-event toggles, default channel |
 | Session & security | Sign out after inactivity (minutes), agent app session length (days), temporary password expiry (hours): Users-Roles-Addendum §4b |
 | Payroll rules | **Standard hours per day** (8); **minimum daily pay** for factory and for office (blank = not entered) |
 | Salary advances (employees) | **Maximum amount** (Rs. 50,000) and **maximum % of last processed gross** (50%): placeholders, labelled "Placeholder — confirm with the factory". Stored in `payroll.advanceMaxAmount` / `advanceMaxPctOfGross` (Salary-Advances-Addendum §6) |
@@ -64,14 +63,14 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 **Proposal (not done):** surface these in System Settings, grouped by module, with the same Save.
 
 **Validated write (2026-12-22, `feat/system-settings-2`).** `PUT /admin/settings` used to upsert any key with any JSON. Now (`admin/settings-schema.ts`):
-- Only the keys System Settings edits are accepted: `security`, `payroll`, `estateAdvances`, `expenses`, `notifications`, `defaultChannel`. Any other key, including the retired ones, is a 400.
+- Only the keys System Settings edits are accepted: `security`, `payroll`, `estateAdvances`, `expenses`. Any other key, including the retired ones, is a 400. (`notifications` and `defaultChannel` were accepted until the portal inbox, §11, retired them.)
   - `estateAdvances` was added with the advance limits (PR 2). Only `maxAmount` may change, Rs. 1 to Rs. 10,000,000. Its other fields (deduction cap and order, months, warn %) are accepted only unchanged.
   - The salary limits are checked the same way: `payroll.advanceMaxAmount` Rs. 1 to Rs. 10,000,000; `advanceMaxPctOfGross` a whole number from 1 to 100.
 - `GET /admin/settings` returns the three advance-limit figures as the server applies them, with the placeholder default where nothing is stored. The page shows the figure in force and never fills in a default itself.
 - Each value is a patch merged into what is stored, so a save never drops a field another screen set. Every field is range-checked; a field the page doesn't know is accepted only if unchanged.
 - One bad field refuses the whole save (400 naming the field and range); nothing is written.
 - Only keys whose value actually changed are written, in one transaction. Each gets its own audit row: "Updated system setting", record "System settings · <label>", details "Changed: <fields>", with before → after.
-- **Removed controls:** "Session timeout" (replaced by Sign out after inactivity) and "Password policy" (a real policy is a later item). Their old rows (`sessionTimeout`, `passwordPolicy`) are left in the table but are no longer read back or accepted.
+- **Removed controls:** "Session timeout" (replaced by Sign out after inactivity) and "Password policy" (a real policy is a later item). With the portal inbox (§11, 2026-12-23) also the "Notifications" per-event switches and "Default delivery channel": nothing read them, and the inbox is always on and in-app only. The Profile page's "Notification Preferences" toggles (never saved anywhere) went too. Their old rows (`sessionTimeout`, `passwordPolicy`, `notifications`, `defaultChannel`) are left in the table but are no longer read back or accepted.
 
 **The bank account** is stored in `system_settings.factoryProfile`:
 - It is read and written only through `GET` / `PUT /admin/factory-profile`, Administrator only.
@@ -215,7 +214,8 @@ That model is kept (your choice); it now has history.
   - A role-wide change moves the role rate once and gives each person on their own rate a new override.
   - A change for selected people gives each of them an override.
 - **One transaction (2026-12-23):**
-  - The re-check, the `pay_rates` rows, the status change and the audit entry are written together or not at all. A failure leaves no pay history and the change stays pending.
+  - The re-check, the `pay_rates` rows, the status change and the preparer's inbox item are written together or not at all. A failure leaves no pay history and the change stays pending.
+  - The audit entry is best-effort: it is written under its own savepoint, and a failure is logged and never blocks or rolls back the decision.
   - The `pay_adjustments` row is locked first. A second decision on the same change (an approval or a rejection) waits, then gets 409 "already approved" / "already rejected".
   - Two changes for the same person or role and date, approved at the same moment: the second is refused with a 409 (unique index).
   - The `employees.*_rate` cache is refreshed after the commit.
@@ -232,3 +232,56 @@ That model is kept (your choice); it now has history.
 ## 10. Migrations (local `tea_dev` only)
 
 `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`, `-transport-monthly.sql`.
+
+## 11. Portal inbox (2026-12-23, `feat/portal-inbox`, migration 40000)
+
+**One rule keeps the inbox and the dashboard apart.** The dashboard's "Needs your action" queue is
+open work right now: approvals waiting, payroll due, settlements to process. It shows counts that
+go away when the work is done. The inbox is what happened to you: one-off and personal, kept as
+history. Nothing in the queue also gets an inbox item, so approvers are never told twice. A new
+holiday request no longer messages every Administrator in every factory; the queue's holiday row
+tells `holidayCalendar: approve` holders in the request's own factory.
+
+| Event | Who gets it | Opens |
+|---|---|---|
+| Salary advance approved / rejected | the requester | the advance |
+| Salary advance reschedule decided | the requester | the advance |
+| Estate advance reschedule decided | the requester | the estate advance |
+| Pay change approved / rejected | the requester | Pay Rates |
+| Holiday request approved / rejected | the requester | the calendar, on that month |
+| Holiday declared / cancelled | `holidayCalendar: view` holders | the calendar, on that month |
+| Payroll processed | `payroll: edit` holders | Payroll, on that month |
+| Settlements processed | `estateOwners: edit` holders | Estate Owner Payments, on that month |
+| Grade correction approved / rejected | the requester | the delivery |
+
+- **Recipients:** active portal users in the factory where it happened, never the person who did
+  it. Permission recipients come from `role_permissions` (the level or above) within that
+  factory's `factory_employees`. A requester with no user id (older grade correction requests
+  store only a name) gets nothing; the name is never used to guess.
+- **Same transaction:** each item is written in the transaction that saves the decision or run.
+  A decision that rolls back leaves no item. A failed inbox write fails the decision too, so it
+  can be retried.
+- **Read state** is per item (`is_read`, `read_at`). Opening an item marks it read; "Mark all as
+  read" marks every item of yours. Reading or marking works only for the item's own recipient in
+  their current factory; anyone else's item is a 404.
+- **Links:** the item stores what it is about (`reference_type` + `reference_key`), never a URL.
+  The portal maps it to a page (`features/notifications/inbox-links.ts`). A user who can't view
+  that page sees the item without a link.
+- **Refresh:** the bell asks for the unread count every 60 s while the tab is visible and stops
+  while it is hidden. These are plain GETs: they never count as activity, so an open tab doesn't
+  keep an idle session alive (Users-Roles-Addendum §4b).
+- **Retention:** a daily job at 03:30 deletes portal inbox items older than 90 days. It touches
+  only the nine inbox types with a factory set; agents' and estate owners' rows in the same table
+  are never deleted by it.
+- **API:** `GET /notifications` (`?unread=true&page=`, 25 a page, newest first),
+  `GET /notifications/unread-count`, `POST /notifications/:id/read`, `POST /notifications/read-all`.
+- **Not in v1:** per-user muting (a later item); weight-mismatch complaints from owners (a later
+  PR, as a queue row for `collection: approve`); payroll due (queue only).
+
+**Migration 40000** (`1794400040000-PortalInbox`): `notifications.factory_id` (FK, cascade),
+`read_at`, `reference_key`, a partial index for inbox reads, the nine types in the type CHECK, and
+`grade_correction_requests.requested_by_user_id` (FK, set null). No backfill: existing rows keep
+NULL, so older portal rows don't show in the inbox. **Down** first deletes the rows of the nine
+inbox types (the restored CHECK can't hold them). Agents' and owners' rows are untouched, and
+correction requests keep their rows but lose the requester id with the column. Read-only check
+for an Azure copy: `database/checks/portal-inbox.sql` (counts only).

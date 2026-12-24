@@ -15,6 +15,7 @@ import {
   rescheduleError,
 } from '../advances/installments';
 import { AuditService } from '../audit/audit.service';
+import { toRequester } from '../inbox/portal-inbox';
 import { keyToLabel } from '../reports/reports-map';
 import type {
   DecideRescheduleDto,
@@ -152,13 +153,29 @@ export class EstateAdvancePlanService {
         remaining,
         Number(r.installmentAmount),
       );
-      await this.advanceRepo.save(advance);
     }
     r.status = dto.decision === 'approve' ? 'Approved' : 'Rejected';
     r.decidedBy = actor.name;
     r.decidedOn = new Date();
     r.decisionReason = why || null;
-    const saved = await this.rescheduleRepo.save(r);
+    // the new plan, the decision and the requester's inbox item commit together
+    const saved = await this.rescheduleRepo.manager.transaction(async (m) => {
+      if (dto.decision === 'approve') {
+        await m.getRepository(EstateAdvanceEntity).save(advance);
+      }
+      const row = await m.getRepository(EstateAdvanceRescheduleEntity).save(r);
+      await toRequester(m, actor, r.requestedByUserId, {
+        type: 'estate_advance_reschedule_decided',
+        title: `Estate advance reschedule ${r.status.toLowerCase()} — ${advance.estateName}`,
+        body:
+          dto.decision === 'approve'
+            ? `Rs. ${Number(r.installmentAmount).toLocaleString('en-US')} a period from ${r.startPeriod}, approved by ${actor.name}.`
+            : `Rejected by ${actor.name}: ${why}`,
+        refType: 'estate_advance',
+        refKey: id,
+      });
+      return row;
+    });
     await this.audit.record(actor, {
       action: `${r.status} estate advance reschedule`,
       module: 'Estate Owner',

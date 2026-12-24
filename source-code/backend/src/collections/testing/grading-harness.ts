@@ -6,6 +6,8 @@ import { EstateOwnerEntity } from '../../estates/estate-owner.entity';
 import { EstateEntity } from '../../estates/estate.entity';
 import { SettlementEntity } from '../../estates/settlement.entity';
 import { SystemSettingEntity } from '../../admin/system-setting.entity';
+import { FactoryEmployee } from '../../users/factory-employee.entity';
+import { User } from '../../users/user.entity';
 import { CollectionRecordEntity } from '../collection-record.entity';
 import { CollectionSettingsService } from '../collection-settings.service';
 import { type Actor } from '../collections.service';
@@ -174,6 +176,17 @@ export function buildGradingHarness() {
     new FakeRepo<SystemSettingEntity>(null),
   );
   const tokens = new FakeRepo<{ userId: number; token: string }>(null);
+  // the portal staff, all in factory 1 (the inbox tells a correction's requester its decision)
+  const users = reg(User, new FakeRepo<User>());
+  const staff = reg(FactoryEmployee, new FakeRepo<FactoryEmployee>());
+  for (const [id, role] of [
+    [7, 'factory_officer'],
+    [8, 'factory_manager'],
+    [9, 'factory_admin'],
+  ] as const) {
+    users.seed({ id, role, status: 'active' } as User);
+    staff.seed({ user_id: id, factory_id: 1 } as FactoryEmployee);
+  }
 
   for (const [role, module, level] of PERMS)
     perms.seed({ role, module, level });
@@ -227,6 +240,8 @@ export function buildGradingHarness() {
     estates,
     owners,
     notifications,
+    users,
+    staff,
     settingRows,
     perms,
     audit,

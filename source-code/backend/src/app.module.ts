@@ -23,6 +23,7 @@ import { EstatesModule } from './estates/estates.module';
 import { FertilizerModule } from './fertilizer/fertilizer.module';
 import { ReportsModule } from './reports/reports.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { InboxModule } from './inbox/inbox.module';
 import { UsersModule } from './users/users.module';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import { RedisModule } from './redis/redis.module';
@@ -81,6 +82,7 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
     FertilizerModule,
     ReportsModule,
     DashboardModule,
+    InboxModule,
     AuditModule,
     AdminModule,
     SearchModule,

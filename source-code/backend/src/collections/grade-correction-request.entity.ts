@@ -6,6 +6,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { User } from '../users/user.entity';
 import { CollectionRecordEntity } from './collection-record.entity';
 import type { PublicRevisionLine } from './collection-map';
 
@@ -41,6 +42,17 @@ export class GradeCorrectionRequestEntity {
 
   @Column({ name: 'requested_by', type: 'varchar', length: 100 })
   requestedBy: string;
+
+  /**
+   * users.id of who asked, so the decision reaches their portal inbox. NULL on requests made
+   * before it was stored: those are never guessed from the name, and get no inbox item.
+   */
+  @Column({ name: 'requested_by_user_id', type: 'int', nullable: true })
+  @ForeignKey(() => User, {
+    name: 'grade_correction_requests_requested_by_user_id_fkey',
+    onDelete: 'SET NULL',
+  })
+  requestedByUserId: number | null;
 
   @Column({
     name: 'requested_at',

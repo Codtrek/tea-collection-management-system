@@ -17,25 +17,28 @@ export const WRITABLE_SETTING_KEYS = [
   'payroll',
   'estateAdvances',
   'expenses',
-  'notifications',
-  'defaultChannel',
 ] as const;
 export type WritableSettingKey = (typeof WRITABLE_SETTING_KEYS)[number];
 
 /**
  * Controls that did nothing and were removed (Part 2): "Session timeout" (replaced by
- * `security.portalIdleMinutes`) and "Password policy" (a real policy is a later item). Their old
- * rows are left in the table, untouched; they are no longer read back or accepted.
+ * `security.portalIdleMinutes`), "Password policy" (a real policy is a later item), and the
+ * "Notifications" switches and "Default delivery channel" (nothing read them; the portal inbox,
+ * PR 3, is always on and in-app only). Their old rows are left in the table, untouched; they are
+ * no longer read back or accepted.
  */
-export const RETIRED_SETTING_KEYS = ['sessionTimeout', 'passwordPolicy'];
+export const RETIRED_SETTING_KEYS = [
+  'sessionTimeout',
+  'passwordPolicy',
+  'notifications',
+  'defaultChannel',
+];
 
 export const SETTING_LABELS: Record<WritableSettingKey, string> = {
   security: 'Session & security',
   payroll: 'Payroll rules',
   estateAdvances: 'Estate owner advances',
   expenses: 'Daily expense entries',
-  notifications: 'Notifications',
-  defaultChannel: 'Default delivery channel',
 };
 
 type Check = (v: unknown) => string | null;
@@ -79,10 +82,7 @@ const securityChecks = Object.fromEntries(
 ) as Record<string, Check>;
 
 /** Per key: the fields a patch may set, and the check for each. */
-const FIELD_CHECKS: Record<
-  Exclude<WritableSettingKey, 'defaultChannel' | 'notifications'>,
-  Record<string, Check>
-> = {
+const FIELD_CHECKS: Record<WritableSettingKey, Record<string, Check>> = {
   security: securityChecks,
   payroll: {
     standardHoursPerDay: (v) =>
@@ -126,8 +126,6 @@ const FIELD_CHECKS: Record<
   },
 };
 
-const CHANNELS = ['in-app', 'in-app-email'];
-
 export type PatchResult =
   | { ok: true; value: unknown }
   | { ok: false; error: string };
@@ -164,11 +162,6 @@ export function applySettingPatch(
       error: `"${key}" can't be changed on System Settings.`,
     };
   }
-  if (key === 'defaultChannel') {
-    return typeof patch === 'string' && CHANNELS.includes(patch)
-      ? { ok: true, value: patch }
-      : { ok: false, error: 'Choose a delivery channel from the list.' };
-  }
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     return { ok: false, error: `${label(key)}: expected a group of values.` };
   }
@@ -177,15 +170,6 @@ export function applySettingPatch(
     stored && typeof stored === 'object' && !Array.isArray(stored)
       ? (stored as Record<string, unknown>)
       : {};
-
-  if (key === 'notifications') {
-    for (const [k, v] of Object.entries(p)) {
-      if (!/^[a-z][a-z-]{0,39}$/.test(k) || typeof v !== 'boolean') {
-        return { ok: false, error: `Notifications: "${k}" must be on or off.` };
-      }
-    }
-    return { ok: true, value: { ...base, ...p } };
-  }
 
   const checks = FIELD_CHECKS[key as keyof typeof FIELD_CHECKS];
   for (const [field, v] of Object.entries(p)) {

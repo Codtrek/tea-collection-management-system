@@ -4,14 +4,11 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
-import { Toggle } from '@/components/ui/Toggle'
 import { StatusBadge, type BadgeTone } from '@/components/ui/StatusBadge'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import { DEFAULT_PERMISSIONS } from '@/context/permissions'
 import { AvatarUploader } from './AvatarUploader'
-import { NOTIFICATION_TYPES } from '@/data/notifications'
-import { useState } from 'react'
 import type { ModuleKey, Role } from '@/types'
 import { LEVEL_LABELS, labelOf } from '@/features/admin/permission-catalog'
 
@@ -26,9 +23,6 @@ export function ProfilePage() {
   const { user, logout } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
-  const [prefs, setPrefs] = useState<Record<string, boolean>>(
-    Object.fromEntries(NOTIFICATION_TYPES.map((t) => [t, true])),
-  )
 
   if (!user) return null
   // what the server actually grants (DEFAULT_PERMISSIONS only when the server sent none)
@@ -74,18 +68,6 @@ export function ProfilePage() {
             </div>
             <div className="mt-4 flex justify-end">
               <Button variant="secondary" onClick={() => toast('Password changed')}>Change Password</Button>
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader><CardTitle>Notification Preferences</CardTitle></CardHeader>
-            <div className="flex flex-col gap-3">
-              {NOTIFICATION_TYPES.map((t) => (
-                <div key={t} className="flex items-center justify-between border-b border-border pb-3 last:border-0 last:pb-0">
-                  <span className="text-sm text-text">{t}</span>
-                  <Toggle checked={prefs[t]} onChange={(v) => setPrefs((p) => ({ ...p, [t]: v }))} />
-                </div>
-              ))}
             </div>
           </Card>
         </div>

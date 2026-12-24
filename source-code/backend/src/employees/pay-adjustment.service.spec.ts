@@ -6,12 +6,13 @@ import {
 import type { Repository } from 'typeorm';
 import type { PermissionLevel } from '../admin/admin-map';
 import type { AuditService } from '../audit/audit.service';
+import { inboxWorld } from '../inbox/testing/inbox-fakes';
 import type { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import type { PayAdjustmentDto } from './dto/pay-adjustment.dto';
 import type { EmployeeAttendanceEntity } from './employee-attendance.entity';
 import type { EmployeeEntity } from './employee.entity';
 import type { Actor } from './employees.service';
-import type { PayAdjustmentEntity } from './pay-adjustment.entity';
+import { PayAdjustmentEntity } from './pay-adjustment.entity';
 import { PayAdjustmentService } from './pay-adjustment.service';
 import type { PayRateEntity } from './pay-rate.entity';
 import type { PayRatesService } from './pay-rates.service';
@@ -136,12 +137,24 @@ function build() {
       return Promise.resolve(rows);
     },
   };
-  // A transaction: rolls both tables back if the callback throws, and runs one at a time
+  // the Manager (who prepares) and both Administrators, in factory 1
+  const world = inboxWorld({
+    people: [
+      { id: 3, role: 'factory_manager', factoryId: 1 },
+      { id: 1, role: 'factory_admin', factoryId: 1 },
+      { id: 9, role: 'factory_admin', factoryId: 1 },
+    ],
+  });
+  // A transaction: rolls pay_adjustments, pay_rates and the inbox (notifications) back if the
+  // callback throws, and runs one at a time
   // (what the row lock on pay_adjustments does for two decisions on the same change).
   const repos: Record<string, unknown> = {
     PayAdjustmentEntity: adjustmentRepo,
     PayRateEntity: rateRepo,
   };
+  for (const [entity, repo] of world.entries) {
+    repos[(entity as { name: string }).name] = repo;
+  }
   const em = { getRepository: (e: { name: string }) => repos[e.name] };
   let queue: Promise<unknown> = Promise.resolve();
   const transaction = <T>(cb: (m: typeof em) => Promise<T>): Promise<T> => {
@@ -149,12 +162,18 @@ function build() {
       const before = {
         adjustments: adjustments.map(clone),
         rates: rates.map(clone),
+        notifications: world.notifications.rows.map(clone),
       };
       try {
         return await cb(em);
       } catch (err) {
         adjustments.splice(0, adjustments.length, ...before.adjustments);
         rates.splice(0, rates.length, ...before.rates);
+        world.notifications.rows.splice(
+          0,
+          world.notifications.rows.length,
+          ...before.notifications,
+        );
         throw err;
       }
     };
@@ -196,7 +215,7 @@ function build() {
     access as unknown as DispatchAccessService,
     audit as unknown as AuditService,
   );
-  return { service, rates, runs, audit, refreshCache, faults };
+  return { service, rates, runs, audit, refreshCache, faults, world };
 }
 
 const raise: PayAdjustmentDto = {
@@ -348,6 +367,18 @@ describe('PayAdjustmentService', () => {
       decisionReason: 'Budget not approved',
     });
     expect(h.rates).toHaveLength(2);
+    // the Manager who prepared it is told why
+    expect(h.world.notifications.rows).toEqual([
+      expect.objectContaining({
+        userId: 3,
+        factoryId: 1,
+        type: 'pay_change_decided',
+        title: `Pay change #${adj.id} rejected`,
+        body: 'Rejected by A. Bandara: Budget not approved',
+        referenceType: 'pay_change',
+        referenceKey: String(adj.id),
+      }),
+    ]);
   });
 
   it('an approval that fails after pay history is written leaves no pay history behind', async () => {
@@ -365,6 +396,29 @@ describe('PayAdjustmentService', () => {
       other,
       expect.objectContaining({ action: 'Approved pay change' }),
     );
+  });
+
+  it('an approval whose inbox write fails leaves no decision, no pay history and no inbox item', async () => {
+    const h = build();
+    const adj = await h.service.prepare(raise, manager, NOW);
+    const other: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
+    // The inbox item is written in saveDecision, after pay history and the status. The audit
+    // entry is best-effort and never fails the decision (AuditService swallows its own failure;
+    // proven in audit.service.spec.ts), so it is not the failure point here.
+    jest
+      .spyOn(h.world.notifications, 'save')
+      .mockRejectedValueOnce(new Error('connection lost'));
+    await expect(
+      h.service.decide(adj.id, 'approve', undefined, other, NOW),
+    ).rejects.toThrow('connection lost');
+    expect((await h.service.list(admin))[0].status).toBe('pending');
+    expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toEqual([]);
+    expect(h.world.notifications.rows).toEqual([]);
+    const calls = h.audit.record.mock.calls as Array<
+      [unknown, { action: string }]
+    >;
+    const actions = calls.map((c) => c[1].action);
+    expect(actions).not.toContain('Approved pay change');
   });
 
   it('two approvals at the same time: one wins, the other is told it is already approved', async () => {

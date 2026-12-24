@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { Bell, BellOff, LogOut, User as UserIcon, ChevronDown } from 'lucide-react'
+import { LogOut, User as UserIcon, ChevronDown } from 'lucide-react'
 import { Popover } from '@/components/ui/Popover'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Avatar } from '@/components/ui/Avatar'
@@ -7,6 +7,7 @@ import { ThemeToggle } from '@/components/ui/ThemeToggle'
 import { useAuth } from '@/context/AuthContext'
 import type { Role } from '@/types'
 import { GlobalSearch } from './GlobalSearch'
+import { NotificationBell } from './NotificationBell'
 
 const roleTone: Record<Role, Parameters<typeof StatusBadge>[0]['tone']> = {
   Administrator: 'gradeNormal',
@@ -26,41 +27,7 @@ export function Header() {
       <div className="ml-auto flex items-center gap-2">
         <ThemeToggle />
 
-        {/* Notifications */}
-        <Popover
-          panelClassName="w-96"
-          trigger={() => (
-            <span
-              aria-label="Notifications"
-              className="relative flex size-10 items-center justify-center rounded-[var(--radius-sm)] text-text-muted hover:bg-surface-hover hover:text-text"
-            >
-              <Bell className="size-5" strokeWidth={1.5} />
-            </span>
-          )}
-        >
-          {(close) => (
-            <div>
-              <div className="border-b border-border px-4 py-3">
-                <p className="text-sm font-semibold text-text-heading">Notifications</p>
-              </div>
-              {/* Until the portal inbox exists (System Settings Part 2) the bell shows nothing made-up. */}
-              <div className="flex flex-col items-center px-6 py-8 text-center">
-                <BellOff className="mb-2 size-5 text-text-muted" strokeWidth={1.5} />
-                <p className="text-sm font-medium text-text">No notifications yet</p>
-                <p className="mt-1 text-xs text-text-muted">Approvals and updates for you will appear here.</p>
-              </div>
-              <button
-                onClick={() => {
-                  close()
-                  navigate('/notifications')
-                }}
-                className="w-full border-t border-border py-2.5 text-center text-sm font-medium text-primary hover:bg-surface-hover"
-              >
-                View all
-              </button>
-            </div>
-          )}
-        </Popover>
+        <NotificationBell />
 
         {/* Profile */}
         <Popover

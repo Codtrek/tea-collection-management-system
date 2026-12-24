@@ -10,6 +10,7 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
 import type { TransportStatus } from '../admin/transport-rules';
 import { round2 } from '../advances/installments';
 import { AuditService } from '../audit/audit.service';
+import { toHolders } from '../inbox/portal-inbox';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
 import { localDate } from '../dispatch/dispatch-map';
@@ -317,6 +318,19 @@ export class SettlementGeneratorService {
         await this.processOne(em, f, row, actor, now);
         ids.push(row.settlementId!);
       }
+      // in the same transaction: a run that rolls back tells nobody it was processed
+      await toHolders(
+        em,
+        actor,
+        { module: 'estateOwners', level: 'edit' },
+        {
+          type: 'settlement_processed',
+          title: `Settlements processed — ${keyToLabel(month)}`,
+          body: `${ids.length} settlement(s), net payable Rs. ${run.totals.net.toLocaleString('en-US')}, processed by ${actor.name}.`,
+          refType: 'settlement_month',
+          refKey: month,
+        },
+      );
       return { processed: ids, totals: run.totals };
     });
     const linked = result.processed.length;

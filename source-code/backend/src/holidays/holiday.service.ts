@@ -14,7 +14,6 @@ import type { AppRole } from '../auth/role-map';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { DispatchNotifier } from '../dispatch/dispatch-notifier.service';
-import type { NotifyInput } from '../dispatch/dispatch-notifier.service';
 import { RouteResolverService } from '../dispatch/route-resolver.service';
 import { RouteScheduleOverrideEntity } from '../dispatch/route-schedule.entity';
 import { RouteScheduleService } from '../dispatch/route-schedule.service';
@@ -24,7 +23,7 @@ import { PayrollRunEntity } from '../employees/payroll-run.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { FertilizerDeliveryService } from '../fertilizer/fertilizer-delivery.service';
 import { keyToLabel } from '../reports/reports-map';
-import { User } from '../users/user.entity';
+import { toHolders, toRequester } from '../inbox/portal-inbox';
 import type {
   DeclareHolidayDto,
   HolidayDto,
@@ -162,8 +161,6 @@ export class HolidayService {
     private readonly requests: Repository<HolidayRequestEntity>,
     @InjectRepository(PayrollRunEntity)
     private readonly payroll: Repository<PayrollRunEntity>,
-    @InjectRepository(User)
-    private readonly users: Repository<User>,
     @InjectRepository(SystemSettingEntity)
     private readonly settings: Repository<SystemSettingEntity>,
   ) {}
@@ -881,8 +878,18 @@ export class HolidayService {
       decidedAt: now,
       decisionReason: why,
     });
-    await this.requests.save(req);
     const pub = this.toPublicRequest(req);
+    // the decision and the requester's inbox item commit together (or neither does)
+    await this.requests.manager.transaction(async (m) => {
+      await m.getRepository(HolidayRequestEntity).save(req);
+      await toRequester(m, actor, requester.userId, {
+        type: 'holiday_request_decided',
+        title: `${action} — ${pub.name}`,
+        body: `${rangeText([req.dateFrom, req.dateTo])}: ${why}`,
+        refType: 'holidays',
+        refKey: req.dateFrom,
+      });
+    });
     await this.audit.record(actor, {
       action,
       module: 'Holidays',
@@ -890,15 +897,6 @@ export class HolidayService {
       recordHref: '/holidays',
       details: `${why}${note} · requested by ${req.requestedBy}`,
     });
-    if (requester.userId) {
-      await this.notifier.notifyUser(requester.userId, {
-        type: 'holiday_request',
-        title: `${action} — ${pub.name}`,
-        body: why,
-        referenceId: req.id,
-        referenceType: 'holiday_request',
-      });
-    }
     return pub;
   }
 
@@ -1007,29 +1005,45 @@ export class HolidayService {
     now: Date,
   ): Promise<{ group: string; snapshot: AttendanceSnapshot[] }> {
     const group = randomUUID();
-    for (const date of preview.dates) {
-      await this.holidays.save(
-        this.holidays.create({
-          date,
-          name: dto.name.trim(),
-          type: 'closure',
-          paid: dto.paid,
-          workAllowed: !dto.collectionStops || dto.appliesTo === 'office',
-          appliesTo: dto.appliesTo,
-          collectionStops: dto.collectionStops,
-          declareGroup: group,
-          reason: dto.reason.trim(),
-          createdBy: creator.name,
-          createdByUserId: creator.userId,
-          source: 'manual',
-          externalUid: null,
-          importedAt: null,
-          cancelledAt: null,
-          cancelledBy: null,
-          cancelReason: null,
-        }),
+    // the holiday rows and the "holiday declared" inbox items commit together
+    await this.holidays.manager.transaction(async (m) => {
+      const holidays = m.getRepository(HolidayEntity);
+      for (const date of preview.dates) {
+        await holidays.save(
+          holidays.create({
+            date,
+            name: dto.name.trim(),
+            type: 'closure',
+            paid: dto.paid,
+            workAllowed: !dto.collectionStops || dto.appliesTo === 'office',
+            appliesTo: dto.appliesTo,
+            collectionStops: dto.collectionStops,
+            declareGroup: group,
+            reason: dto.reason.trim(),
+            createdBy: creator.name,
+            createdByUserId: creator.userId,
+            source: 'manual',
+            externalUid: null,
+            importedAt: null,
+            cancelledAt: null,
+            cancelledBy: null,
+            cancelReason: null,
+          }),
+        );
+      }
+      await toHolders(
+        m,
+        actor,
+        { module: 'holidayCalendar', level: 'view' },
+        {
+          type: 'holiday_changed',
+          title: `Holiday declared — ${dto.name.trim()}`,
+          body: `${rangeText(preview.dates)} · ${appliesToText(dto.appliesTo)} · ${dto.paid ? 'paid' : 'unpaid'}${dto.collectionStops && dto.appliesTo !== 'office' ? ' · no collection' : ''}. ${dto.reason.trim()}`,
+          refType: 'holidays',
+          refKey: preview.dates[0],
+        },
       );
-    }
+    });
 
     // Attendance already marked those days: keep → "Worked on holiday"; clear → removed.
     // An Absent can't stand on a holiday, so it is always cleared.
@@ -1105,14 +1119,30 @@ export class HolidayService {
     now: Date,
   ): Promise<RouteScheduleOverrideEntity[]> {
     const group = rows[0]?.declareGroup;
-    for (const h of rows) {
-      Object.assign(h, {
-        cancelledAt: now,
-        cancelledBy: actor.name,
-        cancelReason: why,
-      });
-      await this.holidays.save(h);
-    }
+    // the cancellation and the "holiday cancelled" inbox items commit together
+    await this.holidays.manager.transaction(async (m) => {
+      for (const h of rows) {
+        Object.assign(h, {
+          cancelledAt: now,
+          cancelledBy: actor.name,
+          cancelReason: why,
+        });
+        await m.getRepository(HolidayEntity).save(h);
+      }
+      if (rows.length === 0) return;
+      await toHolders(
+        m,
+        actor,
+        { module: 'holidayCalendar', level: 'view' },
+        {
+          type: 'holiday_changed',
+          title: `Holiday cancelled — ${rows[0].name}`,
+          body: `${rangeText(rows.map((r) => r.date).sort())}${why ? `: ${why}` : ''}`,
+          refType: 'holidays',
+          refKey: rows.map((r) => r.date).sort()[0],
+        },
+      );
+    });
     if (!group) return [];
     const today = localDate(now);
     const mine = (await this.overrides.find()).filter(
@@ -1172,25 +1202,10 @@ export class HolidayService {
         ...extra,
       }),
     );
-    const pub = this.toPublicRequest(req);
-    await this.notifyAdmins({
-      type: 'holiday_request',
-      title:
-        kind === 'emergency'
-          ? `Emergency closure to review — ${pub.name}`
-          : `Holiday request to approve — ${pub.name}`,
-      body: `${pub.summary} · requested by ${actor.name}`,
-      referenceId: req.id,
-      referenceType: 'holiday_request',
-    });
+    // No message to approvers: the dashboard's "Needs your action" queue shows every pending
+    // request to whoever holds holidayCalendar: approve (the old alert went to every active
+    // Administrator of every factory).
     return req;
-  }
-
-  private async notifyAdmins(input: NotifyInput): Promise<void> {
-    const admins = (await this.users.find()).filter(
-      (u) => u.role === 'factory_admin' && u.status === 'active',
-    );
-    for (const a of admins) await this.notifier.notifyUser(a.id, input);
   }
 
   private typeMap(rows: HolidayTypeEntity[]): CalendarFacts['types'] {
@@ -1323,4 +1338,11 @@ function rangeText(dates: string[]): string {
   const first = dates[0];
   const last = dates.at(-1);
   return last && last !== first ? `${first} – ${last}` : first;
+}
+function appliesToText(appliesTo: 'all' | 'factory' | 'office'): string {
+  return appliesTo === 'all'
+    ? 'all employees'
+    : appliesTo === 'factory'
+      ? 'factory workers'
+      : 'office staff';
 }

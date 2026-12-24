@@ -11,6 +11,9 @@ import type { DispatchNotifier } from '../dispatch/dispatch-notifier.service';
 import type { RouteResolverService } from '../dispatch/route-resolver.service';
 import type { RouteScheduleService } from '../dispatch/route-schedule.service';
 import type { FertilizerDeliveryService } from '../fertilizer/fertilizer-delivery.service';
+import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
+import { HolidayRequestEntity } from './holiday-request.entity';
+import { HolidayEntity } from './holiday.entity';
 import { HolidayService } from './holiday.service';
 
 function fake<T extends object>(rows: T[] = []) {
@@ -114,6 +117,27 @@ function setup(opts: { attendanceDate?: string } = {}) {
   };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const settings = fake<{ key: string; value: object }>();
+  // the three portal users, in factory 1, with the seeded holidayCalendar levels
+  const world = inboxWorld({
+    people: [
+      { id: 1, role: 'factory_admin', factoryId: 1 },
+      { id: 2, role: 'factory_officer', factoryId: 1 },
+      { id: 3, role: 'factory_manager', factoryId: 1 },
+    ],
+    grants: Object.entries(LEVELS).map(([role, l]) => ({
+      role,
+      module: 'holidayCalendar',
+      level: l.holidayCalendar,
+    })),
+  });
+  attachTx([
+    [HolidayEntity, holidays],
+    [HolidayRequestEntity, requests],
+    ...world.entries,
+  ]);
+  /** The portal inbox items written so far, as [recipient, type, title]. */
+  const inbox = () =>
+    world.notifications.rows.map((n) => [n.userId, n.type, n.title]);
   const service = new HolidayService(
     holidays as unknown as Repository<never>,
     fake() as unknown as Repository<never>,
@@ -133,10 +157,6 @@ function setup(opts: { attendanceDate?: string } = {}) {
     audit as unknown as AuditService,
     requests as unknown as Repository<never>,
     payroll as unknown as Repository<never>,
-    fake([
-      { id: 1, role: 'factory_admin', status: 'active' },
-      { id: 3, role: 'factory_manager', status: 'active' },
-    ]) as unknown as Repository<never>,
     settings as unknown as Repository<never>,
   );
   return {
@@ -150,6 +170,7 @@ function setup(opts: { attendanceDate?: string } = {}) {
     deliveries,
     notifier,
     audit,
+    inbox,
   };
 }
 
@@ -237,7 +258,7 @@ describe('HolidayService', () => {
   });
 
   it('a Manager’s category holiday applies at once; collection continues for an office day', async () => {
-    const { service, schedule, holidays } = setup();
+    const { service, schedule, holidays, inbox } = setup();
     const r = await service.declare(
       { ...staffDay, attendance: 'clear' },
       manager,
@@ -246,6 +267,11 @@ describe('HolidayService', () => {
     expect(r.status).toBe('applied');
     expect(holidays.rows).toHaveLength(1);
     expect(schedule.addOverride).not.toHaveBeenCalled();
+    // everyone else with holidayCalendar: view is told; the Manager who declared it isn't
+    expect(inbox()).toEqual([
+      [1, 'holiday_changed', 'Holiday declared — Office outing'],
+      [2, 'holiday_changed', 'Holiday declared — Office outing'],
+    ]);
   });
 
   it('an Officer may not declare anything', async () => {
@@ -257,8 +283,7 @@ describe('HolidayService', () => {
 
   describe('a pending request has no effect until the Administrator approves it', () => {
     it('factory-wide closure from a Manager', async () => {
-      const { service, attendance, schedule, notifier, requests, audit } =
-        setup();
+      const { service, attendance, schedule, requests, audit, inbox } = setup();
       const r = await service.declare(
         { ...flood, attendance: 'keep' },
         manager,
@@ -279,15 +304,8 @@ describe('HolidayService', () => {
         false,
         false,
       ]);
-      // the Administrator is told; it's audited
-      expect(notifier.notifyUser).toHaveBeenCalledWith(
-        1,
-        expect.objectContaining({ type: 'holiday_request' }),
-      );
-      expect(notifier.notifyUser).not.toHaveBeenCalledWith(
-        3,
-        expect.anything(),
-      );
+      // no inbox item for approvers: the dashboard queue shows the pending request. Audited.
+      expect(inbox()).toEqual([]);
       expect(audit.record).toHaveBeenCalledWith(
         manager,
         expect.objectContaining({ action: 'Requested a factory closure' }),
@@ -328,14 +346,20 @@ describe('HolidayService', () => {
         decidedBy: 'A. Perera',
         decisionReason: 'Confirmed with the RDA',
       });
-      // the requester stays the holiday's creator, and hears back
+      // the requester stays the holiday's creator, and hears back; the calendar's other
+      // viewers hear of the holiday (not the Administrator who approved it)
       expect(
         (await service.year(2026, manager, NOW)).holidays[0],
       ).toMatchObject({ createdBy: 'M. Gunawardena' });
-      expect(notifier.notifyUser).toHaveBeenCalledWith(
-        3,
-        expect.objectContaining({ type: 'holiday_request' }),
-      );
+      expect(inbox()).toEqual([
+        [2, 'holiday_changed', 'Holiday declared — Flood closure'],
+        [3, 'holiday_changed', 'Holiday declared — Flood closure'],
+        [
+          3,
+          'holiday_request_decided',
+          'Approved a factory closure — Flood closure',
+        ],
+      ]);
       await expect(
         service.decideRequest(id, 'reject', 'again', admin, NOW),
       ).rejects.toThrow(ConflictException);
@@ -414,18 +438,17 @@ describe('HolidayService', () => {
       const r = await s.service.declare(today, manager, NOW);
       expect(r.status).toBe('review');
 
-      // in force now: a holiday, attendance cleared, the route cancelled, the Administrator told
+      // in force now: a holiday, attendance cleared, the route cancelled, the calendar told
+      // (the review itself is on the Administrator's dashboard queue, not in the inbox)
       expect(
         (await s.service.facts('2026-11-10', '2026-11-10')).holidays,
       ).toHaveLength(1);
       expect(s.attendance.rows).toHaveLength(0);
       expect(s.schedule.addOverride).toHaveBeenCalledTimes(1);
-      const [toUser, note] = s.notifier.notifyUser.mock.calls[0] as [
-        number,
-        { title: string },
-      ];
-      expect(toUser).toBe(1);
-      expect(note.title).toMatch(/Emergency closure to review/);
+      expect(s.inbox()).toEqual([
+        [1, 'holiday_changed', 'Holiday declared — Flood closure'],
+        [2, 'holiday_changed', 'Holiday declared — Flood closure'],
+      ]);
 
       const id = (s.requests.rows[0] as { id: number }).id;
       await s.service.decideRequest(
@@ -457,6 +480,16 @@ describe('HolidayService', () => {
         expect.objectContaining({ type: 'holiday_cancelled' }),
       );
       expect(s.requests.rows[0]).toMatchObject({ status: 'reverted' });
+      // the revert: the calendar hears it's cancelled, the Manager hears the decision
+      expect(s.inbox().slice(2)).toEqual([
+        [2, 'holiday_changed', 'Holiday cancelled — Flood closure'],
+        [3, 'holiday_changed', 'Holiday cancelled — Flood closure'],
+        [
+          3,
+          'holiday_request_decided',
+          'Reverted an emergency closure — Flood closure',
+        ],
+      ]);
     });
 
     it('keep closes the review and leaves the closure in force', async () => {
