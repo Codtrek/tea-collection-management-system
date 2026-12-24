@@ -396,10 +396,7 @@ export class EstatesController {
     @Param('id') id: string,
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
-    const linked = await this.linkedEstates(req);
-    if (!linked.has(parseEstateId(id))) {
-      throw new NotFoundException(`No estate "${id}".`);
-    }
+    await this.assertLinked(req, id);
     return this.estatesService.findById(id);
   }
 
@@ -410,6 +407,7 @@ export class EstatesController {
     @Body() dto: UpdateEstateDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
+    await this.assertLinked(req, id);
     return this.estatesService.update(id, dto, await this.resolveActor(req));
   }
 
@@ -419,6 +417,7 @@ export class EstatesController {
     @Param('id') id: string,
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
+    await this.assertLinked(req, id);
     return this.estatesService.deactivate(id, await this.resolveActor(req));
   }
 
@@ -587,5 +586,16 @@ export class EstatesController {
    */
   private linkedEstates(req: AuthedRequest): Promise<Set<number>> {
     return this.memberships.linkedEstateIds(actorFactoryId(req.user));
+  }
+
+  /**
+   * An estate this factory doesn't work with is answered as unknown — the same 404 for viewing,
+   * editing (details, bank, map location) and deactivating — before anything is read or written.
+   */
+  private async assertLinked(req: AuthedRequest, id: string): Promise<void> {
+    const linked = await this.linkedEstates(req);
+    if (!linked.has(parseEstateId(id))) {
+      throw new NotFoundException(`No estate "${id}".`);
+    }
   }
 }

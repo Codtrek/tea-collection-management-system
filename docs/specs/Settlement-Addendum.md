@@ -138,7 +138,7 @@ With GV-2026-0718 and MR-2026-0717 excluded, three settlements process: net Rs. 
     - Net payable
     - "Not yet prepared: N owners", which opens the list of estates without a draft, or waiting with the reason
   - **Prepare / Recalculate settlements for <month>**, with the number of estates.
-  - **Generate Bank Payment File** stays disabled, "Coming soon".
+  - **Generate Bank Payment File** is not shown until it is built.
 - **Process (EST-08):**
   - **Rows:** one per estate, expanding into the full calculation (`SettlementCalculationView`).
   - **Warnings at the top:** transport not configured, drafts changed since prepared, estates not prepared, estates excluded with reasons, Legacy rows.

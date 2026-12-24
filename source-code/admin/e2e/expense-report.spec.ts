@@ -81,9 +81,9 @@ test('Log Daily Expense refuses a future date before saving', async ({ page }) =
   await page.goto('/reports/expenses/new')
   await ready(page)
   await expect(page.getByLabel('Category')).toContainText('Firewood / dryer fuel')
-  // receipts wait for the shared file-storage task: no upload, nothing stored in the database
-  await expect(page.getByText('Receipts: coming soon (file storage)')).toBeVisible()
+  // no receipt upload and no placeholder for one (receipts wait for file storage)
   await expect(page.getByLabel('Receipt file')).toHaveCount(0)
+  await expect(page.getByText(/receipts?:/i)).toHaveCount(0)
   const date = page.getByLabel('Date')
   await date.fill('2099-01-01')
   await date.blur()
@@ -103,12 +103,15 @@ test('Export Excel downloads the table as computed, the totals row equal to the 
   expect(Number(total[3])).toBe(Number(card!.replace(/^Rs\.\s*/, '').replace(/,/g, '')))
 })
 
-test('print hides the controls and says what it shows; PDF, scheduling and sharing say "Coming soon"', async ({ page }) => {
+test('only working actions; print hides the controls and says what it shows', async ({ page }) => {
   const { label } = await openOnCompleteMonth(page, '/reports/expenses')
   await ready(page)
+  // only actions that work: no disabled "coming soon" placeholders
   for (const name of ['Export PDF', 'Schedule Report', 'Share Report']) {
-    await expect(page.getByRole('button', { name: `${name} (coming soon)` })).toBeDisabled()
+    await expect(page.getByRole('button', { name: new RegExp(name) })).toHaveCount(0)
   }
+  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Print' })).toBeEnabled()
   await page.emulateMedia({ media: 'print' })
   await expect(page.getByRole('button', { name: 'Export Excel' })).toBeHidden()
   await expect(page.getByText(`${label} · All categories · printed`, { exact: false })).toBeVisible()

@@ -6,7 +6,6 @@ import { EmptyState } from '@/components/data/EmptyState'
 import { ErrorState } from '@/components/data/ErrorState'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
-import { ReportActionsBar } from '@/features/reports/ReportViewer'
 import * as estatesService from '@/services/estates'
 import type { TimelinePage } from './types'
 import { TenureRibbon, TenureRibbonRow } from './TenureRibbon'
@@ -139,10 +138,6 @@ function TimelineFeed({ estateId, type, from, to }: { estateId: string; type: st
           </Button>
         </div>
       )}
-
-      <div className="border-t border-border pt-4">
-        <ReportActionsBar />
-      </div>
     </div>
   )
 }

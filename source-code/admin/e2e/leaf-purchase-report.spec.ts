@@ -55,11 +55,12 @@ test('Export Excel downloads the table as computed, rows then totals equal to th
   expect(Number(total[6])).toBe(Number(card!.replace(/^Rs\.\s*/, '').replace(/,/g, '')))
 })
 
-test('PDF, scheduling and sharing say "Coming soon"', async ({ page }) => {
+test('only working actions: Export Excel and Print, no placeholders', async ({ page }) => {
   await page.goto('/reports/leaf-purchases')
   await ready(page)
+  // only actions that work: no disabled "coming soon" placeholders
   for (const name of ['Export PDF', 'Schedule Report', 'Share Report']) {
-    await expect(page.getByRole('button', { name: `${name} (coming soon)` })).toBeDisabled()
+    await expect(page.getByRole('button', { name: new RegExp(name) })).toHaveCount(0)
   }
   await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Print' })).toBeEnabled()
