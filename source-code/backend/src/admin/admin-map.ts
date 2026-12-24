@@ -234,32 +234,9 @@ export interface FactoryProfile {
   };
 }
 
-/** Sri Lanka's bounding box, with a small margin (decimal degrees). */
-export const SRI_LANKA_BOUNDS = {
-  latMin: 5.85,
-  latMax: 9.9,
-  lngMin: 79.5,
-  lngMax: 81.95,
-};
-
-/** null when the factory location is acceptable (both empty, or both set inside Sri Lanka). */
-export function factoryLocationRefusal(
-  lat: number | null,
-  lng: number | null,
-): string | null {
-  if (lat === null && lng === null) return null;
-  if (lat === null || lng === null) {
-    return 'Enter both latitude and longitude, or leave both empty.';
-  }
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    return 'Latitude and longitude must be numbers.';
-  }
-  const b = SRI_LANKA_BOUNDS;
-  if (lat < b.latMin || lat > b.latMax || lng < b.lngMin || lng > b.lngMax) {
-    return `That point is outside Sri Lanka (latitude ${b.latMin}–${b.latMax}, longitude ${b.lngMin}–${b.lngMax}).`;
-  }
-  return null;
-}
+/** The factory location shares the estate pin's check: both or neither, inside Sri Lanka. */
+export { SRI_LANKA_BOUNDS } from '../common/sri-lanka-location';
+export { locationRefusal as factoryLocationRefusal } from '../common/sri-lanka-location';
 
 /** What the portal gets: the account number masked to its last 4 digits. */
 export interface PublicFactoryProfile extends Omit<FactoryProfile, 'bank'> {

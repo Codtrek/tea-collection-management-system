@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { useForm, useWatch } from 'react-hook-form'
+import { Link, useNavigate } from 'react-router-dom'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Upload, RouteIcon } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/Card'
@@ -14,6 +14,8 @@ import { MultiStepWizard } from '@/components/patterns/MultiStepWizard'
 import { useToast } from '@/components/ui/Toast'
 import * as estatesService from '@/services/estates'
 import { estateOwnerSchema, type EstateOwnerForm, BANKS, BRANCHES, PAYMENT_METHOD_OPTIONS } from './schema'
+import { EstateLocationField } from './EstateLocationField'
+import { formatLatLng } from '@/lib/coordinates'
 
 const STEPS = [
   { id: 'owner', label: 'Owner Details', fields: ['ownerName', 'nic', 'contact', 'email'] },
@@ -24,7 +26,7 @@ const STEPS = [
 ] as const
 
 /* EST-02 — Administrator registers an estate owner (open item #1: consistent
-   with employee registration §8.1.5). Route is auto-assigned by the system. */
+   with employee registration §8.1.5). The server gives the estate a route; staff change it on the Routes page. */
 export function EstateRegistrationPage() {
   const navigate = useNavigate()
   const { toast } = useToast()
@@ -41,9 +43,10 @@ export function EstateRegistrationPage() {
   } = useForm<EstateOwnerForm>({
     resolver: zodResolver(estateOwnerSchema),
     mode: 'onBlur',
-    defaultValues: { selfDelivery: false, email: '', paymentMethod: 'bank', bank: '', branch: '', account: '' },
+    defaultValues: { selfDelivery: false, email: '', paymentMethod: 'bank', bank: '', branch: '', account: '', pin: null },
   })
   const values = useWatch({ control })
+  const { data: centre } = useQuery({ queryKey: ['estates', 'map-centre'], queryFn: estatesService.getMapCentre, staleTime: 5 * 60_000 })
 
   const next = async () => {
     const fields = STEPS[step].fields as readonly (keyof EstateOwnerForm)[]
@@ -52,7 +55,7 @@ export function EstateRegistrationPage() {
   }
 
   const createMutation = useMutation({
-    mutationFn: (data: EstateOwnerForm) => estatesService.create({ ...data, email: data.email || undefined }),
+    mutationFn: (data: EstateOwnerForm) => estatesService.create(estatesService.toEstateInput(data)),
     onSuccess: (estate) => {
       toast('Estate owner registered')
       void queryClient.invalidateQueries({ queryKey: ['estates'] })
@@ -90,19 +93,28 @@ export function EstateRegistrationPage() {
                   <Input label="Estate name" error={errors.estateName?.message} {...register('estateName')} />
                   <Input label="Location (town)" error={errors.location?.message} {...register('location')} />
                   <div className="sm:col-span-2">
-                    <Input label="Estate address / GPS" error={errors.address?.message} {...register('address')} />
+                    <Input label="Estate address" error={errors.address?.message} {...register('address')} />
                   </div>
                 </div>
 
-                {/* Route is system-assigned — read-only by architecture decision. */}
+                <Controller
+                  control={control}
+                  name="pin"
+                  render={({ field }) => <EstateLocationField value={field.value} onChange={field.onChange} factory={centre?.factory ?? null} />}
+                />
+
                 <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-border bg-surface-sunken p-4">
                   <span className="flex size-9 items-center justify-center rounded-full bg-brand-soft text-primary">
                     <RouteIcon className="size-4" />
                   </span>
                   <div>
-                    <p className="text-sm font-medium text-text">Collection route: Auto-assigned</p>
+                    <p className="text-sm font-medium text-text">Collection route: assigned on registration</p>
                     <p className="text-xs text-text-muted">
-                      Routes are assigned by the system based on estate location — not picked at registration.
+                      A route is assigned when the estate is registered. You can change it later on the{' '}
+                      <Link to="/routes" className="font-medium text-primary hover:underline">
+                        Routes page
+                      </Link>
+                      .
                     </p>
                   </div>
                 </div>
@@ -157,7 +169,7 @@ export function EstateRegistrationPage() {
             {step === 4 && (
               <div className="flex flex-col gap-4">
                 <ReviewGroup title="Owner" rows={[['Name', values.ownerName], ['NIC', values.nic], ['Contact', values.contact], ['Email', values.email || '—']]} />
-                <ReviewGroup title="Estate" rows={[['Estate', values.estateName], ['Location', values.location], ['Address', values.address], ['Route', 'Auto-assigned'], ['Self-delivery', values.selfDelivery ? 'Yes — transport exempt' : 'No']]} />
+                <ReviewGroup title="Estate" rows={[['Estate', values.estateName], ['Location', values.location], ['Address', values.address], ['Map location', values.pin?.lat != null && values.pin.lng != null ? formatLatLng({ lat: values.pin.lat, lng: values.pin.lng }) : 'Not set'], ['Route', 'Assigned on registration'], ['Self-delivery', values.selfDelivery ? 'Yes — transport exempt' : 'No']]} />
                 <ReviewGroup title="Bank" rows={[['Paid by', values.paymentMethod === 'cash' ? 'Cash' : 'Bank transfer'], ['Bank', values.bank || '—'], ['Branch', values.branch || '—'], ['Account', values.account || '—']]} />
               </div>
             )}

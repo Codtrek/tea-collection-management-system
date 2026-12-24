@@ -36,7 +36,7 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 
 | Factory Setup (business data) | Contents |
 |---|---|
-| General Info | Factory name, registration no., address, contact, email; **bank account** (bank, branch, account name, account number). Logo: "Coming soon (file storage)" |
+| General Info | Factory name, registration no., address, contact, email; **bank account** (bank, branch, account name, account number). No logo upload until file storage is built |
 | Grade Rates | Super / Normal Rs per kg, versioned (§3) |
 | Transport Rates | One versioned monthly transport charge per estate (§4) |
 | Item Prices | Selling prices for items given to estate owners (§5) |
@@ -229,7 +229,7 @@ That model is kept (your choice); it now has history.
 - Beneficiary items stay where they really live: `fertilizer_batches.category = 'Beneficiary'` (today only **Rice**, 1 batch).
 - They are requested through the fertilizer request flow and priced on **Item Prices** (§5).
 
-## 10. Migrations (local `tea_dev` only; mirrored in `init.sql`)
+## 10. Migrations (local `tea_dev` only)
 
 `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`, `-transport-monthly.sql`.
 

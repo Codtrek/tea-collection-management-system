@@ -1,5 +1,7 @@
 # Implementation Plan — Tea Collection Management System
 
+> **Note (2026-12-23):** `source-code/database/init.sql` has been removed. The TypeORM migrations in `source-code/backend/src/migrations/` are the only schema: a new database is `createdb` → `npm run migration:run` → `npm run seed`. Mentions of init.sql below are history.
+
 Working roadmap for taking the project from "UI shell with fake data" to a working system.
 Branch: `feature/UI-web-portal-extended`. Companion to `Claude.md` (which holds the *design
 decisions*); this file holds the *execution order*.

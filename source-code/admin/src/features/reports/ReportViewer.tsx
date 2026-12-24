@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { CalendarClock, FileDown, FileSpreadsheet, Printer, Share2 } from 'lucide-react'
+import { FileSpreadsheet, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 
 /*
@@ -9,44 +9,26 @@ import { Button } from '@/components/ui/Button'
 
 export interface ReportActions {
   /** downloads the report's table (current filters, every row) as a spreadsheet file */
-  onExportExcel?: () => void
+  onExportExcel: () => void
   /** opens the browser's print dialog on the print layout */
-  onPrint?: () => void
+  onPrint: () => void
 }
 
 /**
- * The report actions. An action works only when the page gives it a handler; otherwise it is
- * shown disabled with "Coming soon" — never a pretend success. PDF export, scheduling and sharing
- * don't exist yet (Reports-Collection-Addendum §8). Preview is gone: Print shows the same page.
+ * The report actions: only ones that work. Nothing is shown for an action that isn't built
+ * (never a disabled placeholder).
  */
-export function ReportActionsBar({ onExportExcel, onPrint }: ReportActions = {}) {
-  const actions: Array<{ label: string; icon: ReactNode; onClick?: () => void }> = [
-    { label: 'Export Excel', icon: <FileSpreadsheet className="size-4" />, onClick: onExportExcel },
-    { label: 'Print', icon: <Printer className="size-4" />, onClick: onPrint },
-    { label: 'Export PDF', icon: <FileDown className="size-4" /> },
-    { label: 'Schedule Report', icon: <CalendarClock className="size-4" /> },
-    // Shared reports must keep §13 field-level masking for recipients — sharing
-    // must never become a way around the permission model.
-    { label: 'Share Report', icon: <Share2 className="size-4" /> },
-  ]
+export function ReportActionsBar({ onExportExcel, onPrint }: ReportActions) {
   return (
     <div className="flex flex-wrap items-center gap-2 print:hidden">
-      {actions.map((a) =>
-        a.onClick ? (
-          <Button key={a.label} size="sm" variant="secondary" onClick={a.onClick}>
-            {a.icon}
-            {a.label}
-          </Button>
-        ) : (
-          // a disabled button swallows hover, so the tooltip sits on its wrapper
-          <span key={a.label} title="Coming soon" className="inline-flex">
-            <Button size="sm" variant="secondary" disabled aria-label={`${a.label} (coming soon)`}>
-              {a.icon}
-              {a.label}
-            </Button>
-          </span>
-        ),
-      )}
+      <Button size="sm" variant="secondary" onClick={onExportExcel}>
+        <FileSpreadsheet className="size-4" />
+        Export Excel
+      </Button>
+      <Button size="sm" variant="secondary" onClick={onPrint}>
+        <Printer className="size-4" />
+        Print
+      </Button>
     </div>
   )
 }
@@ -59,8 +41,8 @@ export interface ReportViewerProps {
   /** override the filter / summary grids (defaults: three columns) */
   filtersClassName?: string
   summaryClassName?: string
-  /** the actions that work on this report; the rest show "Coming soon" */
-  actions?: ReportActions
+  /** the report's actions (Export Excel and Print) */
+  actions: ReportActions
 }
 
 export function ReportViewer({ filters, summary, charts, table, filtersClassName, summaryClassName, actions }: ReportViewerProps) {

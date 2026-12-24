@@ -1,8 +1,9 @@
 import { useState, type DragEvent } from 'react'
-import { ArrowDown, ArrowUp, GripVertical, MapPinOff, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, GripVertical, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
 import type { DraftStop } from './draft'
+import { NoLocation } from './NoLocation'
 import { applyKey, applyMove, type StopMove } from './stop-list-logic'
 
 export interface StopListProps {
@@ -12,13 +13,15 @@ export interface StopListProps {
   onUndo?: (estateId: number) => void
   /** read-only: no reordering (a change is already scheduled) */
   disabled?: boolean
+  /** may edit estates: "No location" links to the estate's form (in a new tab) */
+  canEditEstates?: boolean
 }
 
 /*
   The route's stops in visiting order. Reorder by dragging a row, with the up/down buttons, or
   with ↑ ↓ Home End on a row's handle. Every move is announced. No drag library (Routes-Addendum).
 */
-export function StopList({ stops, onChange, onUndo, disabled }: StopListProps) {
+export function StopList({ stops, onChange, onUndo, disabled, canEditEstates = false }: StopListProps) {
   const [announce, setAnnounce] = useState('')
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
@@ -103,12 +106,8 @@ export function StopList({ stops, onChange, onUndo, disabled }: StopListProps) {
                 {s.ownerName ? ` · ${s.ownerName}` : ''}
                 {s.movedFrom ? ` · moving from ${s.movedFrom.routeName}` : !s.saved ? ' · new stop' : ''}
               </p>
+              {(s.lat === null || s.lng === null) && <NoLocation estateNo={s.estateNo} estateName={s.name} canEdit={canEditEstates} />}
             </div>
-            {(s.lat === null || s.lng === null) && (
-              <span className="inline-flex items-center gap-1 text-xs text-text-muted" title="This estate has no map location">
-                <MapPinOff className="size-3.5" aria-hidden /> No location
-              </span>
-            )}
             <Button
               variant="ghost"
               size="sm"

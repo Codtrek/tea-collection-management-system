@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, Clock, Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
 import { Card, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { StatusBadge } from '@/components/ui/StatusBadge'
@@ -72,22 +72,6 @@ export function EmployeePerformanceTab({ employeeId }: { employeeId: string }) {
           <MeasureCard key={`${k}-${month}`} data={data} measure={k} month={month} current={current.measures[k]} />
         ))}
       </div>
-
-      {data.comingSoon.length > 0 && (
-        <Card>
-          <CardTitle className="mb-2">Coming soon</CardTitle>
-          <ul className="flex flex-col gap-1.5 text-sm">
-            {data.comingSoon.map((c) => (
-              <li key={c.key} className="flex items-start gap-2">
-                <Clock className="mt-0.5 size-4 shrink-0 text-text-muted" aria-hidden />
-                <span>
-                  <span className="font-medium text-text">{c.label}</span> <span className="text-text-muted">— {c.reason}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
 
       <Notes data={data} />
     </div>
