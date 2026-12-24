@@ -5,7 +5,11 @@ set -euo pipefail
 PORT=${1:?port required}; IMAGE=${2:?image required}
 [[ "$PORT" =~ ^[0-9]+$ ]] || { echo "bad port" >&2; exit 1; }
 DOMAIN=harboost.duckdns.org
-MAX_RUNNING=1
+# dev's preview always has its own place; at most this many OTHER branches run beside it
+MAX_OTHER=1
+# database connections each backend may hold (DB_POOL_SIZE); the server allows 30 in all
+DEV_POOL=5
+OTHER_POOL=3
 NAME=tea-preview-$PORT
 INTERNAL=$((PORT + 10000))
 IFS= read -r DATABASE_URL
@@ -41,12 +45,24 @@ if [ "$REDIS_READY" != true ]; then
   exit 1
 fi
 
-# at capacity and this preview isn't running yet: evict the oldest one
-if ! docker ps -q --filter "name=^${NAME}\$" | grep -q .; then
-  while [ "$(docker ps -q --filter 'name=^tea-preview-' | wc -l)" -ge "$MAX_RUNNING" ]; do
-    OLDEST=$(docker ps --filter 'name=^tea-preview-' --format '{{.CreatedAt}}|{{.Names}}' | sort | head -1 | cut -d'|' -f2)
-    /opt/preview/preview-down.sh "${OLDEST#tea-preview-}"
-  done
+# dev's port, if dev ever had a preview (lookup only)
+DEV_PORT=$(/opt/preview/port-of.sh dev)
+if [ "$PORT" = "$DEV_PORT" ]; then
+  POOL=$DEV_POOL
+else
+  POOL=$OTHER_POOL
+  # another branch, and not running yet: if the other-branch places are full, remove the oldest
+  # other-branch preview. dev's preview is never removed here.
+  others() {
+    docker ps --filter 'name=^tea-preview-' --format '{{.CreatedAt}}|{{.Names}}' \
+      | grep -v "|tea-preview-${DEV_PORT:-none}\$" || true
+  }
+  if ! docker ps -q --filter "name=^${NAME}\$" | grep -q .; then
+    while [ "$(others | wc -l)" -ge "$MAX_OTHER" ]; do
+      OLDEST=$(others | sort | head -1 | cut -d'|' -f2)
+      /opt/preview/preview-down.sh "${OLDEST#tea-preview-}"
+    done
+  fi
 fi
 
 docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -56,6 +72,7 @@ docker run -d --name "$NAME" --restart unless-stopped \
   -p 127.0.0.1:${INTERNAL}:3000 \
   -e NODE_ENV=production -e NODE_OPTIONS=--max-old-space-size=160 \
   -e PORT=3000 -e CORS_ORIGIN="https://${DOMAIN}:${PORT}" \
+  -e DB_POOL_SIZE="$POOL" \
   -e DATABASE_URL -e JWT_SECRET -e REDIS_URL \
   "$IMAGE" >/dev/null
 

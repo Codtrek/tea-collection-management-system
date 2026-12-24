@@ -1280,6 +1280,11 @@ dev runs `backend/src/migrations/*.ts` (`npm run migration:run`; config `src/dat
 - **Local databases: port 5433 is shared.** 127.0.0.1:5433 can be an ssh tunnel to the hosted DB. Use `DATABASE_URL=postgresql://tea@localhost:5433/<db>?host=::1`. `npm run seed` refuses non-local URLs and non-local servers (`src/local-db-guard.ts`).
 - **A fresh local database:** `createdb` → `npm run migration:run` → `npm run seed`.
 - **Connection pool: `DB_POOL_SIZE`** (default 5, 1–50; `src/db-pool.ts`) caps the connections the backend and the migration CLI each hold. It used to be pg-pool's default of 10 per process, and the Azure dev server allows only 30 in all (53300 "too many connections"). Scripts use one `pg` Client each, so the setting doesn't apply to them.
+- **Branch previews** (`preview.yml`, `preview-cleanup.yml`, `deploy/preview/`; chore/preview-safety, 2026-12-24):
+  - dev's preview (`https://harboost.duckdns.org:9000`) deploys only after "Azure Dev Migrations" succeeds for that commit. A failed migration leaves the old code running. A manual deploy of dev is refused until its migration run has succeeded.
+  - dev always keeps its place. One other branch (`feature/**` on push, or any branch by hand) runs beside it and replaces the previous other one; it never replaces dev.
+  - A branch's preview is removed when its PR is merged or closed or the branch is deleted (`preview-gone.sh`, never dev).
+  - Pools: dev 5, other branch 3, demo backend 3 (`docker-compose.demo.yml`). A branch older than `DB_POOL_SIZE` (#176) is refused a preview until dev is merged into it.
 - **Login needs Redis** (dev's rate limiting, `REDIS_URL`). Run a local redis-server; there is no stand-in.
 - **The report e2e specs** (Collection, Expense and Leaf Purchase) need the demo seed's Aug–Nov 2026 data.
 
