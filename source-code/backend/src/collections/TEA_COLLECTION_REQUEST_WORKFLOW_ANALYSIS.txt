@@ -1,4 +1,9 @@
 TEA COLLECTION REQUEST WORKFLOW ANALYSIS
+
+NOTE (2026-12-23): source-code/database/init.sql has been removed. The TypeORM migrations in
+source-code/backend/src/migrations/ are the only schema: a new database is createdb ->
+npm run migration:run -> npm run seed. Mentions of init.sql below are history; any advice to
+edit init.sql no longer applies.
 Repository inspection date: 2026-11-05
 
 Scope and evidence

@@ -1833,7 +1833,7 @@ const FERTILIZER_PRICE_SEEDS: { item: string; ratePerKg: number }[] = [
 
 // `quantityKg` is unique per (estate, item) below, so that triple doubles as
 // this fixture's natural key for idempotent re-seeding (fertilizer_requests
-// has no business-key column — see init.sql).
+// has no business-key column).
 const FERTILIZER_REQUEST_SEEDS: SeedFertilizerRequest[] = [
   {
     estateName: 'Green Valley Estate',
@@ -3154,7 +3154,7 @@ async function seed() {
 
     // Keyed by (estate, item, original quantity) — unique across this fixture
     // set, so it doubles as a natural key since fertilizer_requests has no
-    // business-key column (see init.sql).
+    // business-key column.
     const requestIds: Record<string, number> = {};
     const requestKey = (estateName: string, item: string, quantityKg: number) =>
       `${estateName}|${item}|${quantityKg}`;

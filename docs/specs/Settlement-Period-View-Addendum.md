@@ -50,7 +50,7 @@ The summary always covers the whole period, whatever filters are applied. When f
 
 ## 5. Payment method (new column)
 
-- **Column:** `estates.payment_method` stores `'bank' | 'cash'` and defaults to `'bank'`. It is added by migration `2026-11-01-settlement-period-view.sql` and mirrored in `init.sql`.
+- **Column:** `estates.payment_method` stores `'bank' | 'cash'` and defaults to `'bank'`. It is added by migration `2026-11-01-settlement-period-view.sql`.
 - **Editing:** it is set on EST-02 and EST-04 ("Paid by").
 - **Cash owners:** they need no bank details.
 - **Why:** this prepares for the bank payment file.

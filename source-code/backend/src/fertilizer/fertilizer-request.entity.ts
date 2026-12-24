@@ -22,8 +22,9 @@ import type {
  * FERT-05..08 + Fertilizer-Delivery-Addendum. Extends the pre-existing `fertilizer_requests` table (created
  * for a dual owner/factory approval flow that the portal never built) with
  * the columns the portal's `FertilizerRequest` contract actually needs.
- * `ownerStatus`/`factoryStatus` stay mapped but unused by this slice — see
- * the init.sql comment.
+ * `ownerStatus`/`factoryStatus` stay mapped but unused by this slice: they are
+ * kept, defaulted, for a future mobile owner-approval flow, while the portal
+ * drives approval off the single `status` lifecycle.
  */
 @Entity('fertilizer_requests')
 @Check(
@@ -51,7 +52,9 @@ export class FertilizerRequestEntity {
   id: number;
 
   // Nullable — the portal's FERT-07 "log phoned-in request" flow records
-  // against an estate, not a specific manager (see init.sql).
+  // against an estate, not a specific manager (the Estates module never
+  // modelled estate_employees managers; settlements and advances key off the
+  // estate and owner directly).
   @Column({ name: 'requested_by', type: 'int', nullable: true })
   @ForeignKey(() => EstateEmployee, {
     name: 'fertilizer_requests_requested_by_fkey',

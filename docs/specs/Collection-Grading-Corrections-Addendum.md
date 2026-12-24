@@ -190,7 +190,7 @@ notice **Failed** with the reason.
 
 ## 8. Data
 
-Migration `database/migrations/2026-10-16-grading-corrections.sql` (idempotent, mirrored into `init.sql`):
+Migration `database/migrations/2026-10-16-grading-corrections.sql` (idempotent):
 `tea_collection_records` + `graded_at`, `locked_at`, `finalized_at`, `settlement_id`;
 `settlements.adjustment_amount`; tables `delivery_grade_revisions`, `grade_correction_requests`,
 `settlement_adjustments`, `grading_notifications`; `notifications.dedupe_key` and two new types

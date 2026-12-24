@@ -1,5 +1,7 @@
 # Merging the stack into dev (Addendum)
 
+> **Note (2026-12-23):** `source-code/database/init.sql` has been removed. The TypeORM migrations in `source-code/backend/src/migrations/` are the only schema: a new database is `createdb` → `npm run migration:run` → `npm run seed`. Mentions of init.sql below are history.
+
 Status: all four PR branches prepared locally, 2026-11-16. Not pushed. No PR is opened until the
 team's two pipelines (schema-drift check on PR creation, migrations against the hosted Azure VM
 database) are ready.

@@ -68,6 +68,8 @@ calls and paper records with a coordinated mobile + web system.
 - Merge only with an approving review, green CI, branch up to date with dev, and no changes requested.
 - Stacked PRs: before merging the upper PR, change its base to dev (`gh pr edit <n> --base dev`) and wait for CI. Never merge a PR whose base isn't dev.
 - Migrations: TypeORM, migration:generate --dryrun empty, up/down/up on a throwaway DB, and an Azure-copy test with a read-only check script (counts only) before merge.
+  - Create migrations with the TypeORM command so they get the real timestamp: `npm run migration:generate -- src/migrations/<Name>` (or `npx typeorm-ts-node-commonjs migration:create src/migrations/<Name>` for a data-only one). Never hand-number them, and never renumber one that is already in an open PR.
+  - Never edit a migration that has been applied on Azure; write a new one. (So old migrations may still mention `init.sql`.)
 - Migrations, seeds and e2e runs use local or throwaway databases only. Never Azure, never through a tunnel (a tunnel to Azure uses port 15432 only).
 - Never print or log .env values or secrets.
 - Break-glass (admin:recover) and platform scripts are run only by hand over SSH on the Azure VM. Never from CI, never in .env or pipeline variables.
@@ -722,7 +724,9 @@ The pickup-requests / reports / administration modules are still to be written �
 Phase 2.5 onward. (Route/Estate/Employee/Fertilizer now have minimal real backing; the full
 Route/Pickup request state machine is still mobile-driven, Phase 3.)
 
-**Database (`source-code/database/init.sql`) — auth unblocked, collections reconciled to the
+> **2026-12-23:** `source-code/database/init.sql` has been removed; the TypeORM migrations are the only schema (`createdb` → `npm run migration:run` → `npm run seed`). This section is history.
+
+**Database (`source-code/database/init.sql`, since removed) — auth unblocked, collections reconciled to the
 photo-evidence design, estates extended to the full EST-01..09 contract, employees/payroll tables
 added from scratch, fertilizer stock tables added and the pre-existing request table extended in
 place, broader Route/Pickup reconciliation still pending.** The `users.role`
@@ -791,9 +795,9 @@ The local dev DB runs everything in an isolated `tea_authslice` schema; the olde
 
 **Native local DB setup (2026-10-12, hp laptop).** PostgreSQL 17 is installed natively (no Docker): DB
 `tea_db`, user `tea_user`, plain `public` schema (not `tea_authslice`), DBeaver as the GUI. The backend does
-**not** create tables (`synchronize: false` in `app.module.ts`) — they come from `source-code/database/
-init.sql` then `database/migrations/*.sql` in date order, applied by hand with `psql -f` (native installs
-skip Docker's `initdb.d`). Then `source-code/backend/.env` needs `DATABASE_URL` (a `!` in the password must
+**not** create tables (`synchronize: false` in `app.module.ts`). Today they come from `npm run migration:run`
+on an empty database (init.sql and the hand-applied `database/migrations/*.sql` are history; init.sql was
+removed on 2026-12-23). Then `source-code/backend/.env` needs `DATABASE_URL` (a `!` in the password must
 be `%21`) and `JWT_SECRET` (`REDIS_URL` is optional), and `npm run seed` fills it. The `.env` is gitignored.
 
 Infra is already in place and needs no work: `source-code/docker-compose.yml` defines postgres 16,
@@ -848,12 +852,12 @@ agent API exists, exercised by unit tests and curl — merge `origin/dev` for th
   Migration `2026-10-10-agent-employees.sql`. Portal now has vitest (`npm test`).
 - **Gotchas:** seed re-runs burn serial values, so seeded agent ids are 1, 2, 45–47 (don't hardcode). `expo-server-sdk`
   is ESM-only, loaded lazily in `DispatchNotifier`. Redis isn't installed locally — the fallback is what runs.
-  Migration: `source-code/database/migrations/2026-10-09-agent-dispatch.sql` (idempotent; mirrored in `init.sql`).
+  Migration: `source-code/database/migrations/2026-10-09-agent-dispatch.sql` (idempotent).
 
 ## Grading corrections & estate owner notification (2026-10-16, `feature/grading-corrections`)
 
 Spec: `docs/specs/Collection-Grading-Corrections-Addendum.md`. Branched from `feature/agent-dispatch`; `origin/dev` NOT merged.
-Migration `database/migrations/2026-10-16-grading-corrections.sql` (idempotent, mirrored in `init.sql`).
+Migration `database/migrations/2026-10-16-grading-corrections.sql` (idempotent).
 
 - **States are derived, never stored:** OPEN (graded, `now < locked_at`) → LOCKED → SETTLED (`settlement_id`). `status` stays
   `confirmed`. **`locked_at` is a snapshot** (`graded_at` + the window *at grading time*), so changing the setting never
@@ -895,7 +899,7 @@ Migration `database/migrations/2026-10-16-grading-corrections.sql` (idempotent, 
 ## Route schedule (2026-10-22, `feature/fertilizer-delivery`)
 
 Spec: `docs/specs/Route-Schedule-Addendum.md` (amends the dispatch addendum). Branched from `feature/grading-corrections`; `origin/dev`
-NOT merged; uncommitted. Migration `database/migrations/2026-10-22-route-schedule.sql` (idempotent, mirrored in `init.sql`; backfills all
+NOT merged; uncommitted. Migration `database/migrations/2026-10-22-route-schedule.sql` (idempotent; backfills all
 7 weekdays for existing routes) — **not yet applied to the shared Neon DB; the user applies it on a Neon branch.**
 
 - **Routes don't collect daily.** `route_schedule_weekdays` (weekly pattern, 0 = Sunday) + `route_schedule_overrides` (ADD / CANCEL one
@@ -919,9 +923,9 @@ NOT merged; uncommitted. Migration `database/migrations/2026-10-22-route-schedul
 
 Spec: `docs/specs/Fertilizer-Delivery-Addendum.md` (reconciled against the shipped FERT code — the FERT-01..08 source docs
 were not in the repo yet; diff against them when they land). Migration `database/migrations/2026-10-22-fertilizer-delivery.sql`
-(idempotent; apply AFTER the route-schedule migration; mirrored in `init.sql`) — **not applied to Neon** (a teammate's
+(idempotent; apply AFTER the route-schedule migration) — **not applied to Neon** (a teammate's
 account; never write to it). This branch runs on a private local Postgres: `~/tea-pg-dev` (port 5433, db `tea_dev`, user `tea`,
-no password; `~/tea-pg-dev/start.sh` after a reboot), loaded from `init.sql` + `npm run seed`. Both migrations were verified on a throwaway local Postgres: old HEAD schema + seed → migrate → the mapping
+no password; `~/tea-pg-dev/start.sh` after a reboot), loaded from `init.sql` (since removed) + `npm run seed`. Both migrations were verified on a throwaway local Postgres: old HEAD schema + seed → migrate → the mapping
 below on real rows → re-run is a no-op → new seed → API booted and the whole flow walked over HTTP.
 
 - **Statuses** (`fertilizer/fertilizer-flow.ts` `TRANSITIONS`, the only place moves are defined; every change goes through
@@ -1265,13 +1269,13 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
   - Approval: Administrator only, via HighStakesConfirmFlow. Nobody approves their own change or one that includes them (NIC).
   - Re-checked at approval; written to pay_rates only then; audited.
   - **2026-12-23 (`fix/pay-change-transaction`):** `decide()` is one transaction that locks the pay_adjustments row first. The re-check, pay_rates, status and audit commit together. `AuditService.record(actor, input, manager?)` writes inside the caller's transaction in savepoints, so it's still best-effort. The rate cache is refreshed after the commit. Leftover check: `database/checks/pay-change-orphans.sql`. The spec's fakes store copies and roll back, so a failed save really leaves nothing.
-- **Migrations** (local `tea_dev` only, mirrored in `init.sql`): `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`.
+- **Migrations** (local `tea_dev` only): `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`.
 
 ## Schema changes are TypeORM migrations now (2026-11-16, stack merge into dev)
 
 dev runs `backend/src/migrations/*.ts` (`npm run migration:run`; config `src/data-source.ts`). The stack's hand-applied `database/migrations/*.sql` files are being converted PR by PR (`docs/specs/Stack-Merge-Addendum.md`).
 
-- **New schema work:** add a migration class numbered after the latest one. Keep `init.sql` in step while it's still mounted. Keep the entity exact: lengths, timestamptz, defaults, and CHECK / FK / UNIQUE / index **names**, which TypeORM matches by name. `migration:generate --dryrun` against a freshly migrated database must report no changes; the team's PR pipeline checks schema drift.
+- **New schema work:** create the migration with the TypeORM command (real timestamp, never hand-numbered; see Git rules). The migrations are the only schema (init.sql was removed on 2026-12-23), so a new database is `createdb` → `migration:run` → `seed`. Keep the entity exact: lengths, timestamptz, defaults, and CHECK / FK / UNIQUE / index **names**, which TypeORM matches by name. `migration:generate --dryrun` against a freshly migrated database must report no changes; the team's PR pipeline checks schema drift.
 - **Never run migrations or seeds against the hosted DB (Azure VM).** The team's pipeline does that.
 - **Local databases: port 5433 is shared.** 127.0.0.1:5433 can be an ssh tunnel to the hosted DB. Use `DATABASE_URL=postgresql://tea@localhost:5433/<db>?host=::1`. `npm run seed` refuses non-local URLs and non-local servers (`src/local-db-guard.ts`).
 - **A fresh local database:** `createdb` → `npm run migration:run` → `npm run seed`.
@@ -1370,7 +1374,7 @@ Settlements are calculated from the deliveries now, not typed into the seed.
 - **Agent tokens:** `tv` + 30 days, sliding via `X-Session-Token` once over a day old (`auth/agent-session.ts`). Password change, `POST /auth/agent/logout` and deactivation revoke them.
 - The bell and Notification Center show an empty state; there is no mock data.
 
-Migration `1794400026000-UsersRoles` (mirrored in `init.sql`): `users.token_version / email / failed_login_count / locked_until`, `audit_logs.before / after / reason`, and a backfill of 14 permission keys a migrations-only DB never had (`ON CONFLICT DO NOTHING`). The seed no longer overwrites the matrix.
+Migration `1794400026000-UsersRoles`: `users.token_version / email / failed_login_count / locked_until`, `audit_logs.before / after / reason`, and a backfill of 14 permission keys a migrations-only DB never had (`ON CONFLICT DO NOTHING`). The seed no longer overwrites the matrix.
 
 - **Every portal request re-reads the user.**
   - `JwtStrategy.validate` → `auth/session-check.ts` `checkPortalSession`: a suspended account → 401; a JWT `tv` ≠ `users.token_version` → 401.

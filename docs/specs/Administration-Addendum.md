@@ -229,6 +229,6 @@ That model is kept (your choice); it now has history.
 - Beneficiary items stay where they really live: `fertilizer_batches.category = 'Beneficiary'` (today only **Rice**, 1 batch).
 - They are requested through the fertilizer request flow and priced on **Item Prices** (§5).
 
-## 10. Migrations (local `tea_dev` only; mirrored in `init.sql`)
+## 10. Migrations (local `tea_dev` only)
 
 `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`, `-transport-monthly.sql`.

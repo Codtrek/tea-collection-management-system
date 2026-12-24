@@ -54,7 +54,7 @@ Other changes:
 - `system_settings.fertilizer = {managerApprovalAboveKg: 500, maxDeliveryAttempts: 3}`.
 
 Migration: `database/migrations/2026-10-22-fertilizer-delivery.sql`. It is idempotent, runs in
-one transaction, is mirrored in `init.sql`, and must be applied **after** the route-schedule
+one transaction, and must be applied **after** the route-schedule
 migration.
 
 ### 2.1 Legacy rows (migration)
