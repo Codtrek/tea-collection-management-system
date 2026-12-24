@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/Input'
 import { useAuth } from '@/context/AuthContext'
 import { ApiError } from '@/lib/api'
 import * as authService from '@/services/auth'
+import { PASSWORD_RULE_TEXT, passwordRuleError } from '@/lib/password-rule'
 
 /*
   Change password (Users-Roles-Addendum §5). Reached after a sign-in with a temporary password
@@ -33,14 +34,14 @@ export function ChangePasswordPage() {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (next.length < 8) return setError('The new password must be at least 8 characters.')
-    if (next.length > 72) return setError('The new password can be at most 72 characters.')
     if (next !== confirm) return setError('The two new passwords don’t match.')
+    const ruleError = passwordRuleError(next)
+    if (ruleError) return setError(ruleError)
     if (next === current) return setError('Choose a new password different from the current one.')
     setError(undefined)
     setSaving(true)
     try {
-      const res = await authService.changePassword(current, next)
+      const res = await authService.changePassword(current, next, confirm)
       setSession(res.accessToken, { ...res.user, mustChangePassword: false })
       navigate('/dashboard', { replace: true })
     } catch (err) {
@@ -76,7 +77,7 @@ export function ChangePasswordPage() {
             type="password"
             revealable
             autoComplete="new-password"
-            hint="At least 8 characters"
+            hint={PASSWORD_RULE_TEXT}
             value={next}
             onChange={(e) => setNext(e.target.value)}
           />
