@@ -1,8 +1,9 @@
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
+import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
 import { AdvancePlanService } from './advance-plan.service';
 import type { AdvanceRecoveryEntity } from './advance-recovery.entity';
-import type { AdvanceRescheduleEntity } from './advance-reschedule.entity';
+import { AdvanceRescheduleEntity } from './advance-reschedule.entity';
 import { projectSchedule } from './advance-schedule';
 import type { EmployeeEntity } from './employee.entity';
 import type { Actor, EmployeesService } from './employees.service';
@@ -10,24 +11,28 @@ import {
   DEFAULT_PAYROLL_SETTINGS,
   type PayrollSettingsService,
 } from './payroll-settings.service';
-import type { SalaryAdvanceEntity } from './salary-advance.entity';
+import { SalaryAdvanceEntity } from './salary-advance.entity';
 
+/** Like a table: reads hand out copies, and only `save` changes what is stored. */
 class Fake<T extends { id: string | number }> {
   rows: T[] = [];
   private seq = 0;
   find(): Promise<T[]> {
-    return Promise.resolve([...this.rows]);
+    return Promise.resolve(this.rows.map((r) => ({ ...r })));
   }
   findOne({ where }: { where: Partial<T> }): Promise<T | null> {
     const [k, v] = Object.entries(where)[0] as [keyof T, unknown];
-    return Promise.resolve(this.rows.find((r) => r[k] === v) ?? null);
+    const row = this.rows.find((r) => r[k] === v);
+    return Promise.resolve(row ? { ...row } : null);
   }
   create(p: Partial<T>): T {
     return { createdAt: new Date(), ...p } as unknown as T;
   }
   save(r: T): Promise<T> {
     if (r.id === undefined) (r as { id: number }).id = ++this.seq;
-    if (!this.rows.includes(r)) this.rows.push(r);
+    const i = this.rows.findIndex((x) => x.id === r.id);
+    if (i >= 0) this.rows[i] = { ...r };
+    else this.rows.push({ ...r });
     return Promise.resolve(r);
   }
 }
@@ -38,6 +43,7 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
   let advances: Fake<SalaryAdvanceEntity>;
   let recoveries: Fake<AdvanceRecoveryEntity>;
   let reschedules: Fake<AdvanceRescheduleEntity>;
+  let world: ReturnType<typeof inboxWorld>;
   let service: AdvancePlanService;
 
   const processed = (period: string, amount: number) =>
@@ -69,6 +75,18 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
       startPeriod: 'December 2026',
     } as SalaryAdvanceEntity);
     void recoveries.save(processed('December 2026', 5000));
+    // the officer (who asks) and the administrator (who decides), both in factory 1
+    world = inboxWorld({
+      people: [
+        { id: 2, role: 'factory_officer', factoryId: 1 },
+        { id: 1, role: 'factory_admin', factoryId: 1 },
+      ],
+    });
+    attachTx([
+      [SalaryAdvanceEntity, advances],
+      [AdvanceRescheduleEntity, reschedules],
+      ...world.entries,
+    ]);
     service = new AdvancePlanService(
       advances as unknown as Repository<SalaryAdvanceEntity>,
       recoveries as unknown as Repository<AdvanceRecoveryEntity>,
@@ -122,6 +140,64 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
       ['June 2027', 2500],
       ['July 2027', 2500],
     ]);
+  });
+
+  it('the decision reaches the person who asked, in their factory — and nobody else', async () => {
+    const r = await service.requestReschedule(
+      'A1',
+      { installmentAmount: 2500, startMonth: '2027-02', note: 'Hardship' },
+      officer,
+    );
+    await service.decideReschedule(
+      'A1',
+      r.id,
+      { decision: 'reject', reason: 'Too long' },
+      admin,
+    );
+    expect(world.notifications.rows).toEqual([
+      expect.objectContaining({
+        userId: 2,
+        factoryId: 1,
+        type: 'advance_reschedule_decided',
+        title: 'Advance reschedule rejected — K. Perera',
+        body: 'Rejected by A. Bandara: Too long',
+        isRead: false,
+        referenceType: 'salary_advance',
+        referenceKey: 'A1',
+      }),
+    ]);
+  });
+
+  it('a decision that fails leaves no inbox item, and one that can’t be told is not made', async () => {
+    const r = await service.requestReschedule(
+      'A1',
+      { installmentAmount: 2500, startMonth: '2027-02', note: 'Hardship' },
+      officer,
+    );
+    // the decision's own write fails: nothing is told, and the new plan is rolled back too
+    const save = jest
+      .spyOn(reschedules, 'save')
+      .mockRejectedValueOnce(new Error('connection lost'));
+    await expect(
+      service.decideReschedule('A1', r.id, { decision: 'approve' }, admin),
+    ).rejects.toThrow('connection lost');
+    expect(world.notifications.rows).toEqual([]);
+    expect(reschedules.rows[0].status).toBe('Pending');
+    expect(advances.rows[0]).toMatchObject({
+      installmentAmount: '5000',
+      startPeriod: 'December 2026',
+    });
+    save.mockRestore();
+
+    // the inbox item can't be written: the decision rolls back with it
+    jest
+      .spyOn(world.notifications, 'save')
+      .mockRejectedValueOnce(new Error('disk full'));
+    await expect(
+      service.decideReschedule('A1', r.id, { decision: 'approve' }, admin),
+    ).rejects.toThrow('disk full');
+    expect(reschedules.rows[0].status).toBe('Pending');
+    expect(advances.rows[0].installmentAmount).toBe('5000');
   });
 
   it('refuses a reschedule that would start in an already-processed month', async () => {

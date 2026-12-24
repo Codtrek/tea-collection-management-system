@@ -529,7 +529,7 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
     const saved = await service.updateSettings(
       {
         settings: {
-          notifications: { 'route-assigned': true },
+          expenses: { editWindowDays: 3 },
           payroll: { standardHoursPerDay: 9 },
         },
       },
@@ -625,8 +625,9 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       { dispatch: { shiftStartTime: '05:00' } },
       { expenses: { editWindowDays: 32 } },
       { payroll: { standardHoursPerDay: 0 } },
-      { defaultChannel: 'sms' },
-      { notifications: { 'route-assigned': 'yes' } },
+      // retired with the inbox (PR 3): even a value the old page would have sent is refused
+      { defaultChannel: 'in-app' },
+      { notifications: { 'route-assigned': true } },
     ];
     for (const settings of bad) {
       await expect(
@@ -674,9 +675,21 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       key: 'passwordPolicy',
       value: 'standard',
     } as SystemSettingEntity);
+    settingRepo.seed({
+      key: 'notifications',
+      value: { 'route-assigned': true },
+    } as SystemSettingEntity);
+    settingRepo.seed({
+      key: 'defaultChannel',
+      value: 'in-app',
+    } as SystemSettingEntity);
     const got = await service.getSettings();
     expect(got).not.toHaveProperty('sessionTimeout');
     expect(got).not.toHaveProperty('passwordPolicy');
+    expect(got).not.toHaveProperty('notifications');
+    expect(got).not.toHaveProperty('defaultChannel');
+    // the rows themselves are left in the table
+    expect(settingRepo.store.size).toBe(4);
   });
 
   it('rejects a non-Administrator', async () => {
