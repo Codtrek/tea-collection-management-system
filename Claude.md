@@ -1275,6 +1275,7 @@ dev runs `backend/src/migrations/*.ts` (`npm run migration:run`; config `src/dat
 - **Never run migrations or seeds against the hosted DB (Azure VM).** The team's pipeline does that.
 - **Local databases: port 5433 is shared.** 127.0.0.1:5433 can be an ssh tunnel to the hosted DB. Use `DATABASE_URL=postgresql://tea@localhost:5433/<db>?host=::1`. `npm run seed` refuses non-local URLs and non-local servers (`src/local-db-guard.ts`).
 - **A fresh local database:** `createdb` → `npm run migration:run` → `npm run seed`.
+- **Connection pool: `DB_POOL_SIZE`** (default 5, 1–50; `src/db-pool.ts`) caps the connections the backend and the migration CLI each hold. It used to be pg-pool's default of 10 per process, and the Azure dev server allows only 30 in all (53300 "too many connections"). Scripts use one `pg` Client each, so the setting doesn't apply to them.
 - **Login needs Redis** (dev's rate limiting, `REDIS_URL`). Run a local redis-server; there is no stand-in.
 - **The report e2e specs** (Collection, Expense and Leaf Purchase) need the demo seed's Aug–Nov 2026 data.
 
