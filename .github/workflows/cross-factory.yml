@@ -1,0 +1,86 @@
+name: Cross-factory isolation
+
+# Multi-factory separation: signs in as a second factory and calls every route in a separated
+# area with the first factory's ids (source-code/backend/test/cross-factory.e2e-spec.ts).
+
+on:
+  pull_request:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cross-factory:
+    name: Cross-factory isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: source-code/backend
+
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # test-only values for a throwaway database on this runner
+      DATABASE_URL: postgresql://tea_ci:tea_ci@127.0.0.1:5432/tea_cross_factory
+      DATABASE_URL_DIRECT: postgresql://tea_ci:tea_ci@127.0.0.1:5432/tea_cross_factory
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_SECRET: cross-factory-ci-only
+      NODE_ENV: test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # PostgreSQL runs on the runner itself, not in a service container: the seeds refuse any
+      # database server that isn't on this machine (src/local-db-guard.ts).
+      - name: Install PostgreSQL 18
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-18
+          for v in $(pg_lsclusters -h | awk '$1 != "18" {print $1}'); do
+            sudo pg_dropcluster --stop "$v" main
+          done
+          sudo pg_ctlcluster 18 main stop || true
+          sudo sed -i "s/^port = .*/port = 5432/" /etc/postgresql/18/main/postgresql.conf
+          sudo pg_ctlcluster 18 main start
+          sudo -u postgres psql -c "CREATE ROLE tea_ci LOGIN SUPERUSER PASSWORD 'tea_ci'"
+          sudo -u postgres createdb -O tea_ci tea_cross_factory
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: source-code/backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply migrations
+        run: npm run migration:run
+
+      - name: Seed factory A
+        run: npm run seed | grep -iv password
+
+      - name: Seed factory B
+        run: npm run seed:second-factory
+
+      - name: Cross-factory sweep
+        run: npm run test:e2e -- cross-factory
