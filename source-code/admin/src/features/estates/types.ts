@@ -1,3 +1,4 @@
+import type { AdvanceLimitVerdict, SelfIssueCheck } from '@/features/advances/advance-limit'
 import type { SettlementCalculation } from './settlement-run-types'
 export type EstateStatus = 'Active' | 'Inactive'
 
@@ -10,8 +11,13 @@ export interface EstateOwner {
   email?: string
   location: string
   address: string
-  /** system-assigned — never manually picked (locked architecture decision) */
+  /** the route's name; assigned at registration, changed on the Routes page */
   route: string
+  /** the route's id, for a link to it; null when the estate is on no route */
+  routeId: number | null
+  /** the map pin in decimal degrees; both null when there is none */
+  lat: number | null
+  lng: number | null
   /** exempt from transport cost deduction when true */
   selfDelivery: boolean
   status: EstateStatus
@@ -116,6 +122,14 @@ export interface EstateAdvanceContext {
   deductionCapPct: number
   netWarnPct: number
   maxInstallmentMonths: number
+}
+
+/** `GET /estates/:id/advance-limit` (edit, like issuing): what the issue form shows under the amount. */
+export interface EstateAdvanceLimit {
+  /** the issuing limits for the typed amount (max, one open advance per estate, active) */
+  limit: AdvanceLimitVerdict
+  /** the viewer may not issue to an estate they own (same login or NIC) */
+  selfIssue: SelfIssueCheck
 }
 
 /** 'Legacy' = a seeded snapshot kept read-only and never processed (Settlement-Addendum). */

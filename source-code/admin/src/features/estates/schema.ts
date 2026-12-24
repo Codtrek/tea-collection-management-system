@@ -12,10 +12,12 @@ export const estateOwnerSchema = z.object({
   contact: z.string().regex(PHONE_RE, 'Enter a valid Sri Lankan number (0 or +94, 9–10 digits)'),
   email: z.string().email('Enter a valid email').optional().or(z.literal('')),
 
-  // Estate location & route (route itself is system-assigned, not part of the form)
+  // Estate location & route (the route is not part of the form: it changes on the Routes page)
   estateName: z.string().min(1, 'Estate name is required'),
   address: z.string().min(1, 'Estate address is required'),
   location: z.string().min(1, 'Location is required'),
+  /** the map pin (optional); the picker only ever sets a point inside Sri Lanka */
+  pin: z.object({ lat: z.number(), lng: z.number() }).nullable(),
   selfDelivery: z.boolean(),
 
   // Payment — a cash-paid owner needs no bank details (Settlement-Period-View-Addendum)

@@ -127,16 +127,15 @@ query cache kept the previous page's scroll position, and its title sat under th
 
 ## 8. Export, print and the action bar
 
-`ReportActionsBar` only offers what works. Every report and EST-03's Timeline use it.
+`ReportActionsBar` only offers what works: Export Excel and Print. RPT-01, RPT-02 and RPT-03 use it.
+An action that isn't built is not shown at all (never a disabled placeholder). EST-03's Timeline has no action bar.
 
-| Action | RPT-01, RPT-02, RPT-03 | Timeline |
-|---|---|---|
-| **Export Excel** | Works (see below; RPT-02 §9.2, RPT-03 Finance-Reports-Addendum §9) | Disabled · "Coming soon" |
-| **Print** | Works (see below) | Disabled · "Coming soon" |
-| Export PDF | Disabled · "Coming soon" (no PDF library) | same |
-| Schedule Report | Disabled · "Coming soon" (no scheduling or email) | same |
-| Share Report | Disabled · "Coming soon" (no sharing; it must keep §13 field masking when built) | same |
-| ~~Preview~~ | Removed: Print shows the same page | removed |
+| Action | RPT-01, RPT-02, RPT-03 |
+|---|---|
+| **Export Excel** | Works (see below; RPT-02 §9.2, RPT-03 Finance-Reports-Addendum §9) |
+| **Print** | Works (see below) |
+| Export PDF, Schedule Report, Share Report | Not shown until built (Share must keep §13 field masking when built) |
+| ~~Preview~~ | Removed: Print shows the same page |
 
 - **Export Excel** downloads a CSV (UTF-8 BOM, opens in Excel). It is named
   `collection-report-<period>-<grouping>.csv`.
@@ -158,7 +157,7 @@ Tests:
   - the URL reproduces the view
   - print hides the chrome
   - the CSV equals the table and card
-  - disabled actions say "Coming soon"
+  - only Export Excel and Print are shown (no Export PDF, Schedule or Share)
 
 ## 6. Checking against the database
 
@@ -314,7 +313,7 @@ These follow the same action-bar policy as §8.
   - Rs have 2 decimals and kg 1 decimal, with no units, so Excel can sum them.
 - **Print** works, using the shared print layout. A print-only line names the period and filters,
   and the table prints unpaged.
-- **Export PDF, Schedule Report and Share Report** are disabled with "Coming soon".
+- **Export PDF, Schedule Report and Share Report** are not shown until they are built.
 
 **Tests:**
 - Vitest: `leaf-purchase-view.test.ts` checks that the CSV equals the table and totals, and covers the URL round trip.
@@ -323,7 +322,7 @@ These follow the same action-bar policy as §8.
   - the partial month is labelled
   - print hides the chrome
   - the CSV equals the table and the card
-  - the disabled actions say "Coming soon"
+  - only Export Excel and Print are shown (no Export PDF, Schedule or Share)
 
 ## 10. Expenses (RPT-03): see the Finance Reports addendum
 

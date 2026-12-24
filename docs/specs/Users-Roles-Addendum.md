@@ -18,7 +18,7 @@ ADM-02 was a thin editor, and the access model behind it had real holes:
 | A database built from migrations alone had no rows for 14 keys | Every server check on them answered `none` |
 | No lockout; `/auth/agent/login` was outside the 5/min sign-in limit; the throttler logged raw phone numbers | Password guessing was cheap; phones in stdout |
 
-## 2. Data (migration `1794400026000-UsersRoles`, mirrored in `database/init.sql`)
+## 2. Data (migration `1794400026000-UsersRoles`)
 
 - `users.token_version INT NOT NULL DEFAULT 0`: bumped on deactivate, role change, password reset and password change.
 - `users.email VARCHAR(120)`: optional, unique case-insensitively (`users_email_lower_key` on `lower(email)`, an expression index the entity marks `synchronize: false`).
@@ -177,7 +177,7 @@ All three are in `system_settings.security`, edited on System Settings → Sessi
 | `tempPasswordHours` | 72 | 1–168 |
 
 ### Portal idle sign-out (per session)
-- **Data:** migration `1794400039000-PortalSessions` adds `portal_sessions` (id uuid, user_id → users ON DELETE CASCADE, created_at, last_active_at, ended_at, end_reason ∈ idle / logout / password_changed / password_reset). Mirrored in `init.sql`.
+- **Data:** migration `1794400039000-PortalSessions` adds `portal_sessions` (id uuid, user_id → users ON DELETE CASCADE, created_at, last_active_at, ended_at, end_reason ∈ idle / logout / password_changed / password_reset).
 - Sign-in creates a row and the token carries its id as `sid`. Each browser sign-in is its own session; tabs of one browser share it.
 - **What counts as activity:** only sign-in and `POST /auth/activity` move `last_active_at`. Every other request, GET or write, is *checked* against the limit but never extends it. So TanStack focus refetches, polling and `/auth/me` re-reads cannot keep a session alive.
 - **How the server tells them apart:** it doesn't classify requests. The portal (`components/session/IdleWatcher.tsx`) sends the heartbeat only from real input (`pointerdown`, `keydown`, navigation), at most once a minute, and from "Stay signed in". The time of the last heartbeat is shared across tabs in localStorage.

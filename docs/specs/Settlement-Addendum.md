@@ -3,7 +3,7 @@
 **Decided:** 2026-11-16
 **Status:** built on `feat/settlement-generator` (from `merge/pr4-reports-admin`). Local only; it becomes PR5 after PR1–PR4 are merged.
 **Amends:** EST-07 (settlement list), EST-08 (process settlement) and the Settlement Period View Addendum §3 (the summary cards).
-**Migration:** `1794400025000-SettlementGenerator` (structure only), mirrored at the end of `init.sql`.
+**Migration:** `1794400025000-SettlementGenerator` (structure only).
 
 ## 1. Why
 
@@ -138,7 +138,7 @@ With GV-2026-0718 and MR-2026-0717 excluded, three settlements process: net Rs. 
     - Net payable
     - "Not yet prepared: N owners", which opens the list of estates without a draft, or waiting with the reason
   - **Prepare / Recalculate settlements for <month>**, with the number of estates.
-  - **Generate Bank Payment File** stays disabled, "Coming soon".
+  - **Generate Bank Payment File** is not shown until it is built.
 - **Process (EST-08):**
   - **Rows:** one per estate, expanding into the full calculation (`SettlementCalculationView`).
   - **Warnings at the top:** transport not configured, drafts changed since prepared, estates not prepared, estates excluded with reasons, Legacy rows.

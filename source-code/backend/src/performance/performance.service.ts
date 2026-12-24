@@ -79,21 +79,6 @@ export const AGENT_MEASURES: MeasureKey[] = [
 ];
 export const STAFF_MEASURES: MeasureKey[] = ['attendance', 'absences', 'leave'];
 
-/** Measures we can't compute yet — shown as "Coming soon" with the reason, never faked. */
-export const COMING_SOON = [
-  {
-    key: 'transportTime',
-    label: 'Leaf transport time',
-    reason:
-      'Needs the agent app to record first pickup and factory receipt times.',
-  },
-  {
-    key: 'punctuality',
-    label: 'Punctuality',
-    reason: 'Needs the agent app to record shift check-in times.',
-  },
-];
-
 export interface Period {
   from: string;
   to: string;
@@ -273,7 +258,6 @@ export class PerformanceService {
       measures: group === 'agents' ? AGENT_MEASURES : STAFF_MEASURES,
       rows,
       averages,
-      comingSoon: group === 'agents' ? COMING_SOON : [],
     };
   }
 
@@ -335,7 +319,6 @@ export class PerformanceService {
         routeHistoryDays: MIN_ROUTE_HISTORY_DAYS,
       },
       sameWithinPoints: SAME_WITHIN_POINTS,
-      comingSoon: COMING_SOON,
     };
   }
 
@@ -387,7 +370,6 @@ export class PerformanceService {
           ),
         };
       }),
-      comingSoon: agentId === null ? [] : COMING_SOON,
       notes: await this.listNotes(e.id),
     };
   }

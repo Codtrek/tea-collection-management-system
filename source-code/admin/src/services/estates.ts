@@ -4,6 +4,7 @@ import type { RunTotals, SettlementRun } from '@/features/estates/settlement-run
 import type {
   EstateAdvance,
   EstateAdvanceContext,
+  EstateAdvanceLimit,
   EstateAdvanceReschedule,
   EstateAdvanceDetail,
   EstateAdvanceListResult,
@@ -30,6 +31,9 @@ export interface EstateInput {
   estateName: string
   address: string
   location: string
+  /** the map pin: both numbers, or both null for none */
+  lat: number | null
+  lng: number | null
   selfDelivery: boolean
   paymentMethod: OwnerPaymentMethod
   bank: string
@@ -62,6 +66,17 @@ export function getDirectory(): Promise<EstateDirectoryRow[]> {
 
 export function getById(id: string): Promise<EstateOwner> {
   return apiFetch<EstateOwner>(`/estates/${id}`)
+}
+
+/** Where the estate form's map opens when the estate has no pin: the factory's location, if set. */
+export function getMapCentre(): Promise<{ factory: { lat: number; lng: number } | null }> {
+  return apiFetch<{ factory: { lat: number; lng: number } | null }>('/estates/map-centre')
+}
+
+/** The form's values as the API takes them: the pin as lat/lng, an empty email left out. */
+export function toEstateInput(form: Omit<EstateInput, 'lat' | 'lng' | 'email'> & { email?: string; pin: { lat: number; lng: number } | null }): EstateInput {
+  const { pin, email, ...rest } = form
+  return { ...rest, email: email || undefined, lat: pin?.lat ?? null, lng: pin?.lng ?? null }
 }
 
 export function create(input: EstateInput): Promise<EstateOwner> {
@@ -105,6 +120,12 @@ export function getAdvance(id: string): Promise<EstateAdvanceDetail> {
 /** Issue form helper: open advance balance, 3-period average net, plan limits. */
 export function getAdvanceContext(estateId: string): Promise<EstateAdvanceContext> {
   return apiFetch<EstateAdvanceContext>(`/estates/${encodeURIComponent(estateId)}/advance-context`)
+}
+
+/** The issuing limits for `amount` and the self-issue check (needs edit, like issuing). */
+export function getAdvanceLimit(estateId: string, amount?: number): Promise<EstateAdvanceLimit> {
+  const q = amount && amount > 0 ? `?amount=${amount}` : ''
+  return apiFetch<EstateAdvanceLimit>(`/estates/${encodeURIComponent(estateId)}/advance-limit${q}`)
 }
 
 export function requestAdvanceReschedule(

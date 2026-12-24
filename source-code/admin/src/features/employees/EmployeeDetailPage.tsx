@@ -19,6 +19,9 @@ import { useAuth } from '@/context/AuthContext'
 import * as employeesService from '@/services/employees'
 import { AgentCollectionsTab } from './AgentCollectionsTab'
 import { AgentFertilizerTab } from './AgentFertilizerTab'
+import { AgentRoutesCard } from './AgentRoutesCard'
+import { AgentRoutesTab } from './AgentRoutesTab'
+import { ROUTES_TAB, showAgentRoutes } from './agent-routes'
 import { netPay } from './calc'
 import { COLLECTIONS_TAB, FERTILIZER_TAB, resolveEmployeeTab } from './links'
 import { useEmployeeRoles } from './useEmployeeRoles'
@@ -135,31 +138,36 @@ export function EmployeeDetailPage() {
   const isAgent = !!agentRole && employee.role === agentRole
   const canSeeCollections = can('employees', 'view') && can('collection', 'view')
   const canSeeFertilizer = can('employees', 'view') && can('fertilizer', 'view')
+  // an agent's routes: Tea Collecting Agents only, for viewers with employees AND routes access
+  const showRoutes = showAgentRoutes(isAgent, can)
 
   const tabs = [
     {
       id: 'overview',
       label: 'Overview',
       content: (
-        <div className="rounded-[var(--radius-lg)] bg-surface p-6 shadow-[var(--shadow-1)]">
-          <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="NIC" value={employee.nic} />
-            <Field label="Date of birth" value={<OptionalDate value={employee.dob} />} />
-            <Field label="Contact" value={employee.contact} />
-            <Field label="Address" value={employee.address} />
-            <Field label="Employment type" value={employee.employmentType} />
-            <Field label="System login" value={employee.hasLogin ? 'Enabled' : 'HR record only'} />
-            {advances && (
-              <Field
-                label="Outstanding advances"
-                value={
-                  <Link to={`/employees/advances?tab=all&range=custom&q=${encodeURIComponent(employee.name)}`} className="tabular text-primary hover:underline">
-                    {formatCurrency(advances.outstanding)}
-                  </Link>
-                }
-              />
-            )}
-          </dl>
+        <div className="flex flex-col gap-4">
+          <div className="rounded-[var(--radius-lg)] bg-surface p-6 shadow-[var(--shadow-1)]">
+            <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label="NIC" value={employee.nic} />
+              <Field label="Date of birth" value={<OptionalDate value={employee.dob} />} />
+              <Field label="Contact" value={employee.contact} />
+              <Field label="Address" value={employee.address} />
+              <Field label="Employment type" value={employee.employmentType} />
+              <Field label="System login" value={employee.hasLogin ? 'Enabled' : 'HR record only'} />
+              {advances && (
+                <Field
+                  label="Outstanding advances"
+                  value={
+                    <Link to={`/employees/advances?tab=all&range=custom&q=${encodeURIComponent(employee.name)}`} className="tabular text-primary hover:underline">
+                      {formatCurrency(advances.outstanding)}
+                    </Link>
+                  }
+                />
+              )}
+            </dl>
+          </div>
+          {showRoutes && <AgentRoutesCard employeeId={employee.id} canAssign={can('routes', 'edit')} />}
         </div>
       ),
     },
@@ -187,6 +195,7 @@ export function EmployeeDetailPage() {
         </div>
       ),
     },
+    ...(showRoutes ? [{ id: ROUTES_TAB, label: 'Routes', content: <AgentRoutesTab employeeId={employee.id} /> }] : []),
     // Collection history exists only for Tea Collecting Agents, and only for viewers who may see
     // both employees and collection data (the server enforces the same rule).
     ...(isAgent && canSeeCollections

@@ -129,7 +129,24 @@ export function buildHarness() {
     notifyAgent: jest.fn().mockResolvedValue(undefined),
     notifyUser: jest.fn(),
   };
-  const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  const record = jest
+    .fn<Promise<void>, [unknown, Record<string, unknown>]>()
+    .mockResolvedValue(undefined);
+  const audit = {
+    record,
+    /** the entries recorded so far, as AuditService.forRecords reads them back (newest first) */
+    forRecords: jest.fn((hrefs: string[], action: string) =>
+      Promise.resolve(
+        record.mock.calls
+          .map(([, entry]) => entry)
+          .filter(
+            (e) =>
+              e.action === action && hrefs.includes(e.recordHref as string),
+          )
+          .reverse(),
+      ),
+    ),
+  };
   const schedule = new RouteScheduleService(
     cast<RouteScheduleWeekdayEntity>(weekdayRows),
     cast<RouteScheduleOverrideEntity>(overrideRows),

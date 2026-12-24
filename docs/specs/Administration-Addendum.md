@@ -36,7 +36,7 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 
 | Factory Setup (business data) | Contents |
 |---|---|
-| General Info | Factory name, registration no., address, contact, email; **bank account** (bank, branch, account name, account number). Logo: "Coming soon (file storage)" |
+| General Info | Factory name, registration no., address, contact, email; **bank account** (bank, branch, account name, account number). No logo upload until file storage is built |
 | Grade Rates | Super / Normal Rs per kg, versioned (§3) |
 | Transport Rates | One versioned monthly transport charge per estate (§4) |
 | Item Prices | Selling prices for items given to estate owners (§5) |
@@ -48,13 +48,15 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 | Notifications | Per-event toggles, default channel |
 | Session & security | Sign out after inactivity (minutes), agent app session length (days), temporary password expiry (hours): Users-Roles-Addendum §4b |
 | Payroll rules | **Standard hours per day** (8); **minimum daily pay** for factory and for office (blank = not entered) |
+| Salary advances (employees) | **Maximum amount** (Rs. 50,000) and **maximum % of last processed gross** (50%): placeholders, labelled "Placeholder — confirm with the factory". Stored in `payroll.advanceMaxAmount` / `advanceMaxPctOfGross` (Salary-Advances-Addendum §6) |
+| Estate owner advances | **Maximum amount** (Rs. 100,000): placeholder, same label. Stored in `estateAdvances.maxAmount` (Estate-Owner-Advances-Addendum §4.8) |
 | Daily expense entries | Edit window (days) |
 
 **Settings with no screen yet** (in `system_settings`, changed in the database today):
 - `collection`: usual range, correction window, mismatch tolerance
 - `attendance.editWindowDays`
 - `fertilizer`: manager approval above kg, max delivery attempts
-- `estateAdvances`: cap %, months, warn %, deduction order
+- `estateAdvances`: cap %, months, warn %, deduction order (only `maxAmount` has a screen)
 - `payroll`: advance deduction cap %, max installment months
 - `dispatch`: shift start, cover timeout
 - `holidays.weekStartsOn`, which is edited on the Holiday Calendar page
@@ -62,7 +64,10 @@ the page, with unsaved changes asks first (react-router `useBlocker` + `beforeun
 **Proposal (not done):** surface these in System Settings, grouped by module, with the same Save.
 
 **Validated write (2026-12-22, `feat/system-settings-2`).** `PUT /admin/settings` used to upsert any key with any JSON. Now (`admin/settings-schema.ts`):
-- Only the keys System Settings edits are accepted: `security`, `payroll`, `expenses`, `notifications`, `defaultChannel`. Any other key, including the retired ones, is a 400.
+- Only the keys System Settings edits are accepted: `security`, `payroll`, `estateAdvances`, `expenses`, `notifications`, `defaultChannel`. Any other key, including the retired ones, is a 400.
+  - `estateAdvances` was added with the advance limits (PR 2). Only `maxAmount` may change, Rs. 1 to Rs. 10,000,000. Its other fields (deduction cap and order, months, warn %) are accepted only unchanged.
+  - The salary limits are checked the same way: `payroll.advanceMaxAmount` Rs. 1 to Rs. 10,000,000; `advanceMaxPctOfGross` a whole number from 1 to 100.
+- `GET /admin/settings` returns the three advance-limit figures as the server applies them, with the placeholder default where nothing is stored. The page shows the figure in force and never fills in a default itself.
 - Each value is a patch merged into what is stored, so a save never drops a field another screen set. Every field is range-checked; a field the page doesn't know is accepted only if unchanged.
 - One bad field refuses the whole save (400 naming the field and range); nothing is written.
 - Only keys whose value actually changed are written, in one transaction. Each gets its own audit row: "Updated system setting", record "System settings · <label>", details "Changed: <fields>", with before → after.
@@ -209,6 +214,12 @@ That model is kept (your choice); it now has history.
   - Approval writes `pay_rates`.
   - A role-wide change moves the role rate once and gives each person on their own rate a new override.
   - A change for selected people gives each of them an override.
+- **One transaction (2026-12-23):**
+  - The re-check, the `pay_rates` rows, the status change and the audit entry are written together or not at all. A failure leaves no pay history and the change stays pending.
+  - The `pay_adjustments` row is locked first. A second decision on the same change (an approval or a rejection) waits, then gets 409 "already approved" / "already rejected".
+  - Two changes for the same person or role and date, approved at the same moment: the second is refused with a 409 (unique index).
+  - The `employees.*_rate` cache is refreshed after the commit.
+  - Check for rows left by the old behaviour: `database/checks/pay-change-orphans.sql` (read-only, counts only).
 - **Audit:** request, approval and rejection are all audited.
 - **Schema:** `pay_adjustments` + `pay_adjustment_lines` (old → new rates, hours basis, monthly change).
 
@@ -218,6 +229,6 @@ That model is kept (your choice); it now has history.
 - Beneficiary items stay where they really live: `fertilizer_batches.category = 'Beneficiary'` (today only **Rice**, 1 batch).
 - They are requested through the fertilizer request flow and priced on **Item Prices** (§5).
 
-## 10. Migrations (local `tea_dev` only; mirrored in `init.sql`)
+## 10. Migrations (local `tea_dev` only)
 
 `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`, `-transport-monthly.sql`.

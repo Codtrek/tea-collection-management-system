@@ -1,3 +1,10 @@
+import {
+  advanceLimitError,
+  rs,
+  salaryAdvanceLimit,
+  type AdvanceLimitVerdict,
+  type OpenAdvanceFact,
+} from '../advances/advance-limits';
 import { planText } from '../advances/installments';
 import {
   BadRequestException,
@@ -337,12 +344,72 @@ export class EmployeesService {
     return advances.map((a) => this.toPublicAdvance(a, recoveries));
   }
 
+  /**
+   * The issuing limit for a salary advance with TODAY's numbers (advances/advance-limits.ts):
+   * the request form asks it first, then the request and — again — the approval are checked by
+   * it. `excludeAdvanceId` = the request being approved (it isn't "another" open advance).
+   */
+  async salaryLimitVerdict(
+    employeeId: number,
+    opts: { amountRs?: number; excludeAdvanceId?: string } = {},
+  ): Promise<AdvanceLimitVerdict> {
+    const employee = await this.employeeRepo.findOne({
+      where: { id: employeeId },
+    });
+    if (!employee) {
+      throw new NotFoundException(
+        `No employee ${formatEmployeeId(employeeId)}.`,
+      );
+    }
+    const [runs, advances, recoveries, settings] = await Promise.all([
+      this.payrollRepo.find({ where: { employeeId, status: 'Processed' } }),
+      this.advanceRepo.find({ where: { employeeId } }),
+      this.recoveryRepo.find(),
+      this.payrollSettings.get(),
+    ]);
+    // the latest processed month that paid something (a row left out of a run never counts)
+    const last = runs
+      .filter((r) => !r.excludedReason && Number(r.gross) > 0)
+      .sort((a, b) =>
+        labelToKey(b.period).localeCompare(labelToKey(a.period)),
+      )[0];
+    const otherOpen: OpenAdvanceFact[] = advances
+      .filter((a) => a.id !== opts.excludeAdvanceId)
+      .sort((a, b) => b.dateRequested.localeCompare(a.dateRequested))
+      .flatMap((a): OpenAdvanceFact[] => {
+        if (a.status === 'Pending') {
+          return [{ id: a.id, pending: true, remainingRs: Number(a.amount) }];
+        }
+        const left = remainingOf(a, recoveries);
+        return left > 0
+          ? [{ id: a.id, pending: false, remainingRs: left }]
+          : [];
+      });
+    return salaryAdvanceLimit(
+      {
+        employeeName: employee.name,
+        employeeStatus: employee.status,
+        lastGross: last
+          ? { amountRs: Number(last.gross), period: last.period }
+          : null,
+        otherOpen,
+        amountRs: opts.amountRs,
+      },
+      settings,
+    );
+  }
+
   /** EMP-09/10 (request side) — Officer+ (portal: `advances: 'edit'`). No money moves yet. */
   async requestAdvance(
     dto: RequestAdvanceDto,
     actor: Actor,
   ): Promise<PublicAdvance> {
     const employee = await this.findEntity(dto.employeeId);
+    // Active only, one open advance, the cap — refused with the numbers, nothing written
+    const limit = await this.salaryLimitVerdict(employee.id, {
+      amountRs: dto.amount,
+    });
+    if (!limit.ok) throw advanceLimitError(limit);
     const plan = await this.resolvePlan(
       dto.amount,
       dto.repayment === 'installments'
@@ -373,7 +440,7 @@ export class EmployeesService {
       module: 'Employee',
       record: saved.id,
       recordHref: `/employees/advances/${saved.id}`,
-      details: `${employee.name} — ${dto.reason} — ${planText(plan)}`,
+      details: `${employee.name} — ${dto.reason} — ${planText(plan)} — limit ${rs(limit.limitRs ?? 0)}`,
     });
     return this.toPublicAdvance(saved, []);
   }
@@ -420,6 +487,15 @@ export class EmployeesService {
         actor,
       );
       if (check.blocked) throw new ForbiddenException(check.reason);
+
+      // a Pending request is not money yet: checked again with today's numbers (a request made
+      // before the limits existed too). Approved advances are never re-checked.
+      const limit = await this.salaryLimitVerdict(advance.employeeId, {
+        amountRs: Number(advance.amount),
+        excludeAdvanceId: advance.id,
+      });
+      if (!limit.ok) throw advanceLimitError(limit);
+      details += ` — within the limit ${rs(limit.limitRs ?? 0)}`;
 
       const amount = Number(advance.amount);
       const requested = {

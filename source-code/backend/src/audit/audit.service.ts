@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import type { AppRole } from '../auth/role-map';
 import { AuditLogEntity } from './audit-log.entity';
@@ -57,11 +57,26 @@ export class AuditService {
    * mutation that triggered it. Any failure is logged and swallowed, so
    * callers can `await this.audit.record(...)` after a successful save without
    * guarding it themselves.
+   *
+   * Pass the caller's transaction `manager` to write the entry inside it: a
+   * decision that rolls back then takes its audit entry with it. The insert
+   * runs in a savepoint (a nested `manager.transaction`), so a failed audit
+   * write rolls back only itself and the decision still commits.
    */
-  async record(actor: AuditActor, input: AuditRecordInput): Promise<void> {
+  async record(
+    actor: AuditActor,
+    input: AuditRecordInput,
+    manager?: EntityManager,
+  ): Promise<void> {
+    // Inside a transaction every statement here gets its own savepoint, so a failure aborts
+    // only that statement, never the caller's transaction.
+    const inTx = <T>(run: (repo: Repository<AuditLogEntity>) => Promise<T>) =>
+      manager
+        ? manager.transaction((m) => run(m.getRepository(AuditLogEntity)))
+        : run(this.auditRepo);
     try {
       // `count()+1` can collide when two writes race (or a row was removed): retry on the PK.
-      let seq = (await this.auditRepo.count()) + 1;
+      let seq = (await inTx((r) => r.count())) + 1;
       for (let attempt = 0; ; attempt++) {
         const entity = this.auditRepo.create({
           id: formatAuditId(seq),
@@ -79,8 +94,8 @@ export class AuditService {
         });
         try {
           // jsonb columns: TypeORM's deep-partial type can't express `Record<string, unknown>`
-          await this.auditRepo.insert(
-            entity as QueryDeepPartialEntity<AuditLogEntity>,
+          await inTx((r) =>
+            r.insert(entity as QueryDeepPartialEntity<AuditLogEntity>),
           );
           return;
         } catch (err) {
@@ -118,6 +133,19 @@ export class AuditService {
   async forRecord(recordHref: string): Promise<PublicAuditEntry[]> {
     const rows = await this.auditRepo.find({
       where: { recordHref },
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((r) => this.toPublic(r));
+  }
+
+  /** One action's entries on several record pages (e.g. every route an agent held). */
+  async forRecords(
+    recordHrefs: string[],
+    action: string,
+  ): Promise<PublicAuditEntry[]> {
+    if (recordHrefs.length === 0) return [];
+    const rows = await this.auditRepo.find({
+      where: { recordHref: In(recordHrefs), action },
       order: { createdAt: 'DESC' },
     });
     return rows.map((r) => this.toPublic(r));

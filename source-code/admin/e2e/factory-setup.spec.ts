@@ -16,7 +16,8 @@ test('each tab saves on its own — no page-level Save', async ({ page }) => {
   await ready(page)
   await expect(page.getByRole('button', { name: 'Save Changes' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Save General Info' })).toBeDisabled()
-  await expect(page.getByText('Coming soon (file storage)')).toBeVisible()
+  // no placeholder for the logo upload (it needs file storage)
+  await expect(page.getByText('Factory logo')).toHaveCount(0)
   // the hard-coded Beneficiary Item Types list is gone (Rice is an Item Prices / fertilizer item)
   await expect(page.getByRole('tab', { name: 'Beneficiary Item Types' })).toHaveCount(0)
   await page.getByRole('tab', { name: 'Grade Rates' }).click()
@@ -114,7 +115,7 @@ test('transport: one monthly charge per estate — "not configured" until set, p
     // a charge covers July: no estate is blocked for transport
     await expect(page.getByText(/Transport: not configured\./)).toHaveCount(0)
   } else {
-    await expect(page.getByText(/Transport: not configured\./)).toBeVisible()
+    await expect(page.getByText(/Transport: not configured\./).first()).toBeVisible()
     await expect(page.getByRole('button', { name: /^Process \d+ Settlements$/ })).toBeDisabled()
   }
 })

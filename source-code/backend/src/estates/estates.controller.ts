@@ -51,6 +51,11 @@ import {
 } from './settlement-generator.service';
 import type { RunTotals } from './settlement-generator';
 import { labelToKey } from '../reports/reports-map';
+import {
+  parseLimitAmount,
+  type AdvanceLimitVerdict,
+  type SelfIssueCheck,
+} from '../advances/advance-limits';
 import { UpdateEstateDto } from './dto/update-estate.dto';
 import type {
   EstateAnalytics,
@@ -78,6 +83,7 @@ import {
 } from './settlement-view.service';
 import { RequirePermission, RequirePermissionLevel } from '../auth/permissions';
 import { actorFactoryId } from '../auth/session-check';
+import { DispatchSettingsService } from '../dispatch/dispatch-settings.service';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -95,6 +101,12 @@ const ESTATE_ADVANCE_STATUSES: EstateAdvanceRecoveryStatus[] = [
   'Deducted',
 ];
 
+/** `GET /estates/:id/advance-limit` — what the issue form shows under the amount. */
+export interface EstateAdvanceLimit {
+  limit: AdvanceLimitVerdict;
+  selfIssue: SelfIssueCheck;
+}
+
 @Controller('estates')
 @UseGuards(JwtAuthGuard)
 export class EstatesController {
@@ -108,6 +120,7 @@ export class EstatesController {
     private readonly transport: TransportStatusService,
     private readonly generator: SettlementGeneratorService,
     private readonly memberships: EstateMembershipService,
+    private readonly dispatchSettings: DispatchSettingsService,
   ) {}
 
   // Static segments (advances/settlements) are registered before the `:id`
@@ -367,16 +380,23 @@ export class EstatesController {
     return this.estatesService.create(dto, await this.resolveActor(req));
   }
 
+  /**
+   * Where the estate form's map opens when the estate has no pin: the factory's location from
+   * Factory Setup (null when none is set). Registered before `:id`.
+   */
+  @RequirePermission('estateOwners')
+  @Get('map-centre')
+  async mapCentre(): Promise<{ factory: { lat: number; lng: number } | null }> {
+    return { factory: await this.dispatchSettings.factoryLocation() };
+  }
+
   @RequirePermission('estateOwners')
   @Get(':id')
   async findOne(
     @Param('id') id: string,
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
-    const linked = await this.linkedEstates(req);
-    if (!linked.has(parseEstateId(id))) {
-      throw new NotFoundException(`No estate "${id}".`);
-    }
+    await this.assertLinked(req, id);
     return this.estatesService.findById(id);
   }
 
@@ -387,6 +407,7 @@ export class EstatesController {
     @Body() dto: UpdateEstateDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
+    await this.assertLinked(req, id);
     return this.estatesService.update(id, dto, await this.resolveActor(req));
   }
 
@@ -396,6 +417,7 @@ export class EstatesController {
     @Param('id') id: string,
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
+    await this.assertLinked(req, id);
     return this.estatesService.deactivate(id, await this.resolveActor(req));
   }
 
@@ -406,6 +428,26 @@ export class EstatesController {
   @Get(':id/advance-context')
   advanceContext(@Param('id') id: string): Promise<EstateAdvanceContext> {
     return this.advanceView.context(id);
+  }
+
+  /**
+   * The issuing limits for the typed `?amount=` and the self-issue check for the caller
+   * (Estate-Owner-Advances-Addendum §4.8) — the same rules the issue runs again, so it needs the
+   * same permission as issuing.
+   */
+  @RequirePermissionLevel('edit', 'estateAdvances')
+  @Get(':id/advance-limit')
+  async advanceLimit(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+    @Query('amount') amount?: string,
+  ): Promise<EstateAdvanceLimit> {
+    const { limit, selfIssue } = await this.estatesService.advanceIssueCheck(
+      id,
+      await this.resolveActor(req),
+      parseLimitAmount(amount),
+    );
+    return { limit, selfIssue };
   }
 
   /** §3 — the shared selector every Lifetime Summary figure comes from. */
@@ -523,11 +565,16 @@ export class EstatesController {
 
   /** Resolves the JWT's `sub` to the acting user's display name + role for stamping. */
   private async resolveActor(req: AuthedRequest): Promise<Actor> {
-    const profile = await this.usersService.getProfile(Number(req.user.sub));
+    const sub = Number(req.user.sub);
+    const [profile, nic] = await Promise.all([
+      this.usersService.getProfile(sub),
+      this.usersService.getNic(sub),
+    ]);
     return {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
-      sub: Number(req.user.sub),
+      sub,
+      nic,
       factoryId: req.user.factoryId,
     };
   }
@@ -539,5 +586,16 @@ export class EstatesController {
    */
   private linkedEstates(req: AuthedRequest): Promise<Set<number>> {
     return this.memberships.linkedEstateIds(actorFactoryId(req.user));
+  }
+
+  /**
+   * An estate this factory doesn't work with is answered as unknown — the same 404 for viewing,
+   * editing (details, bank, map location) and deactivating — before anything is read or written.
+   */
+  private async assertLinked(req: AuthedRequest, id: string): Promise<void> {
+    const linked = await this.linkedEstates(req);
+    if (!linked.has(parseEstateId(id))) {
+      throw new NotFoundException(`No estate "${id}".`);
+    }
   }
 }
