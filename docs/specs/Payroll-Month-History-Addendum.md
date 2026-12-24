@@ -24,7 +24,7 @@ Amends EMP-10 (Payroll list) and EMP-12 (Process payroll). Decided 2026-10-29.
 | Processed | A past month whose rows are all Processed. **Read-only.** |
 | No payroll | A past month with no rows. Shows "No payroll for September 2026" (an empty state, not an error). |
 
-There is **no "Paid" status**, because nothing records a payment after processing (the Bank File is still a stub). Add it when bank payment is built.
+There is **no "Paid" status**, because nothing records a payment after processing (there is no bank file yet). Add it when bank payment is built.
 
 ## 4. Rules
 - **Generate / Recalculate from Attendance:** allowed for any month that isn't Processed. Processed rows are never changed; this was already the backend rule.
@@ -99,7 +99,7 @@ The server computes it (`payroll-view.ts` → `readiness`):
   - **Reason given:** their row **stays Pending**, with `excluded_reason`, `excluded_by` and `excluded_on`. The exclusion is audited as "Excluded N employee(s) from payroll run", with the details listing each name and reason. The rest are processed.
   - **Bank details are checked live.** A cash-paid employee, or one whose details were added after Generate, is processed.
   - **A later run picks up an excluded row** once its details are fixed. Processing clears the exclusion.
-- **Before this change:** missing-bank rows were silently skipped, so the month could never become Processed. The "Generates the bank-ready payment file" line on the confirm step was also wrong: there is no bank file. Bank File is now disabled with "Coming soon".
+- **Before this change:** missing-bank rows were silently skipped, so the month could never become Processed. The "Generates the bank-ready payment file" line on the confirm step was also wrong: there is no bank file. The Bank File button is not shown until the file is built.
 
 ## 10. Check: why the page showed July 2026, the Rs 0 agents, and the Rs 0 deductions
 

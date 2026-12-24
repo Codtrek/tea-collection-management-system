@@ -585,7 +585,7 @@ but the page didn't move.** The first cut of the above seeded state at mount
 on first mount, and clicking View while already on `/estates/:id` is a **same-route** navigation:
 React Router updates the query string, `EstateDetailPage` stays mounted, neither initializer
 re-runs, and the tab silently never switches. Fixed by making the URL the actual source of truth
-instead of a one-time seed: `DetailPageWithTabs` gained an opt-in **controlled mode**
+instead of a one-time seed (**tab rows, 2026-12-24:** the shared `components/ui/Tabs` never widens the page — a row that doesn't fit scrolls sideways with a fade and an arrow on each side that has hidden tabs; every tab stays in the Tab order, ArrowLeft/Right/Home/End move focus, and the focused or selected tab is scrolled fully into view; a row that fits looks exactly as before; `e2e/tabs.spec.ts`): `DetailPageWithTabs` gained an opt-in **controlled mode**
 (`activeTab`/`onTabChange` props, standard controlled/uncontrolled split — its other two consumers,
 EMP-03 and the fertilizer batch page, pass neither and are untouched); `EstateDetailPage` now
 *derives* `activeTab`, `highlightRecord`, and `fertilizerShowAll` from `searchParams` every render
@@ -1008,7 +1008,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
 - **New column:** `estates.payment_method` (bank/cash), from migration `2026-11-01-settlement-period-view.sql`.
   - It is caught by the `.gitignore` "database" rule, so commit it with `git add -f`.
 - **Processing:** Process Settlement now takes the viewed period. There is still **no settlement generator**.
-- **Bank file:** "Generate Bank Payment File" is disabled with "Coming soon".
+- **Bank file:** "Generate Bank Payment File" is not shown until it is built.
 - **Shared portal pieces:**
   - `lib/month.ts` (month helpers);
   - `components/patterns/MonthPicker` (also used by Payroll);
@@ -1167,7 +1167,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
   - Five cards using the shared `components/data/SummaryCard`; `TrendChartCard` (straight lines, partial period hollow); horizontal bars for routes and the top 10 estates.
   - A grouped table with a `DataTable` `footer` totals row.
   - Agent rows only link to Performance.
-- **`ReportActionsBar`** is honest everywhere: a handler means a working button; otherwise it is disabled with "Coming soon"; Preview is removed. RPT-01 has CSV export and print. The `print:hidden` chrome and `@media print` are shared.
+- **`ReportActionsBar`** shows only working actions (Export Excel and Print); an action that isn't built is not shown at all; Preview is removed. RPT-01 has CSV export and print. The `print:hidden` chrome and `@media print` are shared.
 - **`AppShell`** scrolls to the top on a new page. The cached report opened at the old scroll position, with its title under the top bar.
 
 ## Leaf Purchase Report RPT-02 + grade-rate versioning (2026-11-15, `feat/collection-report`)
@@ -1228,7 +1228,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
 - **Factory Setup:**
   - Each tab saves or publishes on its own, and unsaved changes prompt when switching tabs or leaving the page (`useBlocker`).
   - General Info is real (`system_settings.factoryProfile`), with the factory bank account. Only the last 4 digits ever leave the server, via `/admin/factory-profile`, Administrator only.
-  - The logo upload says "Coming soon (file storage)".
+  - There is no logo upload until file storage is built.
   - Spec references are removed from the UI.
 - **Grade rates:**
   - Value applies by **delivery date**, so a version starting today re-values today's recorded deliveries (warned).
@@ -1482,7 +1482,7 @@ out of the admin portal; lands whenever mobile/self-service is built, Phase 3 or
 `employee_documents` wasn't built and the registration wizard's Documents step stays decorative;
 **"other" payroll deductions** — `deductions.other` is always `0`, there's no source feeding it yet
 (no equivalent of Estates' fertilizer-deduction linkage for employees); **bank payment file
-export** — the "Bank File" button on `PayrollListPage` is still a toast stub, same deferred-export
+export** — no "Bank File" button is shown on `PayrollListPage` until it is built, same deferred-export
 pattern as Collections/Estates; and EMP-14 Performance stays on mock data (the same call EST-09
 made until the Estate Owner Lifetime History slice, 2026-08-05, wired it for real — EMP-14 hasn't
 had that pass yet).
@@ -1509,9 +1509,9 @@ off it is still deferred — and by design settlements keep their snapshot rate 
 never moves.)* **available-periods
 endpoint** — the portal's period filter is a hardcoded `REPORT_PERIODS` list (the five seeded
 months) rather than a "what periods have data" call, since each report already defaults sensibly
-to its own latest month when no period is given; **export/print/schedule/share** — `ReportActionsBar`'s
-buttons stay demo toasts, same deferred-export pattern as Collections/Estates/Employees' bank-file
-buttons; **receipt upload** — RPT-04's receipt dropzone stays decorative, same deferred-storage
+to its own latest month when no period is given; **PDF/schedule/share** — `ReportActionsBar`
+shows only Export Excel and Print until they are built, same as the bank-file
+buttons; **receipt upload** — RPT-04 shows no receipt control, same deferred-storage
 pattern as Collections' photos / Estates' documents; and **quarter-range periods** — the old
 fixture's "Q2 2026" period option was dropped rather than wired, since aggregating a quarter needs
 a range parameter the backend doesn't accept yet (single `YYYY-MM` only).
@@ -1522,7 +1522,7 @@ reset delivery** — `POST /admin/users/:id/reset-password` records an audit ent
 reactivation** — suspend is one-way in the UI (a suspended account is un-suspended only by a direct
 DB update this slice); **ADM-01 non-rate config** — the Factory Setup General Info / Transport
 Rates / Beneficiary Item tabs have no backing table yet and stay demo saves (only grade rates
-persist); **audit-log export** — ADM-04's "Export CSV / PDF" button is still a demo toast; **audit
+persist); **audit-log export** — ADM-04 shows no export button until it is built; **audit
 `user_id`** — `AuditService` stamps the human-facing `user_name`/`role` always but leaves
 `user_id` null for the existing modules' `Actor` (which carries no `sub`); only the Admin module
 passes it; and **per-user permission overrides** — permissions are per-*role*, not per-user (the
@@ -1538,8 +1538,8 @@ tracks whether a `mismatch`-flagged collection record was ever resolved (the unu
 table was never modeled, same as the other orphaned tables); **route history is always exactly one
 entry** — route reassignment doesn't exist in this system at all (routes are system-assigned at
 registration, never edited), so there's nothing for EST-10's Account entries to show beyond the
-estate-level audit rows (register/update/deactivate); **full-history export** — `ReportActionsBar`
-on the Timeline tab stays a demo toast, same deferred-export pattern as every other module;
+estate-level audit rows (register/update/deactivate); **full-history export** — the Timeline tab
+shows no export or print actions until they are built;
 **factory-average window is a fixed trailing 6 months**, not user-configurable; and **ADM-01's
 General Info / Transport / Beneficiary Items tabs still have no backing table** (unchanged from
 the Administration slice — this slice didn't touch that gap).

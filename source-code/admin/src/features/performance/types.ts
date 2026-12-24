@@ -35,7 +35,6 @@ export interface TeamPerformance {
   rows: PersonMeasures[]
   /** per group: "Collection agents", or each role for other staff */
   averages: Record<string, Partial<Record<MeasureKey, number | null>>>
-  comingSoon: { key: string; label: string; reason: string }[]
 }
 
 /** One employee month by month — the Performance tab. */
@@ -47,7 +46,6 @@ export interface EmployeePerformance {
   tolerancePct: number
   measures: MeasureKey[]
   months: { month: string; label: string; measures: Partial<Record<MeasureKey, Measure>> }[]
-  comingSoon: { key: string; label: string; reason: string }[]
   notes: PerformanceNote[]
 }
 

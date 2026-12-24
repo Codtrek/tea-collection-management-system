@@ -1,12 +1,11 @@
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Download, Printer, Loader2 } from 'lucide-react'
+import { Printer, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { ErrorState } from '@/components/data/ErrorState'
-import { useToast } from '@/components/ui/Toast'
 import * as employeesService from '@/services/employees'
 import { netPay } from './calc'
 import { formatCurrency, maskAccount } from '@/lib/format'
@@ -14,7 +13,6 @@ import { formatCurrency, maskAccount } from '@/lib/format'
 export function PayslipPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { toast } = useToast()
 
   // No "get one payroll row" endpoint yet — fetch the (dev-scale) full list and find by id.
   const { data: payroll, isPending: payrollPending, isError: payrollError, refetch: refetchPayroll } = useQuery({
@@ -47,10 +45,7 @@ export function PayslipPage() {
         title="Payslip"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Payroll', to: '/employees/payroll' }, { label: row.employeeName }]}
         actions={
-          <div className="flex gap-2">
-            <Button variant="secondary" size="sm" onClick={() => toast('Payslip downloaded')}><Download className="size-4" /> Download PDF</Button>
-            <Button variant="secondary" size="sm" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
-          </div>
+          <Button variant="secondary" size="sm" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
         }
       />
 
