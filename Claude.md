@@ -1696,3 +1696,24 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
 - **Existing advances:** Approved or recovering advances are never re-checked; they only count as "the open advance" for a new request. Pending salary requests (pre-release ones too) are checked again at approval. Before-merge read-only count: `database/checks/advance-limits-pending.sql`.
 - **Settings:** `estateAdvances` is now in `WRITABLE_SETTING_KEYS`, but only `maxAmount` may change (other fields only unchanged). `getSettings` fills in the effective advance figures (`readPayrollSettings`, `readEstateAdvanceSettings`), so the page never invents defaults.
 - **Test fakes:** the employees spec `FakeRepository.find` now honours plain-equality `where`. Old tests that seeded two open advances, or approved without seeding the employee, had to change.
+
+## Estate map location (2026-12-23, `feat/estate-location`, no migration)
+
+- **One store:** `estates.lat` / `estates.lng` (numeric(9,6), nullable, in the baseline). Routes, Dispatch and the membership panel read them. `estates.location` is the town and `estates.address` the address: text only, never turned into a pin.
+- **Writes:** `POST /estates` and `PUT /estates/:id` take optional `lat` / `lng`.
+  - Both left out on an edit keeps the saved pin, so callers that don't know about pins are unaffected. Both null clears it.
+  - `estates/estate-location.ts` `requestedPin()` checks before anything is written. The 400 comes from `common/sri-lanka-location.ts` `locationRefusal()`: both or neither, inside `SRI_LANKA_BOUNDS`, and "It looks like latitude and longitude are swapped." when the swapped pair would be inside.
+  - The factory profile uses the same check (`admin-map.ts` re-exports it as `factoryLocationRefusal`).
+  - The audit entry gets `Map location: — → 6.876361, 79.902000` (or `→ cleared`), only when the pin changed.
+  - Permissions are unchanged: edit = `estateOwners` edit, register = approve.
+- **`GET /estates/map-centre`** (`estateOwners` view) returns the factory point (`DispatchSettingsService.factoryLocation()`), where the form's map opens. `EstatesModule` imports `DispatchModule` for it.
+- **Portal:**
+  - `lib/coordinates.ts` `parseCoordinates()` reads decimal ("6.8764, 79.9020") and DMS (6°52'34.9"N 79°54'07.2"E, ′″º, letters before or after) and mirrors the bounds; `factory-setup-model.ts` uses the same constant.
+  - `features/estates/EstateLocationField.tsx` (paste box, Clear, messages) lazy-loads `EstateLocationMap.tsx` (click to drop, drag to move; a refused drag snaps back).
+  - Used on the add and edit forms. The edit page's route line links to `/routes/<routeId>` (`PublicEstate.routeId`).
+- **Routes:** "No location" (`features/routes/NoLocation.tsx`) links to `/estates/<no>/edit` in a new tab for `estateOwners` edit, and is plain text otherwise.
+  - The route map queries use `staleTime: 0`, so returning to the tab refetches.
+  - The editor overlays fresh coordinates on its draft stops (`shownStops`) without touching their order.
+- **"Route 2" on `/routes/1` is not a bug:** the seed names routes "Route 2"…"Route 5", so route id 1 is "Route 2".
+- **E2E:** `admin/e2e/estate-location.spec.ts` (throwaway DB; it gives the factory a point if the seed has none and puts EST-0003's pin back after).
+  - On a low-memory machine the dev server stalls on module requests. Run against a build instead: a local `vite preview` config, not committed.

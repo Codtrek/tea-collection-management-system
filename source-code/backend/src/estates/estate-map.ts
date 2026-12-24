@@ -95,6 +95,11 @@ export interface PublicEstate {
   location: string;
   address: string;
   route: string;
+  /** the route's id, for a link to its Routes page; null when the estate is on no route */
+  routeId: number | null;
+  /** the map pin in decimal degrees; both null when there is none */
+  lat: number | null;
+  lng: number | null;
   selfDelivery: boolean;
   status: AppEstateStatus;
   ytdDeliveriesKg: number;

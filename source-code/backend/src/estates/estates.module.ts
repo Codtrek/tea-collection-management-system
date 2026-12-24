@@ -5,6 +5,7 @@ import { OwnerEmployeesService } from './owner-employees.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditLogEntity } from '../audit/audit-log.entity';
 import { AuditModule } from '../audit/audit.module';
+import { DispatchModule } from '../dispatch/dispatch.module';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
 import { FertilizerPaymentEntity } from '../fertilizer/fertilizer-payment.entity';
@@ -80,6 +81,8 @@ import { OwnerMembershipController } from './owner-membership.controller';
     UsersModule,
     AuthModule,
     AuditModule,
+    // the factory's location, where the estate form's map opens
+    DispatchModule,
   ],
   controllers: [
     EstatesController,
