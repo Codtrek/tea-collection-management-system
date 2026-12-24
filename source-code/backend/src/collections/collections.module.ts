@@ -7,6 +7,7 @@ import { DispatchModule } from '../dispatch/dispatch.module';
 import { SystemSettingEntity } from '../admin/system-setting.entity';
 import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { EstateEntity } from '../estates/estate.entity';
+import { RouteEntity } from '../estates/route.entity';
 import { SettlementEntity } from '../estates/settlement.entity';
 import { CollectionRecordEntity } from './collection-record.entity';
 import { ComplaintEntity } from './complaint.entity';
@@ -25,6 +26,8 @@ import { CollectionRequestService } from './collection-requests/collection-reque
 import { CollectionRequestEntity } from './collection-requests/tea-collection-request.entity';
 import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { CollectionRequestAssignmentEntity } from './collection-requests/tea-collection-request-assignment.entity';
+import { CollectionRequestAgentController } from './collection-requests/collection-request-agent.controller';
+import { CollectionRequestAgentService } from './collection-requests/collection-request-agent.service';
 import { TeaCollectionVerificationEntity } from './collection-requests/tea-collection-verification.entity';
 import { TeaCollectionEvidenceEntity } from './collection-requests/tea-collection-evidence.entity';
 import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collection-discrepency.entity';
@@ -35,6 +38,7 @@ import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collec
       CollectionRecordEntity,
       DeliveryGradeLineEntity,
       EstateEntity,
+      RouteEntity,
       ComplaintEntity,
       DeliveryGradeRevisionEntity,
       GradeCorrectionRequestEntity,
@@ -47,17 +51,22 @@ import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collec
       CollectionRequestAssignmentEntity,
       TeaCollectionVerificationEntity,
       TeaCollectionDiscrepancyEntity,
-      TeaCollectionEvidenceEntity
+      TeaCollectionEvidenceEntity,
     ]),
     DispatchModule,
     UsersModule,
     AuditModule,
     AuthModule,
   ],
-  controllers: [CollectionsController, CollectionRequestController],
+  controllers: [
+    CollectionsController,
+    CollectionRequestController,
+    CollectionRequestAgentController,
+  ],
   providers: [
     CollectionsService,
     CollectionRequestService,
+    CollectionRequestAgentService,
     CollectionSettingsService,
     GradingService,
     GradingNotificationService,
