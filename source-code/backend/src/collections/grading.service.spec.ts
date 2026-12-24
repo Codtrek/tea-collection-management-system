@@ -315,6 +315,24 @@ describe('grading lifecycle (OPEN → LOCKED → SETTLED)', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
+    it('the requester hears the decision; a request stored before requester ids were kept gets no inbox item', async () => {
+      const { id } = await h.grading.requestCorrection(
+        ID,
+        { lines: NEW, reason: 'Wrong split' },
+        officer,
+      );
+      expect(h.requests.rows[0].requestedByUserId).toBe(7);
+      // an old request: only the name was stored — never matched to a user by it
+      h.requests.rows[0].requestedByUserId = null;
+      await h.grading.approveCorrection(id, { note: 'ok' }, manager);
+      expect(h.requests.rows[0].status).toBe('approved');
+      expect(
+        h.notifications.rows.filter(
+          (n) => n.type === 'grade_correction_decided',
+        ),
+      ).toEqual([]);
+    });
+
     it('approval applies the correction as a NEW revision — earlier revisions are kept, not overwritten', async () => {
       const { id } = await h.grading.requestCorrection(
         ID,
@@ -323,6 +341,17 @@ describe('grading lifecycle (OPEN → LOCKED → SETTLED)', () => {
       );
       setClock(minutes(T0, 60));
       await h.grading.approveCorrection(id, { note: 'ok' }, manager);
+      expect(
+        h.notifications.rows.filter(
+          (n) => n.type === 'grade_correction_decided',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          userId: 7,
+          factoryId: 1,
+          title: `Grade correction approved — ${ID}`,
+        }),
+      ]);
 
       expect(
         record().gradeLines.find((l) => l.grade === 'super')?.weightKg,
@@ -365,6 +394,21 @@ describe('grading lifecycle (OPEN → LOCKED → SETTLED)', () => {
       );
       expect(h.requests.rows[0].status).toBe('rejected');
       expect(h.revisions.rows).toHaveLength(1);
+      // the officer who asked is told, in their portal inbox
+      expect(
+        h.notifications.rows.filter(
+          (n) => n.type === 'grade_correction_decided',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          userId: 7,
+          factoryId: 1,
+          title: `Grade correction rejected — ${ID}`,
+          body: 'Rejected by R. Jayasuriya: Sheet matches the original',
+          referenceType: 'delivery',
+          referenceKey: ID,
+        }),
+      ]);
       await expect(
         h.grading.requestCorrection(
           ID,

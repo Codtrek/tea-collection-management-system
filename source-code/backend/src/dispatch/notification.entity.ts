@@ -8,6 +8,8 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { User } from '../users/user.entity';
+import { Factory } from '../users/factory.entity';
+import type { PortalInboxType } from '../inbox/inbox-types';
 
 export type NotificationType =
   | 'cover_request'
@@ -23,7 +25,8 @@ export type NotificationType =
   | 'holiday_declared'
   | 'holiday_request'
   | 'holiday_cancelled'
-  | 'membership_decision';
+  | 'membership_decision'
+  | PortalInboxType;
 
 /** In-app notification row (the `notifications` table). Dispatch is its first writer. */
 /**
@@ -33,10 +36,14 @@ export type NotificationType =
 @Entity('notifications')
 @Check(
   'notifications_type_check',
-  `"type" IN ('delivery_confirmation', 'otp', 'complaint', 'fertilizer_approval', 'payment_update', 'collection_complete', 'no_agents', 'cover_request', 'cover_response', 'missed_checkin', 'route_reassigned', 'exception_request', 'delivery_graded', 'grade_correction', 'fertilizer_update', 'holiday_declared', 'holiday_request', 'holiday_cancelled', 'membership_decision')`,
+  `"type" IN ('delivery_confirmation', 'otp', 'complaint', 'fertilizer_approval', 'payment_update', 'collection_complete', 'no_agents', 'cover_request', 'cover_response', 'missed_checkin', 'route_reassigned', 'exception_request', 'delivery_graded', 'grade_correction', 'fertilizer_update', 'holiday_declared', 'holiday_request', 'holiday_cancelled', 'membership_decision', 'advance_decided', 'advance_reschedule_decided', 'estate_advance_reschedule_decided', 'pay_change_decided', 'holiday_request_decided', 'holiday_changed', 'payroll_processed', 'settlement_processed', 'grade_correction_decided')`,
 )
 @Index('idx_notifications_is_read', ['isRead'])
 @Index('idx_notifications_user', ['userId'])
+/** The portal inbox list: one user's rows in their factory, newest first. */
+@Index('idx_notifications_inbox', ['userId', 'factoryId', 'createdAt'], {
+  where: `"factory_id" IS NOT NULL`,
+})
 @Index('uq_notifications_dedupe', ['dedupeKey'], {
   unique: true,
   where: `"dedupe_key" IS NOT NULL`,
@@ -72,6 +79,33 @@ export class NotificationEntity {
     nullable: true,
   })
   referenceType: string | null;
+
+  /**
+   * The portal inbox's rows only: the recipient's factory when it was written. The inbox reads
+   * `user_id = me AND factory_id = my factory`. NULL for the agent app's and owner app's rows.
+   */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'notifications_factory_id_fkey',
+    onDelete: 'CASCADE',
+  })
+  factoryId: number | null;
+
+  /** Portal inbox: when the recipient opened it (or marked all read). */
+  @Column({ name: 'read_at', type: 'timestamptz', nullable: true })
+  readAt: Date | null;
+
+  /**
+   * Portal inbox: the id of what it points at, as text (salary advance ids are strings, a
+   * payroll run is a month). With `reference_type` the portal turns it into a link.
+   */
+  @Column({
+    name: 'reference_key',
+    type: 'varchar',
+    length: 50,
+    nullable: true,
+  })
+  referenceKey: string | null;
 
   /** Optional idempotency key (UNIQUE when set): a retried send can never store a second row. */
   @Column({ name: 'dedupe_key', type: 'varchar', length: 80, nullable: true })

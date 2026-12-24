@@ -6,8 +6,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { toRequester } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { labelToKey } from '../reports/reports-map';
@@ -224,9 +225,10 @@ export class PayAdjustmentService {
       'approve pay changes',
       'payRates',
     );
-    // One transaction: the re-check, pay history, the status and the audit entry are written
-    // together or not at all. The row lock makes a second decision on the same change (another
-    // approval, or a rejection) wait for this one, then find it is no longer pending.
+    // One transaction: the re-check, pay history, the status and the preparer's inbox item are
+    // written together or not at all. The audit entry is best-effort (its own savepoint): if it
+    // fails, the decision still commits (#160). The row lock makes a second decision on the same
+    // change (another approval, or a rejection) wait for this one, then find it is no longer pending.
     const changed = await this.adjustments.manager.transaction(async (m) => {
       const repo = m.getRepository(PayAdjustmentEntity);
       // FOR UPDATE can't lock through the lines join, so lock the row first, then load it
@@ -254,7 +256,12 @@ export class PayAdjustmentService {
           decidedAt: now,
           decisionReason: reason.trim(),
         });
-        await repo.save(adj);
+        await this.saveDecision(
+          m,
+          adj,
+          actor,
+          `Rejected by ${actor.name}: ${reason.trim()}`,
+        );
         await this.audit.record(
           actor,
           {
@@ -297,7 +304,12 @@ export class PayAdjustmentService {
         decisionReason: reason?.trim() || null,
         totalMonthlyChange: String(p.totalMonthlyChange),
       });
-      await repo.save(adj);
+      await this.saveDecision(
+        m,
+        adj,
+        actor,
+        `Approved by ${actor.name}: ${describeChange(this.spec(adj))} from ${adj.effectiveDate}.`,
+      );
       await this.audit.record(
         actor,
         {
@@ -319,6 +331,26 @@ export class PayAdjustmentService {
   }
 
   /* ── helpers ── */
+
+  /**
+   * The decision and the preparer's inbox item, written in `decide()`'s locked transaction: they
+   * commit together with the pay history, or not at all.
+   */
+  private async saveDecision(
+    m: EntityManager,
+    adj: PayAdjustmentEntity,
+    actor: Actor,
+    body: string,
+  ): Promise<void> {
+    await m.getRepository(PayAdjustmentEntity).save(adj);
+    await toRequester(m, actor, adj.requestedByUserId, {
+      type: 'pay_change_decided',
+      title: `Pay change #${adj.id} ${adj.status}`,
+      body,
+      refType: 'pay_change',
+      refKey: String(adj.id),
+    });
+  }
 
   /**
    * Writes the approved change to pay history. A role-wide change moves the ROLE rate for everyone

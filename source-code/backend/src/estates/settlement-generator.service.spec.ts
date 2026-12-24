@@ -8,6 +8,7 @@ import { CollectionRecordEntity } from '../collections/collection-record.entity'
 import type { DeliveryGradeLineEntity } from '../collections/delivery-grade-line.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
 import { FakeManager, FakeRepo } from '../collections/testing/fake-repo';
+import { inboxWorld } from '../inbox/testing/inbox-fakes';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
 import { FertilizerChargeEntity } from '../fertilizer/fertilizer-charge.entity';
 import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
@@ -122,6 +123,24 @@ function build() {
     recoveries: repo<EstateAdvanceRecoveryEntity>(EstateAdvanceRecoveryEntity),
     rates: repo<GradeRateEntity>(GradeRateEntity, null),
   };
+  // portal staff: estateOwners is edit for Officers and Administrators; one officer elsewhere
+  const world = inboxWorld({
+    people: [
+      { id: 41, role: 'factory_officer', factoryId: 1 },
+      { id: 42, role: 'factory_admin', factoryId: 1 },
+      { id: 43, role: 'factory_manager', factoryId: 1 },
+      { id: 44, role: 'factory_officer', factoryId: 2 },
+      { id: 45, role: 'factory_officer', factoryId: 1, status: 'suspended' },
+    ],
+    grants: [
+      { role: 'Administrator', module: 'estateOwners', level: 'approve' },
+      { role: 'Officer', module: 'estateOwners', level: 'edit' },
+      { role: 'Manager', module: 'estateOwners', level: 'view' },
+    ],
+  });
+  for (const [entity, fake] of world.entries) {
+    em.register(entity, fake as unknown as FakeRepo<object>);
+  }
   let versions: TransportVersion[] = [TEST_TRANSPORT];
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const transport = {
@@ -243,6 +262,7 @@ function build() {
   return {
     service,
     r,
+    world,
     audit,
     setVersions: (v: TransportVersion[]) => (versions = v),
   };
@@ -396,12 +416,34 @@ describe('SettlementGeneratorService — process', () => {
     ).toBeNull();
   });
 
+  it('a processed run reaches the other estateOwners: edit holders in the factory, in the same transaction', async () => {
+    const { service, world } = build();
+    await service.prepare(officer, '2026-07', NOW);
+    const run = await service.run('2026-07', NOW);
+    await service.process(
+      { ...officer, sub: 41, factoryId: 1 },
+      '2026-07',
+      run.totals.net,
+      NOW,
+    );
+    // not the officer who ran it (41), not the Manager (view), not factory 2, not a suspended user
+    expect(
+      world.notifications.rows.map((n) => [n.userId, n.factoryId, n.type]),
+    ).toEqual([[42, 1, 'settlement_processed']]);
+    expect(world.notifications.rows[0]).toMatchObject({
+      title: 'Settlements processed — July 2026',
+      referenceType: 'settlement_month',
+      referenceKey: '2026-07',
+    });
+  });
+
   it('refuses when the figures moved since the officer reviewed them', async () => {
-    const { service, r } = build();
+    const { service, r, world } = build();
     await service.prepare(officer, '2026-07', NOW);
     await expect(service.process(officer, '2026-07', 1, NOW)).rejects.toThrow(
       /figures changed/,
     );
+    expect(world.notifications.rows).toEqual([]);
     expect(r.settlements.rows.every((s) => s.status !== 'processed')).toBe(
       true,
     );
