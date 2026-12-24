@@ -31,13 +31,18 @@ const ROLE_BADGE: Record<AdminPortalRole, { label: string; tone: 'assigned' | 'a
   PLATFORM_ADMIN: { label: 'Platform Admin', tone: 'approved' },
 }
 
+function loadErrorMessage(error: unknown): string {
+  return error instanceof AdminApiError ? error.message : 'Could not load Platform Admin accounts.'
+}
+
 export default function PlatformAdminsPage() {
   const { adminUser } = useAdminAuth()
   const { toast } = useToast()
   const isSuperAdmin = adminUser?.role === 'SUPER_ADMIN'
 
   const [platformAdmins, setPlatformAdmins] = useState<PlatformAdmin[]>([])
-  const [loading, setLoading] = useState(true)
+  // only a Super Admin loads the list (the first load is the effect below)
+  const [loading, setLoading] = useState(isSuperAdmin)
   const [loadError, setLoadError] = useState<string>()
   const [tab, setTab] = useState<Tab>('all')
   const [query, setQuery] = useState('')
@@ -59,19 +64,31 @@ export default function PlatformAdminsPage() {
     try {
       setPlatformAdmins(await listPlatformAdmins())
     } catch (error) {
-      setLoadError(
-        error instanceof AdminApiError
-          ? error.message
-          : 'Could not load Platform Admin accounts.',
-      )
+      setLoadError(loadErrorMessage(error))
     } finally {
       setLoading(false)
     }
   }, [isSuperAdmin])
 
+  // first load: state is set only when the request settles (never synchronously in the effect),
+  // and a response that arrives after leaving the page is ignored
   useEffect(() => {
-    void refresh()
-  }, [refresh])
+    if (!isSuperAdmin) return
+    let active = true
+    listPlatformAdmins()
+      .then((rows) => {
+        if (active) setPlatformAdmins(rows)
+      })
+      .catch((error: unknown) => {
+        if (active) setLoadError(loadErrorMessage(error))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [isSuperAdmin])
 
   const closeActionDialog = useCallback(() => setActionTarget(null), [])
 
