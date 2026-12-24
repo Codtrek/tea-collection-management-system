@@ -1771,5 +1771,6 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
 - **Cross-factory sweep:** `test/cross-factory.e2e-spec.ts`, run with `npm run test:e2e -- cross-factory` and an explicit local `DATABASE_URL`.
   - It signs in as B and calls every `SCOPE_ENFORCED` route with A's ids, which come from `test/cross-factory.fixtures.ts` (one lookup per kind of id).
   - It expects 400/403/404 or an empty answer, no A names or ids in lists, and A's rows unchanged.
+  - Routes added after F0 whose area isn't switched on yet get explicit cases in the last block, so they are checked from day one. Today that's the agent collection-request routes (#182) and the portal inbox (#159). The test adds one open collection request and one inbox item for A, tagged so a rerun reuses them, because the seeds have neither.
   - CI: `.github/workflows/cross-factory.yml`, job "Cross-factory isolation". PostgreSQL 18 runs on the runner itself, because `local-db-guard` refuses a container's address.
   - `test/jest-e2e.json` lets ts-jest load `@nestjs/schedule`, which is ESM only.

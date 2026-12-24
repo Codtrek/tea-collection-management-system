@@ -122,6 +122,13 @@ export const LOOKUPS = {
     sql: `SELECT id::text AS id FROM fertilizer_item_prices ORDER BY id LIMIT 1`,
     shared: true,
   },
+  collectionRequest: {
+    sql: `SELECT id::text AS id FROM tea_collection_requests WHERE factory_id = $1 ORDER BY id LIMIT 1`,
+  },
+  notification: {
+    sql: `SELECT id::text AS id FROM notifications
+          WHERE factory_id = $1 AND user_id IN (${staff}) ORDER BY id LIMIT 1`,
+  },
   expenseCategory: {
     sql: `SELECT id::text AS id FROM expense_categories ORDER BY id LIMIT 1`,
     shared: true,
@@ -176,6 +183,11 @@ export const PARAM_RULES: ParamRule[] = [
     path: /^\/dispatch\/me\/fertilizer\/:deliveryId/,
     param: 'deliveryId',
     lookup: 'fertilizerDelivery',
+  },
+  {
+    path: /^\/dispatch\/me\/collection-requests\/:id/,
+    param: 'id',
+    lookup: 'collectionRequest',
   },
   { path: /^\/dispatch\/routes\/:id/, param: 'id', lookup: 'route' },
   {
@@ -241,6 +253,7 @@ export const PARAM_RULES: ParamRule[] = [
     lookup: 'expenseCategory',
   },
   { path: /^\/reports\/expenses\/:id$/, param: 'id', lookup: 'expense' },
+  { path: /^\/notifications\/:id\/read$/, param: 'id', lookup: 'notification' },
 ];
 
 /** The rule for one param of one route template, or undefined. */

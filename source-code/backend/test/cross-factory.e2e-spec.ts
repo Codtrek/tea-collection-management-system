@@ -21,6 +21,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { SCOPE_ENFORCED } from '../src/auth/factory-scope';
+import { PORTAL_INBOX_TYPES } from '../src/inbox/inbox-types';
 import { readDevPassword } from '../src/demo/dev-password';
 import {
   SECOND_FACTORY_NAME,
@@ -35,6 +36,9 @@ import { loadRoutes, type RouteInfo } from './route-walk';
 
 jest.setTimeout(120_000);
 
+/** Marks the two rows this test adds for factory A, so a rerun finds them again. */
+const SWEEP_TAG = 'cross-factory sweep (test row)';
+
 /** Tables the switched-on areas own; A's rows in them must not change. */
 const GUARDED_TABLES = [
   'routes',
@@ -43,7 +47,16 @@ const GUARDED_TABLES = [
   'estates',
   'estate_factory_memberships',
   'collection_agents',
+  // the routes added by #182 and #159 (their areas aren't switched on yet; see the last block)
+  'tea_collection_requests',
+  'tea_collection_request_assignments',
 ];
+
+/** Rows hashed with a filter: B's own inbox may change (read-all), A's rows may not. */
+const GUARDED_QUERIES: Record<string, string> = {
+  "notifications (all but factory B's)": `SELECT n FROM notifications n
+     WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
+};
 
 /** No request in this test is throttled (it makes a few hundred in seconds). */
 const noLimit: ThrottlerStorage = {
@@ -69,6 +82,9 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
   let tokens: Record<'factory' | 'agent', string>;
   let markersA: string[];
   let before: Record<string, string>;
+  /** A's open collection request and an unread inbox item of one of A's staff (see beforeAll). */
+  let requestA: number;
+  let notificationA: number;
 
   const tableHashes = async (): Promise<Record<string, string>> => {
     const out: Record<string, string> = {};
@@ -78,7 +94,58 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       );
       out[t] = r.rows[0].h ?? 'empty';
     }
+    for (const [label, sql] of Object.entries(GUARDED_QUERIES)) {
+      const r = await db.query<{ h: string | null }>(
+        `SELECT md5(string_agg(q.n::text, '|' ORDER BY q.n::text)) AS h FROM (${sql}) q`,
+        [SECOND_FACTORY_NAME],
+      );
+      out[label] = r.rows[0].h ?? 'empty';
+    }
     return out;
+  };
+
+  /**
+   * The seed gives factory A no collection request and no inbox item, so the test adds one of
+   * each (once; reruns reuse them). Local throwaway database only: the guards above ran first.
+   */
+  const ensureRowsOfA = async () => {
+    const existing = await db.query<{ id: number }>(
+      `SELECT id FROM tea_collection_requests WHERE factory_id = $1 AND notes = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (existing.rows[0]) {
+      requestA = existing.rows[0].id;
+    } else {
+      const r = await db.query<{ id: number }>(
+        `INSERT INTO tea_collection_requests
+           (estate_id, requested_by_user_id, factory_id, status, tea_weight_kg, notes)
+         SELECT m.estate_id, fe.user_id, $1, 'open', 12.5, $2
+           FROM estate_factory_memberships m
+           JOIN factory_employees fe ON fe.factory_id = $1
+          WHERE m.factory_id = $1 AND m.status = 'approved'
+          ORDER BY m.estate_id, fe.user_id LIMIT 1
+         RETURNING id`,
+        [factoryA, SWEEP_TAG],
+      );
+      requestA = r.rows[0].id;
+    }
+    const n = await db.query<{ id: number }>(
+      `SELECT id FROM notifications WHERE factory_id = $1 AND title = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (n.rows[0]) {
+      notificationA = n.rows[0].id;
+    } else {
+      const r = await db.query<{ id: number }>(
+        `INSERT INTO notifications (user_id, type, title, body, is_read, factory_id)
+         SELECT fe.user_id, 'advance_decided', $2, 'cross-factory sweep', false, $1
+           FROM factory_employees fe WHERE fe.factory_id = $1
+          ORDER BY fe.user_id LIMIT 1
+         RETURNING id`,
+        [factoryA, SWEEP_TAG],
+      );
+      notificationA = r.rows[0].id;
+    }
   };
 
   beforeAll(async () => {
@@ -136,6 +203,7 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       agent: (agent.body as { accessToken: string }).accessToken,
     };
 
+    await ensureRowsOfA();
     before = await tableHashes();
   });
 
@@ -227,6 +295,105 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     const res = await call(r, r.path);
     expect(res.status).toBeLessThan(500);
     expect(leaked(res.body)).toEqual([]);
+  });
+
+  /** Every `id` value anywhere in an answer. */
+  const idsIn = (body: unknown): unknown[] => {
+    const out: unknown[] = [];
+    const walk = (v: unknown) => {
+      if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object') {
+        for (const [k, x] of Object.entries(v)) {
+          if (k === 'id' || k === 'requestId') out.push(x);
+          walk(x);
+        }
+      }
+    };
+    walk(body);
+    return out;
+  };
+
+  const as = (kind: 'factory' | 'agent', method: 'get' | 'post', url: string) =>
+    request(app.getHttpServer())
+      [method](url)
+      .set('Authorization', `Bearer ${tokens[kind]}`)
+      .send(method === 'get' ? undefined : {});
+
+  /** Routes from #182 (agent collection requests) and #159 (portal inbox). Their areas
+   *  (dispatch, insight) aren't switched on yet, so they're checked here one by one. */
+  describe('routes added by #182 and #159', () => {
+    it('GET /dispatch/me/collection-requests lists nothing of factory A', async () => {
+      const res = await as('agent', 'get', '/dispatch/me/collection-requests');
+      expect(res.status).toBeLessThan(500);
+      expect(idsIn(res.body)).not.toContain(requestA);
+      expect(leaked(res.body)).toEqual([]);
+    });
+
+    it.each(['accept', 'reject'])(
+      "POST /dispatch/me/collection-requests/:id/%s with factory A's request is refused",
+      async (action) => {
+        const res = await as(
+          'agent',
+          'post',
+          `/dispatch/me/collection-requests/${requestA}/${action}`,
+        );
+        expect({
+          status: res.status,
+          refused: refused(res.status, res.body),
+        }).toMatchObject({
+          refused: true,
+        });
+      },
+    );
+
+    it('GET /notifications lists nothing of factory A', async () => {
+      const res = await as('factory', 'get', '/notifications');
+      expect(res.status).toBe(200);
+      expect(idsIn(res.body)).not.toContain(notificationA);
+    });
+
+    it("GET /notifications/unread-count counts only factory B's own items", async () => {
+      const res = await as('factory', 'get', '/notifications/unread-count');
+      expect(res.status).toBe(200);
+      const mine = await db.query<{ n: string }>(
+        `SELECT count(*) AS n FROM notifications n
+           JOIN users u ON u.id = n.user_id
+          WHERE u.phone = $1 AND n.factory_id = (SELECT id FROM factories WHERE name = $2)
+            AND n.type = ANY($3) AND n.is_read IS NOT TRUE`,
+        [
+          SECOND_FACTORY_USERS.admin.phone,
+          SECOND_FACTORY_NAME,
+          [...PORTAL_INBOX_TYPES],
+        ],
+      );
+      expect((res.body as { unread: number }).unread).toBe(
+        Number(mine.rows[0].n),
+      );
+    });
+
+    it("POST /notifications/:id/read with factory A's item is refused", async () => {
+      const res = await as(
+        'factory',
+        'post',
+        `/notifications/${notificationA}/read`,
+      );
+      expect({
+        status: res.status,
+        refused: refused(res.status, res.body),
+      }).toMatchObject({
+        refused: true,
+      });
+    });
+
+    it("POST /notifications/read-all leaves factory A's item unread", async () => {
+      const res = await as('factory', 'post', '/notifications/read-all');
+      expect(res.status).toBeLessThan(300);
+      const a = await db.query<{ is_read: boolean | null }>(
+        `SELECT is_read FROM notifications WHERE id = $1`,
+        [notificationA],
+      );
+      expect(a.rows[0].is_read).not.toBe(true);
+    });
   });
 
   it("leaves factory A's rows unchanged", async () => {
