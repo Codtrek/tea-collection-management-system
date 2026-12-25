@@ -1713,6 +1713,15 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
 - **Removed (after #155 merged):** the System Settings "Notifications" switches and "Default delivery channel" (keys `notifications` / `defaultChannel` retired like `sessionTimeout`: rows kept, hidden from `GET /admin/settings`, refused on `PUT`), and the Profile page's "Notification Preferences" toggles plus the now-unused `admin/src/data/notifications.ts`.
 - **Pay changes:** after #160 the decision, pay history and the preparer's inbox item are written in `decide()`'s one locked transaction (`saveDecision(m, …)`), together or not at all; the spec "an approval whose inbox write fails leaves no decision, no pay history and no inbox item" proves it. The audit row is best-effort, as on dev: `AuditService.record` writes it under its own savepoint and swallows a failure, so a failed audit write never blocks or rolls back the decision.
 
+## Profile made real (2026-12-24, `feat/profile-real`, no migration; `docs/specs/Users-Roles-Addendum.md` §6)
+
+- **One password rule** for portal users choosing a password (Profile and the first-sign-in change): `auth/password-rule.ts` (`PASSWORD_RULE_TEXT`, `passwordRuleError`): 8–72 characters (bytes), a letter and a number, and not the current password. The portal copy `admin/src/lib/password-rule.ts` is only for the hint and an early check. Agent and platform passwords keep their own rules.
+- **`AuthService.changePortalPassword(userId, { currentPassword, newPassword, confirmPassword }, sid)`** is the only portal change path. It checks the current password with `verifyPassword` (the sign-in lockout gate; optional `wrongMessage`) and rethrows its 401 as 400: the portal's `apiFetch` signs out on any 401.
+- **`GET /auth/me`** adds `email` (users) and `nic` (factory_employees) for staff, built in `me()` only. **`PATCH /auth/me`** saves the own email only (`updateOwnEmail`; user from the token; 403 without a staff record or during a temporary password). Email helpers are shared: `users/user-email.ts` (`cleanEmail`, `assertEmailFree`, `EMAIL_TAKEN`), also used by `SystemUsersService`.
+- **Removed:** `AvatarUploader`, `user.avatarUrl` and `updateAvatar` (the photo lived only in localStorage; old `harboost.avatar.*` keys are deleted on load), the hard-coded contact number, and the `DEFAULT_PERMISSIONS` fallback on Profile.
+- **#181:** the new `PATCH /auth/me` is covered by `AuthController`'s class-level `@Scope('self')` there; re-run `factory-scope.coverage.spec` when dev is next merged in.
+- **E2E:** `admin/e2e/profile.spec.ts` changes the seeded Officer's password (and puts it back) and locks the Manager (an Administrator unlocks them): throwaway, migrated DB only. Filter by path (`e2e/profile.spec.ts`): a bare `profile` also matches a checkout folder named like it.
+
 ## Estate map location (2026-12-23, `feat/estate-location`, no migration)
 
 - **One store:** `estates.lat` / `estates.lng` (numeric(9,6), nullable, in the baseline). Routes, Dispatch and the membership panel read them. `estates.location` is the town and `estates.address` the address: text only, never turned into a pin.

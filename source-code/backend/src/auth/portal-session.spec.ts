@@ -316,8 +316,11 @@ describe('AuthService — portal sessions and temporary-password expiry', () => 
     const elsewhere = await sessions.start(1);
     const res = await svc.changePortalPassword(
       1,
-      'Right-pass-1',
-      'New-pass-22',
+      {
+        currentPassword: 'Right-pass-1',
+        newPassword: 'New-pass-22',
+        confirmPassword: 'New-pass-22',
+      },
       here,
     );
     expect(claims(res.accessToken).sid).toBe(here);

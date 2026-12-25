@@ -11,6 +11,7 @@ import { type DbRole, User } from './user.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { EstateManager } from './estate-manager.entity';
+import { EMAIL_TAKEN } from './user-email';
 
 export interface UserProfile {
   name: string;
@@ -225,6 +226,44 @@ export class UsersService {
       where: { user_id: userId },
     });
     return employee?.nic ?? null;
+  }
+
+  /**
+   * Profile's contact details for a factory-side user: the login's email and the HR record's NIC.
+   * Null when the user has no factory staff record (estate roles, platform admins).
+   */
+  async getStaffContact(
+    userId: number,
+  ): Promise<{ email: string | null; nic: string | null } | null> {
+    const [user, employee] = await Promise.all([
+      this.usersRepository.findOne({ where: { id: userId } }),
+      this.factoryEmployeesRepository.findOne({ where: { user_id: userId } }),
+    ]);
+    if (!user || !employee) return null;
+    return { email: user.email ?? null, nic: employee.nic ?? null };
+  }
+
+  /**
+   * Saves a user's own contact email (Profile). The caller has cleaned it and checked it is free;
+   * a race with another save still ends in the same neutral 409 (`users_email_lower_key`).
+   */
+  async setOwnEmail(userId: number, email: string | null): Promise<void> {
+    try {
+      await this.usersRepository.update({ id: userId }, { email });
+    } catch (err) {
+      if (
+        err instanceof QueryFailedError &&
+        (err.driverError as { code?: string } | undefined)?.code === '23505'
+      ) {
+        throw new ConflictException(EMAIL_TAKEN);
+      }
+      throw err;
+    }
+  }
+
+  /** Every login row, for the email uniqueness check (`assertEmailFree`). */
+  allUsers(): Promise<User[]> {
+    return this.usersRepository.find();
   }
 
   async getProfile(userId: number): Promise<UserProfile | null> {
