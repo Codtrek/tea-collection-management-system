@@ -238,11 +238,16 @@ All three are in `system_settings.security`, edited on System Settings → Sessi
 
 ## 6. Passwords
 
-- `POST /auth/change-password` (portal): current password + new (8–72 characters, different from the current one).
+- `POST /auth/change-password` (portal): current password, new password and the new one again (`PortalChangePasswordDto`). Used by Profile and by the first sign-in after a temporary password. The server checks, in this order:
+  1. the two new passwords match;
+  2. **the password rule** (2026-12-24, `feat/profile-real`): 8 to 72 characters (bcrypt's byte limit), at least one letter and one number. One helper, `auth/password-rule.ts`; the portal shows the same text under the field (`admin/src/lib/password-rule.ts`). Existing passwords keep working until they are changed;
+  3. different from the current password;
+  4. the current password, through the sign-in lockout gate (§7): a wrong one counts towards the same 5-in-a-row lock, a locked login gets "Try again in N minutes", a right one resets the count. Answered as 400, never 401, so the portal doesn't sign the user out over a typo.
   - Bumps `token_version`, so every other session ends (their `portal_sessions` rows are ended as `password_changed`).
   - Returns a fresh token for this session, which keeps its `sid`.
-- **No configurable password policy yet.** The dead "Password policy" control was removed from System Settings on 2026-12-22; a real policy is a later item.
-  - Audited.
+  - Audited ("Changed own password"). No password or hash is ever logged, audited or returned.
+- **No configurable password policy.** The dead "Password policy" control was removed from System Settings on 2026-12-22; the fixed rule above is used instead.
+- **Profile** (`/profile`): name, phone, NIC, role and factory come from `GET /auth/me` and are read-only ("Ask an administrator to change these"). The contact email is the one field a user edits: `PATCH /auth/me` (user = token subject; add, change or clear; checked, unique case-insensitively with a neutral "Another account already uses this email.", audited "Updated own email" with before/after; refused during a temporary password and for logins without a factory staff record). Email isn't used to sign in or to reset a password, so it doesn't ask for the current password. The browser-only photo upload was removed. Platform admins can't sign in to the portal, so they never reach this page; they change passwords in the platform app.
 - The login and `/auth/me` responses carry `user.mustChangePassword`. The portal routes to `/change-password` (outside the shell) while it is set.
 
 ## 7. Lockout
