@@ -34,7 +34,7 @@ export function Header() {
           panelClassName="w-64"
           trigger={(open) => (
             <span className="flex items-center gap-2 rounded-[var(--radius-sm)] p-1.5 pr-2 hover:bg-surface-hover">
-              <Avatar src={user.avatarUrl} name={user.name} size="sm" />
+              <Avatar name={user.name} size="sm" />
               <span className="hidden text-left sm:block">
                 <span className="block text-[13px] font-medium leading-tight text-text">{user.name}</span>
                 <span className="block text-xs leading-tight text-text-muted">{user.role}</span>

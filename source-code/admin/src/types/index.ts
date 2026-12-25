@@ -39,8 +39,6 @@ export interface User {
   /** users.phone — the DB's login identifier (rural mobile users, not email). */
   phone: string
   factory: string
-  /** Data URL (mock) or Cloudinary URL (real backend); absent = initials fallback. */
-  avatarUrl?: string
   /**
    * Server-driven permission map for this user's role (from `role_permissions`,
    * ADM-02). `can()`/`level()` read this first, falling back to the client-side
@@ -51,6 +49,10 @@ export interface User {
   mustChangePassword?: boolean
   /** the live idle limit (System Settings → Session & security); the portal warns 2 minutes before */
   idleMinutes?: number
+  /** GET /auth/me only (Profile): the login's contact email, or null */
+  email?: string | null
+  /** GET /auth/me only (Profile): the HR record's NIC, or null */
+  nic?: string | null
 }
 
 export type NotificationTone = 'success' | 'warning' | 'danger' | 'info'

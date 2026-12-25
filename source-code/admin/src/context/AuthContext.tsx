@@ -26,7 +26,6 @@ interface AuthContextValue {
   /** Adopt a fresh session (e.g. after a password change returns a new token). */
   setSession: (token: string, user: User) => void
   /** Set or clear (null) the current user's profile picture. Mock: persists a data URL to localStorage. */
-  updateAvatar: (dataUrl: string | null) => void
   /** Permission check — reads the data-driven matrix, never hardcodes a role. */
   can: (module: ModuleKey, level?: PermissionLevel) => boolean
   level: (module: ModuleKey) => PermissionLevel
@@ -56,18 +55,18 @@ async function meWithRetry(onBusy: (until: Date | null) => void, cancelled: () =
   }
 }
 
-// Avatars aren't stored by the backend yet; bridge via localStorage keyed by user id
-// until the profile endpoint lands and this becomes a Cloudinary URL from the API.
-const avatarKey = (userId: string) => `harboost.avatar.${userId}`
+// The old Profile photo lived only in this browser (never on the server). It was removed;
+// a copy left in localStorage is deleted the next time the user's session loads.
+const oldPhotoKey = (userId: string) => `harboost.avatar.${userId}`
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(() => !!getToken())
   const [busyUntil, setBusyUntil] = useState<Date | null>(null)
 
-  const withAvatar = useCallback((u: User): User => {
-    const avatarUrl = localStorage.getItem(avatarKey(u.id)) ?? undefined
-    return { ...u, avatarUrl }
+  const fromServer = useCallback((u: User): User => {
+    localStorage.removeItem(oldPhotoKey(u.id))
+    return u
   }, [])
 
   useEffect(() => {
@@ -80,7 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       () => cancelled,
     )
       .then((u) => {
-        if (!cancelled) setUser(withAvatar(u))
+        if (!cancelled) setUser(fromServer(u))
       })
       .catch((err: unknown) => {
         // only a refused session clears the token; a server that's down keeps it for the next try
@@ -92,7 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [withAvatar])
+  }, [fromServer])
 
   /** Forget the session in this tab only. */
   const forget = useCallback(() => {
@@ -182,7 +181,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       last = now
       authService
         .me()
-        .then((u) => setUser((prev) => (prev ? { ...withAvatar(u) } : prev)))
+        .then((u) => setUser((prev) => (prev ? { ...fromServer(u) } : prev)))
         .catch(() => undefined)
     }
     const onFocus = () => refresh(false)
@@ -197,7 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('focus', onFocus)
       setForbiddenHandler(() => undefined)
     }
-  }, [withAvatar])
+  }, [fromServer])
 
   const login = useCallback(
     async (phone: string, password: string) => {
@@ -205,29 +204,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setToken(accessToken)
       // the server counts sign-in as activity; the idle clock starts now
       writeLastActivity(Date.now())
-      const next = withAvatar({ ...loggedInUser, mustChangePassword: loggedInUser.mustChangePassword ?? mustChangePassword })
+      const next = fromServer({ ...loggedInUser, mustChangePassword: loggedInUser.mustChangePassword ?? mustChangePassword })
       setUser(next)
       return next
     },
-    [withAvatar],
+    [fromServer],
   )
 
   const setSession = useCallback(
     (token: string, u: User) => {
       setToken(token)
-      setUser(withAvatar(u))
+      setUser(fromServer(u))
     },
-    [withAvatar],
+    [fromServer],
   )
-
-  const updateAvatar = useCallback((dataUrl: string | null) => {
-    setUser((prev) => {
-      if (!prev) return prev
-      if (dataUrl) localStorage.setItem(avatarKey(prev.id), dataUrl)
-      else localStorage.removeItem(avatarKey(prev.id))
-      return { ...prev, avatarUrl: dataUrl ?? undefined }
-    })
-  }, [])
 
   const level = useCallback(
     (module: ModuleKey): PermissionLevel => {
@@ -245,8 +235,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const value = useMemo(
-    () => ({ user, loading, busyUntil, login, logout, setSession, updateAvatar, can, level }),
-    [user, loading, busyUntil, login, logout, setSession, updateAvatar, can, level],
+    () => ({ user, loading, busyUntil, login, logout, setSession, can, level }),
+    [user, loading, busyUntil, login, logout, setSession, can, level],
   )
   return (
     <AuthContext.Provider value={value}>
