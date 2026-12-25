@@ -197,4 +197,70 @@ describe('AuditService', () => {
       ),
     ).resolves.toBeUndefined();
   });
+
+  describe('recordOrThrow (money decisions: fail-closed)', () => {
+    const managerOver = (repo: object) => {
+      const manager = {
+        transaction: (run: (m: unknown) => Promise<unknown>) => run(manager),
+        getRepository: () => repo,
+      };
+      return manager;
+    };
+
+    it('writes the entry through the given transaction', async () => {
+      const base = new FakeRepository<AuditLogEntity>();
+      const tx = new FakeRepository<AuditLogEntity>();
+      const service = new AuditService(
+        base as unknown as Repository<AuditLogEntity>,
+      );
+
+      await service.recordOrThrow(
+        actor,
+        { action: 'Approved salary advance', module: 'Employee' },
+        managerOver(tx) as never,
+      );
+
+      expect(await tx.count()).toBe(1);
+      expect(await base.count()).toBe(0);
+    });
+
+    it('a failed write throws, so the decision is cancelled', async () => {
+      const failing = {
+        count: () => Promise.resolve(0),
+        insert: () => Promise.reject(new Error('audit table locked')),
+      };
+      const service = new AuditService(
+        new FakeRepository<AuditLogEntity>() as unknown as Repository<AuditLogEntity>,
+      );
+
+      await expect(
+        service.recordOrThrow(
+          actor,
+          { action: 'Approved salary advance', module: 'Employee' },
+          managerOver(failing) as never,
+        ),
+      ).rejects.toThrow('audit table locked');
+    });
+
+    it('still retries an id collision before giving up', async () => {
+      const tx = new FakeRepository<AuditLogEntity>();
+      const service = new AuditService(
+        new FakeRepository<AuditLogEntity>() as unknown as Repository<AuditLogEntity>,
+      );
+      // AUD-0001 is taken by a row the count doesn't see (e.g. a concurrent write)
+      await tx.save({ id: 'AUD-0001' } as AuditLogEntity);
+      const counting = {
+        count: () => Promise.resolve(0),
+        insert: (r: AuditLogEntity) => tx.insert(r),
+      };
+
+      await service.recordOrThrow(
+        actor,
+        { action: 'Processed payroll run', module: 'Employee' },
+        managerOver(counting) as never,
+      );
+
+      expect(await tx.count()).toBe(2);
+    });
+  });
 });

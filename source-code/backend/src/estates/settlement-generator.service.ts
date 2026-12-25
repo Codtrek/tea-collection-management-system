@@ -10,6 +10,7 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
 import type { TransportStatus } from '../admin/transport-rules';
 import { round2 } from '../advances/installments';
 import { AuditService } from '../audit/audit.service';
+import { lockPeople } from '../common/money-locks';
 import { toHolders } from '../inbox/portal-inbox';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
@@ -290,58 +291,108 @@ export class SettlementGeneratorService {
     now = new Date(),
   ): Promise<{ processed: string[]; totals: RunTotals }> {
     this.checkMonth(month);
-    const result = await this.settlementRepo.manager.transaction(async (em) => {
-      const f = await this.facts(month, now, em);
-      const run = this.buildRun(f);
-      const ready = run.rows.filter((r) => r.ready && r.settlementId);
-      if (ready.length === 0) {
-        throw new ConflictException(
-          run.rows.some((r) => r.settlementId)
-            ? `No settlement for ${keyToLabel(month)} is ready to process. ${run.rows
-                .filter((r) => r.reasons.length)
-                .slice(0, 3)
-                .map((r) => `${r.estateName}: ${r.reasons[0]}`)
-                .join(' ')}`
-            : `No settlements are prepared for ${keyToLabel(month)}. Prepare them first.`,
-        );
-      }
-      if (
-        expectedNet !== undefined &&
-        round2(expectedNet) !== round2(run.totals.net)
-      ) {
-        throw new ConflictException(
-          `The figures changed since you reviewed them (net payable is now Rs. ${run.totals.net.toLocaleString('en-US')}). Review the settlements again.`,
-        );
-      }
-      const ids: string[] = [];
-      for (const row of ready) {
-        await this.processOne(em, f, row, actor, now);
-        ids.push(row.settlementId!);
-      }
-      // in the same transaction: a run that rolls back tells nobody it was processed
-      await toHolders(
-        em,
-        actor,
-        { module: 'estateOwners', level: 'edit' },
-        {
-          type: 'settlement_processed',
-          title: `Settlements processed — ${keyToLabel(month)}`,
-          body: `${ids.length} settlement(s), net payable Rs. ${run.totals.net.toLocaleString('en-US')}, processed by ${actor.name}.`,
-          refType: 'settlement_month',
-          refKey: month,
-        },
+    const period = keyToLabel(month);
+    // Which estates have a draft this month, so they can be locked first (common/money-locks).
+    const estateIds = (
+      await this.settlementRepo.find({ where: { period, status: 'pending' } })
+    )
+      .filter((s) => s.period === period && s.status === 'pending')
+      .map((s) => s.estateId);
+    try {
+      return await this.settlementRepo.manager.transaction((em) =>
+        this.processLocked(em, actor, month, estateIds, expectedNet, now),
       );
-      return { processed: ids, totals: run.totals };
+    } catch (err) {
+      // the backstop: a recovery or exclusion written twice means another run got there first
+      if (isUniqueViolation(err)) {
+        throw new ConflictException(
+          `The ${period} settlements were processed by someone else at the same moment. Refresh to see the result.`,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * `process()` inside its transaction. Locks in the fixed order: the month's estates, then its
+   * draft settlement rows (FOR UPDATE), and only then reads the figures, so a second run waits
+   * for the first and then finds nothing left to process. The audit row is the last write and a
+   * failure cancels the run.
+   */
+  private async processLocked(
+    em: EntityManager,
+    actor: Actor,
+    month: string,
+    estateIds: number[],
+    expectedNet: number | undefined,
+    now: Date,
+  ): Promise<{ processed: string[]; totals: RunTotals }> {
+    const period = keyToLabel(month);
+    await lockPeople(em, { estateIds });
+    await em.getRepository(SettlementEntity).find({
+      where: { period, status: 'pending' },
+      lock: { mode: 'pessimistic_write' },
     });
-    const linked = result.processed.length;
-    await this.audit.record(actor, {
-      action: 'Processed settlement run',
-      module: 'Estate Owner',
-      record: `${linked} settlement(s) · ${keyToLabel(month)}`,
-      recordHref: `/estates/settlements?month=${month}`,
-      details: `Gross Rs. ${result.totals.gross.toLocaleString('en-US')}, deductions Rs. ${result.totals.deductions.toLocaleString('en-US')}, net payable Rs. ${result.totals.net.toLocaleString('en-US')}; carried forward Rs. ${result.totals.carriedForward.toLocaleString('en-US')}`,
-    });
-    return result;
+    const f = await this.facts(month, now, em);
+    const run = this.buildRun(f);
+    const ready = run.rows.filter((r) => r.ready && r.settlementId);
+    if (ready.length === 0) {
+      const notReady = run.rows
+        .filter((r) => r.reasons.length)
+        .slice(0, 3)
+        .map((r) => `${r.estateName}: ${r.reasons[0]}`)
+        .join(' ');
+      // e.g. a second run that waited on the locks above for the first one to commit
+      const alreadyProcessed = f.settlements.some(
+        (x) => x.period === period && x.status === 'processed',
+      );
+      throw new ConflictException(
+        alreadyProcessed
+          ? `The ${period} settlements that were ready have already been processed.${notReady ? ` Still not ready: ${notReady}` : ''}`
+          : run.rows.some((r) => r.settlementId)
+            ? `No settlement for ${period} is ready to process. ${notReady}`
+            : `No settlements are prepared for ${period}. Prepare them first.`,
+      );
+    }
+    if (
+      expectedNet !== undefined &&
+      round2(expectedNet) !== round2(run.totals.net)
+    ) {
+      throw new ConflictException(
+        `The figures changed since you reviewed them (net payable is now Rs. ${run.totals.net.toLocaleString('en-US')}). Review the settlements again.`,
+      );
+    }
+    const ids: string[] = [];
+    for (const row of ready) {
+      await this.processOne(em, f, row, actor, now);
+      ids.push(row.settlementId!);
+    }
+    // in the same transaction: a run that rolls back tells nobody it was processed
+    await toHolders(
+      em,
+      actor,
+      { module: 'estateOwners', level: 'edit' },
+      {
+        type: 'settlement_processed',
+        title: `Settlements processed — ${period}`,
+        body: `${ids.length} settlement(s), net payable Rs. ${run.totals.net.toLocaleString('en-US')}, processed by ${actor.name}.`,
+        refType: 'settlement_month',
+        refKey: month,
+      },
+    );
+    const t = run.totals;
+    await this.audit.recordOrThrow(
+      actor,
+      {
+        action: 'Processed settlement run',
+        module: 'Estate Owner',
+        record: `${ids.length} settlement(s) · ${period}`,
+        recordHref: `/estates/settlements?month=${month}`,
+        details: `Gross Rs. ${t.gross.toLocaleString('en-US')}, deductions Rs. ${t.deductions.toLocaleString('en-US')}, net payable Rs. ${t.net.toLocaleString('en-US')}; carried forward Rs. ${t.carriedForward.toLocaleString('en-US')}`,
+      },
+      em,
+    );
+    return { processed: ids, totals: t };
   }
 
   private async processOne(
@@ -783,4 +834,10 @@ export class SettlementGeneratorService {
     }
     return month;
   }
+}
+
+/** A Postgres unique violation (23505), as TypeORM's QueryFailedError carries it. */
+function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; driverError?: { code?: string } } | null;
+  return e?.code === '23505' || e?.driverError?.code === '23505';
 }

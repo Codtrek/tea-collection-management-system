@@ -104,7 +104,15 @@ function build() {
     employee({ id: 4, name: 'P. Kumara', nic: '199011112222', role: 'Driver' }),
   ];
   const runs: Partial<PayrollRunEntity>[] = [];
-  const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  // Every audit entry goes through `write`. `record` is best-effort like AuditService.record (a
+  // failure is swallowed); a pay-change decision uses `recordOrThrow`, whose failure cancels it.
+  const write = jest.fn().mockResolvedValue(undefined);
+  const audit = {
+    write,
+    record: (...args: unknown[]) =>
+      (write(...args) as Promise<void>).catch(() => undefined),
+    recordOrThrow: write,
+  };
   const refreshCache = jest.fn().mockResolvedValue(undefined);
   let seq = 0;
   /** Set to make the save that marks a change approved fail, as a lost connection would. */
@@ -243,7 +251,7 @@ describe('PayAdjustmentService', () => {
     // 160 day hours × Rs 20 + 10 OT hours × Rs 30, for N. Silva last month
     expect(adj.totalMonthlyChange).toBe(3500);
     expect(h.rates).toHaveLength(2);
-    expect(h.audit.record).toHaveBeenCalledWith(
+    expect(h.audit.write).toHaveBeenCalledWith(
       manager,
       expect.objectContaining({ action: 'Prepared pay change' }),
     );
@@ -300,7 +308,7 @@ describe('PayAdjustmentService', () => {
     ]);
     expect(h.refreshCache).toHaveBeenCalledWith([6, 2], NOW);
     // written inside the decision's transaction
-    expect(h.audit.record).toHaveBeenLastCalledWith(
+    expect(h.audit.write).toHaveBeenLastCalledWith(
       other,
       expect.objectContaining({ action: 'Approved pay change' }),
       expect.objectContaining({
@@ -392,7 +400,7 @@ describe('PayAdjustmentService', () => {
     // the change is still pending, so no pay history may point at it
     expect((await h.service.list(admin))[0].status).toBe('pending');
     expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toEqual([]);
-    expect(h.audit.record).not.toHaveBeenCalledWith(
+    expect(h.audit.write).not.toHaveBeenCalledWith(
       other,
       expect.objectContaining({ action: 'Approved pay change' }),
     );
@@ -402,9 +410,8 @@ describe('PayAdjustmentService', () => {
     const h = build();
     const adj = await h.service.prepare(raise, manager, NOW);
     const other: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
-    // The inbox item is written in saveDecision, after pay history and the status. The audit
-    // entry is best-effort and never fails the decision (AuditService swallows its own failure;
-    // proven in audit.service.spec.ts), so it is not the failure point here.
+    // The inbox item is written in saveDecision, after pay history and the status (a failed
+    // audit entry has its own test below).
     jest
       .spyOn(h.world.notifications, 'save')
       .mockRejectedValueOnce(new Error('connection lost'));
@@ -414,11 +421,37 @@ describe('PayAdjustmentService', () => {
     expect((await h.service.list(admin))[0].status).toBe('pending');
     expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toEqual([]);
     expect(h.world.notifications.rows).toEqual([]);
-    const calls = h.audit.record.mock.calls as Array<
+    const calls = h.audit.write.mock.calls as Array<
       [unknown, { action: string }]
     >;
     const actions = calls.map((c) => c[1].action);
     expect(actions).not.toContain('Approved pay change');
+  });
+
+  it('an approval whose audit write fails is cancelled: still pending, no pay history, no inbox item', async () => {
+    const h = build();
+    const adj = await h.service.prepare(raise, manager, NOW);
+    const other: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
+    h.audit.write.mockRejectedValueOnce(new Error('audit table unavailable'));
+    await expect(
+      h.service.decide(adj.id, 'approve', undefined, other, NOW),
+    ).rejects.toThrow('audit table unavailable');
+    expect((await h.service.list(admin))[0].status).toBe('pending');
+    expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toEqual([]);
+    expect(h.world.notifications.rows).toEqual([]);
+    expect(h.refreshCache).not.toHaveBeenCalled();
+  });
+
+  it('a rejection whose audit write fails is cancelled: still pending, no inbox item', async () => {
+    const h = build();
+    const adj = await h.service.prepare(raise, manager, NOW);
+    const other: Actor = { ...admin, nic: null, sub: 9, name: 'S. Admin' };
+    h.audit.write.mockRejectedValueOnce(new Error('audit table unavailable'));
+    await expect(
+      h.service.decide(adj.id, 'reject', 'Budget not approved', other, NOW),
+    ).rejects.toThrow('audit table unavailable');
+    expect((await h.service.list(admin))[0].status).toBe('pending');
+    expect(h.world.notifications.rows).toEqual([]);
   });
 
   it('two approvals at the same time: one wins, the other is told it is already approved', async () => {
@@ -440,7 +473,7 @@ describe('PayAdjustmentService', () => {
     );
     expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toHaveLength(2);
     expect(
-      h.audit.record.mock.calls.filter(
+      h.audit.write.mock.calls.filter(
         ([, input]) =>
           (input as { action: string }).action === 'Approved pay change',
       ),

@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { AGENT_JOB_ROLE } from './employee-roles';
-import { attachTx, inboxWorld } from '../inbox/testing/inbox-fakes';
+import { inboxWorld } from '../inbox/testing/inbox-fakes';
+import { attachSerialTx, atTheSameMoment } from '../testing/tx-fakes';
+import { EmployeeEntity as EmployeeEntityClass } from './employee.entity';
 import type { Repository } from 'typeorm';
 import type { EmployeeAttendanceEntity } from './employee-attendance.entity';
 import type { EmployeeEntity } from './employee.entity';
@@ -250,7 +252,8 @@ describe('EmployeesService', () => {
         { role: 'Manager', module: 'payroll', level: 'view' },
       ],
     });
-    attachTx([
+    attachSerialTx([
+      [EmployeeEntityClass, employeeRepo],
       [SalaryAdvanceEntity, advanceRepo],
       [PayrollRunEntity, payrollRepo],
       [AdvanceRecoveryEntity, recoveryRepo],
@@ -274,6 +277,8 @@ describe('EmployeesService', () => {
       payrollRepo as unknown as Repository<PayrollRunEntity>,
       {
         record: auditRecord,
+        // money decisions write their audit row fail-closed, inside the transaction
+        recordOrThrow: auditRecord,
       } as unknown as import('../audit/audit.service').AuditService,
       provisioning as unknown as import('../dispatch/agent-provisioning.service').AgentProvisioningService,
       recoveryRepo as unknown as Repository<AdvanceRecoveryEntity>,
@@ -538,6 +543,7 @@ describe('EmployeesService', () => {
           record: 'EMP-ADV-0001',
           details: 'N. Silva — Exceeds policy',
         }),
+        expect.anything(), // the decision's transaction (fail-closed)
       );
     });
 
@@ -558,6 +564,63 @@ describe('EmployeesService', () => {
       await expect(
         service.decideAdvance('EMP-ADV-0001', { decision: 'approve' }, officer),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('advance decisions at the same moment, and a failed audit write', () => {
+    it('approve and reject at the same moment: one wins, the other gets 409, one inbox item, one audit row', async () => {
+      employeeRepo.seed(makeEmployee());
+      advanceRepo.seed(makeAdvance({ requestedByUserId: 22 }));
+      const { won, refused } = await atTheSameMoment(
+        () =>
+          service.decideAdvance(
+            'EMP-ADV-0001',
+            { decision: 'approve' },
+            { ...officer, sub: 23 },
+          ),
+        () =>
+          service.decideAdvance(
+            'EMP-ADV-0001',
+            { decision: 'reject', reason: 'Over the limit' },
+            { ...admin, sub: 21 },
+          ),
+      );
+      expect(won).toHaveLength(1);
+      expect(refused).toEqual([expect.any(ConflictException)]);
+      const [row] = await advanceRepo.find();
+      expect(row.status).toBe(won[0].status);
+      expect(world.notifications.rows).toHaveLength(1);
+      expect(auditRecord).toHaveBeenCalledTimes(1);
+    });
+
+    it('two approvals at the same moment: only one is recorded', async () => {
+      employeeRepo.seed(makeEmployee());
+      advanceRepo.seed(makeAdvance());
+      const { won, refused } = await atTheSameMoment(
+        () =>
+          service.decideAdvance(
+            'EMP-ADV-0001',
+            { decision: 'approve' },
+            officer,
+          ),
+        () =>
+          service.decideAdvance('EMP-ADV-0001', { decision: 'approve' }, admin),
+      );
+      expect(won).toHaveLength(1);
+      expect(refused).toEqual([expect.any(ConflictException)]);
+      expect(auditRecord).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed audit write cancels the decision: still Pending, no inbox item, the caller gets the error', async () => {
+      employeeRepo.seed(makeEmployee());
+      advanceRepo.seed(makeAdvance({ requestedByUserId: 22 }));
+      auditRecord.mockRejectedValueOnce(new Error('audit table unavailable'));
+      await expect(
+        service.decideAdvance('EMP-ADV-0001', { decision: 'approve' }, admin),
+      ).rejects.toThrow('audit table unavailable');
+      const [row] = await advanceRepo.find();
+      expect(row).toMatchObject({ status: 'Pending', decidedBy: null });
+      expect(world.notifications.rows).toHaveLength(0);
     });
   });
 
@@ -781,6 +844,7 @@ describe('EmployeesService', () => {
           action: 'Excluded 1 employee(s) from payroll run',
           details: 'T. Rajapaksa: Bank form pending',
         }),
+        expect.anything(), // the run's transaction (fail-closed)
       );
     });
 
@@ -879,6 +943,88 @@ describe('EmployeesService', () => {
       await expect(service.processPayroll({}, officer)).rejects.toThrow(
         ConflictException,
       );
+    });
+  });
+
+  describe('payroll runs at the same moment, and a failed audit write', () => {
+    const reserved = () =>
+      recovery({
+        id: 1,
+        advanceId: 'EMP-ADV-0001',
+        payrollRunId: 'PR-A',
+        plannedAmount: '8000',
+        amount: '8000',
+      });
+    const processedAudits = () =>
+      (auditRecord.mock.calls as Array<[unknown, { action: string }]>).filter(
+        ([, input]) => input.action === 'Processed payroll run',
+      );
+
+    it('two Process runs at the same moment: one processes, the other gets 409; the advance is recovered once', async () => {
+      employeeRepo.seed(makeEmployee());
+      advanceRepo.seed(makeAdvance({ status: 'Approved' }));
+      payrollRepo.seed(
+        makePayroll({ id: 'PR-A', deductionsAdvances: '8000.00' }),
+      );
+      recoveryRepo.seed(reserved());
+      const { won, refused } = await atTheSameMoment(
+        () => service.processPayroll({ period: 'July 2026' }, officer),
+        () => service.processPayroll({ period: 'July 2026' }, admin),
+      );
+      expect(won).toHaveLength(1);
+      expect(refused).toEqual([
+        new ConflictException('No pending payroll rows are ready to process.'),
+      ]);
+      expect(
+        world.notifications.rows.filter((n) => n.type === 'payroll_processed'),
+      ).toHaveLength(2); // once: one item for each of the two payroll: edit holders
+      expect(processedAudits()).toHaveLength(1);
+      expect(await recoveryRepo.find()).toEqual([
+        expect.objectContaining({ status: 'recovered', payrollRunId: 'PR-A' }),
+      ]);
+    });
+
+    it('Generate during Process for the same month: one after the other, so the processed row keeps the figures it was paid on', async () => {
+      employeeRepo.seed(makeEmployee());
+      seedJulyAttendance(); // Rs. 5,000 when regenerated; the Pending row says Rs. 80,000
+      payrollRepo.seed(makePayroll({ id: 'PR-A' }));
+      const { won, refused } = await atTheSameMoment<unknown>(
+        () => service.processPayroll({ period: 'July 2026' }, officer),
+        () => service.generatePayroll({ period: 'July 2026' }, officer),
+      );
+      expect(refused).toEqual([]);
+      const paid = (won[0] as { gross: number }[])[0];
+      const [row] = await payrollRepo.find();
+      expect(row.status).toBe('Processed');
+      expect(Number(row.gross)).toBe(paid.gross);
+    });
+
+    it('a failed audit write cancels a Process run: rows still Pending, the advance still reserved, nobody told', async () => {
+      employeeRepo.seed(makeEmployee());
+      advanceRepo.seed(makeAdvance({ status: 'Approved' }));
+      payrollRepo.seed(
+        makePayroll({ id: 'PR-A', deductionsAdvances: '8000.00' }),
+      );
+      recoveryRepo.seed(reserved());
+      auditRecord.mockRejectedValueOnce(new Error('audit table unavailable'));
+      await expect(
+        service.processPayroll({ period: 'July 2026' }, officer),
+      ).rejects.toThrow('audit table unavailable');
+      expect((await payrollRepo.find())[0].status).toBe('Pending');
+      expect((await recoveryRepo.find())[0].status).toBe('reserved');
+      expect(world.notifications.rows).toEqual([]);
+    });
+
+    it('a failed audit write cancels Generate: no payroll rows, no reservations', async () => {
+      employeeRepo.seed(makeEmployee());
+      seedJulyAttendance();
+      advanceRepo.seed(makeAdvance({ status: 'Approved' }));
+      auditRecord.mockRejectedValueOnce(new Error('audit table unavailable'));
+      await expect(
+        service.generatePayroll({ period: 'July 2026' }, officer),
+      ).rejects.toThrow('audit table unavailable');
+      expect(await payrollRepo.find()).toEqual([]);
+      expect(await recoveryRepo.find()).toEqual([]);
     });
   });
 
@@ -1271,6 +1417,7 @@ describe('EmployeesService', () => {
             'within the limit Rs. 50,000',
           ) as string,
         }),
+        expect.anything(),
       );
     });
 
