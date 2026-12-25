@@ -261,7 +261,14 @@ export const FertilizerNavigateSheet = ({ open, request, onClose, onDeliver }: a
   );
 };
 
-export const PickupSheet = ({ open, stop, onClose, onAccept, onDecline }: any) => {
+export const PickupSheet = ({
+  open,
+  stop,
+  onClose,
+  onAccept,
+  onDecline,
+  busy = false,
+}: any) => {
   const [showAcceptConfirmation, setShowAcceptConfirmation] = useState(false);
 
   if (!stop) return null;
@@ -304,10 +311,16 @@ export const PickupSheet = ({ open, stop, onClose, onAccept, onDecline }: any) =
 
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <View style={{ flex: 1 }}>
-            <Btn variant="danger" block onPress={onDecline}>Decline</Btn>
+            <Btn variant="danger" block disabled={busy} onPress={onDecline}>Decline</Btn>
           </View>
           <View style={{ flex: 1 }}>
-            <Btn variant="primary" block onPress={() => setShowAcceptConfirmation(true)}>
+            <Btn
+              variant="primary"
+              block
+              disabled={busy}
+              loading={busy}
+              onPress={() => setShowAcceptConfirmation(true)}
+            >
               Accept Pickup
             </Btn>
           </View>
@@ -335,6 +348,7 @@ export const DeclineSheet = ({
   onConfirm,
   requestLabel = "pickup",
   confirmationMessage = "This request will be declined and the estate owner will need to submit another request.",
+  busy = false,
 }: any) => {
   const [reason, setReason] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -392,7 +406,8 @@ export const DeclineSheet = ({
         <Btn
           variant="primary"
           block
-          disabled={!reason}
+          disabled={!reason || busy}
+          loading={busy}
           onPress={() => setShowWarning(true)}
         >
           Confirm Decline
