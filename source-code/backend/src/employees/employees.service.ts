@@ -14,11 +14,17 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import {
+  type EntityManager,
+  type EntityTarget,
+  type ObjectLiteral,
+  Repository,
+} from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
 import { actorFactoryId } from '../auth/session-check';
 import { AgentProvisioningService } from '../dispatch/agent-provisioning.service';
+import { lockPeople } from '../common/money-locks';
 import { toHolders, toRequester } from '../inbox/portal-inbox';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { GeneratePayrollDto } from './dto/generate-payroll.dto';
@@ -353,8 +359,17 @@ export class EmployeesService {
   async salaryLimitVerdict(
     employeeId: number,
     opts: { amountRs?: number; excludeAdvanceId?: string } = {},
+    m?: EntityManager,
   ): Promise<AdvanceLimitVerdict> {
-    const employee = await this.employeeRepo.findOne({
+    const repo = <E extends ObjectLiteral>(
+      entity: EntityTarget<E>,
+      own: Repository<E>,
+    ): Repository<E> => (m ? m.getRepository(entity) : own);
+    const employees = repo(EmployeeEntity, this.employeeRepo);
+    const payroll = repo(PayrollRunEntity, this.payrollRepo);
+    const advancesRepo = repo(SalaryAdvanceEntity, this.advanceRepo);
+    const recoveriesRepo = repo(AdvanceRecoveryEntity, this.recoveryRepo);
+    const employee = await employees.findOne({
       where: { id: employeeId },
     });
     if (!employee) {
@@ -363,9 +378,9 @@ export class EmployeesService {
       );
     }
     const [runs, advances, recoveries, settings] = await Promise.all([
-      this.payrollRepo.find({ where: { employeeId, status: 'Processed' } }),
-      this.advanceRepo.find({ where: { employeeId } }),
-      this.recoveryRepo.find(),
+      payroll.find({ where: { employeeId, status: 'Processed' } }),
+      advancesRepo.find({ where: { employeeId } }),
+      recoveriesRepo.find(),
       this.payrollSettings.get(),
     ]);
     // the latest processed month that paid something (a row left out of a run never counts)
@@ -466,82 +481,99 @@ export class EmployeesService {
         'A reason is required to reject an advance.',
       );
     }
-    const advance = await this.advanceRepo.findOne({ where: { id } });
-    if (!advance) {
+    // Which employee (it never changes), so the person can be locked first (common/money-locks).
+    const peek = await this.advanceRepo.findOne({ where: { id } });
+    if (!peek) {
       throw new NotFoundException(`No advance request "${id}".`);
     }
-    if (advance.status !== 'Pending') {
-      throw new ConflictException(`Advance "${id}" has already been decided.`);
-    }
 
-    let details = why
-      ? `${advance.employeeName} — ${why}`
-      : advance.employeeName;
-    if (decision === 'approve') {
-      // enforced here, not only by the disabled button
-      const employee = await this.employeeRepo.findOne({
-        where: { id: advance.employeeId },
+    // One transaction, in the fixed lock order: the employee, then the advance. Everything that
+    // decides (still Pending, not your own, the limit with today's numbers) is checked inside
+    // the locks, so two people deciding at once can't both win, and two advances for one
+    // employee approved at once can't both pass the limit. The decision, the requester's inbox
+    // item and the audit row commit together, or none does.
+    const saved = await this.advanceRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { employeeIds: [peek.employeeId] });
+      const advance = await m.getRepository(SalaryAdvanceEntity).findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
       });
-      const check = selfApprovalCheck(
-        advance.requestedByUserId,
-        employee?.nic ?? null,
-        actor,
-      );
-      if (check.blocked) throw new ForbiddenException(check.reason);
-
-      // a Pending request is not money yet: checked again with today's numbers (a request made
-      // before the limits existed too). Approved advances are never re-checked.
-      const limit = await this.salaryLimitVerdict(advance.employeeId, {
-        amountRs: Number(advance.amount),
-        excludeAdvanceId: advance.id,
-      });
-      if (!limit.ok) throw advanceLimitError(limit);
-      details += ` — within the limit ${rs(limit.limitRs ?? 0)}`;
-
-      const amount = Number(advance.amount);
-      const requested = {
-        installment: Number(advance.installmentAmount ?? amount),
-        startPeriod: advance.startPeriod,
-      };
-      const changing =
-        input.installmentAmount !== undefined ||
-        input.months !== undefined ||
-        input.startMonth !== undefined;
-      if (changing) {
-        const plan = await this.resolvePlan(
-          amount,
-          { installment: input.installmentAmount, months: input.months },
-          input.startMonth ??
-            (requested.startPeriod
-              ? labelToKey(requested.startPeriod)
-              : undefined),
+      if (!advance) {
+        throw new NotFoundException(`No advance request "${id}".`);
+      }
+      if (advance.status !== 'Pending') {
+        throw new ConflictException(
+          `Advance "${id}" has already been decided.`,
         );
-        const changed =
-          plan.installment !== requested.installment ||
-          plan.startPeriod !== requested.startPeriod;
-        if (changed) {
-          const note = input.note?.trim() ?? '';
-          if (!note) {
-            throw new BadRequestException(
-              'A note is required when you change the repayment plan.',
-            );
+      }
+
+      let details = why
+        ? `${advance.employeeName} — ${why}`
+        : advance.employeeName;
+      if (decision === 'approve') {
+        // enforced here, not only by the disabled button
+        const employee = await m.getRepository(EmployeeEntity).findOne({
+          where: { id: advance.employeeId },
+        });
+        const check = selfApprovalCheck(
+          advance.requestedByUserId,
+          employee?.nic ?? null,
+          actor,
+        );
+        if (check.blocked) throw new ForbiddenException(check.reason);
+
+        // a Pending request is not money yet: checked again with today's numbers (a request
+        // made before the limits existed too). Approved advances are never re-checked.
+        const limit = await this.salaryLimitVerdict(
+          advance.employeeId,
+          { amountRs: Number(advance.amount), excludeAdvanceId: advance.id },
+          m,
+        );
+        if (!limit.ok) throw advanceLimitError(limit);
+        details += ` — within the limit ${rs(limit.limitRs ?? 0)}`;
+
+        const amount = Number(advance.amount);
+        const requested = {
+          installment: Number(advance.installmentAmount ?? amount),
+          startPeriod: advance.startPeriod,
+        };
+        const changing =
+          input.installmentAmount !== undefined ||
+          input.months !== undefined ||
+          input.startMonth !== undefined;
+        if (changing) {
+          const plan = await this.resolvePlan(
+            amount,
+            { installment: input.installmentAmount, months: input.months },
+            input.startMonth ??
+              (requested.startPeriod
+                ? labelToKey(requested.startPeriod)
+                : undefined),
+          );
+          const changed =
+            plan.installment !== requested.installment ||
+            plan.startPeriod !== requested.startPeriod;
+          if (changed) {
+            const note = input.note?.trim() ?? '';
+            if (!note) {
+              throw new BadRequestException(
+                'A note is required when you change the repayment plan.',
+              );
+            }
+            advance.installmentAmount = String(plan.installment);
+            advance.installmentMonths = plan.months;
+            advance.startPeriod = plan.startPeriod;
+            advance.planChangeNote = note;
+            details += ` — plan changed to ${planText(plan)}: ${note}`;
           }
-          advance.installmentAmount = String(plan.installment);
-          advance.installmentMonths = plan.months;
-          advance.startPeriod = plan.startPeriod;
-          advance.planChangeNote = note;
-          details += ` — plan changed to ${planText(plan)}: ${note}`;
         }
       }
-    }
 
-    advance.status = decision === 'approve' ? 'Approved' : 'Rejected';
-    advance.decidedBy = actor.name;
-    advance.decidedOn = new Date();
-    advance.decisionReason = why || null;
+      advance.status = decision === 'approve' ? 'Approved' : 'Rejected';
+      advance.decidedBy = actor.name;
+      advance.decidedOn = new Date();
+      advance.decisionReason = why || null;
 
-    // the decision and the requester's inbox item commit together (or neither does)
-    const saved = await this.advanceRepo.manager.transaction(async (m) => {
       const row = await m.getRepository(SalaryAdvanceEntity).save(advance);
       await toRequester(m, actor, advance.requestedByUserId, {
         type: 'advance_decided',
@@ -553,14 +585,19 @@ export class EmployeesService {
         refType: 'salary_advance',
         refKey: advance.id,
       });
+      // last: a failed audit write cancels the decision (money decisions are fail-closed)
+      await this.audit.recordOrThrow(
+        actor,
+        {
+          action: `${decision === 'approve' ? 'Approved' : 'Rejected'} advance Rs. ${Number(advance.amount)}`,
+          module: 'Employee',
+          record: row.id,
+          recordHref: `/employees/advances/${row.id}`,
+          details,
+        },
+        m,
+      );
       return row;
-    });
-    await this.audit.record(actor, {
-      action: `${decision === 'approve' ? 'Approved' : 'Rejected'} advance Rs. ${Number(advance.amount)}`,
-      module: 'Employee',
-      record: saved.id,
-      recordHref: `/employees/advances/${saved.id}`,
-      details,
     });
     return this.toPublicAdvance(
       saved,
@@ -628,140 +665,174 @@ export class EmployeesService {
     dto: GeneratePayrollDto,
     actor: Actor,
   ): Promise<PublicPayrollRow[]> {
-    const employees = await this.employeeRepo.find();
-    const attendance = await this.attendanceRepo.find();
-    const advances = await this.advanceRepo.find();
-    const existingRuns = await this.payrollRepo.find();
-    const recoveries = await this.recoveryRepo.find();
-    const { advanceDeductionCapPct } = await this.payrollSettings.get();
-    const payVersions = await this.payRates.versions();
-
-    const results: PayrollRunEntity[] = [];
-
     // Active employees, plus anyone who left during this month — their FINAL payroll
     const leftThisMonth = (e: EmployeeEntity) =>
       e.status !== 'Active' &&
       !!e.deactivatedOn &&
       this.inPeriod(e.deactivatedOn, dto.period);
-    const periodKey = labelToKey(dto.period);
-    for (const employee of employees.filter(
-      (e) => e.status === 'Active' || leftThisMonth(e),
-    )) {
-      const isFinal = leftThisMonth(employee);
-      const existing = existingRuns.find(
-        (r) => r.employeeId === employee.id && r.period === dto.period,
-      );
-      if (existing && existing.status === 'Processed') {
-        results.push(existing);
-        continue;
+    const inScope = (e: EmployeeEntity) =>
+      e.status === 'Active' || leftThisMonth(e);
+    // who to lock: every employee the month could include (common/money-locks)
+    const employeeIds = (await this.employeeRepo.find()).map((e) => e.id);
+    // One transaction, locks in the fixed order: the employees (id order), then the period's
+    // payroll rows. Generate and Process for the same period then run one after the other, never
+    // interleaved, and a row Processed meanwhile is never regenerated. The audit row is the last
+    // write and a failure cancels the run.
+    return this.payrollRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { employeeIds });
+      const payrollTx = m.getRepository(PayrollRunEntity);
+      await payrollTx.find({
+        where: { period: dto.period },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const employees = await m.getRepository(EmployeeEntity).find();
+      const attendance = await this.attendanceRepo.find();
+      const advances = await m.getRepository(SalaryAdvanceEntity).find();
+      const existingRuns = await payrollTx.find();
+      const recoveryTx = m.getRepository(AdvanceRecoveryEntity);
+      const recoveries = await recoveryTx.find();
+      const { advanceDeductionCapPct } = await this.payrollSettings.get();
+      const payVersions = await this.payRates.versions();
+
+      const results: PayrollRunEntity[] = [];
+      const periodKey = labelToKey(dto.period);
+      for (const employee of employees.filter(inScope)) {
+        const isFinal = leftThisMonth(employee);
+        const existing = existingRuns.find(
+          (r) => r.employeeId === employee.id && r.period === dto.period,
+        );
+        if (existing && existing.status === 'Processed') {
+          results.push(existing);
+          continue;
+        }
+
+        const periodAttendance = attendance.filter(
+          (a) =>
+            a.employeeId === employee.id && this.inPeriod(a.date, dto.period),
+        );
+        const totals = sumHours(periodAttendance);
+
+        // Administration-Addendum §6: each day is priced at the rates in force THAT day (role rate
+        // or the employee's override); the snapshot shows the rates in force at the month's end.
+        const { gross } = grossByDay(
+          periodAttendance.map((a) => ({
+            date: a.date,
+            dayHours: Number(a.dayHours),
+            dayOtHours: Number(a.dayOtHours),
+            nightHours: Number(a.nightHours),
+            nightOtHours: Number(a.nightOtHours),
+          })),
+          payVersions,
+          employee,
+        );
+        const snapshot = payOn(
+          payVersions,
+          employee,
+          monthEnd(periodKey),
+        )?.rates;
+        const dayRate = snapshot?.dayRate ?? 0;
+        const dayOtRate = snapshot?.dayOtRate ?? 0;
+        const nightRate = snapshot?.nightRate ?? 0;
+        const nightOtRate = snapshot?.nightOtRate ?? 0;
+
+        // Salary-Advances-Addendum §9: deduct only what the gross allows (the cap % of gross, after
+        // other deductions) — the rest is carried forward, so net is never below Rs. 0. The row
+        // reserves what it deducts, so the same money is never counted in a second month.
+        const deductionsOther = Number(existing?.deductionsOther ?? 0);
+        const plan = planMonthDeductions(
+          advances,
+          recoveries,
+          employee.id,
+          dto.period,
+          gross,
+          deductionsOther,
+          advanceDeductionCapPct,
+          // one installment a month from the plan's start month; a final payroll owes it all
+          (a) => {
+            const adv = a as SalaryAdvanceEntity;
+            if (adv.startPeriod && periodKey < labelToKey(adv.startPeriod)) {
+              return isFinal ? null : 0;
+            }
+            if (isFinal) return null;
+            return adv.installmentAmount === null
+              ? null
+              : Number(adv.installmentAmount);
+          },
+        );
+        const deductionsAdvances = plan.total;
+
+        const missingBank = hasNoBankDetails(employee);
+
+        if (existing) {
+          existing.dayHours = String(totals.dayHours);
+          existing.dayOtHours = String(totals.dayOtHours);
+          existing.nightHours = String(totals.nightHours);
+          existing.nightOtHours = String(totals.nightOtHours);
+          existing.dayRate = String(dayRate);
+          existing.dayOtRate = String(dayOtRate);
+          existing.nightRate = String(nightRate);
+          existing.nightOtRate = String(nightOtRate);
+          existing.gross = String(gross);
+          existing.deductionsAdvances = String(deductionsAdvances);
+          existing.missingBank = missingBank;
+          existing.isFinal = isFinal;
+          const saved = await payrollTx.save(existing);
+          await this.reserveMonth(
+            saved,
+            plan.lines,
+            advances,
+            recoveries,
+            recoveryTx,
+          );
+          results.push(saved);
+        } else {
+          const created = payrollTx.create({
+            id: this.businessId('PR'),
+            employeeId: employee.id,
+            employeeName: employee.name,
+            period: dto.period,
+            dayHours: String(totals.dayHours),
+            dayOtHours: String(totals.dayOtHours),
+            nightHours: String(totals.nightHours),
+            nightOtHours: String(totals.nightOtHours),
+            dayRate: String(dayRate),
+            dayOtRate: String(dayOtRate),
+            nightRate: String(nightRate),
+            nightOtRate: String(nightOtRate),
+            gross: String(gross),
+            deductionsAdvances: String(deductionsAdvances),
+            deductionsOther: '0',
+            status: 'Pending',
+            missingBank,
+            isFinal,
+          });
+          const saved = await payrollTx.save(created);
+          await this.reserveMonth(
+            saved,
+            plan.lines,
+            advances,
+            recoveries,
+            recoveryTx,
+          );
+          results.push(saved);
+        }
       }
 
-      const periodAttendance = attendance.filter(
-        (a) =>
-          a.employeeId === employee.id && this.inPeriod(a.date, dto.period),
-      );
-      const totals = sumHours(periodAttendance);
-
-      // Administration-Addendum §6: each day is priced at the rates in force THAT day (role rate
-      // or the employee's override); the snapshot shows the rates in force at the month's end.
-      const { gross } = grossByDay(
-        periodAttendance.map((a) => ({
-          date: a.date,
-          dayHours: Number(a.dayHours),
-          dayOtHours: Number(a.dayOtHours),
-          nightHours: Number(a.nightHours),
-          nightOtHours: Number(a.nightOtHours),
-        })),
-        payVersions,
-        employee,
-      );
-      const snapshot = payOn(payVersions, employee, monthEnd(periodKey))?.rates;
-      const dayRate = snapshot?.dayRate ?? 0;
-      const dayOtRate = snapshot?.dayOtRate ?? 0;
-      const nightRate = snapshot?.nightRate ?? 0;
-      const nightOtRate = snapshot?.nightOtRate ?? 0;
-
-      // Salary-Advances-Addendum §9: deduct only what the gross allows (the cap % of gross, after
-      // other deductions) — the rest is carried forward, so net is never below Rs. 0. The row
-      // reserves what it deducts, so the same money is never counted in a second month.
-      const deductionsOther = Number(existing?.deductionsOther ?? 0);
-      const plan = planMonthDeductions(
-        advances,
-        recoveries,
-        employee.id,
-        dto.period,
-        gross,
-        deductionsOther,
-        advanceDeductionCapPct,
-        // one installment a month from the plan's start month; a final payroll owes it all
-        (a) => {
-          const adv = a as SalaryAdvanceEntity;
-          if (adv.startPeriod && periodKey < labelToKey(adv.startPeriod)) {
-            return isFinal ? null : 0;
-          }
-          if (isFinal) return null;
-          return adv.installmentAmount === null
-            ? null
-            : Number(adv.installmentAmount);
+      await this.audit.recordOrThrow(
+        actor,
+        {
+          action: 'Generated payroll',
+          module: 'Employee',
+          record: dto.period,
+          recordHref: '/employees/payroll',
+          details: `${results.length} employee row(s)`,
         },
+        m,
       );
-      const deductionsAdvances = plan.total;
-
-      const missingBank = hasNoBankDetails(employee);
-
-      if (existing) {
-        existing.dayHours = String(totals.dayHours);
-        existing.dayOtHours = String(totals.dayOtHours);
-        existing.nightHours = String(totals.nightHours);
-        existing.nightOtHours = String(totals.nightOtHours);
-        existing.dayRate = String(dayRate);
-        existing.dayOtRate = String(dayOtRate);
-        existing.nightRate = String(nightRate);
-        existing.nightOtRate = String(nightOtRate);
-        existing.gross = String(gross);
-        existing.deductionsAdvances = String(deductionsAdvances);
-        existing.missingBank = missingBank;
-        existing.isFinal = isFinal;
-        const saved = await this.payrollRepo.save(existing);
-        await this.reserveMonth(saved, plan.lines, advances, recoveries);
-        results.push(saved);
-      } else {
-        const created = this.payrollRepo.create({
-          id: this.businessId('PR'),
-          employeeId: employee.id,
-          employeeName: employee.name,
-          period: dto.period,
-          dayHours: String(totals.dayHours),
-          dayOtHours: String(totals.dayOtHours),
-          nightHours: String(totals.nightHours),
-          nightOtHours: String(totals.nightOtHours),
-          dayRate: String(dayRate),
-          dayOtRate: String(dayOtRate),
-          nightRate: String(nightRate),
-          nightOtRate: String(nightOtRate),
-          gross: String(gross),
-          deductionsAdvances: String(deductionsAdvances),
-          deductionsOther: '0',
-          status: 'Pending',
-          missingBank,
-          isFinal,
-        });
-        const saved = await this.payrollRepo.save(created);
-        await this.reserveMonth(saved, plan.lines, advances, recoveries);
-        results.push(saved);
-      }
-    }
-
-    await this.audit.record(actor, {
-      action: 'Generated payroll',
-      module: 'Employee',
-      record: dto.period,
-      recordHref: '/employees/payroll',
-      details: `${results.length} employee row(s)`,
+      return results.map((r) =>
+        this.toPublicPayroll(r, { advances, recoveries }),
+      );
     });
-    return results.map((r) =>
-      this.toPublicPayroll(r, { advances, recoveries }),
-    );
   }
 
   /**
@@ -779,61 +850,75 @@ export class EmployeesService {
     dto: ProcessPayrollDto,
     actor: Actor,
   ): Promise<PublicPayrollRow[]> {
-    const all = await this.payrollRepo.find();
-    const employees = new Map(
-      (await this.employeeRepo.find()).map((e) => [e.id, e]),
-    );
-    const pending = all.filter(
-      (r) => r.status === 'Pending' && (!dto.period || r.period === dto.period),
-    );
-    const blocked = pending.filter((r) =>
-      hasNoBankDetails(employees.get(r.employeeId)),
-    );
-    const reasons = new Map(
-      (dto.exclusions ?? []).map((x) => [x.employeeId, x.reason.trim()]),
-    );
-    const unexplained = blocked.filter(
-      (r) => !reasons.get(formatEmployeeId(r.employeeId)),
-    );
-    if (unexplained.length > 0) {
-      throw new ConflictException(
-        `No bank details for ${unexplained.map((r) => r.employeeName).join(', ')} — ` +
-          'add them, or exclude them from this run with a reason.',
-      );
-    }
-    const eligible = pending.filter((r) => !blocked.includes(r));
-    if (eligible.length === 0 && blocked.length === 0) {
-      throw new ConflictException(
-        'No pending payroll rows are ready to process.',
-      );
-    }
-
-    // a row generated before the Rs. 0 floor could still be negative — never pay one out
-    const negative = eligible.filter(
-      (r) =>
-        Number(r.gross) -
-          Number(r.deductionsAdvances) -
-          Number(r.deductionsOther) <
-        0,
-    );
-    if (negative.length > 0) {
-      throw new ConflictException(
-        `Net payable is below Rs. 0 for ${negative.map((r) => r.employeeName).join(', ')} — ` +
-          `recalculate ${dto.period ?? 'the month'} from attendance first.`,
-      );
-    }
-
-    const now = new Date();
-    const processed: PayrollRunEntity[] = [];
-    const allAdvances = await this.advanceRepo.find();
-    const allRecoveries = await this.recoveryRepo.find();
-
-    // one transaction: the run's rows, the recoveries it takes, and the inbox items saying it
-    // was processed — a run that fails part-way leaves none of them
-    await this.payrollRepo.manager.transaction(async (m) => {
+    const isPending = (r: PayrollRunEntity) =>
+      r.status === 'Pending' && (!dto.period || r.period === dto.period);
+    // whose rows these are, so the employees can be locked first (common/money-locks)
+    const employeeIds = (await this.payrollRepo.find())
+      .filter(isPending)
+      .map((r) => r.employeeId);
+    // One transaction, locks in the fixed order: the employees (id order), then their Pending
+    // payroll rows (FOR UPDATE). Every check below runs on the locked rows, so a second run
+    // waits for the first and then finds nothing left to process; the run's rows, the
+    // recoveries it takes, the inbox items and the audit rows (last) commit together or not at all.
+    return this.payrollRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { employeeIds });
       const payroll = m.getRepository(PayrollRunEntity);
       const recoveriesTx = m.getRepository(AdvanceRecoveryEntity);
       const advancesTx = m.getRepository(SalaryAdvanceEntity);
+      const pending = (
+        await payroll.find({
+          where: {
+            status: 'Pending',
+            ...(dto.period ? { period: dto.period } : {}),
+          },
+          lock: { mode: 'pessimistic_write' },
+        })
+      ).filter(isPending);
+      const employees = new Map(
+        (await m.getRepository(EmployeeEntity).find()).map((e) => [e.id, e]),
+      );
+      const blocked = pending.filter((r) =>
+        hasNoBankDetails(employees.get(r.employeeId)),
+      );
+      const reasons = new Map(
+        (dto.exclusions ?? []).map((x) => [x.employeeId, x.reason.trim()]),
+      );
+      const unexplained = blocked.filter(
+        (r) => !reasons.get(formatEmployeeId(r.employeeId)),
+      );
+      if (unexplained.length > 0) {
+        throw new ConflictException(
+          `No bank details for ${unexplained.map((r) => r.employeeName).join(', ')} — ` +
+            'add them, or exclude them from this run with a reason.',
+        );
+      }
+      const eligible = pending.filter((r) => !blocked.includes(r));
+      if (eligible.length === 0 && blocked.length === 0) {
+        throw new ConflictException(
+          'No pending payroll rows are ready to process.',
+        );
+      }
+
+      // a row generated before the Rs. 0 floor could still be negative — never pay one out
+      const negative = eligible.filter(
+        (r) =>
+          Number(r.gross) -
+            Number(r.deductionsAdvances) -
+            Number(r.deductionsOther) <
+          0,
+      );
+      if (negative.length > 0) {
+        throw new ConflictException(
+          `Net payable is below Rs. 0 for ${negative.map((r) => r.employeeName).join(', ')} — ` +
+            `recalculate ${dto.period ?? 'the month'} from attendance first.`,
+        );
+      }
+
+      const now = new Date();
+      const processed: PayrollRunEntity[] = [];
+      const allAdvances = await advancesTx.find();
+      const allRecoveries = await recoveriesTx.find();
+
       for (const row of blocked) {
         row.missingBank = true;
         row.excludedReason = reasons.get(formatEmployeeId(row.employeeId))!;
@@ -891,35 +976,43 @@ export class EmployeesService {
           },
         );
       }
+
+      if (blocked.length > 0) {
+        await this.audit.recordOrThrow(
+          actor,
+          {
+            action: `Excluded ${blocked.length} employee(s) from payroll run`,
+            module: 'Employee',
+            record: dto.period ?? 'All pending periods',
+            recordHref: '/employees/payroll',
+            details: blocked
+              .map((r) => `${r.employeeName}: ${r.excludedReason}`)
+              .join('; '),
+          },
+          m,
+        );
+      }
+
+      if (processed.length > 0) {
+        await this.audit.recordOrThrow(
+          actor,
+          {
+            action: 'Processed payroll run',
+            module: 'Employee',
+            record: dto.period ?? 'All pending periods',
+            recordHref: '/employees/payroll',
+            details: `${processed.length} employee(s)`,
+          },
+          m,
+        );
+      }
+      return processed.map((r) =>
+        this.toPublicPayroll(r, {
+          advances: allAdvances,
+          recoveries: allRecoveries,
+        }),
+      );
     });
-
-    if (blocked.length > 0) {
-      await this.audit.record(actor, {
-        action: `Excluded ${blocked.length} employee(s) from payroll run`,
-        module: 'Employee',
-        record: dto.period ?? 'All pending periods',
-        recordHref: '/employees/payroll',
-        details: blocked
-          .map((r) => `${r.employeeName}: ${r.excludedReason}`)
-          .join('; '),
-      });
-    }
-
-    if (processed.length > 0) {
-      await this.audit.record(actor, {
-        action: 'Processed payroll run',
-        module: 'Employee',
-        record: dto.period ?? 'All pending periods',
-        recordHref: '/employees/payroll',
-        details: `${processed.length} employee(s)`,
-      });
-    }
-    return processed.map((r) =>
-      this.toPublicPayroll(r, {
-        advances: allAdvances,
-        recoveries: allRecoveries,
-      }),
-    );
   }
 
   private async findEntity(formattedId: string): Promise<EmployeeEntity> {
@@ -1018,6 +1111,7 @@ export class EmployeesService {
     lines: { advanceId: string; planned: number; amount: number }[],
     advances: SalaryAdvanceEntity[],
     recoveries: AdvanceRecoveryEntity[],
+    recoveryRepo: Repository<AdvanceRecoveryEntity>,
   ): Promise<void> {
     const own = new Set(
       advances.filter((a) => a.employeeId === run.employeeId).map((a) => a.id),
@@ -1032,13 +1126,13 @@ export class EmployeesService {
     for (const old of mine.filter(
       (r) => !lines.some((l) => l.advanceId === r.advanceId),
     )) {
-      await this.recoveryRepo.remove(old);
+      await recoveryRepo.remove(old);
       recoveries.splice(recoveries.indexOf(old), 1);
     }
     for (const line of lines) {
       let rec = mine.find((r) => r.advanceId === line.advanceId);
       if (!rec) {
-        rec = this.recoveryRepo.create({
+        rec = recoveryRepo.create({
           advanceId: line.advanceId,
           kind: 'payroll',
           period: run.period,
@@ -1052,7 +1146,7 @@ export class EmployeesService {
       rec.payrollRunId = run.id;
       rec.plannedAmount = String(line.planned);
       rec.amount = String(line.amount);
-      Object.assign(rec, await this.recoveryRepo.save(rec));
+      Object.assign(rec, await recoveryRepo.save(rec));
     }
   }
 

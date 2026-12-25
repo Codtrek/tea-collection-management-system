@@ -1,11 +1,12 @@
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../../audit/audit.service';
-import { FakeManager, FakeRepo } from '../../collections/testing/fake-repo';
+import { FakeRepo } from '../../collections/testing/fake-repo';
 import type { RolePermissionEntity } from '../../admin/role-permission.entity';
 import type { DevicePushTokenEntity } from '../../dispatch/device-push-token.entity';
 import { DispatchAccessService } from '../../dispatch/dispatch-access.service';
 import type { DispatchNotifier } from '../../dispatch/dispatch-notifier.service';
 import { buildHarness } from '../../dispatch/testing/harness';
+import { SerialTxManager } from '../../testing/tx-fakes';
 import { FakeRepository } from '../../dispatch/testing/fake-repository';
 import type { EstateOwnerEntity } from '../../estates/estate-owner.entity';
 import type { EstateEntity } from '../../estates/estate.entity';
@@ -31,6 +32,33 @@ import { FertilizerViewService } from '../fertilizer-view.service';
 import { FertilizerService } from '../fertilizer.service';
 import { ItemPriceService } from '../item-price.service';
 import { StockMovementEntity } from '../stock-movement.entity';
+
+/** A FakeRepo whose reads hand out copies and whose `save` writes the copy back by id. */
+class CopyingFakeRepo<T extends { id?: number }> extends FakeRepo<T> {
+  find(opts?: { where?: Partial<T> }): Promise<T[]> {
+    return super.find(opts).then((rows) => rows.map((r) => ({ ...r })));
+  }
+
+  findOne(opts: { where: Partial<T> }): Promise<T | null> {
+    return super.findOne(opts).then((r) => (r ? { ...r } : null));
+  }
+
+  save<E extends T | T[]>(entity: E): Promise<E> {
+    for (const item of (Array.isArray(entity) ? entity : [entity]) as T[]) {
+      const i = this.rows.findIndex(
+        (r) => item.id !== undefined && r.id === item.id,
+      );
+      if (i >= 0) {
+        Object.assign(this.rows[i], item);
+      } else {
+        const copy = { ...item };
+        void super.save(copy); // gives the copy its id, synchronously
+        item.id = copy.id;
+      }
+    }
+    return Promise.resolve(entity);
+  }
+}
 
 /** Friday 2026-10-09, 09:30 Sri Lanka — same clock as the dispatch harness. */
 export const NOW = new Date('2026-10-09T04:00:00.000Z');
@@ -70,13 +98,17 @@ export function buildFertilizerHarness(
   settings: Partial<FertilizerSettings> = {},
 ) {
   const d = buildHarness();
-  const manager_ = new FakeManager();
+  // one transaction at a time, rolled back on a throw, like the row locks and a real DB
+  const manager_ = new SerialTxManager();
   const repo = <T extends object>(entity: unknown) => {
     const r = new FakeRepo<T>();
-    manager_.register(entity, r as unknown as FakeRepo<object>);
+    manager_.register(entity, r);
     return r;
   };
-  const requests = repo<FertilizerRequestEntity>(FertilizerRequestEntity);
+  // Requests are read as copies, like rows from a real table: two requests deciding the same row
+  // each hold their own copy, so only a re-read under the row lock can see the other's decision.
+  const requests = new CopyingFakeRepo<FertilizerRequestEntity>();
+  manager_.register(FertilizerRequestEntity, requests);
   const deliveries = repo<FertilizerDeliveryEntity>(FertilizerDeliveryEntity);
   const allocations = repo<FertilizerAllocationEntity>(
     FertilizerAllocationEntity,
@@ -138,7 +170,15 @@ export function buildFertilizerHarness(
   } as FertilizerItemPriceEntity);
 
   const cast = <T>(r: unknown) => r as Repository<T & object>;
-  const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  // Every audit entry goes through `write`. `record` is best-effort like AuditService.record (a
+  // failure is swallowed); the money decisions use `recordOrThrow`, whose failure cancels them.
+  const write = jest.fn().mockResolvedValue(undefined);
+  const audit = {
+    write,
+    record: (...args: unknown[]) =>
+      (write(...args) as Promise<void>).catch(() => undefined),
+    recordOrThrow: write,
+  };
   const settingsSvc = {
     get: jest.fn().mockResolvedValue({
       managerApprovalAboveKg: 500,

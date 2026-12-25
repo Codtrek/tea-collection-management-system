@@ -226,9 +226,10 @@ export class PayAdjustmentService {
       'payRates',
     );
     // One transaction: the re-check, pay history, the status and the preparer's inbox item are
-    // written together or not at all. The audit entry is best-effort (its own savepoint): if it
-    // fails, the decision still commits (#160). The row lock makes a second decision on the same
-    // change (another approval, or a rejection) wait for this one, then find it is no longer pending.
+    // written together or not at all. The audit entry is the last write and is fail-closed (a
+    // money decision): if it fails, the whole decision rolls back. The row lock makes a second
+    // decision on the same change (another approval, or a rejection) wait for this one, then find
+    // it is no longer pending.
     const changed = await this.adjustments.manager.transaction(async (m) => {
       const repo = m.getRepository(PayAdjustmentEntity);
       // FOR UPDATE can't lock through the lines join, so lock the row first, then load it
@@ -262,7 +263,7 @@ export class PayAdjustmentService {
           actor,
           `Rejected by ${actor.name}: ${reason.trim()}`,
         );
-        await this.audit.record(
+        await this.audit.recordOrThrow(
           actor,
           {
             action: 'Rejected pay change',
@@ -310,7 +311,7 @@ export class PayAdjustmentService {
         actor,
         `Approved by ${actor.name}: ${describeChange(this.spec(adj))} from ${adj.effectiveDate}.`,
       );
-      await this.audit.record(
+      await this.audit.recordOrThrow(
         actor,
         {
           action: 'Approved pay change',

@@ -95,7 +95,9 @@ The service is `SettlementGeneratorService`, tested in `settlement-generator.ser
      - marks the fertilizer charges taken (`fertilizer_charges.settlement_id`)
      - writes `estate_advance_recoveries` (planned vs taken) and the advance status
      - freezes transport
-     - audits it
+     - audits it (the last write, fail-closed: if the audit row fails, the whole run rolls back)
+
+  **Two runs at the same moment (2026-12-24, `fix/money-approval-locks`):** Process first locks the month's estates, then its draft settlement rows, and only then reads the figures. The second run waits, then gets 409 "already processed". A duplicate recovery or exclusion (23505) is also a 409, as a backstop, never a 500.
 
 **The snapshot:** `settlements.calculation` (JSONB) is the whole `SettlementCalculation`: every leaf line with its rates, the rate periods, each deduction line with its source, carried-forward amounts, not-eligible deliveries and the order used.
 
