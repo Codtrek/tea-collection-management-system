@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import * as ImagePicker from "expo-image-picker";
+import * as Location from "expo-location";
 
 import {
   Alert,
@@ -42,6 +43,8 @@ type EvidenceItem = {
   time: string;
   uri?: string;
   remoteUrl?: string;
+  latitude?: number;
+  longitude?: number;
   uploadStatus?: UploadStatus;
   errorMessage?: string;
 };
@@ -84,6 +87,27 @@ const STATUS_LABELS: Record<UploadStatus, string> = {
   rejected: "Rejected",
   failed: "Upload Failed",
 };
+
+async function captureCurrentCoords(): Promise<
+  { latitude: number; longitude: number } | undefined
+> {
+  try {
+    const permission = await Location.requestForegroundPermissionsAsync();
+    if (!permission.granted) {
+      return undefined;
+    }
+    const position = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+    });
+    return {
+      latitude: position.coords.latitude,
+      longitude: position.coords.longitude,
+    };
+  } catch {
+    // Do not block field evidence capture if GPS is unavailable or times out.
+    return undefined;
+  }
+}
 
 export default function PhotoEvidence() {
   const router = useRouter();
@@ -164,6 +188,8 @@ export default function PhotoEvidence() {
             date: item.date,
             time: item.time,
             uri: item.uri,
+            latitude: item.latitude,
+            longitude: item.longitude,
             uploadStatus: item.status === "rejected" ? "rejected" : "pending",
             errorMessage: item.lastError,
           }));
@@ -190,7 +216,7 @@ export default function PhotoEvidence() {
 
   const allEvidenceItems = [...capturedEvidence, ...evidenceItems];
 
-  // Capture photo evidence and upload immediately (or queue offline on weak/no bandwidth)
+  // Capture photo evidence with optional GPS coordinates and upload (or queue offline)
   const captureEvidence = async () => {
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -203,11 +229,14 @@ export default function PhotoEvidence() {
         return;
       }
 
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ["images"],
-        allowsEditing: false,
-        quality: 0.8,
-      });
+      const [result, coords] = await Promise.all([
+        ImagePicker.launchCameraAsync({
+          mediaTypes: ["images"],
+          allowsEditing: false,
+          quality: 0.8,
+        }),
+        captureCurrentCoords(),
+      ]);
 
       const asset = result.assets?.[0];
       if (result.canceled || !asset?.uri) {
@@ -235,6 +264,8 @@ export default function PhotoEvidence() {
         date,
         time,
         uri: asset.uri,
+        latitude: coords?.latitude,
+        longitude: coords?.longitude,
         uploadStatus: "uploading",
       };
 
@@ -250,6 +281,8 @@ export default function PhotoEvidence() {
           title: newEvidence.title,
           date,
           time,
+          latitude: coords?.latitude,
+          longitude: coords?.longitude,
         });
 
         if (outcome.status === "uploaded") {
@@ -518,6 +551,23 @@ export default function PhotoEvidence() {
                         {item.date} · {item.time}
                       </AppText>
                     </View>
+
+                    {typeof item.latitude === "number" &&
+                      typeof item.longitude === "number" && (
+                        <View style={styles.dateRow}>
+                          <Ionicons
+                            name="location-outline"
+                            size={12}
+                            color={colors.text.secondary}
+                          />
+                          <AppText
+                            variant="caption"
+                            style={styles.dateText}
+                          >
+                            {item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}
+                          </AppText>
+                        </View>
+                      )}
 
                     {item.uploadStatus === "rejected" && item.errorMessage && (
                       <View style={styles.rejectedRow}>

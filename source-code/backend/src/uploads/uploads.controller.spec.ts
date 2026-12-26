@@ -174,7 +174,9 @@ describe('UploadsController security', () => {
         options?.existingHash ? { id: 1, sha256: 'existing' } : null,
       );
     const create = jest.fn((data: unknown) => data);
-    const save = jest.fn((data: unknown) => Promise.resolve(data));
+    const save = jest.fn((data: Record<string, unknown>) =>
+      Promise.resolve({ ...data, id: 101 }),
+    );
 
     const controller = new UploadsController(
       { uploadFile } as unknown as CloudinaryService,
@@ -199,6 +201,7 @@ describe('UploadsController security', () => {
     expect(uploadFile).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledTimes(1);
     expect(res.sha256).toBe(computeSha256(buf));
+    expect(res.uploadedMediaId).toBe(101);
   });
 
   it('rejects duplicate uploads with 409 Conflict before calling Cloudinary', async () => {

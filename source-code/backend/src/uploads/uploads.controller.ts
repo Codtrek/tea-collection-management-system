@@ -95,8 +95,9 @@ export class UploadsController {
       longitude: validatedMeta.longitude,
     });
 
+    let saved: UploadedMediaEntity;
     try {
-      await this.uploadedMediaRepo.save(record);
+      saved = await this.uploadedMediaRepo.save(record);
     } catch (error) {
       const code =
         typeof error === 'object' && error !== null && 'code' in error
@@ -111,6 +112,7 @@ export class UploadsController {
     }
 
     return {
+      uploadedMediaId: saved.id,
       url: result.secure_url,
       publicId: result.public_id,
       format: result.format,

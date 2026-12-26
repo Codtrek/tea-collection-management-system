@@ -11,6 +11,7 @@ const DEFAULT_UPLOAD_TIMEOUT_MS = 15_000;
 export type QueuedPhotoStatus = "pending" | "rejected";
 
 export type UploadResponse = {
+  uploadedMediaId?: number;
   url: string;
   publicId: string;
   format: string;
@@ -28,6 +29,8 @@ export type QueuedPhoto = {
   date: string;
   time: string;
   createdAt: number;
+  latitude?: number;
+  longitude?: number;
   attempts: number;
   status: QueuedPhotoStatus;
   lastError?: string;
@@ -44,6 +47,8 @@ type QueuedPhotoRow = {
   date: string;
   time: string;
   created_at: number;
+  latitude: number | null;
+  longitude: number | null;
   attempts: number;
   status: QueuedPhotoStatus;
   last_error: string | null;
@@ -97,6 +102,8 @@ function rowToQueuedPhoto(row: QueuedPhotoRow): QueuedPhoto {
     date: row.date,
     time: row.time,
     createdAt: row.created_at,
+    latitude: typeof row.latitude === "number" ? row.latitude : undefined,
+    longitude: typeof row.longitude === "number" ? row.longitude : undefined,
     attempts: row.attempts,
     status: row.status === "rejected" ? "rejected" : "pending",
     lastError: row.last_error ?? undefined,
@@ -121,6 +128,8 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           date TEXT NOT NULL,
           time TEXT NOT NULL,
           created_at INTEGER NOT NULL,
+          latitude REAL,
+          longitude REAL,
           attempts INTEGER NOT NULL DEFAULT 0,
           status TEXT NOT NULL DEFAULT 'pending',
           last_error TEXT
@@ -128,13 +137,24 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
         CREATE INDEX IF NOT EXISTS idx_offline_photos_owner_created
           ON offline_photos (owner_key, created_at DESC);
       `);
-      // Upgrade existing tables created before the status column existed.
+      // Upgrade existing tables created before status / GPS columns existed.
       const columns = await db.getAllAsync<{ name: string }>(
         `PRAGMA table_info(offline_photos)`,
       );
-      if (!columns.some((col) => col.name === "status")) {
+      const colNames = new Set(columns.map((col) => col.name));
+      if (!colNames.has("status")) {
         await db.execAsync(
           `ALTER TABLE offline_photos ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'`,
+        );
+      }
+      if (!colNames.has("latitude")) {
+        await db.execAsync(
+          `ALTER TABLE offline_photos ADD COLUMN latitude REAL`,
+        );
+      }
+      if (!colNames.has("longitude")) {
+        await db.execAsync(
+          `ALTER TABLE offline_photos ADD COLUMN longitude REAL`,
         );
       }
       return db;
@@ -232,8 +252,8 @@ export async function enqueueOfflinePhoto(item: QueuedPhoto): Promise<void> {
   const [db, ownerKey] = await Promise.all([getDb(), resolveOwnerKey()]);
   await db.runAsync(
     `INSERT OR REPLACE INTO offline_photos
-      (id, owner_key, uri, file_name, mime_type, category, title, date, time, created_at, attempts, status, last_error)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, owner_key, uri, file_name, mime_type, category, title, date, time, created_at, latitude, longitude, attempts, status, last_error)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       item.id,
       ownerKey,
@@ -245,6 +265,8 @@ export async function enqueueOfflinePhoto(item: QueuedPhoto): Promise<void> {
       item.date,
       item.time,
       item.createdAt,
+      item.latitude ?? null,
+      item.longitude ?? null,
       item.attempts,
       item.status,
       item.lastError ?? null,
@@ -292,7 +314,10 @@ export function isRetryableUploadError(error: unknown): boolean {
 }
 
 export async function uploadPhotoToServer(
-  item: Pick<QueuedPhoto, "uri" | "fileName" | "mimeType" | "createdAt">,
+  item: Pick<
+    QueuedPhoto,
+    "uri" | "fileName" | "mimeType" | "createdAt" | "latitude" | "longitude"
+  >,
   token: string,
   timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
 ): Promise<UploadResponse> {
@@ -306,6 +331,16 @@ export async function uploadPhotoToServer(
     type: item.mimeType,
   } as unknown as Blob);
   formData.append("capturedAt", new Date(item.createdAt).toISOString());
+
+  if (
+    typeof item.latitude === "number" &&
+    Number.isFinite(item.latitude) &&
+    typeof item.longitude === "number" &&
+    Number.isFinite(item.longitude)
+  ) {
+    formData.append("latitude", String(item.latitude));
+    formData.append("longitude", String(item.longitude));
+  }
 
   try {
     const response = await fetch(`${API_URL}/uploads`, {
@@ -372,6 +407,8 @@ export async function uploadOrQueuePhoto(input: {
   title: string;
   date: string;
   time: string;
+  latitude?: number;
+  longitude?: number;
   timeoutMs?: number;
 }): Promise<UploadOrQueueResult> {
   const mimeType = normalizeImageMime(input.mimeType, input.uri);
@@ -386,6 +423,8 @@ export async function uploadOrQueuePhoto(input: {
     date: input.date,
     time: input.time,
     createdAt: Date.now(),
+    latitude: input.latitude,
+    longitude: input.longitude,
     attempts: 0,
     status: "pending",
   };
