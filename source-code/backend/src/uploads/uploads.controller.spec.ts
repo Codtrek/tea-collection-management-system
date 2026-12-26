@@ -48,13 +48,19 @@ const pdfBuf = Buffer.from('%PDF-1.7\n%test', 'ascii');
 function buildJpegWithExif(options: {
   software?: string;
   dateTimeOriginal?: string;
+  offsetTimeOriginal?: string;
 }): Buffer {
   const ifd0Entries: Buffer[] = [];
   const extraParts: Buffer[] = [];
 
+  const subTags: Array<[number, string]> = [];
+  if (options.dateTimeOriginal) subTags.push([0x9003, options.dateTimeOriginal]);
+  if (options.offsetTimeOriginal)
+    subTags.push([0x9011, options.offsetTimeOriginal]);
+
   const hasSoftware = Boolean(options.software);
-  const hasDate = Boolean(options.dateTimeOriginal);
-  const ifd0Count = (hasSoftware ? 1 : 0) + (hasDate ? 1 : 0);
+  const hasSubIfd = subTags.length > 0;
+  const ifd0Count = (hasSoftware ? 1 : 0) + (hasSubIfd ? 1 : 0);
   const ifd0Start = 8;
   const ifd0Size = 2 + ifd0Count * 12 + 4;
   let nextOffset = ifd0Start + ifd0Size;
@@ -75,12 +81,9 @@ function buildJpegWithExif(options: {
     ifd0Entries.push(entry);
   }
 
-  if (options.dateTimeOriginal) {
+  if (hasSubIfd) {
     const subIfdOffset = nextOffset;
-    const subEntryCount = 1;
-    const subIfdSize = 2 + subEntryCount * 12 + 4;
-    const dateBuf = Buffer.from(`${options.dateTimeOriginal}\0`, 'ascii');
-    const dateOffset = subIfdOffset + subIfdSize;
+    const subIfdSize = 2 + subTags.length * 12 + 4;
 
     const ptrEntry = Buffer.alloc(12);
     ptrEntry.writeUInt16LE(0x8769, 0); // ExifOffset
@@ -90,15 +93,28 @@ function buildJpegWithExif(options: {
     ifd0Entries.push(ptrEntry);
 
     const subHeader = Buffer.alloc(2);
-    subHeader.writeUInt16LE(subEntryCount, 0);
-    const dateEntry = Buffer.alloc(12);
-    dateEntry.writeUInt16LE(0x9003, 0); // DateTimeOriginal
-    dateEntry.writeUInt16LE(2, 2); // ASCII
-    dateEntry.writeUInt32LE(dateBuf.length, 4);
-    dateEntry.writeUInt32LE(dateOffset, 8);
+    subHeader.writeUInt16LE(subTags.length, 0);
+    const subEntries: Buffer[] = [];
+    const subData: Buffer[] = [];
+    let dataOffset = subIfdOffset + subIfdSize;
+    for (const [tag, value] of subTags) {
+      const valueBuf = Buffer.from(`${value}\0`, 'ascii');
+      const entry = Buffer.alloc(12);
+      entry.writeUInt16LE(tag, 0);
+      entry.writeUInt16LE(2, 2); // ASCII
+      entry.writeUInt32LE(valueBuf.length, 4);
+      if (valueBuf.length <= 4) {
+        valueBuf.copy(entry, 8);
+      } else {
+        entry.writeUInt32LE(dataOffset, 8);
+        subData.push(valueBuf);
+        dataOffset += valueBuf.length;
+      }
+      subEntries.push(entry);
+    }
     const subFooter = Buffer.alloc(4);
 
-    extraParts.push(subHeader, dateEntry, subFooter, dateBuf);
+    extraParts.push(subHeader, ...subEntries, subFooter, ...subData);
   }
 
   const tiffHeader = Buffer.alloc(8);
@@ -246,6 +262,7 @@ describe('validateImageIntegrity', () => {
     const buf = buildJpegWithExif({
       software: 'Pixel Camera',
       dateTimeOriginal: formatExifUtc(new Date('2026-12-26T11:30:00Z')),
+      offsetTimeOriginal: '+00:00',
     });
     const meta = validateImageIntegrity(
       fileWith('image/jpeg', buf),
@@ -278,6 +295,7 @@ describe('validateImageIntegrity', () => {
   it('rejects JPEG with EXIF DateTimeOriginal in the future', () => {
     const buf = buildJpegWithExif({
       dateTimeOriginal: formatExifUtc(new Date('2026-12-26T13:00:00Z')),
+      offsetTimeOriginal: '+00:00',
     });
     expect(() =>
       validateImageIntegrity(fileWith('image/jpeg', buf), {}, now),
@@ -287,6 +305,7 @@ describe('validateImageIntegrity', () => {
   it('rejects JPEG with EXIF DateTimeOriginal older than 7 days', () => {
     const buf = buildJpegWithExif({
       dateTimeOriginal: formatExifUtc(new Date('2026-12-01T12:00:00Z')),
+      offsetTimeOriginal: '+00:00',
     });
     expect(() =>
       validateImageIntegrity(fileWith('image/jpeg', buf), {}, now),
@@ -296,6 +315,7 @@ describe('validateImageIntegrity', () => {
   it('rejects mismatched client capturedAt vs embedded EXIF timestamp', () => {
     const buf = buildJpegWithExif({
       dateTimeOriginal: formatExifUtc(new Date('2026-12-26T05:00:00Z')),
+      offsetTimeOriginal: '+00:00',
     });
     expect(() =>
       validateImageIntegrity(
@@ -304,6 +324,95 @@ describe('validateImageIntegrity', () => {
         now,
       ),
     ).toThrow(BadRequestException);
+  });
+
+  describe('EXIF local time zones', () => {
+    // 10:05 in Colombo (UTC+05:30)
+    const colomboNow = new Date('2026-12-26T04:35:00Z');
+    const savedDefault = process.env.DEFAULT_EXIF_TZ_OFFSET;
+    afterEach(() => {
+      if (savedDefault === undefined) delete process.env.DEFAULT_EXIF_TZ_OFFSET;
+      else process.env.DEFAULT_EXIF_TZ_OFFSET = savedDefault;
+    });
+
+    it('accepts a local DateTimeOriginal with OffsetTimeOriginal +05:30', () => {
+      const buf = buildJpegWithExif({
+        dateTimeOriginal: '2026:12:26 10:00:00',
+        offsetTimeOriginal: '+05:30',
+      });
+      const meta = validateImageIntegrity(
+        fileWith('image/jpeg', buf),
+        {},
+        colomboNow,
+      );
+      expect(meta.exifCapturedAt?.toISOString()).toBe(
+        '2026-12-26T04:30:00.000Z',
+      );
+    });
+
+    it('falls back to +05:30 when the JPEG has no offset tag', () => {
+      delete process.env.DEFAULT_EXIF_TZ_OFFSET;
+      const buf = buildJpegWithExif({ dateTimeOriginal: '2026:12:26 10:00:00' });
+      const meta = validateImageIntegrity(
+        fileWith('image/jpeg', buf),
+        {},
+        colomboNow,
+      );
+      expect(meta.exifCapturedAt?.toISOString()).toBe(
+        '2026-12-26T04:30:00.000Z',
+      );
+    });
+
+    it('uses a valid DEFAULT_EXIF_TZ_OFFSET and ignores an invalid one', () => {
+      const buf = buildJpegWithExif({ dateTimeOriginal: '2026:12:26 10:00:00' });
+      process.env.DEFAULT_EXIF_TZ_OFFSET = '+00:00';
+      expect(() =>
+        validateImageIntegrity(fileWith('image/jpeg', buf), {}, colomboNow),
+      ).toThrow(BadRequestException);
+      process.env.DEFAULT_EXIF_TZ_OFFSET = 'Asia/Colombo';
+      expect(
+        validateImageIntegrity(fileWith('image/jpeg', buf), {}, colomboNow)
+          .exifCapturedAt?.toISOString(),
+      ).toBe('2026-12-26T04:30:00.000Z');
+    });
+
+    it('still rejects a genuinely future local timestamp', () => {
+      const buf = buildJpegWithExif({
+        dateTimeOriginal: '2026:12:26 12:00:00',
+        offsetTimeOriginal: '+05:30',
+      });
+      expect(() =>
+        validateImageIntegrity(fileWith('image/jpeg', buf), {}, colomboNow),
+      ).toThrow(BadRequestException);
+    });
+
+    it('accepts a client capturedAt matching the offset-adjusted EXIF time', () => {
+      const buf = buildJpegWithExif({
+        dateTimeOriginal: '2026:12:26 10:00:00',
+        offsetTimeOriginal: '+05:30',
+      });
+      const meta = validateImageIntegrity(
+        fileWith('image/jpeg', buf),
+        { capturedAt: '2026-12-26T04:31:00Z' },
+        colomboNow,
+      );
+      expect(meta.capturedAt?.toISOString()).toBe('2026-12-26T04:31:00.000Z');
+    });
+
+    it('rejects a client capturedAt more than 2 hours from the offset-adjusted EXIF time', () => {
+      const buf = buildJpegWithExif({
+        dateTimeOriginal: '2026:12:26 10:00:00',
+        offsetTimeOriginal: '+05:30',
+      });
+      // 10:00 read as UTC would be within 2h of this; adjusted (04:30Z) it is 5.5h off.
+      expect(() =>
+        validateImageIntegrity(
+          fileWith('image/jpeg', buf),
+          { capturedAt: '2026-12-26T10:00:00Z' },
+          new Date('2026-12-26T10:01:00Z'),
+        ),
+      ).toThrow(BadRequestException);
+    });
   });
 
   it('rejects invalid or incomplete GPS coordinates', () => {

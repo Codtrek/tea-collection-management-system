@@ -47,13 +47,33 @@ function findBlockedSoftware(value: string): string | null {
   return BLOCKED_SOFTWARE_PATTERNS.find((p) => lower.includes(p)) ?? null;
 }
 
-function parseExifDateString(raw: string): Date | null {
+const EXIF_OFFSET_PATTERN = /^[+-](?:0\d|1[0-4]):[0-5]\d$/;
+const FALLBACK_EXIF_TZ_OFFSET = '+05:30'; // Asia/Colombo
+
+function validExifOffset(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed && EXIF_OFFSET_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+/** Offset used when the JPEG carries no OffsetTime* tag (cameras store local wall-clock time). */
+function defaultExifOffset(): string {
+  return (
+    validExifOffset(process.env.DEFAULT_EXIF_TZ_OFFSET) ??
+    FALLBACK_EXIF_TZ_OFFSET
+  );
+}
+
+function parseExifDateString(
+  raw: string,
+  offset?: string | null,
+): Date | null {
   const match = raw
     .trim()
     .match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
   if (!match) return null;
   const [, y, mo, d, h, mi, s] = match;
-  const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}Z`;
+  const tz = validExifOffset(offset) ?? defaultExifOffset();
+  const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}${tz}`;
   const parsed = new Date(iso);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
@@ -152,27 +172,47 @@ export function extractJpegExifMetadata(buffer: Buffer): {
             if (exifIfdOffset !== null) {
               const subPos = tiffStart + exifIfdOffset;
               if (subPos + 2 <= buffer.length) {
+                // 0x9003 DateTimeOriginal, 0x9004 DateTimeDigitized,
+                // 0x9010 OffsetTime, 0x9011 OffsetTimeOriginal, 0x9012 OffsetTimeDigitized
+                const tags = new Map<number, string>();
                 const subCount = readU16(subPos);
                 for (let i = 0; i < subCount; i++) {
                   const entry = subPos + 2 + i * 12;
                   if (entry + 12 > buffer.length) break;
                   const tag = readU16(entry);
-                  if (tag === 0x9003 || tag === 0x9004) {
+                  if (
+                    tag === 0x9003 ||
+                    tag === 0x9004 ||
+                    tag === 0x9010 ||
+                    tag === 0x9011 ||
+                    tag === 0x9012
+                  ) {
                     const raw = readAsciiTag(
                       buffer,
                       tiffStart,
                       entry,
                       littleEndian,
                     );
-                    if (raw) {
-                      const parsed = parseExifDateString(raw);
-                      if (parsed) {
-                        capturedAt = parsed;
-                        if (tag === 0x9003) break;
-                      }
-                    }
+                    if (raw) tags.set(tag, raw);
                   }
                 }
+
+                const general = validExifOffset(tags.get(0x9010));
+                const original = tags.get(0x9003);
+                const digitized = tags.get(0x9004);
+                capturedAt =
+                  (original
+                    ? parseExifDateString(
+                        original,
+                        validExifOffset(tags.get(0x9011)) ?? general,
+                      )
+                    : null) ??
+                  (digitized
+                    ? parseExifDateString(
+                        digitized,
+                        validExifOffset(tags.get(0x9012)) ?? general,
+                      )
+                    : null);
               }
             }
 
