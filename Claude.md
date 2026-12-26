@@ -1015,7 +1015,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
 - **New column:** `estates.payment_method` (bank/cash), from migration `2026-11-01-settlement-period-view.sql`.
   - It is caught by the `.gitignore` "database" rule, so commit it with `git add -f`.
 - **Processing:** Process Settlement now takes the viewed period. There is still **no settlement generator**.
-- **Bank file:** "Generate Bank Payment File" is not shown until it is built.
+- **Bank file:** built later as its own feature (see "Bank payment files" at the end).
 - **Shared portal pieces:**
   - `lib/month.ts` (month helpers);
   - `components/patterns/MonthPicker` (also used by Payroll);
@@ -1490,8 +1490,7 @@ out of the admin portal; lands whenever mobile/self-service is built, Phase 3 or
 `employee_documents` wasn't built and the registration wizard's Documents step stays decorative;
 **"other" payroll deductions** — `deductions.other` is always `0`, there's no source feeding it yet
 (no equivalent of Estates' fertilizer-deduction linkage for employees); **bank payment file
-export** — no "Bank File" button is shown on `PayrollListPage` until it is built, same deferred-export
-pattern as Collections/Estates; and EMP-14 Performance stays on mock data (the same call EST-09
+export** — built 2026-12-26 (`docs/specs/Bank-File-Addendum.md`); and EMP-14 Performance stays on mock data (the same call EST-09
 made until the Estate Owner Lifetime History slice, 2026-08-05, wired it for real — EMP-14 hasn't
 had that pass yet).
 
@@ -1518,8 +1517,7 @@ never moves.)* **available-periods
 endpoint** — the portal's period filter is a hardcoded `REPORT_PERIODS` list (the five seeded
 months) rather than a "what periods have data" call, since each report already defaults sensibly
 to its own latest month when no period is given; **PDF/schedule/share** — `ReportActionsBar`
-shows only Export Excel and Print until they are built, same as the bank-file
-buttons; **receipt upload** — RPT-04 shows no receipt control, same deferred-storage
+shows only Export Excel and Print until they are built; **receipt upload** — RPT-04 shows no receipt control, same deferred-storage
 pattern as Collections' photos / Estates' documents; and **quarter-range periods** — the old
 fixture's "Q2 2026" period option was dropped rather than wired, since aggregating a quarter needs
 a range parameter the backend doesn't accept yet (single `YYYY-MM` only).
@@ -1804,7 +1802,7 @@ Every factory-side record now stores its `factory_id`. Nothing reads it yet, so 
 - **New records** are stamped by `FactoryStampSubscriber` (`common/factory-stamp.subscriber.ts`), whichever service creates them. Services don't set it themselves.
   - It takes the factory from the parent row (route, agent, employee, request, delivery, estate…), else from the signed-in portal user or agent. Never from the request.
   - It never refuses a record. One it can't place is saved empty and logged with the table name, at most once a minute.
-  - **A new factory-side table** needs the column and a rule in `FACTORY_STAMP_RULES`.
+  - **A new factory-side table** needs the column and a rule in `FACTORY_STAMP_RULES`. (The bank payment file tables are the exception: their column is NOT NULL and their service sets it.)
   - **Raw SQL inserts bypass it:** name `factory_id` in the statement. The seeds call `stampSeededRows()` (`demo/stamp-factory.ts`) at the end.
 - **The migration** fills old rows from their own links. Rows with no link go to the only factory that has data, with one log line and one audit entry per table (counts only).
   - It stops before changing anything if any row's links disagree, or if rows can't be traced and the number of factories with data isn't exactly 1. The message has counts only.
@@ -1813,3 +1811,17 @@ Every factory-side record now stores its `factory_id`. Nothing reads it yet, so 
 - **`factories.status` defaults to `inactive`.** Any SQL that creates a factory for use must say `'active'`.
 - **Checks for pgAdmin** (read-only, counts only): `database/checks/factory-trace-pgadmin.sql` before the migration, `factory-ids-pgadmin.sql` after it.
 - **Tests:** `factory-stamp.subscriber.spec.ts` (its table list must match the migration's) and `test/cross-factory-stamp.e2e-spec.ts` (runs in the "Cross-factory isolation" CI job, rolled back).
+
+## Bank payment files (2026-12-26, `feat/bank-payment-file`, on top of F1, migration `BankPaymentFiles1798278883513`; `docs/specs/Bank-File-Addendum.md`)
+
+An Excel or CSV file of final bank payments, for owners or staff and one month, from "Generate Bank Payment File" (Payment Settlements) and "Bank File" (Payroll).
+- **Creating a file marks nothing as paid.** Keep that sentence on every screen that makes or downloads one.
+- **Permissions:** `bankFiles` (Administrator Approve, Manager View) and `bankFilesCancel` (Manager Approve; a SEPARATED key, so the Administrator can't confirm). The person who asked for a cancel can never confirm it: checked in the service and by a CHECK.
+- **One payment, one file that isn't cancelled:** partial unique indexes on `bank_payment_file_lines`, with the status carried onto the lines by a composite foreign key. Never update `file_status` yourself.
+- **Lock order** as in `common/money-locks.ts`: people, then settlement or payroll rows.
+- **Account numbers:** full only inside a download. Never in an answer, audit entry, inbox item or log. Database errors go through `guarded()`, because PostgreSQL puts the whole row in them.
+- **Columns** are in `bank-file-layout.ts` only. `xlsx-writer.ts` is our own small writer, not a library.
+- **Factory:** the four tables' `factory_id` is NOT NULL and the service sets it. Scope area `bank-files`, enforced; the sweep covers it.
+- **`down()` refuses** while any file isn't cancelled.
+- **Tests:** the real-database spec `test/bank-files.e2e-spec.ts` and the browser spec `admin/e2e/bank-files.spec.ts` (with `bank-files.setup.sql`) run only on local throwaway databases, not in CI.
+- **Checks for pgAdmin** (read-only, counts only): `database/checks/bank-files-before-pgadmin.sql` and `bank-files-after-pgadmin.sql`.
