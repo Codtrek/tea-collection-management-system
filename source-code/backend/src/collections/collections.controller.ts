@@ -31,9 +31,11 @@ import {
   RequirePermissionLevel,
   ServiceChecked,
 } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
+@Scope('factory', 'collections')
 @Controller('collections')
 @UseGuards(JwtAuthGuard)
 export class CollectionsController {

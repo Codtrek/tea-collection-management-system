@@ -31,10 +31,12 @@ import { localDate } from './dispatch-map';
 import { DispatchService, type DispatchActor } from './dispatch.service';
 import { RouteScheduleService } from './route-schedule.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
 /** Portal-facing dispatch API. Every route is gated by the data-driven `dispatch` level. */
+@Scope('factory', 'dispatch')
 @Controller('dispatch')
 @UseGuards(JwtAuthGuard)
 export class DispatchController {

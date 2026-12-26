@@ -60,9 +60,11 @@ import {
   RequirePermissionLevel,
   ServiceChecked,
 } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
+@Scope('factory', 'settings')
 @Controller('admin')
 @UseGuards(JwtAuthGuard)
 export class AdminController {
@@ -237,6 +239,7 @@ export class AdminController {
 
   // ── ADM-02 system users (Users-Roles-Addendum §5) ──
   @RequirePermission('administration')
+  @Scope('factory', 'people')
   @Get('users')
   async listUsers(@Req() req: AuthedRequest): Promise<PublicSystemUser[]> {
     await this.access.require(
@@ -250,6 +253,7 @@ export class AdminController {
 
   /** HR employees who can be given a portal login, plus the roles the caller may assign. */
   @RequirePermission('administration')
+  @Scope('factory', 'people')
   @Get('users/eligible-employees')
   async eligibleEmployees(
     @Req() req: AuthedRequest,
@@ -259,6 +263,7 @@ export class AdminController {
 
   /** NIC matches between unlinked portal users and HR employees — for confirmation, never applied. */
   @RequirePermission('administration')
+  @Scope('factory', 'people')
   @Get('users/link-suggestions')
   async linkSuggestions(@Req() req: AuthedRequest): Promise<LinkSuggestion[]> {
     return this.systemUsers.linkSuggestions(await this.resolveActor(req));
@@ -267,6 +272,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Post('users')
   async createUser(
     @Body() dto: CreateSystemUserDto,
@@ -278,6 +284,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Patch('users/:id')
   async updateUser(
     @Param('id') id: string,
@@ -290,6 +297,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Post('users/:id/deactivate')
   async deactivateUser(
     @Param('id') id: string,
@@ -307,6 +315,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Post('users/:id/suspend')
   async suspendUser(
     @Param('id') id: string,
@@ -322,6 +331,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Post('users/:id/reactivate')
   async reactivateUser(
     @Param('id') id: string,
@@ -334,6 +344,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Post('users/:id/reset-password')
   async resetPassword(
     @Param('id') id: string,
@@ -345,6 +356,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Post('users/:id/unlock')
   async unlockUser(
     @Param('id') id: string,
@@ -356,6 +368,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Post('users/:id/link')
   async linkUser(
     @Param('id') id: string,
@@ -372,6 +385,7 @@ export class AdminController {
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )
+  @Scope('factory', 'people')
   @Delete('users/:id/link')
   async unlinkUser(
     @Param('id') id: string,

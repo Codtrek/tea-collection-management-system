@@ -19,10 +19,12 @@ import {
 import { HolidayImportService } from './holiday-import.service';
 import type { HolidayActor } from './holiday.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
 /** Import Sri Lanka holidays (Attendance-Leave-Addendum §4.5) — `holidayStatutory: edit`, checked in the service. */
+@Scope('factory', 'holidays')
 @Controller('holidays/import')
 @UseGuards(JwtAuthGuard)
 export class HolidayImportController {

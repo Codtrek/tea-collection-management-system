@@ -13,9 +13,11 @@ import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
 import type { AgentJwtPayload } from '../../auth/jwt-payload.interface';
 import { RejectCollectionRequestDto } from './dto/reject-collection-request.dto';
 import { CollectionRequestAgentService } from './collection-request-agent.service';
+import { Scope } from '../../auth/factory-scope';
 
 type AgentRequest = Request & { user: AgentJwtPayload };
 
+@Scope('agent', 'dispatch')
 @Controller('dispatch/me/collection-requests')
 @UseGuards(AgentJwtGuard)
 export class CollectionRequestAgentController {

@@ -69,6 +69,7 @@ describe('checkAgentSession (every agent request)', () => {
       tv: 3,
       iat,
       sessionDays: 30,
+      factoryId: 1,
     });
   });
 

@@ -17,7 +17,9 @@ import { CollectionRequestService } from './collection-request.service';
 import { CollectionRequestDto } from './dto/create-collection-request.dto';
 import { CancelCollectionRequestDto } from './dto/cancel-collection-request.dto';
 import { PatchCollectionRequestDto } from './dto/patch-collection-request.dto';
+import { Scope } from '../../auth/factory-scope';
 
+@Scope('owner')
 @Controller('collection-request')
 export class CollectionRequestController {
   constructor(

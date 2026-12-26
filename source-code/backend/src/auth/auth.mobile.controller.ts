@@ -27,7 +27,9 @@ import { JwtAuthGuard } from './jwt-auth.guard';
 import type { JwtPayload } from './jwt-payload.interface';
 import { SkipThrottle } from '@nestjs/throttler';
 import { PortalOnly } from './permissions';
+import { Scope } from './factory-scope';
 
+@Scope('public')
 @Controller('auth/mobile')
 export class AuthMobileController {
   constructor(
@@ -74,6 +76,7 @@ export class AuthMobileController {
     );
   }
 
+  @Scope('owner')
   @Post('estate-managers')
   registerManager(@Req() req: Request, @Body() dto: RegisterEstateManagerDto) {
     return this.authService.registerEstateManager(
@@ -84,6 +87,7 @@ export class AuthMobileController {
 
   @PortalOnly()
   @UseGuards(JwtAuthGuard)
+  @Scope('self')
   @Get('me')
   me(@Req() req: Request & { user: JwtPayload }): Promise<PublicUser> {
     return this.authService.me(Number(req.user.sub));

@@ -9,7 +9,9 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { Scope } from '../auth/factory-scope';
 
+@Scope('factory', 'files')
 @Controller('uploads')
 export class UploadsController {
   constructor(private readonly cloudinaryService: CloudinaryService) {}

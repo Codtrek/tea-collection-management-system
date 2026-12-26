@@ -94,6 +94,7 @@ import {
   RequirePermissionLevel,
   ServiceChecked,
 } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -116,6 +117,7 @@ const ADVANCE_SORTS: readonly string[] = [
   'remaining',
 ];
 
+@Scope('factory', 'people')
 @Controller('employees')
 @UseGuards(JwtAuthGuard)
 export class EmployeesController {
@@ -190,6 +192,7 @@ export class EmployeesController {
    * "Needs decision" (tab=decide) ignores the range so an old pending request is never hidden.
    */
   @RequirePermission('advances')
+  @Scope('factory', 'money')
   @Get('advances')
   listAdvances(
     @Query('tab') tab?: string,
@@ -230,12 +233,14 @@ export class EmployeesController {
 
   /** The repayment rules the request form validates against (the server checks again). */
   @RequirePermission('advances')
+  @Scope('factory', 'money')
   @Get('advances/settings')
   advanceSettings(): Promise<PayrollSettings> {
     return this.payrollSettings.get();
   }
 
   @RequirePermission('advances')
+  @Scope('factory', 'money')
   @Get('advances/:id')
   async advanceDetail(
     @Param('id') id: string,
@@ -246,6 +251,7 @@ export class EmployeesController {
 
   /** Ask to change an approved plan — someone else approves (Salary-Advances-Addendum §10). */
   @RequirePermissionLevel('edit', 'advances')
+  @Scope('factory', 'money')
   @Post('advances/:id/reschedules')
   async requestReschedule(
     @Param('id') id: string,
@@ -260,6 +266,7 @@ export class EmployeesController {
   }
 
   @RequirePermissionLevel('approve', 'advances')
+  @Scope('factory', 'money')
   @Patch('advances/:id/reschedules/:rid/decide')
   async decideReschedule(
     @Param('id') id: string,
@@ -277,6 +284,7 @@ export class EmployeesController {
 
   /** An early repayment in cash, recorded by an officer. */
   @RequirePermissionLevel('edit', 'advances')
+  @Scope('factory', 'money')
   @Post('advances/:id/repayments')
   async recordRepayment(
     @Param('id') id: string,
@@ -291,6 +299,7 @@ export class EmployeesController {
   }
 
   @RequirePermissionLevel('edit', 'advances')
+  @Scope('factory', 'money')
   @Post('advances')
   async requestAdvance(
     @Body() dto: RequestAdvanceDto,
@@ -303,6 +312,7 @@ export class EmployeesController {
   }
 
   @RequirePermissionLevel('approve', 'advances')
+  @Scope('factory', 'money')
   @Patch('advances/:id/decide')
   async decideAdvance(
     @Param('id') id: string,
@@ -317,6 +327,7 @@ export class EmployeesController {
   }
 
   @RequirePermission('payroll')
+  @Scope('factory', 'money')
   @Get('payroll')
   listPayroll(
     @Query('period') period?: string,
@@ -330,6 +341,7 @@ export class EmployeesController {
    * problems, server-side filters and sort, a whole-month summary and the readiness badge.
    */
   @RequirePermission('payroll')
+  @Scope('factory', 'money')
   @Get('payroll/month')
   payrollMonth(
     @Query('month') month?: string,
@@ -374,6 +386,7 @@ export class EmployeesController {
   }
 
   @RequirePermissionLevel('edit', 'payroll')
+  @Scope('factory', 'money')
   @Post('payroll/generate')
   async generatePayroll(
     @Body() dto: GeneratePayrollDto,
@@ -386,6 +399,7 @@ export class EmployeesController {
   }
 
   @RequirePermissionLevel('approve', 'payroll')
+  @Scope('factory', 'money')
   @Post('payroll/process')
   async processPayroll(
     @Body() dto: ProcessPayrollDto,
@@ -409,6 +423,7 @@ export class EmployeesController {
   /* ── Pay adjustments (Administration-Addendum §8): Manager prepares, Administrator approves ── */
 
   @RequirePermission('payRates')
+  @Scope('factory', 'money')
   @Get('pay-adjustments')
   async payAdjustments(
     @Req() req: AuthedRequest,
@@ -418,6 +433,7 @@ export class EmployeesController {
 
   /** What a change would do, per employee, before it is prepared — nothing is saved. */
   @ServiceChecked('payRates key (PayRatesService); preview, nothing saved')
+  @Scope('factory', 'money')
   @Post('pay-adjustments/preview')
   async previewPayAdjustment(
     @Body() dto: PayAdjustmentDto,
@@ -427,6 +443,7 @@ export class EmployeesController {
   }
 
   @ServiceChecked('payRates key (PayRatesService)')
+  @Scope('factory', 'money')
   @Post('pay-adjustments')
   async preparePayAdjustment(
     @Body() dto: PayAdjustmentDto,
@@ -436,6 +453,7 @@ export class EmployeesController {
   }
 
   @ServiceChecked('payRates key; Administrator approves (PayRatesService)')
+  @Scope('factory', 'money')
   @Patch('pay-adjustments/:aid/decide')
   async decidePayAdjustment(
     @Param('aid', ParseIntPipe) aid: number,
