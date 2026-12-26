@@ -20,6 +20,7 @@ import { Client } from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import { CloudinaryService } from '../src/cloudinary/cloudinary.service';
 import { SCOPE_ENFORCED } from '../src/auth/factory-scope';
 import { PORTAL_INBOX_TYPES } from '../src/inbox/inbox-types';
 import { readDevPassword } from '../src/demo/dev-password';
@@ -67,6 +68,20 @@ const noLimit: ThrottlerStorage = {
       isBlocked: false,
       timeToBlockExpire: 0,
     }),
+};
+
+/** Stands in for Cloudinary: nothing leaves the machine. Records what it was asked to store. */
+const uploaded: { folder: string; mimetype: string }[] = [];
+const fakeCloudinary = {
+  uploadFile: (file: Express.Multer.File, folder: string) => {
+    uploaded.push({ folder, mimetype: file.mimetype });
+    return Promise.resolve({
+      public_id: `${folder}/3f2b8c1e-5d4a-4b6f-9a7e-1c2d3e4f5a6b`,
+      format: file.mimetype === 'application/pdf' ? 'pdf' : 'png',
+      resource_type: 'image',
+    });
+  },
+  fileLink: () => ({ url: 'https://files.example.test/x', expiresAt: 'soon' }),
 };
 
 const sweep = loadRoutes().filter(
@@ -179,6 +194,8 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ThrottlerStorage)
       .useValue(noLimit)
+      .overrideProvider(CloudinaryService)
+      .useValue(fakeCloudinary)
       .compile();
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
@@ -449,6 +466,131 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       expect(leaked(res.body)).toEqual([]);
       expect((res.body as { id?: unknown }).id).not.toBe(a.id);
       if (a.email) expect(JSON.stringify(res.body)).not.toContain(a.email);
+    });
+  });
+
+  /** Files: the real sign-in checks decide who may upload and who may open a file. */
+  describe('uploads', () => {
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0,
+    ]);
+    const pdf = Buffer.from('%PDF-1.7\n%test', 'ascii');
+    const ID = 'harboost/docs/3f2b8c1e-5d4a-4b6f-9a7e-1c2d3e4f5a6b';
+    let more: Record<'manager' | 'officer' | 'owner', string>;
+
+    beforeAll(async () => {
+      const password = readDevPassword();
+      const signIn = async (path: string, phone: string) =>
+        (
+          (
+            await request(app.getHttpServer())
+              .post(path)
+              .send({ phone, password })
+              .expect(201)
+          ).body as { accessToken: string }
+        ).accessToken;
+      more = {
+        manager: await signIn(
+          '/auth/login',
+          SECOND_FACTORY_USERS.manager.phone,
+        ),
+        officer: await signIn(
+          '/auth/login',
+          SECOND_FACTORY_USERS.officer.phone,
+        ),
+        owner: await signIn(
+          '/auth/mobile/login',
+          SECOND_FACTORY_USERS.owner.phone,
+        ),
+      };
+    });
+
+    const upload = (
+      token: string | null,
+      buf: Buffer,
+      name: string,
+      type: string,
+    ) => {
+      const r = request(app.getHttpServer()).post('/uploads');
+      if (token) void r.set('Authorization', `Bearer ${token}`);
+      return r.attach('file', buf, { filename: name, contentType: type });
+    };
+
+    it('POST /uploads without a sign-in is 401', async () => {
+      const before = uploaded.length;
+      await upload(null, png, 'a.png', 'image/png').expect(401);
+      expect(uploaded.length).toBe(before);
+    });
+
+    it('POST /uploads with a made-up token is 401', async () => {
+      const fake = `h.${Buffer.from(JSON.stringify({ sub: '1', role: 'CollectionAgent' })).toString('base64url')}.s`;
+      await upload(fake, png, 'a.png', 'image/png').expect(401);
+    });
+
+    it('a collection agent uploads a photo (201), with no address in the answer', async () => {
+      const res = await upload(tokens.agent, png, 'a.png', 'image/png').expect(
+        201,
+      );
+      expect(res.body).toEqual({
+        publicId: ID,
+        format: 'png',
+        resourceType: 'image',
+      });
+      expect(uploaded.at(-1)).toEqual({
+        folder: 'harboost/docs',
+        mimetype: 'image/png',
+      });
+    });
+
+    it('an estate owner uploads a photo (201)', async () => {
+      await upload(more.owner, png, 'a.png', 'image/png').expect(201);
+    });
+
+    it('the Administrator uploads a PDF (201)', async () => {
+      await upload(tokens.factory, pdf, 'a.pdf', 'application/pdf').expect(201);
+    });
+
+    it.each(['manager', 'officer'] as const)(
+      'a %s may not upload (403)',
+      async (who) => {
+        const before = uploaded.length;
+        await upload(more[who], png, 'a.png', 'image/png').expect(403);
+        expect(uploaded.length).toBe(before);
+      },
+    );
+
+    it('a collection agent may not upload a PDF (403)', async () => {
+      await upload(tokens.agent, pdf, 'a.pdf', 'application/pdf').expect(403);
+    });
+
+    const link = (token: string | null, publicId = ID) => {
+      const r = request(app.getHttpServer())
+        .get('/uploads/link')
+        .query({ publicId, format: 'png', resourceType: 'image' });
+      return token ? r.set('Authorization', `Bearer ${token}`) : r;
+    };
+
+    it('GET /uploads/link without a sign-in is 401', async () => {
+      await link(null).expect(401);
+    });
+
+    it('GET /uploads/link gives a signed-in user a link', async () => {
+      for (const t of [
+        tokens.agent,
+        tokens.factory,
+        more.owner,
+        more.officer,
+      ]) {
+        const res = await link(t).expect(200);
+        expect(res.body).toEqual({
+          url: 'https://files.example.test/x',
+          expiresAt: 'soon',
+        });
+      }
+    });
+
+    it('GET /uploads/link refuses a file outside the upload folder (400)', async () => {
+      await link(tokens.factory, 'harboost/other/x').expect(400);
     });
   });
 
