@@ -117,6 +117,7 @@
 - **Early repayment:** cash or bank transfer, recorded by an officer with amount, date and reference.
   - It reduces the balance and so shortens the schedule.
   - It is limited to what no unprocessed period has reserved, and is audited.
+- **Two people at the same moment (2026-12-24, `fix/money-approval-locks`):** both actions lock the estate, then the advance (and the reschedule), and check again on the locked rows. Approve + reject of one reschedule: one wins, the other gets 409. Two repayments: the second is refused when together they would repay more than is owed. The audit row is written last and is fail-closed: if it fails, nothing is saved.
 - **Approval when issuing:** there is no approval step. Issuing pays out immediately (HighStakesConfirmFlow). The issuer may still not be the estate's owner (§4.8).
 
 ### 4.6 Pages

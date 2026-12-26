@@ -17,6 +17,7 @@ import { AdminRolesGuard } from './admin-roles.guard';
 import { PlatformAdminsService } from './platform-admins.service';
 import { CreatePlatformAdminDto } from './dto/create-platform-admin.dto';
 import { SetPlatformAdminStatusDto } from './dto/set-platform-admin-status.dto';
+import { Scope } from '../auth/factory-scope';
 
 type AdminRequest = Request & { user: AdminPrincipal };
 
@@ -27,6 +28,7 @@ function auditContext(request: Request) {
   };
 }
 
+@Scope('platform')
 @Controller('admin/platform-admins')
 @UseGuards(AdminJwtGuard, AdminRolesGuard)
 @AdminRoles('SUPER_ADMIN')

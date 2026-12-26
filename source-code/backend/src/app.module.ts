@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { dbPoolSize } from './db-pool';
@@ -9,6 +9,8 @@ import { AuditModule } from './audit/audit.module';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { IdentityThrottlerGuard } from './auth/identity-throttler.guard';
 import { APP_THROTTLERS } from './auth/throttlers';
+import { FactoryScopeInterceptor } from './auth/factory-scope.interceptor';
+import { FactoryLeakSubscriber } from './auth/factory-leak.subscriber';
 
 import { AuthModule } from './auth/auth.module';
 import { CollectionsModule } from './collections/collections.module';
@@ -91,6 +93,12 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
       provide: APP_GUARD,
       useClass: IdentityThrottlerGuard,
     },
+    // multi-factory separation, step 0: logs only, never refuses (auth/factory-scope.ts)
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: FactoryScopeInterceptor,
+    },
+    FactoryLeakSubscriber,
   ],
 })
 export class AppModule {}

@@ -215,7 +215,7 @@ That model is kept (your choice); it now has history.
   - A change for selected people gives each of them an override.
 - **One transaction (2026-12-23):**
   - The re-check, the `pay_rates` rows, the status change and the preparer's inbox item are written together or not at all. A failure leaves no pay history and the change stays pending.
-  - The audit entry is best-effort: it is written under its own savepoint, and a failure is logged and never blocks or rolls back the decision.
+  - The audit entry is the last write and is **fail-closed** (changed 2026-12-24, `fix/money-approval-locks`): `AuditService.recordOrThrow` writes it inside the transaction, and if it fails the whole decision rolls back and the caller gets the error. This reverses the best-effort choice of #160 for money decisions only; non-money audit entries (settings, users, permissions) stay best-effort.
   - The `pay_adjustments` row is locked first. A second decision on the same change (an approval or a rejection) waits, then gets 409 "already approved" / "already rejected".
   - Two changes for the same person or role and date, approved at the same moment: the second is refused with a 409 (unique index).
   - The `employees.*_rate` cache is refreshed after the commit.

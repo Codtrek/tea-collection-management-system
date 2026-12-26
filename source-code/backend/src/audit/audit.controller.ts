@@ -12,6 +12,7 @@ import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { AuditService } from './audit.service';
 import type { PublicAuditEntry } from './audit-map';
 import { RequirePermission } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
@@ -20,6 +21,7 @@ type AuthedRequest = Request & { user: JwtPayload };
  * `AuditLogsPage` in `AdminGuard`); the role check here mirrors that so the
  * endpoint can't be read directly by an Officer/Manager.
  */
+@Scope('factory', 'insight')
 @Controller('audit')
 @UseGuards(JwtAuthGuard)
 export class AuditController {

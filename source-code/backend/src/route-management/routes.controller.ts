@@ -50,6 +50,7 @@ import {
   type RouteEditorAgent,
   RoutesService,
 } from './routes.service';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -72,6 +73,7 @@ async function actorOf(
  * Administrator by default); `routes: edit` changes (Manager and Administrator). Every call is
  * scoped to the caller's factory on the server.
  */
+@Scope('factory', 'routes')
 @Controller('routes')
 @UseGuards(JwtAuthGuard)
 export class RoutesController {
@@ -265,6 +267,7 @@ export class RoutesController {
  * The employee profile's "Routes" tab and "Current routes" card: needs `employees: view` (the
  * matrix label) AND `routes: view` (checked here, from the same matrix).
  */
+@Scope('factory', 'routes')
 @Controller('employees')
 @UseGuards(JwtAuthGuard)
 export class EmployeeRoutesController {

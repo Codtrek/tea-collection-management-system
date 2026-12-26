@@ -48,9 +48,11 @@ import {
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { type Actor, FertilizerService } from './fertilizer.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
+@Scope('factory', 'fertilizer')
 @Controller('fertilizer')
 @UseGuards(JwtAuthGuard)
 export class FertilizerController {
@@ -170,6 +172,7 @@ export class FertilizerController {
   @ServiceChecked(
     'fertilizer / fertilizerApproval / fertilizerManagerApproval / itemPrices keys and request state (fertilizer services)',
   )
+  @Scope('factory', 'money')
   @Patch('requests/:id/manager-decide')
   async managerDecide(
     @Param('id') id: string,
@@ -290,6 +293,7 @@ export class FertilizerController {
   @ServiceChecked(
     'fertilizer / fertilizerApproval / fertilizerManagerApproval / itemPrices keys and request state (fertilizer services)',
   )
+  @Scope('factory', 'money')
   @Patch('requests/:id/payment-method')
   async setPaymentMethod(
     @Param('id') id: string,
@@ -306,6 +310,7 @@ export class FertilizerController {
   @ServiceChecked(
     'fertilizer / fertilizerApproval / fertilizerManagerApproval / itemPrices keys and request state (fertilizer services)',
   )
+  @Scope('factory', 'money')
   @Post('requests/:id/payments')
   async recordPayment(
     @Param('id') id: string,
@@ -319,6 +324,7 @@ export class FertilizerController {
 
   /** Item Prices (Administration-Addendum §5) — every version; `itemPrices: view` to read. */
   @RequirePermission('itemPrices', 'fertilizer')
+  @Scope('factory', 'settings')
   @Get('prices')
   async listPrices(@Req() req: AuthedRequest): Promise<PublicPrice[]> {
     const actor = await this.resolveActor(req);
@@ -333,6 +339,7 @@ export class FertilizerController {
 
   /** What recent stock-ins cost per kg — for the selling-below-cost warning. */
   @RequirePermission('itemPrices')
+  @Scope('factory', 'settings')
   @Get('prices/costs')
   async purchaseCosts(@Req() req: AuthedRequest): Promise<PurchaseCost[]> {
     const actor = await this.resolveActor(req);
@@ -348,6 +355,7 @@ export class FertilizerController {
   @ServiceChecked(
     'fertilizer / fertilizerApproval / fertilizerManagerApproval / itemPrices keys and request state (fertilizer services)',
   )
+  @Scope('factory', 'settings')
   @Post('prices')
   async setPrice(
     @Body() dto: SetPriceDto,
@@ -359,6 +367,7 @@ export class FertilizerController {
   @ServiceChecked(
     'fertilizer / fertilizerApproval / fertilizerManagerApproval / itemPrices keys and request state (fertilizer services)',
   )
+  @Scope('factory', 'settings')
   @Post('prices/:id/cancel')
   async cancelPrice(
     @Param('id', ParseIntPipe) id: number,

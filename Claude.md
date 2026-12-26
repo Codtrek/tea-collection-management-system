@@ -70,6 +70,7 @@ calls and paper records with a coordinated mobile + web system.
 - Migrations: TypeORM, migration:generate --dryrun empty, up/down/up on a throwaway DB, and an Azure-copy test with a read-only check script (counts only) before merge.
   - Create migrations with the TypeORM command so they get the real timestamp: `npm run migration:generate -- src/migrations/<Name>` (or `npx typeorm-ts-node-commonjs migration:create src/migrations/<Name>` for a data-only one). Never hand-number them, and never renumber one that is already in an open PR.
   - Never edit a migration that has been applied on Azure; write a new one. (So old migrations may still mention `init.sql`.)
+  - A PR that needs an Azure-copy test stays a **draft** until its results are posted on the PR (GitHub can't merge a draft). Mark it ready only after that, even if it is already approved.
 - Migrations, seeds and e2e runs use local or throwaway databases only. Never Azure, never through a tunnel (a tunnel to Azure uses port 15432 only).
 - Never print or log .env values or secrets.
 - Break-glass (admin:recover) and platform scripts are run only by hand over SSH on the Azure VM. Never from CI, never in .env or pipeline variables.
@@ -433,7 +434,8 @@ lived inline in the page files), and the Public* shapes were lifted into a new
   the new `AuditModule`, imported by every write module) inserts one `audit_logs` row after each
   successful mutation across Collections, Estates, Employees, Fertilizer, Reports, and Admin. It
   is **best-effort** — wrapped in try/catch so an audit-insert failure can never roll back or
-  break the business mutation. `GET /audit` (Administrator-only, matching `AdminGuard`) feeds
+  break the business mutation. Exception since 2026-12-24: money decisions use the fail-closed
+  `recordOrThrow` (see "Money decisions: locks and a fail-closed audit" below). `GET /audit` (Administrator-only, matching `AdminGuard`) feeds
   ADM-04. This closed the temporary "no audit_logs table yet" note in `CollectionsService.flag`.
 
 ADM-01 grade rates are a real effective-dated `grade_rates` table (newest `effective_date` is
@@ -683,7 +685,8 @@ class-validator. Built:
 - **Audit** (`src/audit/`): cross-cutting `AuditModule` exporting `AuditService`; imported by
   every write module. `record(actor, {action, module, record?, recordHref?, details?})` is
   **best-effort** (try/catch swallows failures — an audit write never breaks the mutation) and
-  formats a running `AUD-NNNNN` id. `GET /audit` (module/user/search filters) is
+  formats a running `AUD-NNNNN` id. Money decisions use `recordOrThrow(actor, input, manager)`
+  instead: written in the decision's transaction, a failure cancels the decision. `GET /audit` (module/user/search filters) is
   **Administrator-only** (checked off `req.user.role`, matching the portal's `AdminGuard`). Unit
   tests in `audit.service.spec.ts` cover the shape, the id sequence, the swallow-on-failure
   contract, and filtering.
@@ -1268,7 +1271,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
   - Blocks: below the minimum blocks; an unset minimum shows "No minimum set — not checked"; a decrease needs the written-agreement checkbox.
   - Approval: Administrator only, via HighStakesConfirmFlow. Nobody approves their own change or one that includes them (NIC).
   - Re-checked at approval; written to pay_rates only then; audited.
-  - **2026-12-23 (`fix/pay-change-transaction`):** `decide()` is one transaction that locks the pay_adjustments row first. The re-check, pay_rates, status and audit commit together. `AuditService.record(actor, input, manager?)` writes inside the caller's transaction in savepoints, so it's still best-effort. The rate cache is refreshed after the commit. Leftover check: `database/checks/pay-change-orphans.sql`. The spec's fakes store copies and roll back, so a failed save really leaves nothing.
+  - **2026-12-23 (`fix/pay-change-transaction`):** `decide()` is one transaction that locks the pay_adjustments row first. The re-check, pay_rates, status and audit commit together. `AuditService.record(actor, input, manager?)` writes inside the caller's transaction in savepoints, so it's still best-effort. Since 2026-12-24 `decide()` uses `recordOrThrow` instead (fail-closed; see "Money decisions" below). The rate cache is refreshed after the commit. Leftover check: `database/checks/pay-change-orphans.sql`. The spec's fakes store copies and roll back, so a failed save really leaves nothing.
 - **Migrations** (local `tea_dev` only): `2026-11-15-factory-setup.sql`, `-item-prices.sql`, `-pay-rates.sql`, `-pay-adjustments.sql`.
 
 ## Schema changes are TypeORM migrations now (2026-11-16, stack merge into dev)
@@ -1716,7 +1719,16 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
 - **Portal:** `components/layout/NotificationBell.tsx` + `features/notifications/` (`inbox-queries.ts` `INBOX_REFRESH`: 60 s, paused while hidden). Inbox GETs never extend the idle session; don't add anything to them that calls `/auth/activity`.
 - **Tests:** `inbox/testing/inbox-fakes.ts` (`inboxWorld`, `attachTx` with real rollback) for unit specs; `admin/e2e/inbox.spec.ts` signs in once per user (the `auth` throttle is 5 sign-ins a minute per IP; `actAs` signs in again each call).
 - **Removed (after #155 merged):** the System Settings "Notifications" switches and "Default delivery channel" (keys `notifications` / `defaultChannel` retired like `sessionTimeout`: rows kept, hidden from `GET /admin/settings`, refused on `PUT`), and the Profile page's "Notification Preferences" toggles plus the now-unused `admin/src/data/notifications.ts`.
-- **Pay changes:** after #160 the decision, pay history and the preparer's inbox item are written in `decide()`'s one locked transaction (`saveDecision(m, …)`), together or not at all; the spec "an approval whose inbox write fails leaves no decision, no pay history and no inbox item" proves it. The audit row is best-effort, as on dev: `AuditService.record` writes it under its own savepoint and swallows a failure, so a failed audit write never blocks or rolls back the decision.
+- **Pay changes:** after #160 the decision, pay history and the preparer's inbox item are written in `decide()`'s one locked transaction (`saveDecision(m, …)`), together or not at all; the spec "an approval whose inbox write fails leaves no decision, no pay history and no inbox item" proves it. Since 2026-12-24 (`fix/money-approval-locks`) its audit row is fail-closed (`recordOrThrow`): a failed audit write rolls the decision back.
+
+## Profile made real (2026-12-24, `feat/profile-real`, no migration; `docs/specs/Users-Roles-Addendum.md` §6)
+
+- **One password rule** for portal users choosing a password (Profile and the first-sign-in change): `auth/password-rule.ts` (`PASSWORD_RULE_TEXT`, `passwordRuleError`): 8–72 characters (bytes), a letter and a number, and not the current password. The portal copy `admin/src/lib/password-rule.ts` is only for the hint and an early check. Agent and platform passwords keep their own rules.
+- **`AuthService.changePortalPassword(userId, { currentPassword, newPassword, confirmPassword }, sid)`** is the only portal change path. It checks the current password with `verifyPassword` (the sign-in lockout gate; optional `wrongMessage`) and rethrows its 401 as 400: the portal's `apiFetch` signs out on any 401.
+- **`GET /auth/me`** adds `email` (users) and `nic` (factory_employees) for staff, built in `me()` only. **`PATCH /auth/me`** saves the own email only (`updateOwnEmail`; user from the token; 403 without a staff record or during a temporary password). Email helpers are shared: `users/user-email.ts` (`cleanEmail`, `assertEmailFree`, `EMAIL_TAKEN`), also used by `SystemUsersService`.
+- **Removed:** `AvatarUploader`, `user.avatarUrl` and `updateAvatar` (the photo lived only in localStorage; old `harboost.avatar.*` keys are deleted on load), the hard-coded contact number, and the `DEFAULT_PERMISSIONS` fallback on Profile.
+- **#181:** the new `PATCH /auth/me` is covered by `AuthController`'s class-level `@Scope('self')` there; re-run `factory-scope.coverage.spec` when dev is next merged in.
+- **E2E:** `admin/e2e/profile.spec.ts` changes the seeded Officer's password (and puts it back) and locks the Manager (an Administrator unlocks them): throwaway, migrated DB only. Filter by path (`e2e/profile.spec.ts`): a bare `profile` also matches a checkout folder named like it.
 
 ## Estate map location (2026-12-23, `feat/estate-location`, no migration)
 
@@ -1738,3 +1750,53 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
 - **"Route 2" on `/routes/1` is not a bug:** the seed names routes "Route 2"…"Route 5", so route id 1 is "Route 2".
 - **E2E:** `admin/e2e/estate-location.spec.ts` (throwaway DB; it gives the factory a point if the seed has none and puts EST-0003's pin back after).
   - On a low-memory machine the dev server stalls on module requests. Run against a build instead: a local `vite preview` config, not committed.
+
+## Multi-factory separation, F0 (2026-12-24, `feat/factory-scope-f0`, no migration)
+
+Step 0 of keeping each factory's data separate. It logs; it refuses nothing and changes no answer.
+- **Every endpoint declares `@Scope(kind, area?)`** (`auth/factory-scope.ts`), on the class or the method (the method wins). This includes new ones: `factory-scope.coverage.spec.ts` fails without it.
+  - Kinds:
+    - `factory`: portal staff, the caller's factory only;
+    - `agent`: the agent's factory;
+    - `owner`: estates the caller owns or manages;
+    - `platform`: the factory registry and platform admins, never factory records;
+    - `public`: before sign-in;
+    - `self`: the caller's own session.
+  - `factory` and `agent` routes name an area: routes, memberships, estates-core, collections, files, dispatch, money, people, fertilizer, holidays, insight or settings.
+  - The scope must match the guard: JwtAuthGuard is factory/self, AgentJwtGuard is agent/self, and the admin/platform guards are platform/self.
+- **`SCOPE_ENFORCED`** lists the areas whose routes refuse other factories' records. An area joins it in the PR that separates it; the sweep then covers it.
+- **Logging only:**
+  - `FactoryScopeInterceptor` (global) keeps `{ route, kind, area, actorFactoryId }` in an AsyncLocalStorage context. It logs a route without `@Scope` and a factory/agent caller without a factory.
+  - `FactoryLeakSubscriber` (TypeORM `afterLoad`) counts loaded rows whose `factoryId`/`factory_id` isn't the caller's. The interceptor logs the counts, at most once a minute per route.
+  - Wrap reads that may legitimately see another factory (e.g. "is this estate approved elsewhere?") in `allowCrossFactory()`.
+  - Log lines hold only the method, the route template (never the URL), the scope, entity class names and counts. "No @Scope" is logged once per route; the other two warnings at most once a minute per route.
+  - `FACTORY_SCOPE_LOG=off` switches all of it off. It is logging only: separation is enforced in the services, never by this switch.
+- **The factory always comes from the server** (`factoryOf()` → `actorFactoryId()`). The agent principal carries `factoryId` from the database; it never goes into a token.
+  - `factory-input.spec.ts` fails if a DTO, `@Query`, `@Param`, header or path takes a factory.
+  - The only exceptions are the two owner-app targets: `create-collection-request.dto.ts` and `membership.dto.ts`.
+- **Helpers for the next PRs** (`common/factory-scope.helpers.ts`):
+  - `scopedWhere`;
+  - `loadOwned`: another factory's row is a 404, like a missing one;
+  - `loadOwnedForUpdate`: the factory check and `FOR UPDATE` in one query;
+  - `runPerFactory`: a scheduled job runs once per factory, each in its own transaction, and one factory's failure doesn't stop the others;
+  - `factoryCacheKey` → `f:<id>:…`.
+- **Redis:** a value that differs per factory is keyed with `factoryCacheKey()`. `cache-keys.spec.ts` lists the files that use Redis and the allowed key prefixes.
+- **Second factory, locally:** `npm run seed:second-factory` (after `seed`) adds factory "XFB Second Factory".
+  - It has an Administrator, Manager, Officer, an agent, a route and an approved estate, on phones 0779000001–05 with the seeds' dev password.
+  - It runs on local databases only. It writes the factory row as active directly, so it is for testing only.
+- **Cross-factory sweep:** `test/cross-factory.e2e-spec.ts`, run with `npm run test:e2e -- cross-factory` and an explicit local `DATABASE_URL`.
+  - It signs in as B and calls every `SCOPE_ENFORCED` route with A's ids, which come from `test/cross-factory.fixtures.ts` (one lookup per kind of id).
+  - It expects 400/403/404 or an empty answer, no A names or ids in lists, and A's rows unchanged.
+  - Routes added after F0 whose area isn't switched on yet get explicit cases in the last block, so they are checked from day one. Today that's the agent collection-request routes (#182), the portal inbox (#159) and Profile's `PATCH`/`GET /auth/me` (#185: a body naming A's user changes only the caller's own email). The test adds one open collection request and one inbox item for A, tagged so a rerun reuses them, because the seeds have neither.
+  - CI: `.github/workflows/cross-factory.yml`, job "Cross-factory isolation". PostgreSQL 18 runs on the runner itself, because `local-db-guard` refuses a container's address.
+  - `test/jest-e2e.json` lets ts-jest load `@nestjs/schedule`, which is ESM only.
+
+## Money decisions: locks and a fail-closed audit (2026-12-24, `fix/money-approval-locks`, no migration)
+
+- **Covered:** salary advance decide; salary and estate reschedule decide; salary cash and estate repayments; payroll Generate and Process; settlement Process; fertilizer Officer decision and manager step; pay-change decide.
+- **One fixed lock order** (`src/common/money-locks.ts`): 1. the person (employee or estate row), 2. the action's own row (advance, reschedule, payroll rows, settlement rows, fertilizer request), 3. stock (batches, in `fertilizer-stock-ledger.service.ts`). `lockPeople(m, { employeeIds?, estateIds? })` takes step 1 in ascending id order. Each row is locked with its own `findOne/find({ lock: { mode: 'pessimistic_write' } })` (FOR UPDATE can't cover a join). Read the person's id unlocked first (it never changes), then open the transaction, lock, and re-read and re-check everything inside it. A new money action must follow the same order, or two actions can deadlock.
+- **Fail-closed audit:** `AuditService.recordOrThrow(actor, input, m)` is the last write inside the transaction; a failure rolls back the status, money rows and inbox items, and the caller gets the error. `record()` stays best-effort for everything else. Don't use `recordOrThrow` outside a money decision.
+- **Settlement Process:** a 23505 from a duplicate recovery or exclusion becomes a 409, as a backstop. A second run gets "…that were ready have already been processed".
+- **Unit tests:** `src/testing/tx-fakes.ts`: `attachSerialTx(entries)` runs transactions one at a time and rolls back registered fakes (`rows` array or Map, or `store` Map); `atTheSameMoment(...calls)` splits results into won/refused. Fakes must hand out copies (like a table) or a race is hidden: the estate-advance spec fake and the fertilizer harness's request repo (`CopyingFakeRepo`) do. Audit stubs: `record` swallows failures like the real one, `recordOrThrow` throws, so a failed-audit test is red on the old code. Limit: the serial fake can't show a race where the reads happen inside an unlocked transaction (settlement Process, payroll Generate vs Process); those were proven on a real DB.
+- **Real-DB proof:** two requests at the same moment against a backend on a throwaway DB. Before the fix, 5 of 5 runs double-succeeded for advance/reschedule decisions, repayments and fertilizer approval; payroll Process recorded two runs; settlement Process gave a 500. After: one wins and the other gets 409/400 every time; advance approval + payroll Generate 20 times gave no deadlock and no 500.
+- **Leftover check:** `database/checks/money-approval-leftovers.sql` (read-only, counts only): over-recovered advances, over-reserved fertilizer, decisions recorded twice, months with 2+ runs (for review).

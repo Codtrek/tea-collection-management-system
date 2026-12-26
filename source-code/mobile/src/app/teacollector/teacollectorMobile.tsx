@@ -1,5 +1,5 @@
 // app/teacollector/teacollectorMobile.tsx
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ScrollView,
   View,
@@ -34,9 +34,12 @@ import {
   RequestFilter,
 } from '@/components/ui/demo-teacollector-requestfilter';
 import { colors } from '@/theme/colors';
-const { width } = Dimensions.get('window');
-
-// Sheets have been moved to a separate file to keep this file clean
+import {
+  acceptAgentCollectionRequest,
+  getAgentCollectionRequests,
+  rejectAgentCollectionRequest,
+} from '@/app/services/api/agent-collection-request.api';
+import { getErrorMessages } from '@/app/services/api/client';
 import {
   FertDetailsSheet,
   LoadFertSheet,
@@ -53,6 +56,8 @@ import {
   ManualCollectionRequestSheet,
   BatchCancelRequestsSheet,
 } from './teacollectorMobileSheets';
+const { width } = Dimensions.get('window');
+
 const TITLES: Record<string, any> = {
   home: {
     eyebrow: "Wed, 04 Jul",
@@ -106,6 +111,8 @@ type CollectionStop = {
   requestReason?: string;
   manualRequest?: boolean;
   mismatch?: boolean;
+  source?: 'backend' | 'dummy';
+  backendRequestId?: number;
 };
 
 const INITIAL_STOPS = [
@@ -231,6 +238,11 @@ export default function TeaCollectorMobile() {
   const [fertilizerFilter, setFertilizerFilter] =
     useState<FertilizerRequestFilter>("all");
   const [stops, setStops] = useState<CollectionStop[]>(INITIAL_STOPS);
+  const [liveStops, setLiveStops] = useState<CollectionStop[]>([]);
+  const [liveRequestsLoading, setLiveRequestsLoading] = useState(true);
+  const [liveRequestsError, setLiveRequestsError] = useState<string | null>(null);
+  const [liveRequestsAttempt, setLiveRequestsAttempt] = useState(1);
+  const [requestActionBusy, setRequestActionBusy] = useState(false);
   const [collectionReportNotifications, setCollectionReportNotifications] =
     useState<React.ComponentProps<typeof DemoTeaCollectorAlerts>['notifications']>([]);
   const [pickupCancellationNotifications, setPickupCancellationNotifications] =
@@ -247,6 +259,49 @@ export default function TeaCollectorMobile() {
   const [collectedWeight, setCollectedWeight] = useState(0);
   const [officer, setOfficer] = useState("");
   const [sheet, setSheet] = useState<string | null>(null);
+  useEffect(() => {
+    if (tab !== 'collect') return;
+
+    let active = true;
+
+    const loadLiveRequests = async () => {
+      setLiveRequestsLoading(true);
+      try {
+        const requests = await getAgentCollectionRequests();
+        if (!active) return;
+        setLiveStops(
+          requests.map((request) => ({
+            id: -request.requestId,
+            backendRequestId: request.requestId,
+            source: 'backend',
+            name: request.estateName || request.name,
+            owner: request.owner,
+            phone: request.phone ?? '',
+            location: request.location,
+            address: request.address ?? undefined,
+            notes: request.notes ?? undefined,
+            estimatedWeight: request.estimatedWeight,
+            status: 'pending',
+            requestDate: request.requestDate,
+          })),
+        );
+        setLiveRequestsError(null);
+      } catch (error) {
+        if (active) {
+          setLiveRequestsError(
+            getErrorMessages(error, 'Could not load live collection requests.').join('\n'),
+          );
+        }
+      } finally {
+        if (active) setLiveRequestsLoading(false);
+      }
+    };
+
+    void loadLiveRequests();
+    return () => {
+      active = false;
+    };
+  }, [liveRequestsAttempt, tab]);
 
   const nameParts = collectorProfile?.name?.trim().split(/\s+/).filter(Boolean);
   const lastName = nameParts?.[nameParts.length - 1];
@@ -343,6 +398,7 @@ export default function TeaCollectorMobile() {
   };
 
   const toggleRequestSelection = (stop: CollectionStop) => {
+    if (stop.source === 'backend') return;
     if (stop.status !== "pending" && stop.status !== "accepted") return;
     setSelectedRequestIds((selectedIds) =>
       selectedIds.includes(stop.id)
@@ -356,7 +412,10 @@ export default function TeaCollectorMobile() {
     setSelectionMode(true);
   };
   const startSelectionWithRequest = (stop: CollectionStop) => {
-  if (stop.status !== "pending" && stop.status !== "accepted") return;
+  if (
+    stop.source === 'backend' ||
+    (stop.status !== "pending" && stop.status !== "accepted")
+  ) return;
 
   setSelectedRequestIds([stop.id]);
   setSelectionMode(true);
@@ -416,9 +475,36 @@ export default function TeaCollectorMobile() {
       return;
     }
     
-    updateStop(activeStop.id, { 
-      status: "accepted", 
-      acceptedAt: nowTime() 
+    if (activeStop.backendRequestId) {
+      if (requestActionBusy) return;
+      setRequestActionBusy(true);
+      void acceptAgentCollectionRequest(activeStop.backendRequestId)
+        .then(() => {
+          setLiveStops((previousStops) =>
+            previousStops.filter(
+              (stop) =>
+                stop.backendRequestId !== activeStop.backendRequestId,
+            ),
+          );
+          setSheet(null);
+          setLiveRequestsAttempt((attempt) => attempt + 1);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        })
+        .catch((error: unknown) => {
+          const message = getErrorMessages(
+            error,
+            'Could not accept this collection request.',
+          ).join('\n');
+          setLiveRequestsError(message);
+          Alert.alert('Could not accept request', message);
+        })
+        .finally(() => setRequestActionBusy(false));
+      return;
+    }
+
+    updateStop(activeStop.id, {
+      status: "accepted",
+      acceptedAt: nowTime()
     });
     setSheet(null);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -432,13 +518,40 @@ export default function TeaCollectorMobile() {
     setSheet("decline");
   };
 
-  const confirmDecline = (reason: string, note: string) => { 
+  const confirmDecline = (reason: string, note: string) => {
     if (!activeStop) {
       console.warn("No active stop to decline");
       return;
     }
-    
-    updateStop(activeStop.id, { 
+
+    if (activeStop.backendRequestId) {
+      if (requestActionBusy) return;
+      setRequestActionBusy(true);
+      void rejectAgentCollectionRequest(activeStop.backendRequestId)
+        .then(() => {
+          setLiveStops((previousStops) =>
+            previousStops.filter(
+              (stop) =>
+                stop.backendRequestId !== activeStop.backendRequestId,
+            ),
+          );
+          setSheet(null);
+          setLiveRequestsAttempt((attempt) => attempt + 1);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        })
+        .catch((error: unknown) => {
+          const message = getErrorMessages(
+            error,
+            'Could not reject this collection request.',
+          ).join('\n');
+          setLiveRequestsError(message);
+          Alert.alert('Could not reject request', message);
+        })
+        .finally(() => setRequestActionBusy(false));
+      return;
+    }
+
+    updateStop(activeStop.id, {
       status: "cancelled", 
       reason,
       note 
@@ -720,11 +833,15 @@ export default function TeaCollectorMobile() {
 
 
   const loadedStops = stops.filter((s) => s.status === "loaded");
+  const collectionStops = [
+    ...stops.map((stop) => ({ ...stop, source: 'dummy' as const })),
+    ...liveStops,
+  ];
   const notifications: React.ComponentProps<typeof DemoTeaCollectorAlerts>['notifications'] = [
     ...pickupCancellationNotifications,
     ...fertilizerCancellationNotifications,
     ...collectionReportNotifications,
-    ...stops
+    ...collectionStops
       .filter((stop) => stop.status === "pending")
       .map((stop) => ({
         icon: 'leaf-outline' as const,
@@ -753,7 +870,7 @@ export default function TeaCollectorMobile() {
       case "collect":
         return (
           <DemoTeaCollectorCollect
-            stops={stops}
+            stops={collectionStops}
             filter={filter}
             setFilter={setFilter}
             onViewDetails={openPickupDetails}
@@ -769,6 +886,10 @@ export default function TeaCollectorMobile() {
             onStartRequestSelection={startRequestSelection}
             onCancelRequestSelection={finishRequestSelection}
             onCancelSelectedRequests={() => setSheet("cancelSelectedRequests")}
+            liveRequestsLoading={liveRequestsLoading}
+            liveRequestsError={liveRequestsError}
+            liveRequestCount={liveStops.length}
+            onRetryLiveRequests={() => setLiveRequestsAttempt((attempt) => attempt + 1)}
           />
         );
       case "fert":
@@ -836,8 +957,18 @@ export default function TeaCollectorMobile() {
         <DemoTeaCollectorBottomTab items={NAV} activeId={tab} onSelect={setTab} />
 
         {/* Tea collection overlays */}
-        <PickupSheet open={sheet === "pickup"} stop={activeStop} onClose={() => setSheet(null)} onAccept={acceptPickup} onDecline={goToDecline} />
-        <DeclineSheet open={sheet === "decline"} onClose={() => setSheet(null)} onConfirm={confirmDecline} />
+        <PickupSheet open={sheet === "pickup"} stop={activeStop} busy={requestActionBusy} onClose={() => setSheet(null)} onAccept={acceptPickup} onDecline={goToDecline} />
+        <DeclineSheet
+          open={sheet === "decline"}
+          onClose={() => setSheet(null)}
+          onConfirm={confirmDecline}
+          busy={requestActionBusy}
+          confirmationMessage={
+            activeStop?.backendRequestId
+              ? "This request will remain available to another eligible collector."
+              : undefined
+          }
+        />
         <DeclineSheet
           open={sheet === "fertDecline"}
           onClose={() => setSheet("fertDetails")}

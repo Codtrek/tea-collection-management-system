@@ -45,6 +45,8 @@ export const AGENT_PASSWORD_CHANGE_PATHS = [
  */
 export interface AgentPrincipal extends AgentJwtPayload {
   sessionDays: number;
+  /** The agent's factory, re-read from the database on every request; never put into a token. */
+  factoryId: number;
 }
 
 export function checkAgentSession(
@@ -84,7 +86,7 @@ export function checkAgentSession(
       'Your session has ended. Please sign in again.',
     );
   }
-  assertFactoryOpen(factory);
+  const factoryId = assertFactoryOpen(factory);
   if (user.must_change_password) {
     if (tempPasswordExpired(user, now)) throw tempPasswordExpiredError();
     const p = path.split('?')[0].replace(/\/+$/, '').toLowerCase();
@@ -99,6 +101,7 @@ export function checkAgentSession(
     tv: user.token_version ?? 0,
     iat: payload.iat,
     sessionDays,
+    factoryId,
   };
 }
 

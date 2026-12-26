@@ -7,7 +7,8 @@ import type { AuditService } from '../audit/audit.service';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import type { DeliveryGradeLineEntity } from '../collections/delivery-grade-line.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
-import { FakeManager, FakeRepo } from '../collections/testing/fake-repo';
+import { FakeRepo } from '../collections/testing/fake-repo';
+import { SerialTxManager } from '../testing/tx-fakes';
 import { inboxWorld } from '../inbox/testing/inbox-fakes';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
 import { FertilizerChargeEntity } from '../fertilizer/fertilizer-charge.entity';
@@ -96,14 +97,15 @@ const estate = (
   }) as EstateEntity;
 
 function build() {
-  const em = new FakeManager();
+  // one transaction at a time, rolled back on a throw
+  const em = new SerialTxManager();
   const repo = <T extends object>(
     target: unknown,
     idKey: string | null = 'id',
   ) => {
     const r = new FakeRepo<T>(idKey as keyof T);
     (r as unknown as { target: unknown }).target = target;
-    em.register(target, r as unknown as FakeRepo<object>);
+    em.register(target, r);
     return r;
   };
   const r = {
@@ -139,10 +141,18 @@ function build() {
     ],
   });
   for (const [entity, fake] of world.entries) {
-    em.register(entity, fake as unknown as FakeRepo<object>);
+    em.register(entity, fake);
   }
   let versions: TransportVersion[] = [TEST_TRANSPORT];
-  const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  // Every audit entry goes through `write`. `record` is best-effort like AuditService.record (a
+  // failure is swallowed); processing a run uses `recordOrThrow`, whose failure cancels it.
+  const write = jest.fn().mockResolvedValue(undefined);
+  const audit = {
+    write,
+    record: (...args: unknown[]) =>
+      (write(...args) as Promise<void>).catch(() => undefined),
+    recordOrThrow: write,
+  };
   const transport = {
     versions: () => Promise.resolve(versions),
     statusFrom: (v: TransportVersion[], m: string) => transportStatus(v, m),
@@ -455,6 +465,68 @@ describe('SettlementGeneratorService — process', () => {
     await expect(
       service.process(officer, '2026-07', undefined, NOW),
     ).rejects.toThrow(ConflictException);
+  });
+});
+
+describe('SettlementGeneratorService — process at the same moment, and a failed audit write', () => {
+  const ready = async () => {
+    const h = build();
+    await h.service.prepare(officer, '2026-07', NOW);
+    await h.service.exclude(
+      manager,
+      'GV-0718',
+      '2026-07',
+      'Scale fault at intake',
+    );
+    h.audit.write.mockClear();
+    return h;
+  };
+  const processed = (h: ReturnType<typeof build>) =>
+    h.r.settlements.rows.filter((s) => s.status === 'processed');
+
+  it('two runs at the same moment: one processes the month, the other is told it is already processed', async () => {
+    const h = await ready();
+    const settled = await Promise.allSettled([
+      h.service.process(officer, '2026-07', undefined, NOW),
+      h.service.process(manager, '2026-07', undefined, NOW),
+    ]);
+    expect(settled.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    const lost = settled.find((x) => x.status === 'rejected');
+    expect((lost as PromiseRejectedResult).reason).toEqual(
+      new ConflictException(
+        'The July 2026 settlements that were ready have already been processed. Still not ready: Demo Estate: Bank payout, but no bank account number is on file.',
+      ),
+    );
+    expect(processed(h)).toHaveLength(3);
+    expect(h.r.recoveries.rows).toHaveLength(1);
+    expect(h.audit.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('a recovery written twice (23505) is a 409, not a 500', async () => {
+    const h = await ready();
+    jest.spyOn(h.r.recoveries, 'save').mockRejectedValueOnce(
+      Object.assign(new Error('duplicate key value'), {
+        driverError: { code: '23505' },
+      }),
+    );
+    await expect(
+      h.service.process(officer, '2026-07', undefined, NOW),
+    ).rejects.toThrow(/processed by someone else at the same moment/);
+    expect(processed(h)).toEqual([]);
+  });
+
+  it('a failed audit write cancels the run: nothing processed, no recoveries, nobody told', async () => {
+    const h = await ready();
+    h.audit.write.mockRejectedValueOnce(new Error('audit table unavailable'));
+    await expect(
+      h.service.process(officer, '2026-07', undefined, NOW),
+    ).rejects.toThrow('audit table unavailable');
+    expect(processed(h)).toEqual([]);
+    expect(h.r.recoveries.rows).toEqual([]);
+    expect(h.world.notifications.rows).toEqual([]);
+    expect(h.r.deliveries.rows.filter((d) => d.settlementId !== null)).toEqual(
+      [],
+    );
   });
 });
 

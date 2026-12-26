@@ -31,6 +31,7 @@ import {
 } from './dto/holiday.dto';
 import { type HolidayActor, HolidayService } from './holiday.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
@@ -39,6 +40,7 @@ type AuthedRequest = Request & { user: JwtPayload };
  * every change is decided in HolidayService by the permission matrix (holiday-permissions.ts):
  * `holidayCalendar` edit / approve and `holidayStatutory` for Poya / public holidays.
  */
+@Scope('factory', 'holidays')
 @Controller('holidays')
 @UseGuards(JwtAuthGuard)
 export class HolidaysController {
@@ -70,6 +72,7 @@ export class HolidaysController {
   @ServiceChecked(
     'holidayCalendar / holidayStatutory rules incl. the approval flow (HolidayService.gate)',
   )
+  @Scope('factory', 'settings')
   @Patch('settings')
   async settings(@Body() dto: CalendarSettingsDto, @Req() req: AuthedRequest) {
     await this.holidays.setWeekStartsOn(
@@ -175,6 +178,7 @@ export class HolidaysController {
   @ServiceChecked(
     'holidayCalendar / holidayStatutory rules incl. the approval flow (HolidayService.gate)',
   )
+  @Scope('factory', 'settings')
   @Post('weekly')
   async weekly(@Body() dto: WeeklyRuleDto, @Req() req: AuthedRequest) {
     return this.holidays.setWeeklyRule(dto, await this.actor(req));

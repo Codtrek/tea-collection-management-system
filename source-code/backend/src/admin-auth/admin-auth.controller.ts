@@ -16,6 +16,7 @@ import type { AdminPrincipal } from './admin-jwt.strategy';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { ChangeAdminPasswordDto } from './dto/change-admin-password.dto';
 import { RequestTempPasswordDto } from './dto/request-temp-password.dto';
+import { Scope } from '../auth/factory-scope';
 
 const COOKIE_OPTIONS = {
   httpOnly: true,
@@ -33,11 +34,13 @@ function auditContext(request: Request) {
   };
 }
 
+@Scope('platform')
 @Controller('admin/auth')
 export class AdminAuthController {
   constructor(private readonly auth: AdminAuthService) {}
 
   @Throttle({ auth: { limit: 5, ttl: 60_000 } })
+  @Scope('public')
   @Post('login')
   async login(
     @Body() dto: AdminLoginDto,
@@ -72,6 +75,7 @@ export class AdminAuthController {
   }
 
   @Throttle({ auth: { limit: 5, ttl: 60_000 } })
+  @Scope('public')
   @Post('request-temp-password')
   requestTempPassword(
     @Body() dto: RequestTempPasswordDto,

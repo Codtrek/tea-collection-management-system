@@ -7,7 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager } from 'typeorm';
 import { Repository } from 'typeorm';
-import { AuditService } from '../audit/audit.service';
+import { type AuditRecordInput, AuditService } from '../audit/audit.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { EstateEntity } from '../estates/estate.entity';
@@ -61,6 +61,11 @@ const requireText = (v: string | undefined, what: string): string => {
  * second sign-off above the limit, cancel, payment method, cash/bank payments, prices.
  * Permissions are data-driven (`role_permissions`), never role names.
  */
+const ALREADY_DECIDED = (status: string) =>
+  `This request is "${status}" — it has already been decided.`;
+const NOT_WAITING = (status: string) =>
+  `This request is "${status}" — it isn't waiting for a manager.`;
+
 @Injectable()
 export class FertilizerRequestService {
   constructor(
@@ -219,15 +224,14 @@ export class FertilizerRequestService {
     );
     const request = await this.view.find(formattedId);
     if (request.status !== 'Requested') {
-      throw new ConflictException(
-        `This request is "${request.status}" — it has already been decided.`,
-      );
+      throw new ConflictException(ALREADY_DECIDED(request.status));
     }
     const requested = Number(request.quantityKg);
 
     if (input.decision === 'reject') {
       const reason = requireText(input.reason, 'A reason for the rejection');
       await this.requests.manager.transaction(async (em) => {
+        await this.lockStatus(em, request, 'Requested', ALREADY_DECIDED);
         request.decisionReason = reason;
         request.decidedBy = actor.name;
         request.decidedOn = now;
@@ -239,13 +243,14 @@ export class FertilizerRequestService {
           requestedKg: requested,
           reason,
         });
+        await this.auditDecision(
+          actor,
+          request,
+          'Rejected fertilizer request',
+          reason,
+          em,
+        );
       });
-      await this.auditDecision(
-        actor,
-        request,
-        'Rejected fertilizer request',
-        reason,
-      );
       return this.view.detail(request.id);
     }
 
@@ -267,7 +272,12 @@ export class FertilizerRequestService {
     }
     const { managerApprovalAboveKg } = await this.settings.get();
 
+    // Locks in the fixed order (common/money-locks): the request row, then (in allocate) the
+    // item's batches. The status is checked again on the locked row, so two people deciding at
+    // the same moment can't both commit stock; the audit row is the last write and a failure
+    // cancels the decision.
     await this.requests.manager.transaction(async (em) => {
+      await this.lockStatus(em, request, 'Requested', ALREADY_DECIDED);
       await this.ledger.allocate(em, request, qty, now);
       request.approvedQtyKg = String(qty);
       request.ratePerKg = price.ratePerKg;
@@ -276,11 +286,21 @@ export class FertilizerRequestService {
       request.decidedBy = actor.name;
       request.decidedOn = now;
       const committedNote = `${qty} kg committed (FEFO) at Rs. ${Number(price.ratePerKg)}/kg${reason ? ` · ${reason}` : ''}`;
+      const audited = `${qty} of ${requested} kg${reason ? ` — ${reason}` : ''}`;
       if (qty > managerApprovalAboveKg) {
         await moveTo(em, request, 'Awaiting manager approval', actor, now, {
           action: 'Approved — waiting for a Factory Manager',
           note: `${committedNote} · over the ${managerApprovalAboveKg} kg limit, so a Factory Manager must also approve`,
         });
+        await this.auditDecision(
+          actor,
+          request,
+          partial
+            ? 'Partially approved fertilizer request'
+            : 'Approved fertilizer request',
+          audited,
+          em,
+        );
         return;
       }
       await moveTo(
@@ -305,15 +325,16 @@ export class FertilizerRequestService {
           reason,
         },
       );
+      await this.auditDecision(
+        actor,
+        request,
+        partial
+          ? 'Partially approved fertilizer request'
+          : 'Approved fertilizer request',
+        audited,
+        em,
+      );
     });
-    await this.auditDecision(
-      actor,
-      request,
-      partial
-        ? 'Partially approved fertilizer request'
-        : 'Approved fertilizer request',
-      `${qty} of ${requested} kg${reason ? ` — ${reason}` : ''}`,
-    );
     return this.view.detail(request.id);
   }
 
@@ -332,9 +353,7 @@ export class FertilizerRequestService {
     );
     const request = await this.view.find(formattedId);
     if (request.status !== 'Awaiting manager approval') {
-      throw new ConflictException(
-        `This request is "${request.status}" — it isn't waiting for a manager.`,
-      );
+      throw new ConflictException(NOT_WAITING(request.status));
     }
     const requested = Number(request.quantityKg);
     const approved = Number(request.approvedQtyKg ?? requested);
@@ -342,6 +361,13 @@ export class FertilizerRequestService {
     if (input.decision === 'reject') {
       const reason = requireText(input.reason, 'A reason for the rejection');
       await this.requests.manager.transaction(async (em) => {
+        // the request row, then (in release) its batches; the status again on the locked row
+        await this.lockStatus(
+          em,
+          request,
+          'Awaiting manager approval',
+          NOT_WAITING,
+        );
         const released = await this.ledger.release(em, request.id, now);
         request.decisionReason = reason;
         request.managerDecidedBy = actor.name;
@@ -354,18 +380,25 @@ export class FertilizerRequestService {
           requestedKg: requested,
           reason,
         });
+        await this.auditDecision(
+          actor,
+          request,
+          'Manager rejected fertilizer request',
+          reason,
+          em,
+        );
       });
-      await this.auditDecision(
-        actor,
-        request,
-        'Manager rejected fertilizer request',
-        reason,
-      );
       return this.view.detail(request.id);
     }
 
     const partial = approved < requested;
     await this.requests.manager.transaction(async (em) => {
+      await this.lockStatus(
+        em,
+        request,
+        'Awaiting manager approval',
+        NOT_WAITING,
+      );
       request.managerDecidedBy = actor.name;
       request.managerDecidedOn = now;
       await moveTo(
@@ -390,13 +423,14 @@ export class FertilizerRequestService {
           reason: request.decisionReason,
         },
       );
+      await this.auditDecision(
+        actor,
+        request,
+        'Manager approved fertilizer request',
+        `${approved} kg`,
+        em,
+      );
     });
-    await this.auditDecision(
-      actor,
-      request,
-      'Manager approved fertilizer request',
-      `${approved} kg`,
-    );
     return this.view.detail(request.id);
   }
 
@@ -601,20 +635,50 @@ export class FertilizerRequestService {
     });
   }
 
+  /**
+   * With `em` (a money decision: Officer or Factory Manager approve / reject): written inside that
+   * transaction, fail-closed, so a failure cancels the decision. Without: best-effort.
+   */
   private async auditDecision(
     actor: FlowActor,
     request: FertilizerRequestEntity,
     action: string,
     details: string,
+    em?: EntityManager,
   ): Promise<void> {
     const ref = formatRequestId(request.id, request.createdAt);
-    await this.audit.record(actor as never, {
+    const input: AuditRecordInput = {
       action,
       module: 'Fertilizer',
       record: ref,
       recordHref: `/fertilizer/requests/${ref}`,
       details,
+    };
+    if (em) await this.audit.recordOrThrow(actor as never, input, em);
+    else await this.audit.record(actor as never, input);
+  }
+
+  /**
+   * Inside a decision's transaction: lock the request row (FOR UPDATE) and check its status again,
+   * so of two decisions at the same moment the second waits, then finds it already decided.
+   */
+  private async lockStatus(
+    em: EntityManager,
+    request: FertilizerRequestEntity,
+    expected: FertilizerRequestEntity['status'],
+    refusal: (status: string) => string,
+  ): Promise<void> {
+    const locked = await em.getRepository(FertilizerRequestEntity).findOne({
+      where: { id: request.id },
+      lock: { mode: 'pessimistic_write' },
     });
+    if (!locked) {
+      throw new NotFoundException('This fertilizer request no longer exists.');
+    }
+    if (locked.status !== expected) {
+      throw new ConflictException(refusal(locked.status));
+    }
+    request.status = locked.status;
   }
 }
 

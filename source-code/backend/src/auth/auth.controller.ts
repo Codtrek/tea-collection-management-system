@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Patch,
   Post,
   Req,
   UseGuards,
@@ -19,7 +20,11 @@ import {
   type PublicUser,
 } from './auth.service';
 import { AgentJwtGuard } from './agent-jwt.guard';
-import { ChangePasswordDto } from './dto/change-password.dto';
+import {
+  ChangePasswordDto,
+  PortalChangePasswordDto,
+} from './dto/change-password.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { LoginDto } from './dto/login.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import type { AgentJwtPayload, JwtPayload } from './jwt-payload.interface';
@@ -28,23 +33,28 @@ import { PortalOnly } from './permissions';
 import { PlatformLoginDto } from './dto/platform-login.dto';
 import { PlatformJwtGuard } from './platform-jwt.guard';
 import type { PlatformPrincipal } from './jwt-payload.interface';
+import { Scope } from './factory-scope';
 
+@Scope('self')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @SkipThrottle({ short: true, medium: true, long: true })
+  @Scope('public')
   @Post('login')
   login(@Body() dto: LoginDto): Promise<LoginResult> {
     return this.authService.login(dto.phone, dto.password);
   }
 
+  @Scope('public')
   @Post('platform/login')
   platformLogin(@Body() dto: PlatformLoginDto): Promise<PlatformLoginResult> {
     return this.authService.platformLogin(dto.email, dto.password);
   }
 
   @UseGuards(PlatformJwtGuard)
+  @Scope('platform')
   @Get('platform/me')
   platformMe(
     @Req() req: Request & { user: PlatformPrincipal },
@@ -53,6 +63,7 @@ export class AuthController {
   }
 
   @UseGuards(PlatformJwtGuard)
+  @Scope('platform')
   @Post('platform/change-password')
   changePlatformPassword(
     @Body() dto: ChangePasswordDto,
@@ -66,6 +77,7 @@ export class AuthController {
   }
 
   /** Mobile collection-agent sign-in — a separate token audience from the portal. */
+  @Scope('public')
   @Post('agent/login')
   agentLogin(@Body() dto: LoginDto): Promise<AgentLoginResult> {
     return this.authService.agentLogin(dto.phone, dto.password);
@@ -113,13 +125,16 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Post('change-password')
   changePassword(
-    @Body() dto: ChangePasswordDto,
+    @Body() dto: PortalChangePasswordDto,
     @Req() req: Request & { user: JwtPayload },
   ): Promise<LoginResult> {
     return this.authService.changePortalPassword(
       Number(req.user.sub),
-      dto.currentPassword,
-      dto.newPassword,
+      {
+        currentPassword: dto.currentPassword,
+        newPassword: dto.newPassword,
+        confirmPassword: dto.confirmPassword,
+      },
       req.user.sid,
     );
   }
@@ -170,5 +185,19 @@ export class AuthController {
   @Get('me')
   me(@Req() req: Request & { user: JwtPayload }): Promise<PublicUser> {
     return this.authService.me(Number(req.user.sub));
+  }
+
+  /**
+   * Profile: save your own contact email. The user is the token's subject, never a value from
+   * the request, so nobody can change another person's profile here.
+   */
+  @PortalOnly()
+  @UseGuards(JwtAuthGuard)
+  @Patch('me')
+  updateMe(
+    @Body() dto: UpdateProfileDto,
+    @Req() req: Request & { user: JwtPayload },
+  ): Promise<PublicUser> {
+    return this.authService.updateOwnEmail(Number(req.user.sub), dto.email);
   }
 }

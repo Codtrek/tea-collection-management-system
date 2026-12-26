@@ -6,8 +6,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { type EntityManager, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { lockPeople } from '../common/money-locks';
 import { toRequester } from '../inbox/portal-inbox';
 import {
   earlyRepayable,
@@ -130,51 +131,60 @@ export class AdvancePlanService {
     dto: DecideRescheduleDto,
     actor: Actor,
   ): Promise<PublicAdvance> {
-    const { advance, recoveries } = await this.approved(id);
-    const r = (
-      await this.rescheduleRepo.find({ where: { advanceId: id } })
-    ).find((x) => x.id === rescheduleId);
-    if (!r) throw new NotFoundException(`No reschedule ${rescheduleId}.`);
-    if (r.status !== 'Pending') {
-      throw new ConflictException('This reschedule has already been decided.');
-    }
     const why = dto.reason?.trim() ?? '';
     if (dto.decision === 'reject' && !why) {
       throw new BadRequestException(
         'A reason is required to reject a reschedule.',
       );
     }
-    if (dto.decision === 'approve') {
-      const employee = await this.employeeRepo.findOne({
-        where: { id: advance.employeeId },
-      });
-      const check = selfApprovalCheck(
-        r.requestedByUserId,
-        employee?.nic ?? null,
-        actor,
-      );
-      if (check.blocked) {
-        throw new ForbiddenException(
-          check.reason?.replace('this advance', 'this reschedule') ?? undefined,
+    const employeeId = await this.employeeOf(id);
+    // One transaction, locks in the fixed order (common/money-locks): the employee, then the
+    // reschedule, then the advance. Every check is made again on the locked rows, so two people
+    // deciding at the same moment can't both succeed; the audit row is the last write and a
+    // failure cancels the decision.
+    return this.rescheduleRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { employeeIds: [employeeId] });
+      const r = (
+        await m.getRepository(AdvanceRescheduleEntity).find({
+          where: { id: rescheduleId, advanceId: id },
+          lock: { mode: 'pessimistic_write' },
+        })
+      ).find((x) => x.id === rescheduleId && x.advanceId === id);
+      if (!r) throw new NotFoundException(`No reschedule ${rescheduleId}.`);
+      const { advance, recoveries } = await this.approved(id, m);
+      if (r.status !== 'Pending') {
+        throw new ConflictException(
+          'This reschedule has already been decided.',
         );
       }
-      const remaining = remainingOf(advance, recoveries);
-      advance.installmentAmount = r.installmentAmount;
-      advance.startPeriod = r.startPeriod;
-      advance.installmentMonths = monthsForInstallment(
-        remaining,
-        Number(r.installmentAmount),
-      );
-    }
-    r.status = dto.decision === 'approve' ? 'Approved' : 'Rejected';
-    r.decidedBy = actor.name;
-    r.decidedOn = new Date();
-    r.decisionReason = why || null;
-    // the new plan, the decision and the requester's inbox item commit together
-    await this.rescheduleRepo.manager.transaction(async (m) => {
       if (dto.decision === 'approve') {
+        const employee = await m.getRepository(EmployeeEntity).findOne({
+          where: { id: advance.employeeId },
+        });
+        const check = selfApprovalCheck(
+          r.requestedByUserId,
+          employee?.nic ?? null,
+          actor,
+        );
+        if (check.blocked) {
+          throw new ForbiddenException(
+            check.reason?.replace('this advance', 'this reschedule') ??
+              undefined,
+          );
+        }
+        const remaining = remainingOf(advance, recoveries);
+        advance.installmentAmount = r.installmentAmount;
+        advance.startPeriod = r.startPeriod;
+        advance.installmentMonths = monthsForInstallment(
+          remaining,
+          Number(r.installmentAmount),
+        );
         await m.getRepository(SalaryAdvanceEntity).save(advance);
       }
+      r.status = dto.decision === 'approve' ? 'Approved' : 'Rejected';
+      r.decidedBy = actor.name;
+      r.decidedOn = new Date();
+      r.decisionReason = why || null;
       await m.getRepository(AdvanceRescheduleEntity).save(r);
       await toRequester(m, actor, r.requestedByUserId, {
         type: 'advance_reschedule_decided',
@@ -186,22 +196,26 @@ export class AdvancePlanService {
         refType: 'salary_advance',
         refKey: advance.id,
       });
+      await this.audit.recordOrThrow(
+        actor,
+        {
+          action: `${r.status} advance reschedule`,
+          module: 'Employee',
+          record: id,
+          recordHref: `/employees/advances/${id}`,
+          details:
+            `${advance.employeeName} — ` +
+            planText({
+              installment: Number(r.installmentAmount),
+              months: advance.installmentMonths ?? 1,
+              startPeriod: r.startPeriod,
+            }) +
+            (why ? `: ${why}` : ''),
+        },
+        m,
+      );
+      return this.employees.toPublicAdvance(advance, recoveries);
     });
-    await this.audit.record(actor, {
-      action: `${r.status} advance reschedule`,
-      module: 'Employee',
-      record: id,
-      recordHref: `/employees/advances/${id}`,
-      details:
-        `${advance.employeeName} — ` +
-        planText({
-          installment: Number(r.installmentAmount),
-          months: advance.installmentMonths ?? 1,
-          startPeriod: r.startPeriod,
-        }) +
-        (why ? `: ${why}` : ''),
-    });
-    return this.employees.toPublicAdvance(advance, recoveries);
   }
 
   /** An early repayment in cash — reduces the balance and so shortens the schedule. */
@@ -210,56 +224,88 @@ export class AdvancePlanService {
     dto: CashRepaymentDto,
     actor: Actor,
   ): Promise<PublicAdvance> {
-    const { advance, recoveries } = await this.approved(id);
-    // what isn't already earmarked by a Pending payroll month
-    const payable = earlyRepayable(advance, recoveries);
-    if (dto.amount > payable) {
-      throw new BadRequestException(
-        payable <= 0
-          ? 'Nothing is left to repay outside payroll.'
-          : `At most Rs. ${payable.toLocaleString('en-US')} can be repaid — the rest is already in a Pending payroll month.`,
+    const employeeId = await this.employeeOf(id);
+    // Locked (employee, then the advance) and recomputed from the recoveries read inside the
+    // lock, so two repayments at the same moment can't together repay more than is owed.
+    return this.advanceRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { employeeIds: [employeeId] });
+      const { advance, recoveries } = await this.approved(id, m);
+      // what isn't already earmarked by a Pending payroll month
+      const payable = earlyRepayable(advance, recoveries);
+      if (dto.amount > payable) {
+        throw new BadRequestException(
+          payable <= 0
+            ? 'Nothing is left to repay outside payroll.'
+            : `At most Rs. ${payable.toLocaleString('en-US')} can be repaid — the rest is already in a Pending payroll month.`,
+        );
+      }
+      const recoveryRepo = m.getRepository(AdvanceRecoveryEntity);
+      const saved = await recoveryRepo.save(
+        recoveryRepo.create({
+          advanceId: id,
+          kind: 'cash',
+          period: null,
+          payrollRunId: null,
+          status: 'recovered',
+          plannedAmount: '0',
+          amount: String(dto.amount),
+          reference: dto.reference.trim(),
+          paidOn: dto.paidOn.slice(0, 10),
+          recordedBy: actor.name,
+        }),
       );
-    }
-    const saved = await this.recoveryRepo.save(
-      this.recoveryRepo.create({
-        advanceId: id,
-        kind: 'cash',
-        period: null,
-        payrollRunId: null,
-        status: 'recovered',
-        plannedAmount: '0',
-        amount: String(dto.amount),
-        reference: dto.reference.trim(),
-        paidOn: dto.paidOn.slice(0, 10),
-        recordedBy: actor.name,
-      }),
-    );
-    recoveries.push(saved);
-    if (remainingOf(advance, recoveries) === 0 && !advance.deducted) {
-      advance.deducted = true;
-      await this.advanceRepo.save(advance);
-    }
-    await this.audit.record(actor, {
-      action: `Recorded cash repayment Rs. ${dto.amount}`,
-      module: 'Employee',
-      record: id,
-      recordHref: `/employees/advances/${id}`,
-      details: `${advance.employeeName} — ${saved.reference}, paid ${saved.paidOn}`,
+      recoveries.push(saved);
+      if (remainingOf(advance, recoveries) === 0 && !advance.deducted) {
+        advance.deducted = true;
+        await m.getRepository(SalaryAdvanceEntity).save(advance);
+      }
+      await this.audit.recordOrThrow(
+        actor,
+        {
+          action: `Recorded cash repayment Rs. ${dto.amount}`,
+          module: 'Employee',
+          record: id,
+          recordHref: `/employees/advances/${id}`,
+          details: `${advance.employeeName} — ${saved.reference}, paid ${saved.paidOn}`,
+        },
+        m,
+      );
+      return this.employees.toPublicAdvance(advance, recoveries);
     });
-    return this.employees.toPublicAdvance(advance, recoveries);
   }
 
-  private async approved(id: string): Promise<{
+  /** Whose advance this is (it never changes), so the person can be locked first. */
+  private async employeeOf(id: string): Promise<number> {
+    const advance = await this.advanceRepo.findOne({ where: { id } });
+    if (!advance) throw new NotFoundException(`No advance request "${id}".`);
+    return advance.employeeId;
+  }
+
+  /** The advance, which must be Approved, and its recoveries. With `m`: read inside that
+   *  transaction, the advance row locked (FOR UPDATE). */
+  private async approved(
+    id: string,
+    m?: EntityManager,
+  ): Promise<{
     advance: SalaryAdvanceEntity;
     recoveries: AdvanceRecoveryEntity[];
   }> {
-    const advance = await this.advanceRepo.findOne({ where: { id } });
+    const advances = m
+      ? m.getRepository(SalaryAdvanceEntity)
+      : this.advanceRepo;
+    const recoveryRepo = m
+      ? m.getRepository(AdvanceRecoveryEntity)
+      : this.recoveryRepo;
+    const advance = await advances.findOne({
+      where: { id },
+      ...(m ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+    });
     if (!advance) throw new NotFoundException(`No advance request "${id}".`);
     if (advance.status !== 'Approved') {
       throw new ConflictException(`Advance "${id}" isn't approved.`);
     }
     const recoveries = (
-      await this.recoveryRepo.find({ where: { advanceId: id } })
+      await recoveryRepo.find({ where: { advanceId: id } })
     ).filter((r) => r.advanceId === id);
     return { advance, recoveries };
   }

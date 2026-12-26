@@ -120,7 +120,7 @@ describe('writeOffBatch', () => {
       count: 0,
       kg: 0,
     });
-    expect(h.audit.record).toHaveBeenLastCalledWith(
+    expect(h.audit.write).toHaveBeenLastCalledWith(
       expect.objectContaining({ name: officer.name }),
       expect.objectContaining({ action: 'Wrote off fertilizer batch stock' }),
     );

@@ -5,8 +5,10 @@ import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { PortalOnly } from '../auth/permissions';
 import type { SearchResponse } from './search-rules';
 import { SearchService } from './search.service';
+import { Scope } from '../auth/factory-scope';
 
 @UseGuards(JwtAuthGuard)
+@Scope('factory', 'insight')
 @Controller('search')
 export class SearchController {
   constructor(private readonly search: SearchService) {}
