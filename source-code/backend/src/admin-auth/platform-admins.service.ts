@@ -305,9 +305,7 @@ export class PlatformAdminsService {
     if (nic) {
       const nicExists = await repository.findOne({ where: { nic } });
       if (nicExists) {
-        throw new ConflictException(
-          'An account with this NIC already exists.',
-        );
+        throw new ConflictException('An account with this NIC already exists.');
       }
     }
   }

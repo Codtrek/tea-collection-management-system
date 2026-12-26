@@ -23,8 +23,9 @@ export class CloudinaryService {
           unique_filename: true,
         },
         (error, result) => {
-          if (error) return reject(error);
-          if (!result) return reject(new Error('Cloudinary upload returned empty'));
+          if (error) return reject(new Error(error.message));
+          if (!result)
+            return reject(new Error('Cloudinary upload returned empty'));
           resolve(result);
         },
       );

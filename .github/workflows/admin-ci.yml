@@ -1,0 +1,49 @@
+name: Admin CI
+
+# Required status check for PRs into dev: the web portal must lint, pass its unit tests and build.
+# No "paths" filter on purpose: a required check that is skipped never reports, which blocks the PR.
+
+on:
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  admin-ci:
+    name: admin-ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: source-code/admin
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: source-code/admin/package-lock.json
+
+      - name: Install dependencies
+        id: install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # Each check below runs even if an earlier one failed, so one run shows every problem.
+      - name: Unit tests (vitest)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+        env:
+          CI: true
+
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build

@@ -1,4 +1,14 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Put,
+  Req,
+} from '@nestjs/common';
 import { OwnerEmployeesService } from './owner-employees.service';
 import type { Request } from 'express';
 import { ExtractJwt } from 'passport-jwt';
@@ -10,10 +20,16 @@ import { Scope } from '../auth/factory-scope';
 @Scope('owner')
 @Controller('mobile/estates')
 export class OwnedEstatesController {
-  constructor(private readonly auth: AuthService, private readonly estates: EstatesService, private readonly employees: OwnerEmployeesService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly estates: EstatesService,
+    private readonly employees: OwnerEmployeesService,
+  ) {}
 
   private ownerId(req: Request) {
-    return this.auth.requireEstateOwner(ExtractJwt.fromAuthHeaderAsBearerToken()(req));
+    return this.auth.requireEstateOwner(
+      ExtractJwt.fromAuthHeaderAsBearerToken()(req),
+    );
   }
 
   @Get('employees')
@@ -22,13 +38,31 @@ export class OwnedEstatesController {
   }
 
   @Put(':estateId/managers/:employeeId')
-  async assign(@Req() req: Request, @Param('estateId', ParseIntPipe) estateId: number, @Param('employeeId', ParseIntPipe) employeeId: number) {
-    return this.employees.changeAssignment(await this.ownerId(req), employeeId, estateId, true);
+  async assign(
+    @Req() req: Request,
+    @Param('estateId', ParseIntPipe) estateId: number,
+    @Param('employeeId', ParseIntPipe) employeeId: number,
+  ) {
+    return this.employees.changeAssignment(
+      await this.ownerId(req),
+      employeeId,
+      estateId,
+      true,
+    );
   }
 
   @Delete(':estateId/managers/:employeeId')
-  async resign(@Req() req: Request, @Param('estateId', ParseIntPipe) estateId: number, @Param('employeeId', ParseIntPipe) employeeId: number) {
-    return this.employees.changeAssignment(await this.ownerId(req), employeeId, estateId, false);
+  async resign(
+    @Req() req: Request,
+    @Param('estateId', ParseIntPipe) estateId: number,
+    @Param('employeeId', ParseIntPipe) employeeId: number,
+  ) {
+    return this.employees.changeAssignment(
+      await this.ownerId(req),
+      employeeId,
+      estateId,
+      false,
+    );
   }
 
   @Post()

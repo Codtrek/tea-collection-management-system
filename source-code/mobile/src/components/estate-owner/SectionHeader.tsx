@@ -17,7 +17,7 @@ export default function SectionHeader({
   return (
     <View style={styles.container}>
       <View style={styles.left}>
-        <AppText variant="subheading" style={styles.title}>
+        <AppText variant="subHeading" style={styles.title}>
           {title}
         </AppText>
 

@@ -1,4 +1,6 @@
-name: Backend Unit Tests
+name: Backend CI
+
+# Required status check for PRs into dev: the API must lint (no --fix), build and pass its unit tests.
 
 on:
   pull_request:
@@ -9,8 +11,10 @@ permissions:
   contents: read
 
 jobs:
-  unit-tests:
+  backend-ci:
+    name: backend-ci
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     defaults:
       run:
@@ -26,7 +30,18 @@ jobs:
           cache-dependency-path: source-code/backend/package-lock.json
 
       - name: Install dependencies
+        id: install
         run: npm ci
 
+      # lint:check never rewrites files; "npm run lint" passes --fix and would hide errors.
+      - name: Lint
+        run: npm run lint:check
+
+      # Each check below runs even if an earlier one failed, so one run shows every problem.
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+
       - name: Run Jest unit tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm test -- --runInBand
