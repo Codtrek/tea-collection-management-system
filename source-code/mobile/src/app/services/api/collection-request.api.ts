@@ -13,6 +13,8 @@ export interface CollectionRequest {
   createdAt: string;
   updatedAt: string;
   cancelledAt: string | null;
+  cancellationReason: string | null;
+  cancelledByUserId: number | null;
 }
 
 export function getCollectionRequest(id: number, accessToken: string) {
@@ -72,12 +74,13 @@ export function patchCollectionRequest(id: number, fields: CollectionRequestPatc
   return sendRequestUpdate(id, "PATCH", fields);
 }
 
-export async function deletePendingCollectionRequest(id: number) {
+export async function cancelCollectionRequest(id: number, reason: string) {
   const token = await readSessionValue("accessToken");
-  if (!token) throw new Error("Sign in to delete your collection request.");
-  return apiRequest<{ id: number }>(`/collection-request/${id}`, {
-    method: "DELETE",
+  if (!token) throw new Error("Sign in to cancel your collection request.");
+  return apiRequest<Pick<CollectionRequest, "id" | "status" | "cancelledAt" | "cancellationReason" | "cancelledByUserId">>(`/collection-request/${id}/cancel`, {
+    method: "POST",
     headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ reason }),
   });
 }
 

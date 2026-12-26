@@ -34,4 +34,31 @@ describe('CollectionRequestController session authentication', () => {
       'Estate Manager',
     ]);
   });
+
+  it('passes the authenticated Estate Owner and cancellation reason to the service', async () => {
+    const requireEstateSession = jest.fn().mockResolvedValue({
+      userId: 32,
+      role: 'Estate Owner',
+    });
+    const cancelPending = jest
+      .fn()
+      .mockResolvedValue({ id: 8, status: 'cancelled' });
+    const controller = new CollectionRequestController(
+      { cancelPending } as unknown as CollectionRequestService,
+      { requireEstateSession } as unknown as AuthService,
+    );
+    const request = {
+      headers: { authorization: 'Bearer owner-token' },
+    } as Request;
+
+    await expect(
+      controller.cancelPending(8, { reason: 'Tea is not ready' }, request),
+    ).resolves.toEqual({ id: 8, status: 'cancelled' });
+    expect(cancelPending).toHaveBeenCalledWith(
+      8,
+      'Tea is not ready',
+      32,
+      'Estate Owner',
+    );
+  });
 });

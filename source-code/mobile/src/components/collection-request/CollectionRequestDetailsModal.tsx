@@ -1,33 +1,39 @@
 import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useState } from "react";
-import { deletePendingCollectionRequest, patchCollectionRequest, type OwnerCollectionRequest } from "@/app/services/api/collection-request.api";
+import { cancelCollectionRequest, patchCollectionRequest, type OwnerCollectionRequest } from "@/app/services/api/collection-request.api";
 import { AppButton, AppText } from "@/components/ui";
 import { colors, spacing } from "@/theme";
 
 interface Props {
   request: OwnerCollectionRequest;
   onClose: () => void;
-  onDeleted: (id: number) => void;
   onUpdated: (request: OwnerCollectionRequest) => void;
 }
 
-export function CollectionRequestDetailsModal({ request, onClose, onDeleted, onUpdated }: Props) {
+export function CollectionRequestDetailsModal({ request, onClose, onUpdated }: Props) {
   const [editing, setEditing] = useState(false);
   const [weight, setWeight] = useState(request.teaWeightKg ?? "");
   const [saving, setSaving] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancellingRequest, setCancellingRequest] = useState(false);
   const [error, setError] = useState("");
 
-  async function deleteRequest() {
-    setDeleting(true);
+  async function cancelRequest() {
+    const reason = cancelReason.trim();
+    if (!reason) {
+      setError("Enter a reason for cancelling this request.");
+      return;
+    }
+    setCancellingRequest(true);
     setError("");
     try {
-      const { id } = await deletePendingCollectionRequest(request.id);
-      onDeleted(id);
+      const result = await cancelCollectionRequest(request.id, reason);
+      onUpdated({ ...request, ...result });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not delete the request.");
-      setDeleting(false);
+      setError(cause instanceof Error ? cause.message : "Could not cancel the request.");
+    } finally {
+      setCancellingRequest(false);
     }
   }
 
@@ -51,7 +57,7 @@ export function CollectionRequestDetailsModal({ request, onClose, onDeleted, onU
     }
   }
 
-  const close = () => { if (!deleting && !saving) onClose(); };
+  const close = () => { if (!cancellingRequest && !saving) onClose(); };
   return (
     <Modal transparent animationType="fade" onRequestClose={close}>
       <View style={styles.overlay}>
@@ -66,6 +72,8 @@ export function CollectionRequestDetailsModal({ request, onClose, onDeleted, onU
             <AppText variant="subHeading">{request.estate.name}</AppText>
             <AppText>Status: {request.status === "open" ? "Pending" : request.status}</AppText>
             <AppText>Requested: {new Date(request.createdAt).toLocaleString()}</AppText>
+            {request.cancelledAt && <AppText>Cancelled: {new Date(request.cancelledAt).toLocaleString()}</AppText>}
+            {request.cancellationReason && <AppText>Cancellation reason: {request.cancellationReason}</AppText>}
             <AppText>Requested by: {request.requestedBy?.name?.trim() || "Unknown requester"}</AppText>
             <AppText variant="label">Tea weight (kg)</AppText>
             {editing ? (
@@ -77,22 +85,40 @@ export function CollectionRequestDetailsModal({ request, onClose, onDeleted, onU
           </ScrollView>
           {request.status === "open" && (
             <>
-              {confirming && <AppText>Permanently delete request #{request.id}?</AppText>}
+              {cancelling && (
+                <>
+                  <AppText variant="label">Reason for cancellation</AppText>
+                  <TextInput
+                    accessibilityLabel="Reason for cancelling the collection request"
+                    multiline
+                    maxLength={1000}
+                    style={[styles.input, styles.reasonInput]}
+                    value={cancelReason}
+                    onChangeText={(value) => { setCancelReason(value); setError(""); }}
+                    editable={!cancellingRequest}
+                    textAlignVertical="top"
+                    autoFocus
+                  />
+                </>
+              )}
               {error && <AppText accessibilityRole="alert">{error}</AppText>}
-              {!confirming && <AppButton
+              {!cancelling && <AppButton
                 title={editing ? "Save weight" : "Edit weight"}
                 loading={saving}
                 onPress={editing ? saveWeight : () => { setEditing(true); setError(""); }}
               />}
-              {!editing && <AppButton
-                title={confirming ? "Confirm deletion" : "Delete"}
+              {!editing && !cancelling && <AppButton
+                title="Cancel request"
                 variant="secondary"
-                loading={deleting}
-                onPress={confirming ? deleteRequest : () => setConfirming(true)}
+                onPress={() => { setCancelling(true); setError(""); }}
               />}
+              {cancelling && <>
+                <AppButton title="Confirm cancellation" loading={cancellingRequest} disabled={!cancelReason.trim()} onPress={() => void cancelRequest()} />
+                <AppButton title="Keep request" variant="secondary" disabled={cancellingRequest} onPress={() => { setCancelling(false); setCancelReason(""); setError(""); }} />
+              </>}
             </>
           )}
-          <AppButton title="Close" disabled={deleting || saving} onPress={close} />
+          <AppButton title="Close" disabled={cancellingRequest || saving} onPress={close} />
         </View>
       </View>
     </Modal>
@@ -101,6 +127,7 @@ export function CollectionRequestDetailsModal({ request, onClose, onDeleted, onU
 
 const styles = StyleSheet.create({
   input: { borderWidth: 1, borderColor: colors.border.light, borderRadius: 8, padding: spacing.sm },
+  reasonInput: { minHeight: 88 },
   overlay: {
     flex: 1,
     alignItems: "center",
