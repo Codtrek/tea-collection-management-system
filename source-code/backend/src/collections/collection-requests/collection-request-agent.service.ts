@@ -11,7 +11,6 @@ import { RouteEntity } from '../../estates/route.entity';
 import { AgentSelfService } from '../../dispatch/agent-self.service';
 import { localDate } from '../../dispatch/dispatch-map';
 import { RouteResolverService } from '../../dispatch/route-resolver.service';
-import { RouteScheduleService } from '../../dispatch/route-schedule.service';
 import { CollectionRequestEntity } from './tea-collection-request.entity';
 import {
   CollectionRequestAssignmentEntity,
@@ -57,7 +56,6 @@ export class CollectionRequestAgentService {
     private readonly owners: Repository<EstateOwnerEntity>,
     private readonly agents: AgentSelfService,
     private readonly routeResolver: RouteResolverService,
-    private readonly routeSchedule: RouteScheduleService,
     private readonly audit: AuditService,
   ) {}
 
@@ -73,15 +71,12 @@ export class CollectionRequestAgentService {
 
     const routeIds = routes.map((route) => route.id);
     const date = localDate(now);
-    const scheduledRoutes = await this.routeSchedule.scheduledRoutesOn(date);
     const responsibleAgents = await this.routeResolver.getAgentsForRoutes(
       routeIds,
       date,
     );
     const eligibleRouteIds = routeIds.filter(
-      (routeId) =>
-        scheduledRoutes.has(routeId) &&
-        responsibleAgents.get(routeId)?.agentId === agent.agentId,
+      (routeId) => responsibleAgents.get(routeId)?.agentId === agent.agentId,
     );
     if (eligibleRouteIds.length === 0) return [];
 
@@ -298,10 +293,7 @@ export class CollectionRequestAgentService {
       route.id,
       localDate(now),
     );
-    if (
-      responsibleAgent?.agentId !== agent.agentId ||
-      !(await this.routeSchedule.isScheduled(route.id, localDate(now)))
-    ) {
+    if (responsibleAgent?.agentId !== agent.agentId) {
       throw new NotFoundException('Collection request not found.');
     }
   }

@@ -44,6 +44,7 @@ import {
   type RuleActor,
   type RuleTarget,
 } from './user-rules';
+import { assertEmailFree, cleanEmail } from '../users/user-email';
 
 export interface EligibleEmployee {
   id: number;
@@ -615,14 +616,8 @@ export class SystemUsersService {
     }
   }
 
-  private async assertEmailFree(email: string | null, exceptId: number | null) {
-    if (!email) return;
-    const all = await this.userRepo.find();
-    if (
-      all.some((u) => u.id !== exceptId && u.email?.toLowerCase() === email)
-    ) {
-      throw new ConflictException('Another account already uses this email.');
-    }
+  private assertEmailFree(email: string | null, exceptId: number | null) {
+    return assertEmailFree(this.userRepo, email, exceptId);
   }
 
   private record(
@@ -653,15 +648,6 @@ export class SystemUsersService {
 
 function norm(nic: string | null | undefined): string {
   return (nic ?? '').trim().toUpperCase();
-}
-
-function cleanEmail(email: string | undefined | null): string | null {
-  const e = (email ?? '').trim().toLowerCase();
-  if (!e) return null;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) {
-    throw new BadRequestException('Enter a valid email address');
-  }
-  return e;
 }
 
 function pick<T extends Record<string, unknown>>(o: T, keys: (keyof T)[]) {

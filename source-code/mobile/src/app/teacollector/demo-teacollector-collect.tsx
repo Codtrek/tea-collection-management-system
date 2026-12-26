@@ -1,6 +1,7 @@
 import React from "react";
 
 import {
+  ActivityIndicator,
   ScrollView,
   View,
   Text,
@@ -37,6 +38,10 @@ export default function DemoTeaCollectorCollect({
   onStartSelectionWithRequest,
   onCancelRequestSelection,
   onCancelSelectedRequests,
+  liveRequestsLoading = false,
+  liveRequestsError,
+  liveRequestCount = 0,
+  onRetryLiveRequests,
 }: any) {
   /*
    * ========================================================
@@ -198,6 +203,33 @@ export default function DemoTeaCollectorCollect({
         </Card>
       )}
 
+      {filter !== "history" && liveRequestsLoading && (
+        <View style={styles.liveRequestStatus}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={styles.liveRequestStatusText}>
+            Loading live collection requests…
+          </Text>
+        </View>
+      )}
+      {filter !== "history" && !liveRequestsLoading && liveRequestsError && (
+        <View style={styles.liveRequestError}>
+          <Text style={styles.liveRequestErrorText}>
+            Live collection requests unavailable: {liveRequestsError}
+          </Text>
+          <Btn variant="ghost" small onPress={onRetryLiveRequests}>
+            Retry
+          </Btn>
+        </View>
+      )}
+      {filter !== "history" &&
+        !liveRequestsLoading &&
+        !liveRequestsError &&
+        liveRequestCount === 0 && (
+          <Text style={styles.liveRequestStatusText}>
+            No live collection requests right now.
+          </Text>
+        )}
+
       {/* ===================================================
           ALL REQUESTS
       =================================================== */}
@@ -218,10 +250,16 @@ export default function DemoTeaCollectorCollect({
                     onViewDetails={onViewDetails}
                     onArrivedDetails={onArrivedDetails}
                     onGoToEstate={onGoToEstate}
-                    selectionMode={selectionMode}
+                    selectionMode={selectionMode && s.source !== 'backend'}
                     selected={selectedRequestIds.includes(s.id)}
-                    onToggleSelect={onToggleRequestSelection}
-                    onStartSelection={onStartSelectionWithRequest}
+                    onToggleSelect={
+                      s.source === 'backend' ? undefined : onToggleRequestSelection
+                    }
+                    onStartSelection={
+                      s.source === 'backend'
+                        ? undefined
+                        : onStartSelectionWithRequest
+                    }
                   />
                 ))}
               </View>
@@ -250,10 +288,16 @@ export default function DemoTeaCollectorCollect({
                     onViewDetails={onViewDetails}
                     onArrivedDetails={onArrivedDetails}
                     onGoToEstate={onGoToEstate}
-                    selectionMode={selectionMode}
+                    selectionMode={selectionMode && s.source !== 'backend'}
                     selected={selectedRequestIds.includes(s.id)}
-                    onToggleSelect={onToggleRequestSelection}
-                    onStartSelection={onStartSelectionWithRequest}
+                    onToggleSelect={
+                      s.source === 'backend' ? undefined : onToggleRequestSelection
+                    }
+                    onStartSelection={
+                      s.source === 'backend'
+                        ? undefined
+                        : onStartSelectionWithRequest
+                    }
                   />
                 ))}
               </View>
@@ -406,6 +450,34 @@ const styles = StyleSheet.create({
 
   selectionActions: {
     marginBottom: 14,
+  },
+
+  liveRequestStatus: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 12,
+  },
+
+  liveRequestStatusText: {
+    color: colors.text.secondary,
+    fontFamily: fonts.default,
+    fontSize: 12,
+    marginBottom: 12,
+  },
+
+  liveRequestError: {
+    marginBottom: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: colors.warningBackground,
+  },
+
+  liveRequestErrorText: {
+    color: colors.text.primary,
+    fontFamily: fonts.default,
+    fontSize: 12,
+    marginBottom: 6,
   },
 
   selectionCount: {

@@ -2997,3 +2997,719 @@ history adds this column in `1794400027000-AddTeaWeightToCollectionRequests.ts` 
 - Owner-side retry/idempotency protection remains a separate follow-up; this work stops
   at collector listing, accept, and reject and does not implement collection or delivery.
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## 2026-12-15 – Collection Request Empty API Response Investigation
+
+### Scope and evidence boundary
+
+This investigation was performed on 2026-12-24. No application, test, migration, schema,
+or database-record changes were made. The only change for this investigation is this
+documentation section.
+
+The backend `.env` target was inspected without displaying credentials: `DATABASE_URL`
+parses to `127.0.0.1:5433/harboost_dev`. Project guidance warns that port 5433 may be an
+SSH tunnel, and says to pin local-only database use to IPv6 `::1`. The read-only readiness
+probe `pg_isready -h ::1 -p 5433 -d harboost_dev` returned `no response`. I did not try
+the ambiguous IPv4 target or connect to a hosted database. Therefore, the current request
+row, estate/route rows, agent IDs/factory IDs, and assignment/rejection rows could not be
+queried from this environment.
+
+No authenticated Collector JWT/session is available to this investigation. No token was
+read, copied, logged, or included here. The fact supplied by the user that the endpoint
+returns HTTP 200 with `[]` does establish that, for that call, the Agent JWT guard passed
+and `AgentSelfService.me(userId)` did not reject the session. It does not expose the
+numeric user ID, resolved collection-agent ID, or factory ID needed to compare against
+the request row.
+
+### Verified source-code behavior
+
+Files reviewed: `collections/collection-requests/collection-request-agent.controller.ts`
+and `collection-request-agent.service.ts`; `auth/agent-jwt.strategy.ts` and
+`auth/agent-session.ts`; `dispatch/agent-directory.service.ts`,
+`dispatch/route-resolver.service.ts`, and `dispatch/route-assignment.entity.ts`; plus
+`collections/collection-requests/tea-collection-request.entity.ts` and
+`tea-collection-request-assignment.entity.ts`.
+
+`GET /dispatch/me/collection-requests` is Agent-JWT guarded. The controller passes
+`Number(req.user.sub)` (the authenticated **user ID**, not a caller-supplied collection
+agent ID) to `listPending()`. `AgentJwtStrategy` re-reads the user and active factory.
+`AgentSelfService.me()` resolves that user through `AgentDirectoryService.byUserId()` to
+the active HR employee and `collection_agents` row; the service's factory scope comes
+from `collection_agents.factory_id`. The separate JWT factory check uses
+`factory_employees.factory_id`, so an inconsistency between those two stored factory IDs
+is also worth checking.
+
+The scheduled-today restriction was removed from `listPending()` and from the
+accept/reject responsible-agent check. **Route schedule is not a remaining listing or
+decision filter.** Route responsibility still is date-specific: the resolver is called
+for today's Colombo date and chooses an in-window ACTIVE COVER before an in-window
+ACTIVE PERMANENT assignment. A route with no such assignment for this Collector does not
+belong to `eligibleRouteIds`, even when it is not subject to any schedule condition.
+
+### Remaining listing conditions and their empty-response points
+
+The following are source-verified. Any of the early-return/query/post-query conditions
+can yield an empty array; the actual one for the user's row is not verifiable without
+the database values.
+
+| Check | Result | Exact behavior / evidence |
+|---|---|---|
+| Agent authentication | PASS (inferred from reported HTTP 200) | Controller invokes `listPending()` with JWT `sub`; Agent JWT guard and `agents.me()` must succeed first. Actual IDs are not available. |
+| Active routes in authenticated Collector factory | UNVERIFIED | First query requires `routes.factory_id = agent.factoryId` and `routes.status = 'active'`. No matching routes returns `[]` immediately. |
+| Current route responsibility | UNVERIFIED; strongest remaining route-level candidate | For each such route, resolver must return `agent.agentId` for today's Colombo date. Only those route IDs enter the request query. No eligible route returns `[]` immediately. ACTIVE assignment rows whose `[valid_from, valid_to]` window does not include today do not resolve; if a cover and permanent overlap, the cover wins. |
+| Request lifecycle | UNVERIFIED | Request query requires exactly `tea_collection_requests.status = 'open'`. |
+| Request factory | UNVERIFIED | Request query requires `tea_collection_requests.factory_id = agent.factoryId`. |
+| Estate lifecycle | UNVERIFIED | Joined estate must have `estates.status = 'active'`. |
+| Estate route | UNVERIFIED | Estate `route_id` must be in the set of routes currently resolved to this agent. A null/different route is excluded. |
+| Existing active request assignment | UNVERIFIED | After the DB query, any assignment for the request with status `accepted`, `collected`, or `delivered` excludes it for every Collector. |
+| Rejection by this Collector | UNVERIFIED | An assignment with status `rejected` excludes the request only when its `agent_id` equals the current `agent.agentId`. Another Collector's rejection alone does not exclude it. |
+| Other assignment statuses | PASS (source behavior) | A `cancelled` assignment does not exclude an otherwise-open request in the post-query filter. |
+| Schedule for today | PASS (not applied) | No scheduled-route lookup or schedule predicate remains in `listPending()` or accept/reject validation. |
+
+Consequently, a successful HTTP 200 with `[]` is most likely explained by either (a) no
+active route in the service-resolved Collector factory, (b) the route not resolving to
+this Collector today, or (c) one of the persisted request/estate/assignment predicates
+above. The source alone cannot choose among those possibilities. In particular, changing
+the route schedule cannot fix this current code path.
+
+### Exact read-only database checks
+
+Run these only against a confirmed local database connection. They contain no credentials.
+Replace the example IDs in the `EXECUTE` statements: the first is the authenticated JWT
+`sub` (user ID), and the second query takes request ID first, then user ID. Do not paste a
+JWT into SQL or into diagnostic output.
+
+```sql
+BEGIN TRANSACTION READ ONLY;
+
+-- Identify the authenticated user’s HR/factory profile and collection-agent row.
+-- Compare auth_factory_id with agent_factory_id; list agent identity fields only.
+PREPARE collector_identity(integer) AS
+SELECT
+    u.id AS user_id,
+    u.role AS user_role,
+    u.status AS user_status,
+    fe.factory_id AS auth_factory_id,
+    fe.id AS factory_employee_id,
+    e.id AS hr_employee_id,
+    e.status AS employee_status,
+    e.role AS employee_job_role,
+    ca.id AS agent_id,
+    ca.factory_id AS agent_factory_id
+FROM users u
+LEFT JOIN factory_employees fe ON fe.user_id = u.id
+LEFT JOIN collection_agents ca ON ca.employee_id = fe.id
+LEFT JOIN employees e ON e.id = ca.hr_employee_id
+WHERE u.id = $1;
+EXECUTE collector_identity(123); -- replace 123 with JWT sub (user ID)
+DEALLOCATE collector_identity;
+
+-- Inspect the particular request, estate, route, current route-resolved agent,
+-- today's schedule (diagnostic only; it is NOT a current API filter), and all
+-- request assignment/rejection rows. No owner phone/NIC or JWT is selected.
+PREPARE collection_request_context(integer, integer) AS
+WITH today AS (
+    SELECT (now() AT TIME ZONE 'Asia/Colombo')::date AS local_date
+),
+request_context AS (
+    SELECT
+        cr.id AS request_id,
+        cr.estate_id,
+        cr.factory_id AS request_factory_id,
+        cr.status AS request_status,
+        e.status AS estate_status,
+        e.route_id,
+        e.route_name,
+        r.factory_id AS route_factory_id,
+        r.status AS route_status,
+        t.local_date,
+        CASE
+            WHEN ov.kind IS NOT NULL THEN ov.kind = 'ADD'
+            ELSE EXISTS (
+                SELECT 1
+                FROM route_schedule_weekdays wd
+                WHERE wd.route_id = e.route_id
+                  AND wd.weekday = EXTRACT(DOW FROM t.local_date)::smallint
+            )
+        END AS route_scheduled_today,
+        resolved.agent_id AS responsible_agent_id,
+        resolved.type AS responsible_assignment_type
+    FROM tea_collection_requests cr
+    JOIN estates e ON e.id = cr.estate_id
+    LEFT JOIN routes r ON r.id = e.route_id
+    CROSS JOIN today t
+    LEFT JOIN route_schedule_overrides ov
+      ON ov.route_id = e.route_id
+     AND ov.date = t.local_date
+    LEFT JOIN LATERAL (
+        SELECT ra.agent_id, ra.type
+        FROM route_assignments ra
+        WHERE ra.route_id = e.route_id
+          AND ra.status = 'ACTIVE'
+          AND ra.valid_from <= t.local_date
+          AND (ra.valid_to IS NULL OR ra.valid_to >= t.local_date)
+        ORDER BY
+          CASE WHEN ra.type = 'COVER' THEN 0 ELSE 1 END,
+          ra.valid_from DESC,
+          ra.id DESC
+        LIMIT 1
+    ) resolved ON TRUE
+    WHERE cr.id = $1
+)
+SELECT
+    rc.*,
+    (rc.request_factory_id = fe.factory_id) AS request_factory_matches_auth,
+    (rc.request_factory_id = ca.factory_id) AS request_factory_matches_agent,
+    (rc.estate_status = 'active') AS estate_is_active,
+    (rc.route_status = 'active'
+      AND rc.route_factory_id = ca.factory_id) AS estate_route_is_active_in_agent_factory,
+    (rc.responsible_agent_id = ca.id) AS route_resolves_to_authenticated_agent,
+    COALESCE((
+        SELECT json_agg(json_build_object(
+            'assignment_id', a.id,
+            'agent_id', a.agent_id,
+            'status', a.status,
+            'accepted_at', a.accepted_at,
+            'rejected_at', a.rejected_at
+        ) ORDER BY a.id)
+        FROM tea_collection_request_assignments a
+        WHERE a.request_id = rc.request_id
+    ), '[]'::json) AS request_assignments
+FROM request_context rc
+JOIN factory_employees fe ON fe.user_id = $2
+JOIN collection_agents ca ON ca.employee_id = fe.id;
+EXECUTE collection_request_context(456, 123); -- request ID, then JWT sub (user ID)
+DEALLOCATE collection_request_context;
+
+ROLLBACK;
+```
+
+For the queue as a whole, prepare a copy of the second query with
+`WHERE cr.status = 'open'` instead of `cr.id = $1`; compare each candidate's `request_factory_id`,
+`estate_status`, `route_id`, and `responsible_agent_id` with the Collector identity from
+the first query. A queue candidate is eligible only when its route resolves to the same
+`collection_agents.id`; it is then removed if it has an active request assignment, or a
+rejection by that same agent. If the identity join returns no row, first verify the
+provided `$1` is the JWT `sub` user ID and that the user is still linked to an active
+agent/employee record.
+
+### Root cause and smallest recommended fix
+
+**Exact data-level root cause: not established.** The pinned local database did not respond,
+and the authenticated session identity was not available. Claiming a particular estate ID,
+factory mismatch, route owner, or rejection would be guessing.
+
+**Source-level root cause candidates:** current route resolution/factory scope or the
+request/estate/assignment conditions in the diagnostic table. The highest-value first
+comparison is `collection_agents.factory_id` versus the request's `factory_id`, followed
+by `estates.route_id` and `responsible_agent_id` versus the authenticated agent ID.
+
+**Smallest recommended action:** execute the read-only checks on the confirmed local DB
+and use their first false predicate to identify the persisted mismatch. Correct only the
+underlying factory/estate route/responsible assignment through the existing authorized
+workflow if it is wrong; do not weaken the factory, active-estate, route-ownership,
+open-status, or active-assignment protections. No additional code change or migration is
+recommended until those row values are known.
+
+## Executive finding
+
+**The database shape can represent multiple estate–factory links and different routes on
+those links. The current application workflow does not support an estate actively supplying
+multiple factories, and the platform does not allow multiple factories to be active at the
+same time.** This is an intentionally incomplete isolation stage, not a fully implemented
+multi-factory architecture.
+
+`estate_factory_memberships.route_id` is the only existing field scoped to both an estate
+and a factory, and its composite foreign key guarantees that the route belongs to that
+factory. It is therefore the right source for a factory-specific route once the product
+supports multiple factories. **It is not the current source of truth for most route
+workflows:** `EstateMembershipService.approve()` still mirrors the selected route onto
+`estates.route_id`, and most route/dispatch/collection/fertilizer/settlement code reads
+that estate-wide field. The service explicitly refuses a second-factory approval while
+the estate's global route belongs to another factory.
+
+### Verified model and constraints
+
+- `Factory` is `factories.id`; `RouteEntity` carries `factory_id`. Route assignments also
+  carry `factory_id` and have a composite `(route_id, factory_id)` foreign key to `routes`.
+  The existing route-resolver can continue resolving an agent on a factory-owned route.
+- `EstateEntity` has **one** nullable `route_id`, one `route_name`, and one
+  `route_stop_order`, with an FK to `routes`. It has no `factory_id`. The stop-order check
+  and unique index are based on that single estate route/order.
+- `EstateMembershipEntity` (`estate_factory_memberships`) has `(estate_id, factory_id)`,
+  status, and a nullable `route_id`. Its composite route FK is `(route_id, factory_id) →
+  routes(id, factory_id)`. Approved/suspended links require route, supplier number, and
+  payout method. The partial unique index on `(estate_id, factory_id)` applies to
+  pending/approved/suspended rows; it does **not** prevent approved links for different
+  factories. So the schema can store multiple factory links, each with a different
+  factory-owned route.
+- `CollectionRequestEntity` has both `estate_id` and nullable `factory_id`. The
+  create-service looks up approved memberships for that estate, requires an explicitly
+  selected factory when there is more than one, and persists the selected factory ID.
+  The request itself does not store a route ID.
+- The database constraints permit a per-factory route relation, but they do not make
+  `estate_factory_memberships.route_id` the runtime route source for the other workflows.
+
+### Verified registration, membership, and route workflows
+
+1. A platform `add-factory` creates a factory as **inactive**, not accepting suppliers,
+   with its first Administrator. `set-factory-status` refuses to activate a second
+   factory. `FactoryDirectoryService` lists active factories only. The guard in
+   `platform/platform-rules.ts` explicitly says data isolation is incomplete and only one
+   factory can be active; `FactoryDirectoryService` also notes grade rates are global
+   because only one active factory is supported.
+2. The factory's Administrator controls its `accepting_new_suppliers` flag. That setting
+   affects joining, not route assignment.
+3. An owner-created estate starts with `estates.route_id = NULL`. The owner can create a
+   separate pending membership request for a factory. Membership requests are keyed by
+   `(estate_id, factory_id)`.
+4. On approval, the factory selects one of its own routes; code checks that the route
+   belongs to the approving factory and is not archived. The membership row gets that
+   route. But `EstateMembershipService.approve()` then checks the estate's **global**
+   route and rejects a different factory's route with the explicit refusal that an
+   estate can supply one factory until per-factory records are built. If allowed, it
+   mirrors the route, route name, and payout method to `estates`.
+5. Factory-side estate registration uses `EstatesService.assignRoute(factoryId)` to pick
+   a route belonging to that factory, writes it on `estates`, then
+   `linkOnRegistration()` makes an approved membership by copying that global route.
+   Thus the factory-created path also begins with the global route as its source.
+6. Route assignment and schedule are already route-specific and factory-bound. The
+   resolver's COVER-over-PERMANENT decision can be reused unchanged after the correct
+   factory-specific route has been selected.
+
+**Conclusion:** multiple registered factory records are supported; a normal API workflow
+for multiple simultaneous approved factories per estate is not. A second factory can
+have its own pending membership row, and the table can represent a second approved row,
+but the approval service refuses the standard transition. Moreover, the platform's
+single-active-factory guard prevents two factories' staff/agents from operating
+simultaneously. The system should not remove that guard before factory data isolation is
+completed.
+
+### Backend services and helpers that currently depend on `estates.route_id`
+
+The following inventory is from source search and inspection of production code (tests,
+seeds, and migrations are not listed as runtime consumers).
+
+| Backend component | Current dependency | What changes for per-factory routes |
+|---|---|---|
+| `estates/estates.service.ts` | Factory registration assigns and stores one estate route; route load counts and public estate output use that field. | Registration/load counts and factory estate DTOs must use the caller's membership route; owner-wide DTOs must not present one route as universal. |
+| `estates/estate-membership.service.ts` | Approval blocks a route owned by another factory, mirrors membership route to estate; `linkOnRegistration()` copies estate route into membership. | Remove the cross-factory refusal only after consumers are migrated; use/update the membership route without overwriting another factory's route. |
+| `route-management/routes.service.ts` | Route details and stop lists, route rename propagation, route archive blockers, and route estate counts query estates by the single `routeId`. | Scope stops/counts/rename/archive to memberships for that route's factory; do not move or rename another factory's supplier association. |
+| `route-management/route-map.service.ts` | Uses memberships to find factory-linked estates, but then classifies/routes them using global `estates.route_id`. It explicitly treats an estate on another factory's global route as that other factory's stop. | Display the route and supplier stop from the matching factory membership; remove the global-route inference. |
+| `route-management/route-stops.ts` | `nextStopOrder()` counts estate rows on a route; the order is stored once on `estates`. | Store stop order per membership/route and enforce uniqueness per route. |
+| `route-management/route-stop-change.service.ts` and `route-management/estate-move.ts` | Change planning reads/writes the estate's global route. The move helper does filter membership links by factory and updates their route, but the estate route/order and related route-derived work remain global. | Apply a route move only to the selected factory membership and that factory's uncollected work; do not mutate a shared estate route/order. |
+| `dispatch/dispatch.service.ts` | Estate route-agent lookup and next collection date use the estate's single route. | Resolve the estate's route through the requesting factory membership before asking the existing schedule/resolver services. |
+| `dispatch/agent-self.service.ts` | Agent stop ordering looks up estates on each assigned route and reads the estate's one stop order. | Order stops using that route's factory membership stop order. |
+| `collections/collections.service.ts` | COL-02 exception entry accepts an estate, derives its route from the global estate row, and resolves/notifies that route's agent. | The entry must identify the collecting factory (or an already selected request) and derive that factory's membership route. Estate ID alone is ambiguous for an estate with multiple factory routes. |
+| `collections/collection-requests/collection-request-agent.service.ts` | List and accept/reject validate the selected request factory against the agent, but use `request.estate.routeId` for eligible route and responsible agent. | Resolve the approved membership route using `(request.estateId, request.factoryId)` in both listing and decision validation. |
+| `fertilizer/fertilizer-request.service.ts` | Logged fertilizer requests copy `estate.routeId`; the current write sets `factoryId: null`. | Require factory context, validate its approved membership, and store that factory's route and factory ID. |
+| `fertilizer/fertilizer-delivery.service.ts` | Delivery route is selected from the current estate route; delivery schedule/agent handover follows that route. | Delivery/request must preserve the correct factory and membership route; rescheduling and handover must stay in that factory. |
+| `estates/settlement-generator.service.ts` | Settlement route snapshots and estate facts use the single global route. `SettlementViewService` and estate-advance views consume those facts. | Generate/display by factory-specific delivered records and route. Finance must not combine an estate's activity for multiple factories. |
+
+Other read models that show `estate.route_name` also display the estate-global value,
+rather than a factory-specific route. Historical collection records and fertilizer
+deliveries already store their own `route_id`; those are route snapshots and should remain
+historical, not be rewritten from the current membership.
+
+### Workflows that would be incomplete or incorrect after a route-field-only change
+
+- **Membership approval and estate registration:** removing the one-factory check without
+  changing the mirror would let each approval overwrite the previous factory's route and
+  stop order.
+- **Routes, map, stop ordering, and route moves:** route roster counts, archive blockers,
+  rename propagation, no-location/unassigned lists, next stop order, and scheduled moves
+  would count or mutate the wrong factory's membership. `route_stop_order` cannot represent
+  two route positions for one estate.
+- **Collection requests and collection records:** request factory selection is already
+  validated and saved, but collector listing/accept/reject currently route through the
+  global estate route. COL-02 has no factory selector and also derives the global route.
+  Collection records carry a route ID (which identifies its factory through `routes`) but
+  do not carry a separate factory ID; each write/read must preserve and enforce the
+  selected route's factory.
+- **Fertilizer:** the request logger currently writes a null factory ID and global estate
+  route; delivery scheduling and agent assignment follow that route. Moving only tea
+  collection would leave fertilizer dispatched to the wrong route/factory.
+- **Settlements and advances:** settlements have `route_id` but no `factory_id` and have a
+  live uniqueness key `(estate_id, period)`. Two factories cannot have separate
+  settlements for the same estate/month under that key. The generator and views are
+  estate-wide; related advances, fertilizer charges/recoveries, and deductions are also
+  estate-keyed and need an explicit policy/attribution before each factory can settle
+  independently.
+- **Factory isolation:** multiple factories cannot be activated together today because
+  other application data (including owners/estates, settlements/payroll, and grade rates)
+  is not fully factory-scoped. Removing the active-factory guard as a route fix would
+  expose cross-factory data; route scoping alone is insufficient.
+
+### Recommended source of truth and smallest consistent migration path
+
+**Design decision:** `estate_factory_memberships` should become the source of the
+estate-to-route relationship for factory-scoped work. Its route FK already enforces that
+the route belongs to the same factory. Keep `estates` as the owner-level identity/profile;
+do not use its global `route_id` to decide a factory's route. This is a recommended
+target, supported by the per-factory schema and the existing explicit comment that global
+estate routing is temporary; the current runtime behavior remains the opposite.
+
+1. **Keep the one-active-factory guard** until all factory-scoped reads and writes are
+   isolated. Audit/read endpoints, estate data, grade/transport/item rates, collections,
+   fertilizer, settlements, payroll, reports, audit, and settings before lifting it.
+2. **Make membership route/stop the canonical pair.** Add a per-membership stop-order
+   column (or a dedicated estate-route association with the same `(estate_id, factory_id)`
+   identity) and a per-route unique stop-order constraint. Migrate/backfill from
+   `estates.route_id` only where its route's `factory_id` matches the membership; report
+   and resolve null, mismatched, duplicate, or historical links rather than guessing.
+3. **Introduce one reusable route-context lookup** taking `(estateId, factoryId)` and
+   requiring an approved membership plus an active same-factory route. Reuse it for
+   request creation/list/accept/reject, collection exception entry, fertilizer workflow,
+   and route-scoped reads. Continue to use `RouteResolverService` for who is responsible
+   on that route/date; keep the schedule check separate from route responsibility.
+4. **Migrate route management** (route lists/details/maps/archive/rename, stop ordering,
+   move preview and application) so each operation reads and mutates only the membership
+   for that factory. Retire `estates.route_id`, `route_name`, and `route_stop_order` only
+   after every reader/writer has moved; retain historical route IDs on collection and
+   delivery records.
+5. **Give workflow rows factory attribution.** Fertilizer requests must store the selected
+   factory; delivery/stock/charge attribution must follow it. Settlements need a factory
+   dimension and an estate+factory+period uniqueness rule; the generator must select only
+   that factory's deliveries and recoveries. Decide whether estate advances and other
+   owner balances are shared platform-wide or factory-specific before allowing multiple
+   factories to issue/recover them.
+6. **Only then** allow multiple factories to be active and remove the explicit
+   single-factory approval refusal. Add migration checks for one approved membership per
+   estate/factory, route ownership, stop uniqueness, and settlement uniqueness.
+
+Focused validation should create one estate with two approved memberships on two routes
+owned by different factories; verify each factory sees only its own route/stops and
+requests; verify the correct agent alone sees/accepts/rejects each request; test moves and
+archive blockers independently; exercise collection and fertilizer delivery; generate
+two separate settlement drafts for the same estate/month without cross-factory amounts;
+and prove factory A cannot read or mutate factory B's data. No application or database
+changes were made for this investigation.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## 2026-12-24 – Collection Request ID 6 Retrieval Investigation
+
+### Evidence and access limits
+
+This is a read-only follow-up performed on 2026-12-24. The user supplied these Request 6
+values: estate 2, factory 1, requested by user 5, 42.50 kg, status `open`. They are treated
+as user-provided facts, not independently verified database results.
+
+The pinned local readiness probe again failed:
+`pg_isready -h ::1 -p 5433 -d harboost_dev` returned `no response`. Project guidance says
+the IPv4 port 5433 may be an SSH tunnel, so I did not query `127.0.0.1` or any hosted
+database. No authenticated Collector session/token was available to inspect. No token was
+read or exposed. Thus the actual Collector JWT subject, resolved collection-agent ID and
+factory ID, Estate 2's stored status/memberships/routes, and Request 6's assignment rows
+remain unverified. An HTTP 200 response indicates the caller passed Agent JWT validation
+and the service resolved an agent, but does not reveal those IDs.
+
+### Current source behavior and all remaining queue filters
+
+Reviewed `collections/collection-requests/collection-request-agent.controller.ts`,
+`collection-request-agent.service.ts`, `collection-request.service.ts`,
+`estates/estate-membership.service.ts`, `estates/estate-membership.entity.ts`,
+`auth/agent-jwt.strategy.ts`, `dispatch/agent-directory.service.ts`, and
+`dispatch/route-resolver.service.ts`.
+
+The controller passes the JWT `sub` as a **user ID**. Agent session validation reads the
+user and its active factory through `factory_employees`; `AgentDirectoryService.byUserId()`
+then resolves the Active HR employee with the Tea Collecting Agent job title and the
+corresponding `collection_agents` row. The request service uses that row's
+`collection_agents.id` as the agent identity and its `factory_id` as the factory scope.
+The authentication factory (`factory_employees.factory_id`) and the service factory
+(`collection_agents.factory_id`) should both be checked for consistency.
+
+`listPending()` applies these checks, in order:
+
+1. Agent identity must resolve (otherwise the call errors, rather than returning `[]`).
+2. The factory must have at least one route with `routes.status = 'active'`; the query is
+   scoped to `routes.factory_id = collection_agents.factory_id`. No such route returns `[]`.
+3. `RouteResolverService` must resolve one of those routes to this `collection_agents.id`
+   for today's Colombo date. Only these route IDs are eligible; no eligible route returns
+   `[]`. Active COVER assignment wins over active PERMANENT assignment, within its
+   validity dates.
+4. The request query requires `tea_collection_requests.status = 'open'`,
+   `tea_collection_requests.factory_id = collection_agents.factory_id`, and a joined
+   estate with `estates.status = 'active'` and `estates.route_id` in the eligible route IDs.
+5. After the query, any assignment in `accepted`, `collected`, or `delivered` status hides
+   the request from all collectors. A `rejected` assignment hides it only for the same
+   `agent_id`. A rejection by a different collector does not hide it.
+
+There is **no scheduled-today route predicate** in the current request list or accept/reject
+responsibility check. Route responsibility is still a current-date resolution of
+`route_assignments`, not a check of the route's weekly schedule.
+
+### Multi-factory route association: important source finding
+
+Request creation validates the selected `factoryId` against the estate's approved
+`estate_factory_memberships` and stores that selected ID on the request. The collector
+queue correctly compares the stored request factory with the authenticated agent's
+factory. However, the queue does **not** load the approved membership for this request.
+It gets the route from the estate-wide `estates.route_id`, then checks responsibility for
+that route. It does not use
+`estate_factory_memberships.route_id WHERE estate_id = 2 AND factory_id = 1`.
+
+The current `EstateMembershipService.approve()` also explicitly refuses approval when
+`estates.route_id` already belongs to a different factory, with the message that an estate
+can supply one factory until per-factory records are built. It mirrors the approved
+membership's route back onto `estates.route_id`. Therefore the current code does not yet
+fully implement the stated multi-factory workflow, even though the membership table and
+collection-request payload have per-factory fields. A request can be selected for one
+factory, but retrieval's route association remains estate-global.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Under the project's route-based dispatch design, route responsibility is necessary to
+deliver a request to the collector assigned to that route; otherwise every collector in
+the selected factory could see and accept the same request. The **scheduled-today**
+requirement is not necessary and is already absent. For multi-factory support, the
+responsibility route must be the approved membership route for the **request's selected
+factory**, and not an unrelated/global route. Whether Request 6 actually hits this
+mismatch cannot be determined without its database rows.
+
+### Request 6 diagnostic table
+
+| Predicate / value | Result | What is established |
+|---|---|---|
+| Request ID, estate ID, factory ID, requester, weight, status | USER-SUPPLIED | Request 6 is reported as `(estate 2, factory 1, user 5, 42.50 kg, open)`; not queried. |
+| Authenticated JWT subject / user ID | UNVERIFIED | No current session/token was available. Never infer this from requester user ID 5; the requester is not the Collector. |
+| Resolved collection-agent ID / service factory ID | UNVERIFIED | Requires the JWT `sub` to join through HR employee → `collection_agents`. |
+| Agent factory equals Request 6 factory 1 | UNVERIFIED | This is a required source predicate: `agent.factoryId === request.factoryId`. |
+| Estate 2 is active | UNVERIFIED | Required source predicate `estates.status = 'active'`. |
+| Estate 2 has approved Factory 1 membership | UNVERIFIED | Creation should have required it; current stored membership state was not queried. |
+| Membership route for Factory 1 and route factory/status | UNVERIFIED | Membership route must be a Factory 1 route; DB FK enforces same-factory route on that membership row. |
+| Estate 2 global `route_id` | UNVERIFIED | Current queue uses this field rather than the request's selected-factory membership route. |
+| Route resolves to the authenticated agent today | UNVERIFIED | If false, this route-responsibility gate excludes Request 6 even if the request, estate and factory checks pass. |
+| Accepted/collected/delivered assignment for Request 6 | UNVERIFIED | Any such assignment excludes the request for all agents. |
+| Rejection by the authenticated agent | UNVERIFIED | Such a rejection excludes it only for that agent. Other-agent rejection does not. |
+| Today's route schedule | PASS (not a filter) | Schedule is not consulted by current queue/decision logic. |
+| Exact failing predicate(s) for Request 6 | NOT ESTABLISHED | Database and caller identity were unavailable; naming one would be speculation. |
+
+### Exact read-only SQL for Request 6
+
+Run only against the confirmed local database. Replace the example `123` with the
+authenticated Collector JWT `sub` (user ID). The second query is fixed to Request 6.
+These queries select no JWT, password, phone, NIC, or bank data.
+
+```sql
+BEGIN TRANSACTION READ ONLY;
+
+PREPARE collector_identity(integer) AS
+SELECT
+    u.id AS user_id,
+    u.role AS user_role,
+    u.status AS user_status,
+    fe.factory_id AS auth_factory_id,
+    fe.id AS factory_employee_id,
+    e.id AS hr_employee_id,
+    e.status AS employee_status,
+    e.role AS employee_job_role,
+    ca.id AS agent_id,
+    ca.factory_id AS agent_factory_id
+FROM users u
+LEFT JOIN factory_employees fe ON fe.user_id = u.id
+LEFT JOIN collection_agents ca ON ca.employee_id = fe.id
+LEFT JOIN employees e ON e.id = ca.hr_employee_id
+WHERE u.id = $1;
+EXECUTE collector_identity(123); -- replace with Collector JWT sub
+DEALLOCATE collector_identity;
+
+-- One row per membership lets you verify Factory 1 specifically and see any other links.
+SELECT
+    cr.id AS request_id,
+    cr.estate_id,
+    cr.factory_id AS request_factory_id,
+    cr.requested_by_user_id,
+    cr.tea_weight_kg,
+    cr.status AS request_status,
+    e.status AS estate_status,
+    e.route_id AS estate_global_route_id,
+    e.route_name AS estate_global_route_name,
+    er.status AS estate_route_status,
+    er.factory_id AS estate_route_factory_id,
+    m.id AS membership_id,
+    m.factory_id AS membership_factory_id,
+    m.status AS membership_status,
+    m.route_id AS membership_route_id,
+    mr.status AS membership_route_status,
+    mr.factory_id AS membership_route_factory_id
+FROM tea_collection_requests cr
+JOIN estates e ON e.id = cr.estate_id
+LEFT JOIN routes er ON er.id = e.route_id
+LEFT JOIN estate_factory_memberships m ON m.estate_id = cr.estate_id
+LEFT JOIN routes mr ON mr.id = m.route_id
+WHERE cr.id = 6
+ORDER BY m.factory_id;
+
+-- Use the agent_id from collector_identity. Compare the queue's estate_global_route_id
+-- with the Factory 1 approved membership route_id. This mirrors resolver priority and
+-- date-window rules. No route schedule is used.
+PREPARE request6_route_responsibility(integer) AS
+WITH today AS (
+    SELECT (now() AT TIME ZONE 'Asia/Colombo')::date AS local_date
+),
+target_routes AS (
+    SELECT e.route_id
+    FROM estates e
+    WHERE e.id = 2 AND e.route_id IS NOT NULL
+    UNION
+    SELECT m.route_id
+    FROM estate_factory_memberships m
+    WHERE m.estate_id = 2
+      AND m.factory_id = 1
+      AND m.status = 'approved'
+      AND m.route_id IS NOT NULL
+),
+active_today AS (
+    SELECT ra.*,
+           row_number() OVER (
+               PARTITION BY ra.route_id
+               ORDER BY
+                   CASE WHEN ra.type = 'COVER' THEN 0 ELSE 1 END,
+                   ra.valid_from DESC,
+                   ra.id DESC
+           ) AS resolver_rank
+    FROM route_assignments ra
+    CROSS JOIN today t
+    WHERE ra.route_id IN (SELECT route_id FROM target_routes)
+      AND ra.status = 'ACTIVE'
+      AND ra.valid_from <= t.local_date
+      AND (ra.valid_to IS NULL OR ra.valid_to >= t.local_date)
+)
+SELECT
+    r.id AS route_id,
+    r.status AS route_status,
+    r.factory_id AS route_factory_id,
+    a.agent_id AS responsible_agent_id,
+    a.type AS responsible_assignment_type,
+    a.valid_from,
+    a.valid_to,
+    (a.agent_id = $1) AS resolves_to_authenticated_agent
+FROM routes r
+LEFT JOIN active_today a
+  ON a.route_id = r.id
+ AND a.resolver_rank = 1
+WHERE r.id IN (SELECT route_id FROM target_routes)
+ORDER BY r.id;
+EXECUTE request6_route_responsibility(123); -- replace with agent_id, not JWT sub
+DEALLOCATE request6_route_responsibility;
+
+SELECT
+    id AS assignment_id,
+    request_id,
+    agent_id,
+    status,
+    accepted_at,
+    rejected_at,
+    collected_at,
+    delivered_at
+FROM tea_collection_request_assignments
+WHERE request_id = 6
+ORDER BY id;
+
+ROLLBACK;
+```
+
+### Root cause and smallest recommended fix
+
+**Request 6's exact data-level exclusion condition remains unverified.** The most
+important source-level risk, given the multi-factory requirement, is that the queue routes
+the request through `estates.route_id` instead of Factory 1's approved membership
+`route_id`. A second possible exclusion is that the assigned agent on the correctly
+scoped route is not the authenticated Collector. Factory mismatch, inactive estate,
+request status changes, and assignment/rejection rows also need the SQL results to rule
+in or out.
+
+Smallest next step is to run the read-only queries and compare (1) agent factory to
+request factory 1, (2) Estate 2's Factory 1 membership status/route to the estate-global
+route, (3) route's resolved agent to the authenticated agent ID, and (4) assignment rows.
+If the selected-factory route differs from `estates.route_id`, the minimal queue fix is
+to resolve from the approved membership for `(request.estateId, request.factoryId)` and
+use that route for both list and decision validation. Fully allowing multiple approved
+factory links additionally requires removing the current single-factory refusal and
+eliminating reliance on the estate-global route in affected workflows; do not claim that
+the membership route fix alone completes multi-factory support. Do not remove route
+responsibility merely to broaden the queue: it is needed by the current route-to-agent
+dispatch rule, but it must be scoped to the request's selected factory. No source or
+database change was made.
+
+## 2026-12-24 – Multi-Factory Estate and Route Architecture Investigation
+
+#
+
+
