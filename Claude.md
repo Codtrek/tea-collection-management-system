@@ -1287,7 +1287,7 @@ dev runs `backend/src/migrations/*.ts` (`npm run migration:run`; config `src/dat
   - dev's preview (`https://harboost.duckdns.org:9000`) deploys only after "Azure Dev Migrations" succeeds for that commit. A failed migration leaves the old code running. A manual deploy of dev is refused until its migration run has succeeded.
   - dev always keeps its place. A second preview starts only by hand (Actions → Branch preview → Run workflow, with the branch's name), because two at once make the server slow. No push starts or updates one. It replaces the previous other branch, never dev.
   - A branch's preview is removed when its PR is merged or closed, the branch is deleted, or by hand (Actions → Preview cleanup); `preview-gone.sh`, never dev.
-  - Pools: dev 5, other branch 3, demo backend 3 (`docker-compose.demo.yml`). A branch older than `DB_POOL_SIZE` (#176) is refused a preview until dev is merged into it.
+  - Pools: dev 5, other branch 3, migration job 5, demo backend 3 (`docker-compose.demo.yml`), but up to 10 until the demo is rebuilt from code with #176. Worst case 5 + 3 + 5 + 10 = 23 of the 27 connections normal users get. A branch older than `DB_POOL_SIZE` (#176) is refused a preview until dev is merged into it.
 - **Login needs Redis** (dev's rate limiting, `REDIS_URL`). Run a local redis-server; there is no stand-in.
 - **The report e2e specs** (Collection, Expense and Leaf Purchase) need the demo seed's Aug–Nov 2026 data.
 
