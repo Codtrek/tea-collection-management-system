@@ -2,28 +2,22 @@ name: Branch preview
 
 # dev:   deployed only after "Azure Dev Migrations" succeeds for that commit (workflow_run), so new
 #        code never goes live on a database that doesn't have its migrations yet.
-# other: deployed on push to feature/**. It gets the one "other branch" place beside dev's
-#        preview and never removes dev's preview (preview-up.sh). Removed again when its PR is
-#        merged or closed or the branch is deleted (preview-cleanup.yml).
+# other: only when someone starts it by hand (Run workflow, with the branch's name); no push starts
+#        one, because two previews at once make the server slow. It gets the one "other branch"
+#        place beside dev's preview and never removes dev's preview (preview-up.sh). It isn't
+#        updated by later pushes: run it again. Removed when its PR is merged or closed, when the
+#        branch is deleted, or by hand (preview-cleanup.yml).
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: Branch to deploy as a preview (dev only if its latest migration run succeeded)
+        description: Branch to preview. dev needs a successful migration run; any other branch runs beside dev and slows the server
         required: true
         default: dev
   workflow_run:
     workflows: [Azure Dev Migrations]
     types: [completed]
     branches: [dev]
-  push:
-    branches:
-      - 'feature/**'
-    paths:
-      - 'source-code/admin/**'
-      - 'source-code/backend/**'
-      - 'source-code/deploy/preview/**'
-      - '.github/workflows/preview.yml'
 
 # One deploy at a time: they share the port registry and the single preview slot.
 concurrency:
@@ -55,8 +49,6 @@ jobs:
           RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           INPUT_BRANCH: ${{ inputs.branch }}
-          PUSH_BRANCH: ${{ github.ref_name }}
-          PUSH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           dev_head() { gh api "repos/$REPO/commits/dev" --jq .sha; }
@@ -85,9 +77,6 @@ jobs:
               else
                 SHA=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)
               fi ;;
-            push)
-              BRANCH=$PUSH_BRANCH
-              SHA=$PUSH_SHA ;;
             *) skip "Nothing to deploy for $EVENT." ;;
           esac
 
@@ -122,7 +111,7 @@ jobs:
       - name: Check the branch caps its database connections
         run: |
           [ -f app/source-code/backend/src/db-pool.ts ] || {
-            echo "::error::$BRANCH is older than DB_POOL_SIZE and would hold up to 10 database connections. Merge dev into it and push again."
+            echo "::error::$BRANCH is older than DB_POOL_SIZE and would hold up to 10 database connections. Merge dev into it, push, and start the preview again."
             exit 1
           }
 

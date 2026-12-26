@@ -5,7 +5,8 @@ set -euo pipefail
 PORT=${1:?port required}; IMAGE=${2:?image required}
 [[ "$PORT" =~ ^[0-9]+$ ]] || { echo "bad port" >&2; exit 1; }
 DOMAIN=harboost.duckdns.org
-# dev's preview always has its own place; at most this many OTHER branches run beside it
+# dev's preview always has its own place; at most this many OTHER branches run beside it, and
+# those are started by hand only (preview.yml)
 MAX_OTHER=1
 # database connections each backend may hold (DB_POOL_SIZE); the server allows 30 in all
 DEV_POOL=5
