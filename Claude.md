@@ -1824,6 +1824,8 @@ An Excel or CSV file of final bank payments, for owners or staff and one month, 
 - **Permissions:** `bankFiles` (Administrator Approve, Manager View) and `bankFilesCancel` (Manager Approve; a SEPARATED key, so the Administrator can't confirm). The person who asked for a cancel can never confirm it: checked in the service and by a CHECK.
 - **One payment, one file that isn't cancelled:** partial unique indexes on `bank_payment_file_lines`, with the status carried onto the lines by a composite foreign key. Never update `file_status` yourself.
 - **Lock order** as in `common/money-locks.ts`: people, then settlement or payroll rows.
+- **`payroll_runs.payout_method`** is written once, in `processPayroll`, from the locked employee. Never update it when an employee changes, and never fill in old rows: empty means nobody recorded it. Settlements work the same way.
+- **No recorded method = left out.** The Administrator can add one by hand with a reason (`bank_payment_choices`, `choice` 'added'; 'left_out' rows are in the same table). A payment recorded as cash can never be added.
 - **Account numbers:** full only inside a download. Never in an answer, audit entry, inbox item or log. Database errors go through `guarded()`, because PostgreSQL puts the whole row in them.
 - **Columns** are in `bank-file-layout.ts` only. `xlsx-writer.ts` is our own small writer, not a library.
 - **Factory:** the four tables' `factory_id` is NOT NULL and the service sets it. Scope area `bank-files`, enforced; the sweep covers it.

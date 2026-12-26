@@ -21,14 +21,14 @@ A bank payment file lists final payments that the factory makes by bank transfer
 
 - **View** `bankFiles`: the list and each file, with account numbers masked to the last 4 digits.
 - **Edit**: preview, create, download, leave out, put back, ask to cancel.
-- **Approve**: set or move the start month.
+- **Approve**: set or move the start month, add a payment by hand and undo that (§5a).
 - **Approve** `bankFilesCancel`: confirm or refuse a cancel, but never one's own request. The server compares user ids, and a database CHECK does too.
 
 ## 3. Which payments go in
 
 All of these must be true:
 - the settlement or payroll row is processed, in the chosen month and the caller's factory;
-- it is paid by bank now, and a settlement wasn't processed as cash;
+- it was recorded as paid by bank when it was processed, and the person is still paid by bank now;
 - the amount is above 0;
 - name, bank, branch and account number are all there, and the account number is digits only;
 - it isn't in another file that isn't cancelled, and nobody left it out by hand.
@@ -38,6 +38,13 @@ Everything else is shown as **left out**, with the amount and the reason. The li
 **Amounts** are the settlement's or payslip's own net, added up in whole cents.
 
 **Name:** the owner's or employee's name. The account holder's name isn't stored, so a bank may refuse a transfer if they differ.
+
+### The recorded payment method
+
+- When a payslip is processed, `payroll_runs.payout_method` is set to `bank` or `cash`, from the employee as they are at that moment. Settlements already have the same column.
+- Changing how someone is paid later never changes it. So a person who moves from cash to bank is not paid again for an old cash payslip.
+- The Payroll list shows the recorded method for processed rows, and the current one for pending rows.
+- Payslips and settlements processed before their method was recorded are empty. They are not guessed or filled in, and they are left out with the reason "Payment method was not recorded".
 
 ## 4. Start month
 
@@ -52,10 +59,18 @@ Everything else is shown as **left out**, with the amount and the reason. The li
 - A payment in a file that isn't cancelled can't be left out. Cancel the file first.
 - A note or reason that contains one of the account numbers concerned is refused, because it is shown in the audit log and the left-out list.
 
+## 5a. Adding a payment by hand
+
+- Only for a payment left out because its method was not recorded. The Administrator (`bankFiles` Approve) checks that it still has to be paid, and gives a reason. The screen warns that it may already have been made.
+- It answers only that one question. A payment recorded as cash can never be added, and every other rule in §3 still applies.
+- It can be undone until the payment is in a file. Adding and undoing are both audited, and the history is kept.
+- The payslip or settlement itself doesn't change: its method stays empty.
+- Left out and added are both rows in `bank_payment_choices`. A payment has at most one open choice, so it can't be both.
+
 ## 6. Nobody is paid twice
 
 - **Database:** two partial unique indexes allow a settlement or payroll row on only one line whose file isn't cancelled. A line carries its file's status through a foreign key (`(file_id, file_status)` → `(id, status)`, `ON UPDATE CASCADE`), so cancelling a file frees its payments in the same statement.
-- **Locks:** create, leave out and put back use the money actions' fixed order (`common/money-locks.ts`): people first, then the settlement or payroll rows by id. Then everything is read and checked again.
+- **Locks:** create, leave out, put back, add by hand and undo use the money actions' fixed order (`common/money-locks.ts`): people first, then the settlement or payroll rows by id. Then everything is read and checked again.
 - **The screen's count and total** are sent with the create request. If they changed since, nothing is created (409).
 - **The copy:** name, bank, branch, account number, amount and reference are copied into the file. Later changes to a person don't alter it.
 
@@ -79,7 +94,7 @@ All in `bank-files/bank-file-layout.ts`, so the columns can be changed in one pl
 ## 9. Security
 
 - Full account numbers leave the server only inside a downloaded file: never in an API answer, an audit entry, an inbox item or a log. Database errors are logged with their code and constraint only.
-- Audited in the same transaction (if the audit entry fails, nothing happens): create, download, ask, confirm, refuse, leave out, put back, start month.
+- Audited in the same transaction (if the audit entry fails, nothing happens): create, download, ask, confirm, refuse, leave out, put back, add by hand, undo, start month.
 - Every route has `@Scope('factory', 'bank-files')`. Another factory's file is a 404.
 
 ## 10. API
@@ -89,6 +104,7 @@ All in `bank-files/bank-file-layout.ts`, so the columns can be changed in one pl
 | `GET /bank-files`, `GET /bank-files/:id`, `GET /bank-files/settings` | `bankFiles` View |
 | `GET /bank-files/preview?type&month`, `POST /bank-files` | Edit |
 | `POST /bank-files/left-out`, `POST /bank-files/left-out/:id/put-back` | Edit |
+| `POST /bank-files/added` `{type, id, reason}`, `POST /bank-files/added/:id/undo` | Approve |
 | `POST /bank-files/:id/download` `{format: xlsx \| csv}` | Edit |
 | `POST /bank-files/:id/cancel-request` `{reason}` | Edit |
 | `POST /bank-files/:id/cancel-confirm`, `/cancel-refuse` `{reason}` | `bankFilesCancel` Approve |
