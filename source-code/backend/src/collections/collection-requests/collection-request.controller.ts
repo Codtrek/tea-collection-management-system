@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   Param,
   ParseIntPipe,
@@ -16,6 +15,7 @@ import { AuthService } from '../../auth/auth.service';
 
 import { CollectionRequestService } from './collection-request.service';
 import { CollectionRequestDto } from './dto/create-collection-request.dto';
+import { CancelCollectionRequestDto } from './dto/cancel-collection-request.dto';
 import { PatchCollectionRequestDto } from './dto/patch-collection-request.dto';
 import { Scope } from '../../auth/factory-scope';
 
@@ -76,13 +76,14 @@ export class CollectionRequestController {
     return this.collectionRequests.updatePending(id, dto, userId, role);
   }
 
-  @Delete(':id')
-  async deletePending(
+  @Post(':id/cancel')
+  async cancelPending(
     @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CancelCollectionRequestDto,
     @Req() req: Request,
   ) {
     const { userId, role } = await this.authenticate(req);
-    return this.collectionRequests.deletePending(id, userId, role);
+    return this.collectionRequests.cancelPending(id, dto.reason, userId, role);
   }
 
   private async authenticate(req: Request) {

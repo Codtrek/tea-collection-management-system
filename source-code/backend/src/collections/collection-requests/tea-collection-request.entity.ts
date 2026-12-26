@@ -156,6 +156,28 @@ export class CollectionRequestEntity {
   })
   cancelledAt!: Date | null;
 
+  @Column({
+    name: 'cancellation_reason',
+    type: 'text',
+    nullable: true,
+  })
+  cancellationReason!: string | null;
+
+  @Column({
+    name: 'cancelled_by_user_id',
+    type: 'integer',
+    nullable: true,
+  })
+  cancelledByUserId!: number | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({
+    name: 'cancelled_by_user_id',
+    referencedColumnName: 'id',
+    foreignKeyConstraintName: 'fk_collection_requests_cancelled_by',
+  })
+  cancelledBy!: User | null;
+
   // Agent assignment relationship
   @OneToMany(
     () => CollectionRequestAssignmentEntity,

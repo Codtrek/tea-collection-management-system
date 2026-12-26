@@ -1,5 +1,25 @@
 import { agentApiRequest } from "./client";
 
+export interface AgentRouteAssignment {
+  routeId: number;
+  routeName: string;
+  factoryId: number;
+  factoryName: string | null;
+  type: "PERMANENT" | "COVER";
+  assignmentDate: string;
+}
+
+export interface AgentRouteAssignments {
+  date: string;
+  assignments: AgentRouteAssignment[];
+}
+
+export function getAgentRouteAssignments(): Promise<AgentRouteAssignments> {
+  return agentApiRequest<AgentRouteAssignments>(
+    "/dispatch/me/route-assignment",
+  );
+}
+
 export interface AgentCollectionRequest {
   id: number;
   requestId: number;
@@ -17,7 +37,12 @@ export interface AgentCollectionRequest {
   notes: string | null;
   requestDate: string;
   createdAt: string;
-  status: "pending";
+  status: "pending" | "accepted" | "rejected" | "cancelled";
+  acceptedAt?: string;
+  rejectedAt?: string;
+  rejectionReason?: string | null;
+  cancelledAt?: string;
+  cancellationReason?: string | null;
 }
 
 export interface AgentCollectionRequestDecision {
@@ -27,6 +52,7 @@ export interface AgentCollectionRequestDecision {
   assignmentStatus: "accepted" | "rejected";
   acceptedAt?: string;
   rejectedAt?: string;
+  rejectionReason?: string | null;
 }
 
 const COLLECTION_REQUESTS_ENDPOINT = "/dispatch/me/collection-requests";
@@ -48,9 +74,13 @@ export function acceptAgentCollectionRequest(
 
 export function rejectAgentCollectionRequest(
   requestId: number,
+  reason: string,
 ): Promise<AgentCollectionRequestDecision> {
   return agentApiRequest<AgentCollectionRequestDecision>(
     `${COLLECTION_REQUESTS_ENDPOINT}/${requestId}/reject`,
-    { method: "POST" },
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
   );
 }

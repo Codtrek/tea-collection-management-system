@@ -14,9 +14,12 @@ import { EstateEntity } from '../../estates/estate.entity';
 import { EstateManager } from '../../users/estate-manager.entity';
 import { EstateEmployee } from '../../users/estate-employee.entity';
 import { User } from '../../users/user.entity';
+import { RouteResolverService } from '../../dispatch/route-resolver.service';
+import { localDate } from '../../dispatch/dispatch-map';
 import type { CollectionRequestDto } from './dto/create-collection-request.dto';
 import type { PatchCollectionRequestDto } from './dto/patch-collection-request.dto';
 import { CollectionRequestEntity } from './tea-collection-request.entity';
+import { CollectionRequestAssignmentEntity } from './tea-collection-request-assignment.entity';
 
 @Injectable()
 export class CollectionRequestService {
@@ -27,6 +30,7 @@ export class CollectionRequestService {
     private readonly estates: Repository<EstateEntity>,
     @InjectRepository(EstateMembershipEntity)
     private readonly memberships: Repository<EstateMembershipEntity>,
+    private readonly routeResolver: RouteResolverService,
   ) {}
 
   async listOwnerEstates(userId: number, role: AppRole) {
@@ -247,30 +251,76 @@ export class CollectionRequestService {
     return { id };
   }
 
-  async deletePending(id: number, userId: number, role: AppRole) {
+  async cancelPending(
+    id: number,
+    reason: string,
+    userId: number,
+    role: AppRole,
+    now: Date = new Date(),
+  ) {
     if (role !== 'Estate Owner') {
       throw new ForbiddenException(
-        'Only estate owners can delete collection requests.',
+        'Only estate owners can cancel collection requests.',
+      );
+    }
+    if (typeof reason !== 'string' || !reason.trim()) {
+      throw new BadRequestException('A cancellation reason is required.');
+    }
+    const cancellationReason = reason.trim();
+    if (cancellationReason.length > 1000) {
+      throw new BadRequestException(
+        'The cancellation reason must be 1000 characters or fewer.',
       );
     }
 
-    const ownedEstates = this.ownedEstateIds(userId);
+    await this.getOne(id, userId, role);
+    await this.requests.manager.transaction(async (manager) => {
+      const requestRepository = manager.getRepository(CollectionRequestEntity);
+      const request = await requestRepository.findOne({
+        where: { id },
+        relations: { estate: true },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!request) {
+        throw new NotFoundException('Collection request not found.');
+      }
+      if (request.status !== 'open') {
+        throw new ConflictException(
+          'Only pending collection requests can be cancelled.',
+        );
+      }
 
-    const result = await this.requests
-      .createQueryBuilder()
-      .delete()
-      .where('id = :id AND status = :status', { id, status: 'open' })
-      .andWhere(
-        `estate_id IN (${ownedEstates.getQuery()})`,
-        ownedEstates.getParameters(),
-      )
-      .execute();
-    if (!result.affected) {
-      throw new NotFoundException(
-        'This request is no longer available to delete.',
-      );
-    }
-    return { id };
+      const routeId = request.estate.routeId;
+      const responsible =
+        routeId === null
+          ? null
+          : await this.routeResolver.getAgentForRoute(routeId, localDate(now));
+      if (responsible) {
+        await manager.getRepository(CollectionRequestAssignmentEntity).save({
+          requestId: request.id,
+          agentId: responsible.agentId,
+          status: 'cancelled',
+          acceptedAt: null,
+          rejectedAt: null,
+          cancelledAt: now,
+          cancellationReason,
+        });
+      }
+
+      request.status = 'cancelled';
+      request.cancelledAt = now;
+      request.cancellationReason = cancellationReason;
+      request.cancelledByUserId = userId;
+      await requestRepository.save(request);
+    });
+
+    return {
+      id,
+      status: 'cancelled' as const,
+      cancelledAt: now.toISOString(),
+      cancellationReason,
+      cancelledByUserId: userId,
+    };
   }
 
   async create(
