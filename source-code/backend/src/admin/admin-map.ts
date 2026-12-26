@@ -29,6 +29,8 @@ export type ModuleKey =
   | 'expenses'
   | 'itemPrices'
   | 'payRates'
+  | 'bankFiles'
+  | 'bankFilesCancel'
   | 'dispatch'
   | 'routes'
   | 'grading'
@@ -61,6 +63,8 @@ export const MODULE_KEYS: ModuleKey[] = [
   'expenses',
   'itemPrices',
   'payRates',
+  'bankFiles',
+  'bankFilesCancel',
   'dispatch',
   'routes',
   'grading',
@@ -79,6 +83,8 @@ export const MODULE_KEYS: ModuleKey[] = [
  *   (Fertilizer-Delivery-Addendum §4)
  * - expenses: Officers log, the Manager corrects (Finance-Reports-Addendum §7)
  * - estateMemberships: the Officer or Manager takes an estate on (Multi-Factory-Addendum §4)
+ * - bankFilesCancel: the Administrator makes bank payment files and asks to cancel one, a Manager
+ *   confirms (Bank-File-Addendum)
  */
 export const SEPARATED_KEYS: ModuleKey[] = [
   'grading',
@@ -87,6 +93,7 @@ export const SEPARATED_KEYS: ModuleKey[] = [
   'fertilizerManagerApproval',
   'expenses',
   'estateMemberships',
+  'bankFilesCancel',
 ];
 
 /** Levels the Administrator may hold on a separated key. */
@@ -101,6 +108,8 @@ export const FINANCE_KEYS: ModuleKey[] = [
   'expenses',
   'itemPrices',
   'payRates',
+  'bankFiles',
+  'bankFilesCancel',
   'reports',
 ];
 

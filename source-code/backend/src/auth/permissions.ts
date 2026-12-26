@@ -86,6 +86,8 @@ export const KEY_LABELS: Record<ModuleKey, string> = {
   expenses: 'Daily expenses',
   itemPrices: 'Fertilizer item prices',
   payRates: 'Pay rates and pay changes',
+  bankFiles: 'Bank payment files',
+  bankFilesCancel: 'Confirm cancelling a bank payment file',
   dispatch: 'Agent dispatch',
   routes: 'Collection routes',
   grading: 'Grade deliveries',

@@ -36,7 +36,7 @@ export type NotificationType =
 @Entity('notifications')
 @Check(
   'notifications_type_check',
-  `"type" IN ('delivery_confirmation', 'otp', 'complaint', 'fertilizer_approval', 'payment_update', 'collection_complete', 'no_agents', 'cover_request', 'cover_response', 'missed_checkin', 'route_reassigned', 'exception_request', 'delivery_graded', 'grade_correction', 'fertilizer_update', 'holiday_declared', 'holiday_request', 'holiday_cancelled', 'membership_decision', 'advance_decided', 'advance_reschedule_decided', 'estate_advance_reschedule_decided', 'pay_change_decided', 'holiday_request_decided', 'holiday_changed', 'payroll_processed', 'settlement_processed', 'grade_correction_decided')`,
+  `"type" IN ('delivery_confirmation', 'otp', 'complaint', 'fertilizer_approval', 'payment_update', 'collection_complete', 'no_agents', 'cover_request', 'cover_response', 'missed_checkin', 'route_reassigned', 'exception_request', 'delivery_graded', 'grade_correction', 'fertilizer_update', 'holiday_declared', 'holiday_request', 'holiday_cancelled', 'membership_decision', 'advance_decided', 'advance_reschedule_decided', 'estate_advance_reschedule_decided', 'pay_change_decided', 'holiday_request_decided', 'holiday_changed', 'payroll_processed', 'settlement_processed', 'grade_correction_decided', 'bank_file_cancel_requested', 'bank_file_cancel_decided')`,
 )
 @Index('idx_notifications_is_read', ['isRead'])
 @Index('idx_notifications_user', ['userId'])
