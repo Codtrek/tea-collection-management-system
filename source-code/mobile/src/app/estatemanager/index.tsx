@@ -122,7 +122,7 @@ export default function TeaEstateManagerDashboard() {
                 variant="bodySmall"
                 style={styles.summaryLabel}
               >
-                Today's collected Tea
+                Today’s collected Tea
               </AppText>
 
               <AppText
@@ -247,7 +247,7 @@ export default function TeaEstateManagerDashboard() {
               variant="subHeading"
               style={styles.sectionTitle}
             >
-              Today's Overview
+              Today’s Overview
             </AppText>
 
             <AppText
@@ -281,7 +281,7 @@ export default function TeaEstateManagerDashboard() {
                   variant="caption"
                   style={styles.cardDescription}
                 >
-                  Today's attendance
+                  Today’s attendance
                 </AppText>
               </View>
 
@@ -317,7 +317,7 @@ export default function TeaEstateManagerDashboard() {
                   variant="caption"
                   style={styles.cardDescription}
                 >
-                  Today's collection
+                  Today’s collection
                 </AppText>
               </View>
 
