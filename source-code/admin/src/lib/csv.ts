@@ -21,7 +21,12 @@ export function toCsv<T>(columns: CsvColumn<T>[], rows: T[]): string {
 
 export function downloadCsv(filename: string, text: string): void {
   // BOM so Excel reads "Rs." and names with non-ASCII characters correctly
-  const url = URL.createObjectURL(new Blob(['﻿', text], { type: 'text/csv;charset=utf-8' }))
+  saveBlob(filename, new Blob(['\uFEFF', text], { type: 'text/csv;charset=utf-8' }))
+}
+
+/** Hand a file to the browser to save. */
+export function saveBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = filename

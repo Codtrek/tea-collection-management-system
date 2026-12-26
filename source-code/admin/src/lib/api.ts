@@ -75,7 +75,7 @@ export function setForbiddenHandler(handler: (code: string | undefined) => void)
   onForbidden = handler
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request(path: string, init: RequestInit): Promise<Response> {
   const token = getToken()
   const headers = new Headers(init.headers)
   // a FormData body (a file upload) sets its own multipart boundary
@@ -104,6 +104,16 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new ApiError(res.status, message, code, res.status === 429 ? retryAfterSeconds(res.headers) : undefined, body ?? undefined)
   }
 
+  return res
+}
+
+/** A file answer (e.g. a bank payment file), read whole into memory. */
+export async function apiBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  return (await request(path, init)).blob()
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await request(path, init)
   // A void endpoint (e.g. markAttendance) returns 201/200 with an empty body;
   // calling res.json() on that throws "Unexpected end of JSON input". Read as
   // text first and only parse when a body is actually present.

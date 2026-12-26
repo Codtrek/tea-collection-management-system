@@ -1,6 +1,6 @@
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Banknote, Calculator, Download, Loader2, Play } from 'lucide-react'
+import { Banknote, Calculator, Download, Landmark, Loader2, Play } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable, type Column } from '@/components/data/DataTable'
 import { EmptyState } from '@/components/data/EmptyState'
@@ -16,6 +16,7 @@ import { useAuth } from '@/context/AuthContext'
 import * as estatesService from '@/services/estates'
 import { downloadCsv, toCsv } from '@/lib/csv'
 import { currentMonth, monthOptionsFor, periodOf } from '@/lib/month'
+import { newBankFilePath } from '@/features/bank-files/bank-file-view'
 import { cn } from '@/lib/cn'
 import {
   hasActiveFilters,
@@ -42,6 +43,7 @@ export function SettlementListPage() {
   // Edit prepares drafts; Approve processes them (the server checks the same keys)
   const canEdit = can('estateOwners', 'edit')
   const canApprove = can('estateOwners', 'approve')
+  const canMakeBankFile = can('bankFiles', 'edit')
   const queryClient = useQueryClient()
 
   const thisMonth = currentMonth()
@@ -175,6 +177,11 @@ export function SettlementListPage() {
             <Button variant="secondary" onClick={() => void exportCsv()} disabled={data.total === 0}>
               <Download className="size-4" /> Export CSV
             </Button>
+            {canMakeBankFile && (
+              <Button variant="secondary" onClick={() => navigate(newBankFilePath('owners', all ? null : filters.month))}>
+                <Landmark className="size-4" /> Generate Bank Payment File
+              </Button>
+            )}
             {canPrepare && (
               <Button
                 variant={canRunProcess ? 'secondary' : 'primary'}

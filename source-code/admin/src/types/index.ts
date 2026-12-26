@@ -21,6 +21,8 @@ export type ModuleKey =
   | 'expenses'
   | 'itemPrices'
   | 'payRates'
+  | 'bankFiles'
+  | 'bankFilesCancel'
   | 'dispatch'
   | 'routes'
   | 'grading'

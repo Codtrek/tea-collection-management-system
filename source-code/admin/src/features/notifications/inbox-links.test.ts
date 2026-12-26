@@ -19,6 +19,7 @@ describe('inboxLink', () => {
     expect(inboxLink({ type: 'payroll_period', key: 'all' }, canAll)).toBe('/employees/payroll')
     expect(inboxLink({ type: 'settlement_month', key: '2026-11' }, canAll)).toBe('/estates/settlements?month=2026-11')
     expect(inboxLink({ type: 'delivery', key: 'COL-0042' }, canAll)).toBe('/collections/COL-0042')
+    expect(inboxLink({ type: 'bank_file', key: '12' }, canAll)).toBe('/bank-files/12')
   })
 
   it('escapes keys that go into a path', () => {

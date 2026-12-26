@@ -1,6 +1,6 @@
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, PlayCircle, RefreshCw, FileText, Loader2 } from 'lucide-react'
+import { AlertTriangle, PlayCircle, RefreshCw, FileText, Landmark, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable, RowAction, type Column } from '@/components/data/DataTable'
 import { EmptyState } from '@/components/data/EmptyState'
@@ -12,6 +12,7 @@ import { Select } from '@/components/ui/Select'
 import { MonthPicker } from '@/components/patterns/MonthPicker'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
+import { newBankFilePath } from '@/features/bank-files/bank-file-view'
 import { factoryToday } from '@/features/dispatch/status'
 import * as employeesService from '@/services/employees'
 import { canProcessMonth, currentMonth, monthOptions, periodOf, READINESS_TONE, readinessLabel } from './payroll-month'
@@ -43,6 +44,7 @@ export function PayrollListPage() {
   // Edit generates the month; Approve processes it (the server checks the same keys)
   const canEdit = can('payroll', 'edit')
   const canApprove = can('payroll', 'approve')
+  const canMakeBankFile = can('bankFiles', 'edit')
 
   const today = factoryToday()
   const thisMonth = currentMonth(today)
@@ -132,6 +134,11 @@ export function PayrollListPage() {
         description={`${period} run`}
         actions={
           <div className="flex flex-wrap gap-2">
+            {canMakeBankFile && (
+              <Button variant="secondary" size="sm" onClick={() => navigate(newBankFilePath('staff', month))}>
+                <Landmark className="size-4" /> Bank File
+              </Button>
+            )}
             {canGenerate && (
               <Button variant="secondary" size="sm" onClick={() => generateMutation.mutate()} loading={generateMutation.isPending}>
                 <RefreshCw className="size-4" /> {summary.employees ? 'Recalculate from Attendance' : 'Generate from Attendance'}

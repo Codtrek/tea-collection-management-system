@@ -268,7 +268,7 @@ describe('bank payment files (real database)', () => {
         expectedTotal: 100,
       });
       expect(early.status).toBe(409);
-      expect(early.text).toMatch(/start from 2030-02/);
+      expect(early.text).toMatch(/start from February 2030/);
       await put({ startMonth: '2030-01' }).expect(400);
       await put({ startMonth: '2030-01', reason: '  ' }).expect(400);
       await put({

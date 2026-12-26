@@ -38,6 +38,7 @@ const TARGETS: Record<string, Target> = {
     modules: ['estateOwners'],
     href: (k) => (MONTH.test(k) ? `/estates/settlements?month=${k}` : '/estates/settlements'),
   },
+  bank_file: { modules: ['bankFiles'], href: (k) => `/bank-files/${encodeURIComponent(k)}` },
   delivery: { modules: ['collection'], href: (k) => `/collections/${encodeURIComponent(k)}` },
 }
 

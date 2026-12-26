@@ -6,6 +6,7 @@ import {
   Sprout,
   ClipboardList,
   Wallet,
+  Landmark,
   Banknote,
   ShoppingBasket,
   HandCoins,
@@ -68,6 +69,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Estate Owner Advances', to: '/estates/advances', icon: Coins, module: 'estateAdvances' },
       { label: 'Payroll', to: '/employees/payroll', icon: Banknote, module: 'payroll' },
       { label: 'Salary Advances', to: '/employees/advances', icon: HandCoins, module: 'advances' },
+      // Bank-File-Addendum: settlements and payroll as a file for the bank
+      { label: 'Bank Payment Files', to: '/bank-files', icon: Landmark, module: 'bankFiles' },
     ],
   },
   {

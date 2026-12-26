@@ -154,7 +154,9 @@ describe('text rules', () => {
 describe('start month', () => {
   it('refuses every month until it is set, and earlier ones after', () => {
     expect(monthRefusal('2026-11', null)).toMatch(/Administrator has to set/);
-    expect(monthRefusal('2026-10', '2026-11')).toMatch(/start from 2026-11/);
+    expect(monthRefusal('2026-10', '2026-11')).toMatch(
+      /start from November 2026/,
+    );
     expect(monthRefusal('2026-11', '2026-11')).toBeNull();
     expect(monthRefusal('2027-01', '2026-11')).toBeNull();
   });

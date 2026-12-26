@@ -4,6 +4,8 @@
  * add up exactly.
  */
 
+import { keyToLabel } from '../reports/reports-map';
+
 /** Estate owners are paid by settlement, staff by payroll. A file holds one kind only. */
 export const PAYEE_TYPES = ['owners', 'staff'] as const;
 export type PayeeType = (typeof PAYEE_TYPES)[number];
@@ -202,7 +204,7 @@ export function monthRefusal(
     return 'No bank payment file can be made yet. The Administrator has to set the start month first, because payments from earlier months may already have been paid by hand.';
   }
   if (month < startMonth) {
-    return `Bank payment files start from ${startMonth}. Payments from earlier months may already have been paid by hand.`;
+    return `Bank payment files start from ${keyToLabel(startMonth)}. Payments from earlier months may already have been paid by hand.`;
   }
   return null;
 }
