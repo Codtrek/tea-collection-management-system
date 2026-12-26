@@ -1765,7 +1765,7 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
   - `FactoryLeakSubscriber` (TypeORM `afterLoad`) counts loaded rows whose `factoryId`/`factory_id` isn't the caller's. The interceptor logs the counts, at most once a minute per route.
   - Wrap reads that may legitimately see another factory (e.g. "is this estate approved elsewhere?") in `allowCrossFactory()`.
   - Log lines hold only the method, the route template (never the URL), the scope, entity class names and counts. "No @Scope" is logged once per route; the other two warnings at most once a minute per route.
-  - `FACTORY_SCOPE_LOG=off` switches all of it off. It is logging only: separation is enforced in the services, never by this switch.
+  - `FACTORY_SCOPE_LOG=off` switches the logging off. The request context stays, because new records get their factory from it (F1 below). Separation is enforced in the services, never by this switch.
 - **The factory always comes from the server** (`factoryOf()` → `actorFactoryId()`). The agent principal carries `factoryId` from the database; it never goes into a token.
   - `factory-input.spec.ts` fails if a DTO, `@Query`, `@Param`, header or path takes a factory.
   - The only exceptions are the two owner-app targets: `create-collection-request.dto.ts` and `membership.dto.ts`.
@@ -1795,3 +1795,21 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
 - **Unit tests:** `src/testing/tx-fakes.ts`: `attachSerialTx(entries)` runs transactions one at a time and rolls back registered fakes (`rows` array or Map, or `store` Map); `atTheSameMoment(...calls)` splits results into won/refused. Fakes must hand out copies (like a table) or a race is hidden: the estate-advance spec fake and the fertilizer harness's request repo (`CopyingFakeRepo`) do. Audit stubs: `record` swallows failures like the real one, `recordOrThrow` throws, so a failed-audit test is red on the old code. Limit: the serial fake can't show a race where the reads happen inside an unlocked transaction (settlement Process, payroll Generate vs Process); those were proven on a real DB.
 - **Real-DB proof:** two requests at the same moment against a backend on a throwaway DB. Before the fix, 5 of 5 runs double-succeeded for advance/reschedule decisions, repayments and fertilizer approval; payroll Process recorded two runs; settlement Process gave a 500. After: one wins and the other gets 409/400 every time; advance approval + payroll Generate 20 times gave no deadlock and no 500.
 - **Leftover check:** `database/checks/money-approval-leftovers.sql` (read-only, counts only): over-recovered advances, over-reserved fertilizer, decisions recorded twice, months with 2+ runs (for review).
+
+## Multi-factory separation, F1: every record has its factory (2026-12-26, `feat/factory-scope-f1`, migration `FactoryOnEveryRecord1798276200570`)
+
+Every factory-side record now stores its `factory_id`. Nothing reads it yet, so no screen changes.
+- **23 tables** (`fertilizer_requests` already had the column). It is nullable until a later migration makes it required, so the entities declare `factoryId?: number | null`.
+  - Empty on purpose: Poya and public holidays, role pay rates, and audit entries for platform or system actions.
+- **New records** are stamped by `FactoryStampSubscriber` (`common/factory-stamp.subscriber.ts`), whichever service creates them. Services don't set it themselves.
+  - It takes the factory from the parent row (route, agent, employee, request, delivery, estate…), else from the signed-in portal user or agent. Never from the request.
+  - It never refuses a record. One it can't place is saved empty and logged with the table name, at most once a minute.
+  - **A new factory-side table** needs the column and a rule in `FACTORY_STAMP_RULES`.
+  - **Raw SQL inserts bypass it:** name `factory_id` in the statement. The seeds call `stampSeededRows()` (`demo/stamp-factory.ts`) at the end.
+- **The migration** fills old rows from their own links. Rows with no link go to the only factory that has data, with one log line and one audit entry per table (counts only).
+  - It stops before changing anything if any row's links disagree, or if rows can't be traced and the number of factories with data isn't exactly 1. The message has counts only.
+  - Locally it stops on a database where `seed:second-factory` ran before it. Recreate that database: `migration:run`, `seed`, then `seed:second-factory`.
+  - It locks the 23 tables while it runs, and gives up after waiting 20 seconds for a lock.
+- **`factories.status` defaults to `inactive`.** Any SQL that creates a factory for use must say `'active'`.
+- **Checks for pgAdmin** (read-only, counts only): `database/checks/factory-trace-pgadmin.sql` before the migration, `factory-ids-pgadmin.sql` after it.
+- **Tests:** `factory-stamp.subscriber.spec.ts` (its table list must match the migration's) and `test/cross-factory-stamp.e2e-spec.ts` (runs in the "Cross-factory isolation" CI job, rolled back).
