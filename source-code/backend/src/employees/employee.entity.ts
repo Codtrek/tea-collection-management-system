@@ -4,8 +4,10 @@ import {
   CreateDateColumn,
   Entity,
   ForeignKey,
+  Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import type { EmployeePaymentMethod } from './employee-map';
 import { User } from '../users/user.entity';
 import type { DbEmployeeStatus, DbEmploymentType } from './employee-map';
@@ -35,6 +37,7 @@ import type { DbEmployeeStatus, DbEmploymentType } from './employee-map';
   'employees_category_check',
   `((category)::text = ANY ((ARRAY['factory'::character varying, 'office'::character varying])::text[]))`,
 )
+@Index('idx_employees_factory', ['factoryId'])
 export class EmployeeEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -160,4 +163,12 @@ export class EmployeeEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'employees_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

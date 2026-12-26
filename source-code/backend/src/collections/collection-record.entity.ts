@@ -9,6 +9,7 @@ import {
   PrimaryColumn,
   type Relation,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
@@ -24,6 +25,7 @@ import { DeliveryGradeLineEntity } from './delivery-grade-line.entity';
 @Index('idx_collection_records_estate', ['estateId'])
 @Index('idx_collection_records_settlement', ['settlementId'])
 @Index('idx_collection_records_status', ['status'])
+@Index('idx_tea_collection_records_factory', ['factoryId', 'collectionDate'])
 export class CollectionRecordEntity {
   /** Business key, e.g. 'GV-2026-0714' — not a generated id. */
   @PrimaryColumn({ type: 'varchar', length: 20 })
@@ -140,4 +142,12 @@ export class CollectionRecordEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'tea_collection_records_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

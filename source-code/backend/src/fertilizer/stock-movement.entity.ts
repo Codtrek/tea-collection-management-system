@@ -7,6 +7,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { FertilizerBatchEntity } from './fertilizer-batch.entity';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
@@ -37,6 +38,7 @@ import type { DbMovementType, WriteOffReason } from './fertilizer-map';
   'stock_movements_unit_cost_check',
   `((unit_cost IS NULL) OR (unit_cost > (0)::numeric))`,
 )
+@Index('idx_stock_movements_factory', ['factoryId'])
 export class StockMovementEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -114,4 +116,12 @@ export class StockMovementEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'stock_movements_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

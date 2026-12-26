@@ -7,6 +7,7 @@ import {
   Index,
   PrimaryColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { ExpenseCategoryEntity } from './expense-category.entity';
 import { User } from '../users/user.entity';
 
@@ -22,6 +23,7 @@ import { User } from '../users/user.entity';
   `((paid_via)::text = ANY ((ARRAY['cash'::character varying, 'bank'::character varying])::text[]))`,
 )
 @Index('idx_expense_entries_category', ['categoryId'])
+@Index('idx_expense_entries_factory', ['factoryId', 'entryDate'])
 export class ExpenseEntryEntity {
   /** Business key, e.g. 'EXP-2026-0137' — from `expense_entry_seq`. */
   @PrimaryColumn({ type: 'varchar', length: 20 })
@@ -67,4 +69,12 @@ export class ExpenseEntryEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'expense_entries_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

@@ -6,6 +6,7 @@ import {
   Index,
   PrimaryColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 
 /**
@@ -18,6 +19,7 @@ import { User } from '../users/user.entity';
 @Index('idx_audit_logs_created', ['createdAt'])
 @Index('idx_audit_logs_module', ['module'])
 @Index('idx_audit_logs_user', ['userName'])
+@Index('idx_audit_logs_factory', ['factoryId', 'createdAt'])
 export class AuditLogEntity {
   /** Business key, e.g. 'AUD-00001'. */
   @PrimaryColumn({ type: 'varchar', length: 20 })
@@ -61,4 +63,12 @@ export class AuditLogEntity {
   /** Why — required for approval-level / finance permission changes and deactivations. */
   @Column({ type: 'text', nullable: true })
   reason: string | null;
+
+  /** The acting user's factory. Empty = a platform or system action. */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'audit_logs_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

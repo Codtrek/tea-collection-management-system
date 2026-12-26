@@ -7,6 +7,7 @@ import {
   Index,
   PrimaryColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 import { EmployeeEntity } from './employee.entity';
 import type { DbAdvanceStatus } from './employee-map';
@@ -26,6 +27,7 @@ import type { DbAdvanceStatus } from './employee-map';
   'salary_advances_installment_months_check',
   `((installment_months IS NULL) OR (installment_months >= 1))`,
 )
+@Index('idx_salary_advances_factory', ['factoryId'])
 export class SalaryAdvanceEntity {
   /** Business key, e.g. 'EMP-ADV-0231' — not a generated id. */
   @PrimaryColumn({ type: 'varchar', length: 20 })
@@ -120,4 +122,12 @@ export class SalaryAdvanceEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'salary_advances_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }
