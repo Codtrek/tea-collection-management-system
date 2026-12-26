@@ -3,11 +3,13 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
-import type { Repository } from 'typeorm';
+import type { EntityManager, Repository } from 'typeorm';
 import type { EstateMembershipEntity } from '../../estates/estate-membership.entity';
 import type { EstateEntity } from '../../estates/estate.entity';
 import { CollectionRequestService } from './collection-request.service';
 import type { CollectionRequestEntity } from './tea-collection-request.entity';
+import { CollectionRequestEntity as CollectionRequestEntityClass } from './tea-collection-request.entity';
+import { CollectionRequestAssignmentEntity } from './tea-collection-request-assignment.entity';
 
 describe('CollectionRequestService', () => {
   const estateQuery = {
@@ -18,22 +20,41 @@ describe('CollectionRequestService', () => {
     getExists: jest.fn(),
   };
   const save = jest.fn();
+  const txFindRequest = jest.fn();
+  const txSaveRequest = jest.fn();
+  const txSaveAssignment = jest.fn();
+  const manager = {
+    getRepository: jest.fn((entity) =>
+      entity === CollectionRequestEntityClass
+        ? { findOne: txFindRequest, save: txSaveRequest }
+        : { save: txSaveAssignment },
+    ),
+  };
+  const transaction = jest.fn(
+    (callback: (manager: EntityManager) => Promise<unknown>) =>
+      callback(manager as unknown as EntityManager),
+  );
   const requestQuery = jest.fn();
   /** estate 7 is an approved supplier of factory 3 unless a test says otherwise */
   const findLinks = jest.fn();
   const service = new CollectionRequestService(
     {
       save,
+      manager: { transaction },
       createQueryBuilder: requestQuery,
     } as unknown as Repository<CollectionRequestEntity>,
     {
       createQueryBuilder: jest.fn().mockReturnValue(estateQuery),
     } as unknown as Repository<EstateEntity>,
     { find: findLinks } as unknown as Repository<EstateMembershipEntity>,
+    {
+      getAgentForRoute: jest.fn().mockResolvedValue({ agentId: 88 }),
+    } as never,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.restoreAllMocks();
     findLinks.mockResolvedValue([
       { estateId: 7, factoryId: 3, status: 'approved' },
     ]);
@@ -162,5 +183,80 @@ describe('CollectionRequestService', () => {
       service.updatePending(1, { estateId: 8 }, 12, 'Estate Owner'),
     ).rejects.toThrow("This estate isn't linked to a factory yet.");
     expect(requestQuery).not.toHaveBeenCalled();
+  });
+
+  it('cancels an owned pending request with the reason, timestamp, and owner user id', async () => {
+    const now = new Date('2026-12-26T08:00:00.000Z');
+    const request = {
+      id: 12,
+      status: 'open',
+      estate: { routeId: 5 },
+    } as CollectionRequestEntity;
+    jest.spyOn(service, 'getOne').mockResolvedValue(request);
+    txFindRequest.mockResolvedValueOnce(request);
+    txSaveRequest.mockImplementationOnce((value) => Promise.resolve(value));
+
+    await expect(
+      service.cancelPending(12, 'Tea is not ready', 32, 'Estate Owner', now),
+    ).resolves.toEqual({
+      id: 12,
+      status: 'cancelled',
+      cancelledAt: now.toISOString(),
+      cancellationReason: 'Tea is not ready',
+      cancelledByUserId: 32,
+    });
+
+    expect(txFindRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 12 },
+        lock: { mode: 'pessimistic_write' },
+      }),
+    );
+    expect(txSaveRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'cancelled',
+        cancelledAt: now,
+        cancellationReason: 'Tea is not ready',
+        cancelledByUserId: 32,
+      }),
+    );
+    expect(txSaveAssignment).toHaveBeenCalledWith({
+      requestId: 12,
+      agentId: 88,
+      status: 'cancelled',
+      acceptedAt: null,
+      rejectedAt: null,
+      cancelledAt: now,
+      cancellationReason: 'Tea is not ready',
+    });
+    expect(manager.getRepository).toHaveBeenCalledWith(
+      CollectionRequestAssignmentEntity,
+    );
+  });
+
+  it('requires a non-blank cancellation reason and only allows Estate Owners to cancel', async () => {
+    await expect(
+      service.cancelPending(12, '  ', 32, 'Estate Owner'),
+    ).rejects.toThrow('A cancellation reason is required.');
+    await expect(
+      service.cancelPending(12, 'No longer needed', 32, 'Estate Manager'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite a request that stopped being pending before cancellation', async () => {
+    jest.spyOn(service, 'getOne').mockResolvedValue({
+      id: 12,
+      status: 'open',
+    });
+    txFindRequest.mockResolvedValueOnce({
+      id: 12,
+      status: 'accepted',
+    });
+
+    await expect(
+      service.cancelPending(12, 'No longer needed', 32, 'Estate Owner'),
+    ).rejects.toThrow('Only pending collection requests can be cancelled.');
+    expect(txSaveRequest).not.toHaveBeenCalled();
   });
 });

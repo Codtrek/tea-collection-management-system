@@ -11,6 +11,7 @@ import { AuditService } from '../audit/audit.service';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
+import { Factory } from '../users/factory.entity';
 import { AgentDayStatusEntity } from './agent-day-status.entity';
 import { AgentLocationPingEntity } from './agent-location-ping.entity';
 import {
@@ -80,6 +81,8 @@ export class AgentSelfService {
     private readonly hooks: AgentTaskHooks,
     @InjectRepository(EstateEntity)
     private readonly estates: Repository<EstateEntity>,
+    @InjectRepository(Factory)
+    private readonly factories: Repository<Factory>,
   ) {}
 
   /** The calling agent, from the JWT's user id. */
@@ -488,6 +491,40 @@ export class AgentSelfService {
       date,
       routes: mine.map((r) => ({ id: r.id, name: r.name })),
       stops,
+    };
+  }
+
+  /** Effective route assignments for the signed-in agent today, with COVER priority. */
+  async myRouteAssignments(userId: number, now: Date = new Date()) {
+    const agent = await this.me(userId);
+    const date = localDate(now);
+    const [routes, factory] = await Promise.all([
+      this.routes.find({
+        where: { factoryId: agent.factoryId, status: 'active' },
+      }),
+      this.factories.findOne({ where: { id: agent.factoryId } }),
+    ]);
+    const resolved = await this.resolver.getAgentsForRoutes(
+      routes.map((route) => route.id),
+      date,
+    );
+
+    return {
+      date,
+      assignments: routes.flatMap((route) => {
+        const assignment = resolved.get(route.id);
+        if (!assignment || assignment.agentId !== agent.agentId) return [];
+        return [
+          {
+            routeId: route.id,
+            routeName: route.name ?? `Route ${route.id}`,
+            factoryId: route.factoryId,
+            factoryName: factory?.name ?? null,
+            type: assignment.type,
+            assignmentDate: date,
+          },
+        ];
+      }),
     };
   }
 

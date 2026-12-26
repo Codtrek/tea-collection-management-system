@@ -87,6 +87,13 @@ export default function DemoTeaCollectorCollect({
       ),
     },
     {
+      key: "rejected",
+      label: "Rejected",
+      items: stops.filter(
+        (s: any) => s.status === "rejected"
+      ),
+    },
+    {
       key: "loaded",
       label: "Loaded",
       items: stops.filter(
