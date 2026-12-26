@@ -41,6 +41,7 @@ import {
   type ScenarioRoute,
   trail,
 } from './demo-today-plan';
+import { seededFactoryId, stampSeededRows } from './stamp-factory';
 
 const BATCH = 'today';
 /** Too early: the scenario needs ~2.5 hours of today behind it. */
@@ -221,6 +222,7 @@ async function main(): Promise<void> {
     const removed = await removePreviousBatch(db);
     const moved = await placeDemoEstates(db);
     const report = await build(db, now);
+    await stampSeededRows(db, await seededFactoryId(db));
     await db.query('COMMIT');
 
     const done = [
