@@ -472,82 +472,212 @@ const SETTLEMENT_SEEDS: SeedSettlement[] = [
   // (May 2022) and Silver Peak (Feb 2023) only start appearing the year after
   // they register, avoiding a settlement that predates the relationship.
   {
-    id: 'SET-2019-09-001', estateName: 'Green Valley Estate', period: 'September 2019',
-    superKg: 260, normalKg: 140, superRate: 140, normalRate: 70,
-    transportCost: 5200, fertilizerDeduction: 6000, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2019-10-01',
+    id: 'SET-2019-09-001',
+    estateName: 'Green Valley Estate',
+    period: 'September 2019',
+    superKg: 260,
+    normalKg: 140,
+    superRate: 140,
+    normalRate: 70,
+    transportCost: 5200,
+    fertilizerDeduction: 6000,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2019-10-01',
   },
   {
-    id: 'SET-2020-09-001', estateName: 'Green Valley Estate', period: 'September 2020',
-    superKg: 275, normalKg: 150, superRate: 148, normalRate: 74,
-    transportCost: 5400, fertilizerDeduction: 6400, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2020-10-01',
+    id: 'SET-2020-09-001',
+    estateName: 'Green Valley Estate',
+    period: 'September 2020',
+    superKg: 275,
+    normalKg: 150,
+    superRate: 148,
+    normalRate: 74,
+    transportCost: 5400,
+    fertilizerDeduction: 6400,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2020-10-01',
   },
   {
-    id: 'SET-2021-09-001', estateName: 'Green Valley Estate', period: 'September 2021',
-    superKg: 290, normalKg: 160, superRate: 155, normalRate: 78,
-    transportCost: 5600, fertilizerDeduction: 6900, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2021-10-01',
+    id: 'SET-2021-09-001',
+    estateName: 'Green Valley Estate',
+    period: 'September 2021',
+    superKg: 290,
+    normalKg: 160,
+    superRate: 155,
+    normalRate: 78,
+    transportCost: 5600,
+    fertilizerDeduction: 6900,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2021-10-01',
   },
   {
-    id: 'SET-2021-09-002', estateName: 'Hilltop Estate', period: 'September 2021',
-    superKg: 95, normalKg: 210, superRate: 155, normalRate: 78,
-    transportCost: 5300, fertilizerDeduction: 5800, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2021-10-01',
+    id: 'SET-2021-09-002',
+    estateName: 'Hilltop Estate',
+    period: 'September 2021',
+    superKg: 95,
+    normalKg: 210,
+    superRate: 155,
+    normalRate: 78,
+    transportCost: 5300,
+    fertilizerDeduction: 5800,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2021-10-01',
   },
   {
-    id: 'SET-2021-09-003', estateName: 'Mount Rest Estate', period: 'September 2021',
-    superKg: 180, normalKg: 150, superRate: 155, normalRate: 78,
-    transportCost: 0, fertilizerDeduction: 5100, advanceDeduction: 0,
-    status: 'processed', selfDelivery: true, processedBy: 'A. Bandara', processedOn: '2021-10-01',
+    id: 'SET-2021-09-003',
+    estateName: 'Mount Rest Estate',
+    period: 'September 2021',
+    superKg: 180,
+    normalKg: 150,
+    superRate: 155,
+    normalRate: 78,
+    transportCost: 0,
+    fertilizerDeduction: 5100,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: true,
+    processedBy: 'A. Bandara',
+    processedOn: '2021-10-01',
   },
   {
-    id: 'SET-2022-09-001', estateName: 'Green Valley Estate', period: 'September 2022',
-    superKg: 305, normalKg: 165, superRate: 162, normalRate: 82,
-    transportCost: 5800, fertilizerDeduction: 7400, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2022-10-01',
+    id: 'SET-2022-09-001',
+    estateName: 'Green Valley Estate',
+    period: 'September 2022',
+    superKg: 305,
+    normalKg: 165,
+    superRate: 162,
+    normalRate: 82,
+    transportCost: 5800,
+    fertilizerDeduction: 7400,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2022-10-01',
   },
   {
-    id: 'SET-2022-09-002', estateName: 'Riverside Estate', period: 'September 2022',
-    superKg: 60, normalKg: 90, superRate: 162, normalRate: 82,
-    transportCost: 4200, fertilizerDeduction: 3600, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2022-10-01',
+    id: 'SET-2022-09-002',
+    estateName: 'Riverside Estate',
+    period: 'September 2022',
+    superKg: 60,
+    normalKg: 90,
+    superRate: 162,
+    normalRate: 82,
+    transportCost: 4200,
+    fertilizerDeduction: 3600,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2022-10-01',
   },
   {
-    id: 'SET-2023-09-001', estateName: 'Green Valley Estate', period: 'September 2023',
-    superKg: 320, normalKg: 172, superRate: 168, normalRate: 85,
-    transportCost: 6100, fertilizerDeduction: 8100, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2023-10-01',
+    id: 'SET-2023-09-001',
+    estateName: 'Green Valley Estate',
+    period: 'September 2023',
+    superKg: 320,
+    normalKg: 172,
+    superRate: 168,
+    normalRate: 85,
+    transportCost: 6100,
+    fertilizerDeduction: 8100,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2023-10-01',
   },
   {
-    id: 'SET-2023-09-002', estateName: 'Silver Peak Estate', period: 'September 2023',
-    superKg: 80, normalKg: 0, superRate: 168, normalRate: 85,
-    transportCost: 3100, fertilizerDeduction: 2900, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2023-10-01',
+    id: 'SET-2023-09-002',
+    estateName: 'Silver Peak Estate',
+    period: 'September 2023',
+    superKg: 80,
+    normalKg: 0,
+    superRate: 168,
+    normalRate: 85,
+    transportCost: 3100,
+    fertilizerDeduction: 2900,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2023-10-01',
   },
   {
-    id: 'SET-2024-09-001', estateName: 'Green Valley Estate', period: 'September 2024',
-    superKg: 335, normalKg: 178, superRate: 172, normalRate: 87,
-    transportCost: 6400, fertilizerDeduction: 8700, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2024-10-01',
+    id: 'SET-2024-09-001',
+    estateName: 'Green Valley Estate',
+    period: 'September 2024',
+    superKg: 335,
+    normalKg: 178,
+    superRate: 172,
+    normalRate: 87,
+    transportCost: 6400,
+    fertilizerDeduction: 8700,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2024-10-01',
   },
   {
-    id: 'SET-2024-09-002', estateName: 'Hilltop Estate', period: 'September 2024',
-    superKg: 100, normalKg: 225, superRate: 172, normalRate: 87,
-    transportCost: 5700, fertilizerDeduction: 6300, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2024-10-01',
+    id: 'SET-2024-09-002',
+    estateName: 'Hilltop Estate',
+    period: 'September 2024',
+    superKg: 100,
+    normalKg: 225,
+    superRate: 172,
+    normalRate: 87,
+    transportCost: 5700,
+    fertilizerDeduction: 6300,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2024-10-01',
   },
   {
-    id: 'SET-2025-09-001', estateName: 'Green Valley Estate', period: 'September 2025',
-    superKg: 350, normalKg: 182, superRate: 178, normalRate: 90,
-    transportCost: 6700, fertilizerDeduction: 9200, advanceDeduction: 0,
-    status: 'processed', selfDelivery: false, processedBy: 'A. Bandara', processedOn: '2025-10-01',
+    id: 'SET-2025-09-001',
+    estateName: 'Green Valley Estate',
+    period: 'September 2025',
+    superKg: 350,
+    normalKg: 182,
+    superRate: 178,
+    normalRate: 90,
+    transportCost: 6700,
+    fertilizerDeduction: 9200,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: false,
+    processedBy: 'A. Bandara',
+    processedOn: '2025-10-01',
   },
   {
-    id: 'SET-2025-09-002', estateName: 'Mount Rest Estate', period: 'September 2025',
-    superKg: 205, normalKg: 172, superRate: 178, normalRate: 90,
-    transportCost: 0, fertilizerDeduction: 7900, advanceDeduction: 0,
-    status: 'processed', selfDelivery: true, processedBy: 'A. Bandara', processedOn: '2025-10-01',
+    id: 'SET-2025-09-002',
+    estateName: 'Mount Rest Estate',
+    period: 'September 2025',
+    superKg: 205,
+    normalKg: 172,
+    superRate: 178,
+    normalRate: 90,
+    transportCost: 0,
+    fertilizerDeduction: 7900,
+    advanceDeduction: 0,
+    status: 'processed',
+    selfDelivery: true,
+    processedBy: 'A. Bandara',
+    processedOn: '2025-10-01',
   },
 ];
 
@@ -792,10 +922,34 @@ interface SeedHistoricalPayroll {
 // trend a real multi-point line. One representative row per month rather
 // than one per employee — illustrative magnitude, not a full payroll run.
 const HISTORICAL_PAYROLL_SEEDS: SeedHistoricalPayroll[] = [
-  { id: 'PR-HIST-2026-03', employeeName: 'N. Silva', period: 'March 2026', gross: 68000, processedOn: '2026-04-01' },
-  { id: 'PR-HIST-2026-04', employeeName: 'N. Silva', period: 'April 2026', gross: 71500, processedOn: '2026-05-01' },
-  { id: 'PR-HIST-2026-05', employeeName: 'N. Silva', period: 'May 2026', gross: 74000, processedOn: '2026-06-01' },
-  { id: 'PR-HIST-2026-06', employeeName: 'N. Silva', period: 'June 2026', gross: 76500, processedOn: '2026-07-01' },
+  {
+    id: 'PR-HIST-2026-03',
+    employeeName: 'N. Silva',
+    period: 'March 2026',
+    gross: 68000,
+    processedOn: '2026-04-01',
+  },
+  {
+    id: 'PR-HIST-2026-04',
+    employeeName: 'N. Silva',
+    period: 'April 2026',
+    gross: 71500,
+    processedOn: '2026-05-01',
+  },
+  {
+    id: 'PR-HIST-2026-05',
+    employeeName: 'N. Silva',
+    period: 'May 2026',
+    gross: 74000,
+    processedOn: '2026-06-01',
+  },
+  {
+    id: 'PR-HIST-2026-06',
+    employeeName: 'N. Silva',
+    period: 'June 2026',
+    gross: 76500,
+    processedOn: '2026-07-01',
+  },
 ];
 
 // Enough July 2026 rows per Active employee to make payroll generation
@@ -1421,7 +1575,13 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
     date: '2026-03-12',
     agentName: 'R. Senanayake',
     photos: [],
-    timeline: [{ status: 'Confirmed', timestamp: '2026-03-12T11:00:00', by: 'R. Jayasuriya' }],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2026-03-12T11:00:00',
+        by: 'R. Jayasuriya',
+      },
+    ],
   },
   {
     id: 'HT-2026-0318',
@@ -1433,7 +1593,13 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
     date: '2026-03-18',
     agentName: 'W. Gunaratne',
     photos: [],
-    timeline: [{ status: 'Confirmed', timestamp: '2026-03-18T10:40:00', by: 'R. Jayasuriya' }],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2026-03-18T10:40:00',
+        by: 'R. Jayasuriya',
+      },
+    ],
   },
   {
     id: 'GV-2026-0409',
@@ -1445,7 +1611,13 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
     date: '2026-04-09',
     agentName: 'R. Senanayake',
     photos: [],
-    timeline: [{ status: 'Confirmed', timestamp: '2026-04-09T11:15:00', by: 'R. Jayasuriya' }],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2026-04-09T11:15:00',
+        by: 'R. Jayasuriya',
+      },
+    ],
   },
   {
     id: 'MR-2026-0421',
@@ -1457,7 +1629,13 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
     date: '2026-04-21',
     agentName: 'Self-delivered',
     photos: [],
-    timeline: [{ status: 'Confirmed', timestamp: '2026-04-21T10:00:00', by: 'R. Jayasuriya' }],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2026-04-21T10:00:00',
+        by: 'R. Jayasuriya',
+      },
+    ],
   },
   {
     id: 'GV-2026-0511',
@@ -1469,7 +1647,13 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
     date: '2026-05-11',
     agentName: 'R. Senanayake',
     photos: [],
-    timeline: [{ status: 'Confirmed', timestamp: '2026-05-11T11:05:00', by: 'R. Jayasuriya' }],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2026-05-11T11:05:00',
+        by: 'R. Jayasuriya',
+      },
+    ],
   },
   {
     id: 'HT-2026-0523',
@@ -1481,7 +1665,13 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
     date: '2026-05-23',
     agentName: 'W. Gunaratne',
     photos: [],
-    timeline: [{ status: 'Confirmed', timestamp: '2026-05-23T10:50:00', by: 'R. Jayasuriya' }],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2026-05-23T10:50:00',
+        by: 'R. Jayasuriya',
+      },
+    ],
   },
   {
     id: 'GV-2026-0608',
@@ -1493,7 +1683,13 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
     date: '2026-06-08',
     agentName: 'R. Senanayake',
     photos: [],
-    timeline: [{ status: 'Confirmed', timestamp: '2026-06-08T11:20:00', by: 'R. Jayasuriya' }],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2026-06-08T11:20:00',
+        by: 'R. Jayasuriya',
+      },
+    ],
   },
   {
     id: 'MR-2026-0619',
@@ -1505,7 +1701,13 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
     date: '2026-06-19',
     agentName: 'Self-delivered',
     photos: [],
-    timeline: [{ status: 'Confirmed', timestamp: '2026-06-19T10:10:00', by: 'R. Jayasuriya' }],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2026-06-19T10:10:00',
+        by: 'R. Jayasuriya',
+      },
+    ],
   },
   // Sparse multi-year confirmed deliveries (Estate Owner Lifetime History
   // slice, 2026-07-28) — one per settlement-year added above, so EST-10's
@@ -1513,72 +1715,244 @@ const COLLECTION_RECORD_SEEDS: SeedCollectionRecord[] = [
   // real years rather than just Mar–Jul 2026. Same minimal shape as the
   // Mar–Jun block above.
   {
-    id: 'GV-2019-0905', estateName: 'Green Valley Estate', routeName: 'Route 3',
-    weightKg: 260, grade: 'super', status: 'confirmed', date: '2019-09-05', agentName: 'R. Senanayake',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2019-09-05T11:00:00', by: 'A. Bandara' }],
+    id: 'GV-2019-0905',
+    estateName: 'Green Valley Estate',
+    routeName: 'Route 3',
+    weightKg: 260,
+    grade: 'super',
+    status: 'confirmed',
+    date: '2019-09-05',
+    agentName: 'R. Senanayake',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2019-09-05T11:00:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'GV-2020-0906', estateName: 'Green Valley Estate', routeName: 'Route 3',
-    weightKg: 275, grade: 'super', status: 'confirmed', date: '2020-09-06', agentName: 'R. Senanayake',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2020-09-06T11:00:00', by: 'A. Bandara' }],
+    id: 'GV-2020-0906',
+    estateName: 'Green Valley Estate',
+    routeName: 'Route 3',
+    weightKg: 275,
+    grade: 'super',
+    status: 'confirmed',
+    date: '2020-09-06',
+    agentName: 'R. Senanayake',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2020-09-06T11:00:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'GV-2021-0907', estateName: 'Green Valley Estate', routeName: 'Route 3',
-    weightKg: 290, grade: 'super', status: 'confirmed', date: '2021-09-07', agentName: 'R. Senanayake',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2021-09-07T11:00:00', by: 'A. Bandara' }],
+    id: 'GV-2021-0907',
+    estateName: 'Green Valley Estate',
+    routeName: 'Route 3',
+    weightKg: 290,
+    grade: 'super',
+    status: 'confirmed',
+    date: '2021-09-07',
+    agentName: 'R. Senanayake',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2021-09-07T11:00:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'HT-2021-0908', estateName: 'Hilltop Estate', routeName: 'Route 5',
-    weightKg: 210, grade: 'normal', status: 'confirmed', date: '2021-09-08', agentName: 'W. Gunaratne',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2021-09-08T10:40:00', by: 'A. Bandara' }],
+    id: 'HT-2021-0908',
+    estateName: 'Hilltop Estate',
+    routeName: 'Route 5',
+    weightKg: 210,
+    grade: 'normal',
+    status: 'confirmed',
+    date: '2021-09-08',
+    agentName: 'W. Gunaratne',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2021-09-08T10:40:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'MR-2021-0909', estateName: 'Mount Rest Estate', routeName: 'Route 2',
-    weightKg: 180, grade: 'normal', status: 'confirmed', date: '2021-09-09', agentName: 'Self-delivered',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2021-09-09T10:00:00', by: 'A. Bandara' }],
+    id: 'MR-2021-0909',
+    estateName: 'Mount Rest Estate',
+    routeName: 'Route 2',
+    weightKg: 180,
+    grade: 'normal',
+    status: 'confirmed',
+    date: '2021-09-09',
+    agentName: 'Self-delivered',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2021-09-09T10:00:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'GV-2022-0910', estateName: 'Green Valley Estate', routeName: 'Route 3',
-    weightKg: 305, grade: 'super', status: 'confirmed', date: '2022-09-10', agentName: 'R. Senanayake',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2022-09-10T11:00:00', by: 'A. Bandara' }],
+    id: 'GV-2022-0910',
+    estateName: 'Green Valley Estate',
+    routeName: 'Route 3',
+    weightKg: 305,
+    grade: 'super',
+    status: 'confirmed',
+    date: '2022-09-10',
+    agentName: 'R. Senanayake',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2022-09-10T11:00:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'RV-2022-0911', estateName: 'Riverside Estate', routeName: 'Route 2',
-    weightKg: 90, grade: 'normal', status: 'confirmed', date: '2022-09-11', agentName: 'W. Gunaratne',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2022-09-11T10:15:00', by: 'A. Bandara' }],
+    id: 'RV-2022-0911',
+    estateName: 'Riverside Estate',
+    routeName: 'Route 2',
+    weightKg: 90,
+    grade: 'normal',
+    status: 'confirmed',
+    date: '2022-09-11',
+    agentName: 'W. Gunaratne',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2022-09-11T10:15:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'GV-2023-0912', estateName: 'Green Valley Estate', routeName: 'Route 3',
-    weightKg: 320, grade: 'super', status: 'confirmed', date: '2023-09-12', agentName: 'R. Senanayake',
+    id: 'GV-2023-0912',
+    estateName: 'Green Valley Estate',
+    routeName: 'Route 3',
+    weightKg: 320,
+    grade: 'super',
+    status: 'confirmed',
+    date: '2023-09-12',
+    agentName: 'R. Senanayake',
     // A mismatch example in the older history too, so the disputes rollup
     // (§11 item 33) isn't only exercised by whatever's in the July fixture.
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2023-09-12T11:00:00', by: 'A. Bandara' }],
-    mismatch: { complaintId: 'C-2023-001', note: 'Owner reported 330 kg at pickup; agent recorded 320 kg.' },
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2023-09-12T11:00:00',
+        by: 'A. Bandara',
+      },
+    ],
+    mismatch: {
+      complaintId: 'C-2023-001',
+      note: 'Owner reported 330 kg at pickup; agent recorded 320 kg.',
+    },
   },
   {
-    id: 'SP-2023-0913', estateName: 'Silver Peak Estate', routeName: 'Route 3',
-    weightKg: 80, grade: 'super', status: 'confirmed', date: '2023-09-13', agentName: 'R. Senanayake',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2023-09-13T11:20:00', by: 'A. Bandara' }],
+    id: 'SP-2023-0913',
+    estateName: 'Silver Peak Estate',
+    routeName: 'Route 3',
+    weightKg: 80,
+    grade: 'super',
+    status: 'confirmed',
+    date: '2023-09-13',
+    agentName: 'R. Senanayake',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2023-09-13T11:20:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'GV-2024-0914', estateName: 'Green Valley Estate', routeName: 'Route 3',
-    weightKg: 335, grade: 'super', status: 'confirmed', date: '2024-09-14', agentName: 'R. Senanayake',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2024-09-14T11:00:00', by: 'A. Bandara' }],
+    id: 'GV-2024-0914',
+    estateName: 'Green Valley Estate',
+    routeName: 'Route 3',
+    weightKg: 335,
+    grade: 'super',
+    status: 'confirmed',
+    date: '2024-09-14',
+    agentName: 'R. Senanayake',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2024-09-14T11:00:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'HT-2024-0915', estateName: 'Hilltop Estate', routeName: 'Route 5',
-    weightKg: 225, grade: 'normal', status: 'confirmed', date: '2024-09-15', agentName: 'W. Gunaratne',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2024-09-15T10:40:00', by: 'A. Bandara' }],
+    id: 'HT-2024-0915',
+    estateName: 'Hilltop Estate',
+    routeName: 'Route 5',
+    weightKg: 225,
+    grade: 'normal',
+    status: 'confirmed',
+    date: '2024-09-15',
+    agentName: 'W. Gunaratne',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2024-09-15T10:40:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'GV-2025-0916', estateName: 'Green Valley Estate', routeName: 'Route 3',
-    weightKg: 350, grade: 'super', status: 'confirmed', date: '2025-09-16', agentName: 'R. Senanayake',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2025-09-16T11:00:00', by: 'A. Bandara' }],
+    id: 'GV-2025-0916',
+    estateName: 'Green Valley Estate',
+    routeName: 'Route 3',
+    weightKg: 350,
+    grade: 'super',
+    status: 'confirmed',
+    date: '2025-09-16',
+    agentName: 'R. Senanayake',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2025-09-16T11:00:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
   {
-    id: 'MR-2025-0917', estateName: 'Mount Rest Estate', routeName: 'Route 2',
-    weightKg: 205, grade: 'normal', status: 'confirmed', date: '2025-09-17', agentName: 'Self-delivered',
-    photos: [], timeline: [{ status: 'Confirmed', timestamp: '2025-09-17T10:00:00', by: 'A. Bandara' }],
+    id: 'MR-2025-0917',
+    estateName: 'Mount Rest Estate',
+    routeName: 'Route 2',
+    weightKg: 205,
+    grade: 'normal',
+    status: 'confirmed',
+    date: '2025-09-17',
+    agentName: 'Self-delivered',
+    photos: [],
+    timeline: [
+      {
+        status: 'Confirmed',
+        timestamp: '2025-09-17T10:00:00',
+        by: 'A. Bandara',
+      },
+    ],
   },
 ];
 
@@ -2027,39 +2401,80 @@ const MOVEMENT_SEEDS: SeedMovement[] = [
   // Outstanding panel rather than every seeded estate reading "Fully
   // settled".
   {
-    lotNumber: 'LOT-HIST-0001', type: 'Outgoing', quantityKg: 60, date: '2020-09-01',
-    destination: 'Green Valley Estate', estateName: 'Green Valley Estate',
-    ratePerKg: 68, recoveredBySettlement: 'SET-2020-09-001', recordedBy: 'A. Bandara',
+    lotNumber: 'LOT-HIST-0001',
+    type: 'Outgoing',
+    quantityKg: 60,
+    date: '2020-09-01',
+    destination: 'Green Valley Estate',
+    estateName: 'Green Valley Estate',
+    ratePerKg: 68,
+    recoveredBySettlement: 'SET-2020-09-001',
+    recordedBy: 'A. Bandara',
   },
   {
-    lotNumber: 'LOT-HIST-0001', type: 'Outgoing', quantityKg: 70, date: '2021-09-01',
-    destination: 'Green Valley Estate', estateName: 'Green Valley Estate',
-    ratePerKg: 72, recoveredBySettlement: 'SET-2021-09-001', recordedBy: 'A. Bandara',
+    lotNumber: 'LOT-HIST-0001',
+    type: 'Outgoing',
+    quantityKg: 70,
+    date: '2021-09-01',
+    destination: 'Green Valley Estate',
+    estateName: 'Green Valley Estate',
+    ratePerKg: 72,
+    recoveredBySettlement: 'SET-2021-09-001',
+    recordedBy: 'A. Bandara',
   },
   {
-    lotNumber: 'LOT-HIST-0001', type: 'Outgoing', quantityKg: 55, date: '2021-09-02',
-    destination: 'Hilltop Estate', estateName: 'Hilltop Estate',
-    ratePerKg: 72, recoveredBySettlement: 'SET-2021-09-002', recordedBy: 'A. Bandara',
+    lotNumber: 'LOT-HIST-0001',
+    type: 'Outgoing',
+    quantityKg: 55,
+    date: '2021-09-02',
+    destination: 'Hilltop Estate',
+    estateName: 'Hilltop Estate',
+    ratePerKg: 72,
+    recoveredBySettlement: 'SET-2021-09-002',
+    recordedBy: 'A. Bandara',
   },
   {
-    lotNumber: 'LOT-HIST-0001', type: 'Outgoing', quantityKg: 65, date: '2022-09-01',
-    destination: 'Green Valley Estate', estateName: 'Green Valley Estate',
-    ratePerKg: 78, recoveredBySettlement: 'SET-2022-09-001', recordedBy: 'A. Bandara',
+    lotNumber: 'LOT-HIST-0001',
+    type: 'Outgoing',
+    quantityKg: 65,
+    date: '2022-09-01',
+    destination: 'Green Valley Estate',
+    estateName: 'Green Valley Estate',
+    ratePerKg: 78,
+    recoveredBySettlement: 'SET-2022-09-001',
+    recordedBy: 'A. Bandara',
   },
   {
-    lotNumber: 'LOT-HIST-0001', type: 'Outgoing', quantityKg: 75, date: '2023-09-01',
-    destination: 'Green Valley Estate', estateName: 'Green Valley Estate',
-    ratePerKg: 82, recoveredBySettlement: 'SET-2023-09-001', recordedBy: 'A. Bandara',
+    lotNumber: 'LOT-HIST-0001',
+    type: 'Outgoing',
+    quantityKg: 75,
+    date: '2023-09-01',
+    destination: 'Green Valley Estate',
+    estateName: 'Green Valley Estate',
+    ratePerKg: 82,
+    recoveredBySettlement: 'SET-2023-09-001',
+    recordedBy: 'A. Bandara',
   },
   {
-    lotNumber: 'LOT-HIST-0001', type: 'Outgoing', quantityKg: 80, date: '2024-09-01',
-    destination: 'Green Valley Estate', estateName: 'Green Valley Estate',
-    ratePerKg: 85, recoveredBySettlement: 'SET-2024-09-001', recordedBy: 'A. Bandara',
+    lotNumber: 'LOT-HIST-0001',
+    type: 'Outgoing',
+    quantityKg: 80,
+    date: '2024-09-01',
+    destination: 'Green Valley Estate',
+    estateName: 'Green Valley Estate',
+    ratePerKg: 85,
+    recoveredBySettlement: 'SET-2024-09-001',
+    recordedBy: 'A. Bandara',
   },
   {
-    lotNumber: 'LOT-HIST-0001', type: 'Outgoing', quantityKg: 90, date: '2025-09-01',
-    destination: 'Green Valley Estate', estateName: 'Green Valley Estate',
-    ratePerKg: 90, recordedBy: 'A. Bandara', // left outstanding on purpose — see comment above
+    lotNumber: 'LOT-HIST-0001',
+    type: 'Outgoing',
+    quantityKg: 90,
+    date: '2025-09-01',
+    destination: 'Green Valley Estate',
+    estateName: 'Green Valley Estate',
+    ratePerKg: 90,
+    recordedBy: 'A. Bandara', // left outstanding on purpose — see comment above
   },
 ];
 
@@ -2133,49 +2548,82 @@ const PERMISSION_MATRIX: Record<
   Record<string, string>
 > = {
   Administrator: {
-    dashboard: 'approve', collection: 'approve', fertilizer: 'approve',
-    estateOwners: 'approve', payroll: 'approve', advances: 'approve',
+    dashboard: 'approve',
+    collection: 'approve',
+    fertilizer: 'approve',
+    estateOwners: 'approve',
+    payroll: 'approve',
+    advances: 'approve',
     estateAdvances: 'approve',
-    holidayCalendar: 'approve', holidayStatutory: 'approve',
-    employees: 'approve', attendance: 'approve', performance: 'approve',
-    reports: 'approve', administration: 'approve', dispatch: 'approve',
+    holidayCalendar: 'approve',
+    holidayStatutory: 'approve',
+    employees: 'approve',
+    attendance: 'approve',
+    performance: 'approve',
+    reports: 'approve',
+    administration: 'approve',
+    dispatch: 'approve',
     expenses: 'view',
     itemPrices: 'approve',
     payRates: 'approve',
-    grading: 'view', gradingApproval: 'view',
-    fertilizerApproval: 'view', fertilizerManagerApproval: 'view',
+    grading: 'view',
+    gradingApproval: 'view',
+    fertilizerApproval: 'view',
+    fertilizerManagerApproval: 'view',
     estateMemberships: 'view',
 
     routes: 'approve',
   },
   Officer: {
-    dashboard: 'view', collection: 'edit', fertilizer: 'edit',
-    estateOwners: 'edit', payroll: 'edit', advances: 'approve',
+    dashboard: 'view',
+    collection: 'edit',
+    fertilizer: 'edit',
+    estateOwners: 'edit',
+    payroll: 'edit',
+    advances: 'approve',
     estateAdvances: 'edit',
-    holidayCalendar: 'view', holidayStatutory: 'view',
-    employees: 'view', attendance: 'edit', performance: 'none',
-    reports: 'edit', administration: 'none', dispatch: 'edit',
+    holidayCalendar: 'view',
+    holidayStatutory: 'view',
+    employees: 'view',
+    attendance: 'edit',
+    performance: 'none',
+    reports: 'edit',
+    administration: 'none',
+    dispatch: 'edit',
     expenses: 'edit',
     itemPrices: 'view',
     payRates: 'none',
-    grading: 'edit', gradingApproval: 'view',
-    fertilizerApproval: 'approve', fertilizerManagerApproval: 'view',
+    grading: 'edit',
+    gradingApproval: 'view',
+    fertilizerApproval: 'approve',
+    fertilizerManagerApproval: 'view',
     estateMemberships: 'approve',
 
     routes: 'view',
   },
   Manager: {
-    dashboard: 'view', collection: 'view', fertilizer: 'view',
-    estateOwners: 'view', payroll: 'view', advances: 'view',
+    dashboard: 'view',
+    collection: 'view',
+    fertilizer: 'view',
+    estateOwners: 'view',
+    payroll: 'view',
+    advances: 'view',
     estateAdvances: 'view',
-    holidayCalendar: 'edit', holidayStatutory: 'view',
-    employees: 'view', attendance: 'approve', performance: 'edit',
-    reports: 'view', administration: 'none', dispatch: 'approve',
+    holidayCalendar: 'edit',
+    holidayStatutory: 'view',
+    employees: 'view',
+    attendance: 'approve',
+    performance: 'edit',
+    reports: 'view',
+    administration: 'none',
+    dispatch: 'approve',
     expenses: 'approve',
     itemPrices: 'view',
     payRates: 'edit',
-    grading: 'view', gradingApproval: 'approve',
-    fertilizerApproval: 'view', fertilizerManagerApproval: 'approve',
+    grading: 'view',
+    gradingApproval: 'approve',
+    fertilizerApproval: 'view',
+    fertilizerManagerApproval: 'approve',
     estateMemberships: 'approve',
 
     routes: 'approve',
@@ -2183,9 +2631,24 @@ const PERMISSION_MATRIX: Record<
 };
 
 const GRADE_RATE_SEEDS = [
-  { id: 'GR-2026-0001', superRate: 172, normalRate: 88, effectiveDate: '2026-01-01' },
-  { id: 'GR-2026-0002', superRate: 180, normalRate: 92, effectiveDate: '2026-04-01' },
-  { id: 'GR-2026-0003', superRate: 185, normalRate: 95, effectiveDate: '2026-07-01' },
+  {
+    id: 'GR-2026-0001',
+    superRate: 172,
+    normalRate: 88,
+    effectiveDate: '2026-01-01',
+  },
+  {
+    id: 'GR-2026-0002',
+    superRate: 180,
+    normalRate: 92,
+    effectiveDate: '2026-04-01',
+  },
+  {
+    id: 'GR-2026-0003',
+    superRate: 185,
+    normalRate: 95,
+    effectiveDate: '2026-07-01',
+  },
 ];
 
 const SETTING_SEEDS: { key: string; value: unknown }[] = [
@@ -2204,21 +2667,78 @@ const SETTING_SEEDS: { key: string; value: unknown }[] = [
   { key: 'passwordPolicy', value: 'standard' },
   // Agent Dispatch: minutes a cover request waits for an answer; 'HH:MM' factory-local
   // cutoff after which an agent with no shift start raises a missed check-in alert.
-  { key: 'dispatch', value: { coverRequestTimeoutMin: 15, shiftStartTime: '06:00' } },
+  {
+    key: 'dispatch',
+    value: { coverRequestTimeoutMin: 15, shiftStartTime: '06:00' },
+  },
   // Grading corrections: minutes a graded delivery stays editable; % the factory total may
   // differ from the estate weight before a warning/complaint; the "usual size" band for an estate.
   {
     key: 'collection',
-    value: { correctionWindowMin: 30, mismatchTolerancePct: 5, usualRangeLow: 0.5, usualRangeHigh: 2 },
+    value: {
+      correctionWindowMin: 30,
+      mismatchTolerancePct: 5,
+      usualRangeLow: 0.5,
+      usualRangeHigh: 2,
+    },
   },
 ];
 
 const AUDIT_LOG_SEEDS = [
-  { id: 'AUD-00001', createdAt: '2026-07-01T09:15:00', userName: 'A. Bandara', role: 'Administrator', action: 'Processed settlement run', module: 'Estate Owner', record: 'June 2026', recordHref: '/estates/settlements', details: 'Rs. 1,207,464 across 2 estates' },
-  { id: 'AUD-00002', createdAt: '2026-07-05T10:02:00', userName: 'S. Fernando', role: 'Officer', action: 'Issued advance Rs. 50000', module: 'Estate Owner', record: 'EADV-2026-0031', recordHref: '/estates/EST-0001', details: 'Green Valley Estate — pre-season labour' },
-  { id: 'AUD-00003', createdAt: '2026-07-12T14:18:00', userName: 'S. Fernando', role: 'Officer', action: 'Logged outgoing stock movement', module: 'Fertilizer', record: 'FB-2291', recordHref: '/fertilizer', details: '60 kg Urea' },
-  { id: 'AUD-00004', createdAt: '2026-07-15T11:30:00', userName: 'A. Bandara', role: 'Administrator', action: 'Processed payroll run', module: 'Employee', record: 'July 2026', recordHref: '/employees/payroll', details: '27 employees' },
-  { id: 'AUD-00005', createdAt: '2026-07-17T15:44:00', userName: 'A. Bandara', role: 'Administrator', action: 'Updated grade rates', module: 'Administration', record: 'Rates effective 2026-07-01', details: 'Super Rs. 185/kg · Normal Rs. 95/kg' },
+  {
+    id: 'AUD-00001',
+    createdAt: '2026-07-01T09:15:00',
+    userName: 'A. Bandara',
+    role: 'Administrator',
+    action: 'Processed settlement run',
+    module: 'Estate Owner',
+    record: 'June 2026',
+    recordHref: '/estates/settlements',
+    details: 'Rs. 1,207,464 across 2 estates',
+  },
+  {
+    id: 'AUD-00002',
+    createdAt: '2026-07-05T10:02:00',
+    userName: 'S. Fernando',
+    role: 'Officer',
+    action: 'Issued advance Rs. 50000',
+    module: 'Estate Owner',
+    record: 'EADV-2026-0031',
+    recordHref: '/estates/EST-0001',
+    details: 'Green Valley Estate — pre-season labour',
+  },
+  {
+    id: 'AUD-00003',
+    createdAt: '2026-07-12T14:18:00',
+    userName: 'S. Fernando',
+    role: 'Officer',
+    action: 'Logged outgoing stock movement',
+    module: 'Fertilizer',
+    record: 'FB-2291',
+    recordHref: '/fertilizer',
+    details: '60 kg Urea',
+  },
+  {
+    id: 'AUD-00004',
+    createdAt: '2026-07-15T11:30:00',
+    userName: 'A. Bandara',
+    role: 'Administrator',
+    action: 'Processed payroll run',
+    module: 'Employee',
+    record: 'July 2026',
+    recordHref: '/employees/payroll',
+    details: '27 employees',
+  },
+  {
+    id: 'AUD-00005',
+    createdAt: '2026-07-17T15:44:00',
+    userName: 'A. Bandara',
+    role: 'Administrator',
+    action: 'Updated grade rates',
+    module: 'Administration',
+    record: 'Rates effective 2026-07-01',
+    details: 'Super Rs. 185/kg · Normal Rs. 95/kg',
+  },
 ];
 
 /** Manual find-then-insert for tables without a usable unique constraint (routes, estates). */
@@ -2257,7 +2777,8 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
     day: '2-digit',
   });
   const now = new Date();
-  const dayOffset = (n: number) => fmt.format(new Date(now.getTime() - n * 86_400_000));
+  const dayOffset = (n: number) =>
+    fmt.format(new Date(now.getTime() - n * 86_400_000));
   const today = dayOffset(0);
 
   // neighbouring routes (symmetric)
@@ -2289,14 +2810,22 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
   const patternRows = await client.query<{ route_id: number; weekday: number }>(
     `SELECT route_id, weekday FROM route_schedule_weekdays`,
   );
-  const overrideRows = await client.query<{ route_id: number; date: string; kind: string }>(
+  const overrideRows = await client.query<{
+    route_id: number;
+    date: string;
+    kind: string;
+  }>(
     `SELECT route_id, to_char(date, 'YYYY-MM-DD') AS date, kind FROM route_schedule_overrides`,
   );
   const runsOn = (routeId: number, date: string): boolean => {
-    const o = overrideRows.rows.find((r) => r.route_id === routeId && r.date === date);
+    const o = overrideRows.rows.find(
+      (r) => r.route_id === routeId && r.date === date,
+    );
     if (o) return o.kind === 'ADD';
     const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-    return patternRows.rows.some((r) => r.route_id === routeId && Number(r.weekday) === weekday);
+    return patternRows.rows.some(
+      (r) => r.route_id === routeId && Number(r.weekday) === weekday,
+    );
   };
 
   // permanent assignments — only where the route has none
@@ -2322,16 +2851,19 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
   // estate map coordinates
   for (const [name, [lat, lng]] of Object.entries(ESTATE_COORD_SEEDS)) {
     if (estateIds[name]) {
-      await client.query(`UPDATE estates SET lat = $2, lng = $3 WHERE id = $1`, [
-        estateIds[name],
-        lat,
-        lng,
-      ]);
+      await client.query(
+        `UPDATE estates SET lat = $2, lng = $3 WHERE id = $1`,
+        [estateIds[name], lat, lng],
+      );
     }
   }
 
   // who owns each route right now (so seeded rows match what the board resolves)
-  const owners = await client.query<{ route_id: number; agent_id: number; name: string }>(
+  const owners = await client.query<{
+    route_id: number;
+    agent_id: number;
+    name: string;
+  }>(
     `SELECT ra.route_id, ra.agent_id, fe.name
        FROM route_assignments ra
        JOIN collection_agents ca ON ca.id = ra.agent_id
@@ -2370,9 +2902,22 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
            weight_kg = EXCLUDED.weight_kg, agent_id = EXCLUDED.agent_id,
            agent_name = EXCLUDED.agent_name, collection_date = EXCLUDED.collection_date`,
         [
-          id, e.id, e.name, e.route_id, e.route_name ?? '', kg, date,
-          owner.agent_id, owner.name,
-          JSON.stringify([{ status: 'Collected', timestamp: `${date}T09:00:00`, by: owner.name }]),
+          id,
+          e.id,
+          e.name,
+          e.route_id,
+          e.route_name ?? '',
+          kg,
+          date,
+          owner.agent_id,
+          owner.name,
+          JSON.stringify([
+            {
+              status: 'Collected',
+              timestamp: `${date}T09:00:00`,
+              by: owner.name,
+            },
+          ]),
         ],
       );
       history++;
@@ -2399,13 +2944,28 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
          status = EXCLUDED.status, agent_id = EXCLUDED.agent_id,
          agent_name = EXCLUDED.agent_name, collection_date = EXCLUDED.collection_date`,
       [
-        `DSP-${today.replace(/-/g, '')}-${e.id}`, e.id, e.name, e.route_id, e.route_name ?? '',
-        started ? 88 : 72, started ? 'collected' : 'approved', today,
-        started ? owner.agent_id : null, owner.name,
+        `DSP-${today.replace(/-/g, '')}-${e.id}`,
+        e.id,
+        e.name,
+        e.route_id,
+        e.route_name ?? '',
+        started ? 88 : 72,
+        started ? 'collected' : 'approved',
+        today,
+        started ? owner.agent_id : null,
+        owner.name,
         JSON.stringify([
           started
-            ? { status: 'Collected', timestamp: `${today}T08:00:00`, by: owner.name }
-            : { status: 'Approved', timestamp: `${today}T06:00:00`, by: 'S. Fernando' },
+            ? {
+                status: 'Collected',
+                timestamp: `${today}T08:00:00`,
+                by: owner.name,
+              }
+            : {
+                status: 'Approved',
+                timestamp: `${today}T06:00:00`,
+                by: 'S. Fernando',
+              },
         ]),
       ],
     );
@@ -2489,7 +3049,12 @@ async function seed() {
         `INSERT INTO users (phone, password_hash, role, name) VALUES ($1, $2, $3, $4)
          ON CONFLICT (phone) DO UPDATE SET password_hash = EXCLUDED.password_hash
          RETURNING id`,
-        [seedUser.phone, passwordHash, seedUser.role, seedUser.name.slice(0, 32)],
+        [
+          seedUser.phone,
+          passwordHash,
+          seedUser.role,
+          seedUser.name.slice(0, 32),
+        ],
       );
       const userId = user.rows[0].id;
 
@@ -2975,7 +3540,9 @@ async function seed() {
         ],
       );
     }
-    console.log(`Seeded ${HISTORICAL_PAYROLL_SEEDS.length} historical payroll rows`);
+    console.log(
+      `Seeded ${HISTORICAL_PAYROLL_SEEDS.length} historical payroll rows`,
+    );
 
     const agentIds: Record<string, number> = {};
     for (const a of AGENT_SEEDS) {
@@ -3077,7 +3644,10 @@ async function seed() {
     // Grading is factory-side: a seeded record's grade becomes grade line(s); 'pending'
     // leaves it Ungraded. Lines are reset from the seed each run (deterministic).
     for (const c of COLLECTION_RECORD_SEEDS) {
-      await client.query(`DELETE FROM delivery_grade_lines WHERE delivery_id = $1`, [c.id]);
+      await client.query(
+        `DELETE FROM delivery_grade_lines WHERE delivery_id = $1`,
+        [c.id],
+      );
       const lines: { grade: 'super' | 'normal'; kg: number }[] = c.gradeSplit
         ? [
             { grade: 'super' as const, kg: c.gradeSplit.super },
@@ -3164,7 +3734,9 @@ async function seed() {
       const ownerId = estateOwnerIds[r.estateName];
       const approvedQtyKg =
         r.approvedQtyKg ??
-        (r.status === 'Approved' || r.status === 'Delivered' ? r.quantityKg : null);
+        (r.status === 'Approved' || r.status === 'Delivered'
+          ? r.quantityKg
+          : null);
 
       const requestId = await findOrCreate(
         client,
@@ -3220,7 +3792,8 @@ async function seed() {
     // One request already on its route's next stop (today when the route runs today), so the
     // handover → agent → delivery flow can be tried. Route days are fixed (ROUTE_SCHEDULE_SEEDS),
     // so this is the first day from today that Green Valley's route runs.
-    const demo = requestIds[requestKey('Green Valley Estate', 'Urea Fertilizer', 400)];
+    const demo =
+      requestIds[requestKey('Green Valley Estate', 'Urea Fertilizer', 400)];
     const demoState = await client.query<{ status: string }>(
       `SELECT status FROM fertilizer_requests WHERE id = $1`,
       [demo],
@@ -3263,7 +3836,10 @@ async function seed() {
       await client.query(
         `INSERT INTO fertilizer_request_events (request_id, actor, actor_role, action, from_status, to_status, note)
          VALUES ($1, 'seed', 'System', 'Ready for dispatch', 'Approved', 'Ready for dispatch', $2)`,
-        [demo, `On today's stop (${today}) — record the handover on FERT-06 to send it out`],
+        [
+          demo,
+          `On today's stop (${today}) — record the handover on FERT-06 to send it out`,
+        ],
       );
     }
     console.log(
@@ -3348,7 +3924,9 @@ async function seed() {
         }
       }
     }
-    console.log(`Seeded ${MOVEMENT_SEEDS.length} stock movements, ${chargeCount} fertilizer charges`);
+    console.log(
+      `Seeded ${MOVEMENT_SEEDS.length} stock movements, ${chargeCount} fertilizer charges`,
+    );
 
     // ── Reports (RPT-01..04) ──
 
@@ -3417,7 +3995,17 @@ async function seed() {
         `INSERT INTO audit_logs (id, created_at, user_name, role, action, module, record, record_href, details)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (id) DO NOTHING`,
-        [a.id, a.createdAt, a.userName, a.role, a.action, a.module, a.record, a.recordHref, a.details],
+        [
+          a.id,
+          a.createdAt,
+          a.userName,
+          a.role,
+          a.action,
+          a.module,
+          a.record,
+          a.recordHref,
+          a.details,
+        ],
       );
     }
     console.log(`Seeded ${AUDIT_LOG_SEEDS.length} audit-log baseline rows`);
@@ -3446,7 +4034,7 @@ async function seed() {
               IS DISTINCT FROM (r.day_rate, r.day_ot_rate, r.night_rate, r.night_ot_rate)
           AND NOT EXISTS (SELECT 1 FROM pay_rates p WHERE p.scope = 'employee' AND p.employee_id = e.id)`,
     );
-    console.log('Seeded pay history from the employees\' rates');
+    console.log("Seeded pay history from the employees' rates");
   } finally {
     await client.end();
   }

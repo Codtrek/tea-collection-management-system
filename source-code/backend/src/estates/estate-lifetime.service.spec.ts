@@ -67,7 +67,9 @@ function makeEstate(overrides: Partial<EstateEntity> = {}): EstateEntity {
   };
 }
 
-function makeOwner(overrides: Partial<EstateOwnerEntity> = {}): EstateOwnerEntity {
+function makeOwner(
+  overrides: Partial<EstateOwnerEntity> = {},
+): EstateOwnerEntity {
   return {
     id: 1,
     userId: 1,
@@ -76,7 +78,7 @@ function makeOwner(overrides: Partial<EstateOwnerEntity> = {}): EstateOwnerEntit
     contact: '0771234567',
     email: null,
     ...overrides,
-  } as EstateOwnerEntity;
+  };
 }
 
 /**
@@ -102,7 +104,9 @@ function makeCollection(
     routeName: 'Route 3',
     weightKg: '210.00',
     gradeLines:
-      grade === 'pending' ? [] : [{ grade, weightKg } as DeliveryGradeLineEntity],
+      grade === 'pending'
+        ? []
+        : [{ grade, weightKg } as DeliveryGradeLineEntity],
     status: 'confirmed',
     collectionDate: '2026-07-14',
     agentId: 1,
@@ -143,7 +147,9 @@ function makeSettlement(
   } as SettlementEntity;
 }
 
-function makeAdvance(overrides: Partial<EstateAdvanceEntity> = {}): EstateAdvanceEntity {
+function makeAdvance(
+  overrides: Partial<EstateAdvanceEntity> = {},
+): EstateAdvanceEntity {
   return {
     id: 'EADV-2026-0001',
     estateId: 1,
@@ -198,7 +204,9 @@ function makeRequest(
   } as FertilizerRequestEntity;
 }
 
-function makeMovement(overrides: Partial<StockMovementEntity> = {}): StockMovementEntity {
+function makeMovement(
+  overrides: Partial<StockMovementEntity> = {},
+): StockMovementEntity {
   return {
     id: 1,
     batchId: 9,
@@ -216,7 +224,9 @@ function makeMovement(overrides: Partial<StockMovementEntity> = {}): StockMoveme
   } as StockMovementEntity;
 }
 
-function makeBatch(overrides: Partial<FertilizerBatchEntity> = {}): FertilizerBatchEntity {
+function makeBatch(
+  overrides: Partial<FertilizerBatchEntity> = {},
+): FertilizerBatchEntity {
   return {
     id: 9,
     item: 'Urea Fertilizer',
@@ -234,7 +244,7 @@ function makeBatch(overrides: Partial<FertilizerBatchEntity> = {}): FertilizerBa
     lastUpdatedOn: null,
     createdAt: new Date('2026-06-01T00:00:00.000Z'),
     ...overrides,
-  } as FertilizerBatchEntity;
+  };
 }
 
 function makeAudit(overrides: Partial<AuditLogEntity> = {}): AuditLogEntity {
@@ -306,9 +316,29 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
   it('counts only Confirmed deliveries toward deliveredKg and grade split', async () => {
     const { service, estateRepo, collectionRepo } = build();
     estateRepo.seed(makeEstate());
-    collectionRepo.seed(makeCollection({ id: 'A', status: 'confirmed', grade: 'super', weightKg: '100.00' }));
-    collectionRepo.seed(makeCollection({ id: 'B', status: 'confirmed', grade: 'normal', weightKg: '50.00' }));
-    collectionRepo.seed(makeCollection({ id: 'C', status: 'pending_agent_confirmation', weightKg: '999.00' }));
+    collectionRepo.seed(
+      makeCollection({
+        id: 'A',
+        status: 'confirmed',
+        grade: 'super',
+        weightKg: '100.00',
+      }),
+    );
+    collectionRepo.seed(
+      makeCollection({
+        id: 'B',
+        status: 'confirmed',
+        grade: 'normal',
+        weightKg: '50.00',
+      }),
+    );
+    collectionRepo.seed(
+      makeCollection({
+        id: 'C',
+        status: 'pending_agent_confirmation',
+        weightKg: '999.00',
+      }),
+    );
 
     const result = await service.lifetime('EST-0001');
     expect(result.lifetime.deliveredKg).toBe(150);
@@ -319,9 +349,18 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
     const { service, estateRepo, settlementRepo } = build();
     estateRepo.seed(makeEstate());
     settlementRepo.seed(
-      makeSettlement({ id: 'A', status: 'processed', superKg: '100.00', superRate: '185.00', normalKg: '0.00', normalRate: '95.00' }),
+      makeSettlement({
+        id: 'A',
+        status: 'processed',
+        superKg: '100.00',
+        superRate: '185.00',
+        normalKg: '0.00',
+        normalRate: '95.00',
+      }),
     );
-    settlementRepo.seed(makeSettlement({ id: 'B', status: 'pending', superKg: '9999.00' }));
+    settlementRepo.seed(
+      makeSettlement({ id: 'B', status: 'pending', superKg: '9999.00' }),
+    );
 
     const result = await service.lifetime('EST-0001');
     expect(result.lifetime.earnedRs).toBe(18500);
@@ -330,8 +369,16 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
   it('outstanding = charges not yet linked to a settlement; recovered charges are excluded', async () => {
     const { service, estateRepo, chargeRepo } = build();
     estateRepo.seed(makeEstate());
-    chargeRepo.seed(makeCharge({ id: 1, totalCharge: '4750.00', settlementId: null }));
-    chargeRepo.seed(makeCharge({ id: 2, totalCharge: '9500.00', settlementId: 'SET-2026-06-001' }));
+    chargeRepo.seed(
+      makeCharge({ id: 1, totalCharge: '4750.00', settlementId: null }),
+    );
+    chargeRepo.seed(
+      makeCharge({
+        id: 2,
+        totalCharge: '9500.00',
+        settlementId: 'SET-2026-06-001',
+      }),
+    );
 
     const result = await service.lifetime('EST-0001');
     expect(result.outstanding.fertilizerUndeductedRs).toBe(4750);
@@ -343,7 +390,12 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
     const { service, estateRepo } = build();
     // "Registered today" — computed from wall-clock so this isn't tied to a
     // fixed date; tenureMonths must be 0 regardless of when the suite runs.
-    estateRepo.seed(makeEstate({ id: 2, registeredOn: new Date().toISOString().slice(0, 10) }));
+    estateRepo.seed(
+      makeEstate({
+        id: 2,
+        registeredOn: new Date().toISOString().slice(0, 10),
+      }),
+    );
 
     const result = await service.lifetime('EST-0002');
     expect(result.lifetime.deliveredKg).toBe(0);
@@ -357,9 +409,15 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
     const { service, estateRepo, collectionRepo } = build();
     estateRepo.seed(makeEstate());
     collectionRepo.seed(
-      makeCollection({ id: 'A', status: 'confirmed', mismatch: { complaintId: 'C-1', note: 'weight mismatch' } }),
+      makeCollection({
+        id: 'A',
+        status: 'confirmed',
+        mismatch: { complaintId: 'C-1', note: 'weight mismatch' },
+      }),
     );
-    collectionRepo.seed(makeCollection({ id: 'B', status: 'confirmed', mismatch: null }));
+    collectionRepo.seed(
+      makeCollection({ id: 'B', status: 'confirmed', mismatch: null }),
+    );
 
     const result = await service.lifetime('EST-0001');
     expect(result.disputes.total).toBe(1);
@@ -369,11 +427,17 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
 
   it('routeHistory has exactly one entry spanning the whole tenure (route reassignment does not exist)', async () => {
     const { service, estateRepo } = build();
-    estateRepo.seed(makeEstate({ routeName: 'Route 3', registeredOn: '2019-03-01' }));
+    estateRepo.seed(
+      makeEstate({ routeName: 'Route 3', registeredOn: '2019-03-01' }),
+    );
 
     const result = await service.lifetime('EST-0001');
     expect(result.routeHistory).toHaveLength(1);
-    expect(result.routeHistory[0]).toMatchObject({ route: 'Route 3', from: '2019-03-01', to: null });
+    expect(result.routeHistory[0]).toMatchObject({
+      route: 'Route 3',
+      from: '2019-03-01',
+      to: null,
+    });
   });
 
   it('throws NotFoundException for an unknown estate id', async () => {
@@ -394,65 +458,136 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
   });
 
   it('merges Delivery/Settlement/Advance/Fertilizer entries newest-first', async () => {
-    const { service, estateRepo, collectionRepo, settlementRepo, advanceRepo, chargeRepo } = build();
+    const {
+      service,
+      estateRepo,
+      collectionRepo,
+      settlementRepo,
+      advanceRepo,
+      chargeRepo,
+    } = build();
     estateRepo.seed(makeEstate({ registeredOn: '2019-03-01' }));
-    collectionRepo.seed(makeCollection({ id: 'A', collectionDate: '2026-01-01' }));
-    settlementRepo.seed(makeSettlement({ id: 'B', processedOn: new Date('2026-03-01T00:00:00.000Z') }));
+    collectionRepo.seed(
+      makeCollection({ id: 'A', collectionDate: '2026-01-01' }),
+    );
+    settlementRepo.seed(
+      makeSettlement({
+        id: 'B',
+        processedOn: new Date('2026-03-01T00:00:00.000Z'),
+      }),
+    );
     advanceRepo.seed(makeAdvance({ id: 'C', dateIssued: '2026-02-01' }));
-    chargeRepo.seed(makeCharge({ id: 1, calculatedAt: new Date('2026-04-01T00:00:00.000Z') }));
+    chargeRepo.seed(
+      makeCharge({ id: 1, calculatedAt: new Date('2026-04-01T00:00:00.000Z') }),
+    );
 
     const result = await service.timeline('EST-0001', { limit: 10 });
     const types = result.entries.map((e) => e.type);
     // newest (Apr fertilizer) first, then Mar settlement, then Feb advance, then Jan delivery, then Registered last
-    expect(types).toEqual(['Fertilizer', 'Settlement', 'Advance', 'Delivery', 'Registered']);
+    expect(types).toEqual([
+      'Fertilizer',
+      'Settlement',
+      'Advance',
+      'Delivery',
+      'Registered',
+    ]);
   });
 
-  it('Fertilizer entry recordHref deep-links into this estate\'s own Fertilizer tab, request-linked charge', async () => {
-    const { service, estateRepo, chargeRepo, movementRepo, requestRepo, batchRepo } = build();
+  it("Fertilizer entry recordHref deep-links into this estate's own Fertilizer tab, request-linked charge", async () => {
+    const {
+      service,
+      estateRepo,
+      chargeRepo,
+      movementRepo,
+      requestRepo,
+      batchRepo,
+    } = build();
     estateRepo.seed(makeEstate({ id: 1, registeredOn: '2019-03-01' }));
     movementRepo.seed(makeMovement({ id: 1, batchId: 9, linkedRequestId: 10 }));
     batchRepo.seed(makeBatch({ id: 9, item: 'Urea Fertilizer' }));
-    requestRepo.seed(makeRequest({ id: 10, createdAt: new Date('2026-07-27T00:00:00.000Z') }));
-    chargeRepo.seed(makeCharge({ id: 1, stockMovementId: 1, fertilizerRequestId: 10 }));
+    requestRepo.seed(
+      makeRequest({ id: 10, createdAt: new Date('2026-07-27T00:00:00.000Z') }),
+    );
+    chargeRepo.seed(
+      makeCharge({ id: 1, stockMovementId: 1, fertilizerRequestId: 10 }),
+    );
 
-    const result = await service.timeline('EST-0001', { type: 'Fertilizer', limit: 10 });
+    const result = await service.timeline('EST-0001', {
+      type: 'Fertilizer',
+      limit: 10,
+    });
     // Not the factory-side request/batch page — the owner's own tab, with
     // this charge highlighted (an estate's other dispatches often share one
     // factory batch, so a batch-page link would be identical across rows).
-    expect(result.entries[0].recordHref).toBe('/estates/EST-0001?tab=fertilizer&record=FC-0001');
-    expect(result.entries[0].description).toContain('Urea Fertilizer dispatched');
+    expect(result.entries[0].recordHref).toBe(
+      '/estates/EST-0001?tab=fertilizer&record=FC-0001',
+    );
+    expect(result.entries[0].description).toContain(
+      'Urea Fertilizer dispatched',
+    );
   });
 
   it('Fertilizer entry recordHref deep-links the same way for an ad-hoc charge (no linked request)', async () => {
-    const { service, estateRepo, chargeRepo, movementRepo, batchRepo } = build();
+    const { service, estateRepo, chargeRepo, movementRepo, batchRepo } =
+      build();
     estateRepo.seed(makeEstate({ id: 1, registeredOn: '2019-03-01' }));
-    movementRepo.seed(makeMovement({ id: 2, batchId: 9, linkedRequestId: null }));
+    movementRepo.seed(
+      makeMovement({ id: 2, batchId: 9, linkedRequestId: null }),
+    );
     batchRepo.seed(makeBatch({ id: 9, item: 'Urea Fertilizer' }));
-    chargeRepo.seed(makeCharge({ id: 2, stockMovementId: 2, fertilizerRequestId: null }));
+    chargeRepo.seed(
+      makeCharge({ id: 2, stockMovementId: 2, fertilizerRequestId: null }),
+    );
 
-    const result = await service.timeline('EST-0001', { type: 'Fertilizer', limit: 10 });
-    expect(result.entries[0].recordHref).toBe('/estates/EST-0001?tab=fertilizer&record=FC-0002');
-    expect(result.entries[0].description).toContain('Urea Fertilizer dispatched');
+    const result = await service.timeline('EST-0001', {
+      type: 'Fertilizer',
+      limit: 10,
+    });
+    expect(result.entries[0].recordHref).toBe(
+      '/estates/EST-0001?tab=fertilizer&record=FC-0002',
+    );
+    expect(result.entries[0].description).toContain(
+      'Urea Fertilizer dispatched',
+    );
   });
 
   it('Fertilizer entry description falls back to "Dispatched" when the batch can\'t be resolved', async () => {
     const { service, estateRepo, chargeRepo } = build();
     estateRepo.seed(makeEstate({ id: 1, registeredOn: '2019-03-01' }));
-    chargeRepo.seed(makeCharge({ id: 3, stockMovementId: 999, fertilizerRequestId: null }));
+    chargeRepo.seed(
+      makeCharge({ id: 3, stockMovementId: 999, fertilizerRequestId: null }),
+    );
 
-    const result = await service.timeline('EST-0001', { type: 'Fertilizer', limit: 10 });
+    const result = await service.timeline('EST-0001', {
+      type: 'Fertilizer',
+      limit: 10,
+    });
     // recordHref is always resolvable now (it only needs the estate + charge
     // id, not the movement/batch), unlike the item name in the description.
-    expect(result.entries[0].recordHref).toBe('/estates/EST-0001?tab=fertilizer&record=FC-0003');
+    expect(result.entries[0].recordHref).toBe(
+      '/estates/EST-0001?tab=fertilizer&record=FC-0003',
+    );
     expect(result.entries[0].description).toContain('Dispatched');
     expect(result.entries[0].description).not.toContain('undefined');
   });
 
-  it('only includes Account entries from audit_logs that match this estate\'s formatted id', async () => {
+  it("only includes Account entries from audit_logs that match this estate's formatted id", async () => {
     const { service, estateRepo, auditRepo } = build();
     estateRepo.seed(makeEstate({ id: 1, registeredOn: '2019-03-01' }));
-    auditRepo.seed(makeAudit({ id: 'AUD-1', record: 'EST-0001', action: 'Updated estate details' }));
-    auditRepo.seed(makeAudit({ id: 'AUD-2', record: 'EST-0002', action: 'Updated estate details' })); // different estate
+    auditRepo.seed(
+      makeAudit({
+        id: 'AUD-1',
+        record: 'EST-0001',
+        action: 'Updated estate details',
+      }),
+    );
+    auditRepo.seed(
+      makeAudit({
+        id: 'AUD-2',
+        record: 'EST-0002',
+        action: 'Updated estate details',
+      }),
+    ); // different estate
 
     const result = await service.timeline('EST-0001', { limit: 50 });
     const accountEntries = result.entries.filter((e) => e.type === 'Account');
@@ -462,10 +597,15 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
   it('filters by type', async () => {
     const { service, estateRepo, collectionRepo, advanceRepo } = build();
     estateRepo.seed(makeEstate({ registeredOn: '2019-03-01' }));
-    collectionRepo.seed(makeCollection({ id: 'A', collectionDate: '2026-01-01' }));
+    collectionRepo.seed(
+      makeCollection({ id: 'A', collectionDate: '2026-01-01' }),
+    );
     advanceRepo.seed(makeAdvance({ id: 'B', dateIssued: '2026-02-01' }));
 
-    const result = await service.timeline('EST-0001', { type: 'Delivery', limit: 50 });
+    const result = await service.timeline('EST-0001', {
+      type: 'Delivery',
+      limit: 50,
+    });
     expect(result.entries.every((e) => e.type === 'Delivery')).toBe(true);
   });
 
@@ -474,7 +614,10 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
     estateRepo.seed(makeEstate({ registeredOn: '2019-03-01' }));
     for (let i = 0; i < 40; i++) {
       collectionRepo.seed(
-        makeCollection({ id: `D-${i}`, collectionDate: `2026-01-${String((i % 28) + 1).padStart(2, '0')}` }),
+        makeCollection({
+          id: `D-${i}`,
+          collectionDate: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+        }),
       );
     }
 
@@ -488,8 +631,15 @@ describe('EstateLifetimeService — per-estate paginated lists (§7)', () => {
   it('deliveries: defaults to the last 90 days when no range is given', async () => {
     const { service, estateRepo, collectionRepo } = build();
     estateRepo.seed(makeEstate());
-    collectionRepo.seed(makeCollection({ id: 'recent', collectionDate: new Date().toISOString().slice(0, 10) }));
-    collectionRepo.seed(makeCollection({ id: 'old', collectionDate: '2020-01-01' }));
+    collectionRepo.seed(
+      makeCollection({
+        id: 'recent',
+        collectionDate: new Date().toISOString().slice(0, 10),
+      }),
+    );
+    collectionRepo.seed(
+      makeCollection({ id: 'old', collectionDate: '2020-01-01' }),
+    );
 
     const result = await service.deliveries('EST-0001', {});
     expect(result.rows.map((r) => r.id)).toEqual(['recent']);
@@ -498,31 +648,49 @@ describe('EstateLifetimeService — per-estate paginated lists (§7)', () => {
   it('an explicit date range overrides the 90-day default', async () => {
     const { service, estateRepo, collectionRepo } = build();
     estateRepo.seed(makeEstate());
-    collectionRepo.seed(makeCollection({ id: 'old', collectionDate: '2020-01-01' }));
+    collectionRepo.seed(
+      makeCollection({ id: 'old', collectionDate: '2020-01-01' }),
+    );
 
-    const result = await service.deliveries('EST-0001', { from: '2019-01-01', to: '2021-01-01' });
+    const result = await service.deliveries('EST-0001', {
+      from: '2019-01-01',
+      to: '2021-01-01',
+    });
     expect(result.rows.map((r) => r.id)).toEqual(['old']);
   });
 
   it('payments/advances return the same Public* shapes the global list endpoints use', async () => {
     const { service, estateRepo, settlementRepo, advanceRepo } = build();
     estateRepo.seed(makeEstate());
-    settlementRepo.seed(makeSettlement({ id: 'SET-1', processedOn: new Date() }));
-    advanceRepo.seed(makeAdvance({ id: 'EADV-1', dateIssued: new Date().toISOString().slice(0, 10) }));
+    settlementRepo.seed(
+      makeSettlement({ id: 'SET-1', processedOn: new Date() }),
+    );
+    advanceRepo.seed(
+      makeAdvance({
+        id: 'EADV-1',
+        dateIssued: new Date().toISOString().slice(0, 10),
+      }),
+    );
 
     const payments = await service.payments('EST-0001', {});
     const advances = await service.advancesFor('EST-0001', {});
-    expect(payments.rows[0]).toMatchObject({ id: 'SET-1', status: 'Processed' });
+    expect(payments.rows[0]).toMatchObject({
+      id: 'SET-1',
+      status: 'Processed',
+    });
     expect(advances.rows[0]).toMatchObject({ id: 'EADV-1' });
   });
 });
 
 describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
-  it('maps item/lot/rate/total from the charge\'s movement and batch', async () => {
-    const { service, estateRepo, chargeRepo, movementRepo, batchRepo } = build();
+  it("maps item/lot/rate/total from the charge's movement and batch", async () => {
+    const { service, estateRepo, chargeRepo, movementRepo, batchRepo } =
+      build();
     estateRepo.seed(makeEstate());
     movementRepo.seed(makeMovement({ id: 1, batchId: 9 }));
-    batchRepo.seed(makeBatch({ id: 9, item: 'Urea Fertilizer', lotNumber: 'LOT-HIST-0001' }));
+    batchRepo.seed(
+      makeBatch({ id: 9, item: 'Urea Fertilizer', lotNumber: 'LOT-HIST-0001' }),
+    );
     chargeRepo.seed(
       makeCharge({
         id: 1,
@@ -549,7 +717,14 @@ describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
   it('settlementId null means outstanding, not yet recovered', async () => {
     const { service, estateRepo, chargeRepo } = build();
     estateRepo.seed(makeEstate());
-    chargeRepo.seed(makeCharge({ id: 1, stockMovementId: 1, settlementId: null, calculatedAt: new Date() }));
+    chargeRepo.seed(
+      makeCharge({
+        id: 1,
+        stockMovementId: 1,
+        settlementId: null,
+        calculatedAt: new Date(),
+      }),
+    );
 
     const result = await service.fertilizerFor('EST-0001', {});
     expect(result.rows[0].settlementId).toBeNull();
@@ -558,9 +733,25 @@ describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
   it('an ad-hoc charge has requestId null; a request-linked one has it formatted', async () => {
     const { service, estateRepo, chargeRepo, requestRepo } = build();
     estateRepo.seed(makeEstate());
-    requestRepo.seed(makeRequest({ id: 10, createdAt: new Date('2026-07-27T00:00:00.000Z') }));
-    chargeRepo.seed(makeCharge({ id: 1, stockMovementId: 1, fertilizerRequestId: null, calculatedAt: new Date() }));
-    chargeRepo.seed(makeCharge({ id: 2, stockMovementId: 2, fertilizerRequestId: 10, calculatedAt: new Date() }));
+    requestRepo.seed(
+      makeRequest({ id: 10, createdAt: new Date('2026-07-27T00:00:00.000Z') }),
+    );
+    chargeRepo.seed(
+      makeCharge({
+        id: 1,
+        stockMovementId: 1,
+        fertilizerRequestId: null,
+        calculatedAt: new Date(),
+      }),
+    );
+    chargeRepo.seed(
+      makeCharge({
+        id: 2,
+        stockMovementId: 2,
+        fertilizerRequestId: 10,
+        calculatedAt: new Date(),
+      }),
+    );
 
     const result = await service.fertilizerFor('EST-0001', {});
     const adHoc = result.rows.find((r) => r.id === 'FC-0001');
@@ -572,37 +763,95 @@ describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
   it('defaults to the last 90 days, same as deliveries/payments/advances', async () => {
     const { service, estateRepo, chargeRepo } = build();
     estateRepo.seed(makeEstate());
-    chargeRepo.seed(makeCharge({ id: 1, stockMovementId: 1, calculatedAt: new Date() }));
-    chargeRepo.seed(makeCharge({ id: 2, stockMovementId: 2, calculatedAt: new Date('2020-09-01T00:00:00.000Z') }));
+    chargeRepo.seed(
+      makeCharge({ id: 1, stockMovementId: 1, calculatedAt: new Date() }),
+    );
+    chargeRepo.seed(
+      makeCharge({
+        id: 2,
+        stockMovementId: 2,
+        calculatedAt: new Date('2020-09-01T00:00:00.000Z'),
+      }),
+    );
 
     const result = await service.fertilizerFor('EST-0001', {});
     expect(result.rows.map((r) => r.id)).toEqual(['FC-0001']);
   });
 
-  it('an explicit date range overrides the 90-day default — this is how the timeline\'s deep-link stays reachable for old charges', async () => {
+  it("an explicit date range overrides the 90-day default — this is how the timeline's deep-link stays reachable for old charges", async () => {
     const { service, estateRepo, chargeRepo } = build();
     estateRepo.seed(makeEstate());
-    chargeRepo.seed(makeCharge({ id: 1, stockMovementId: 1, calculatedAt: new Date('2020-09-01T00:00:00.000Z') }));
+    chargeRepo.seed(
+      makeCharge({
+        id: 1,
+        stockMovementId: 1,
+        calculatedAt: new Date('2020-09-01T00:00:00.000Z'),
+      }),
+    );
 
-    const result = await service.fertilizerFor('EST-0001', { from: '2000-01-01' });
+    const result = await service.fertilizerFor('EST-0001', {
+      from: '2000-01-01',
+    });
     expect(result.rows.map((r) => r.id)).toEqual(['FC-0001']);
   });
 });
 
 describe('EstateLifetimeService — directory() (EST-01 amended)', () => {
   it('applies the same §3 rules as lifetime(): Confirmed-only deliveries, processed-only earnings, outstanding = unrecovered charges', async () => {
-    const { service, estateRepo, ownerRepo, documentRepo, collectionRepo, settlementRepo, chargeRepo } = build();
+    const {
+      service,
+      estateRepo,
+      ownerRepo,
+      documentRepo,
+      collectionRepo,
+      settlementRepo,
+      chargeRepo,
+    } = build();
     estateRepo.seed(makeEstate());
     ownerRepo.seed(makeOwner());
-    documentRepo.seed({ id: 1, estateId: 1, name: 'NIC copy', uploadedOn: '2021-03-01' } as EstateDocumentEntity);
-    collectionRepo.seed(makeCollection({ id: 'A', status: 'confirmed', grade: 'super', weightKg: '100.00' }));
-    collectionRepo.seed(makeCollection({ id: 'B', status: 'pending_agent_confirmation', weightKg: '999.00' }));
-    settlementRepo.seed(
-      makeSettlement({ id: 'S1', status: 'processed', superKg: '100.00', superRate: '185.00', normalKg: '0.00' }),
+    documentRepo.seed({
+      id: 1,
+      estateId: 1,
+      name: 'NIC copy',
+      uploadedOn: '2021-03-01',
+    });
+    collectionRepo.seed(
+      makeCollection({
+        id: 'A',
+        status: 'confirmed',
+        grade: 'super',
+        weightKg: '100.00',
+      }),
     );
-    settlementRepo.seed(makeSettlement({ id: 'S2', status: 'pending', superKg: '9999.00' }));
-    chargeRepo.seed(makeCharge({ id: 1, totalCharge: '4750.00', settlementId: null }));
-    chargeRepo.seed(makeCharge({ id: 2, totalCharge: '9500.00', settlementId: 'SET-2026-06-001' }));
+    collectionRepo.seed(
+      makeCollection({
+        id: 'B',
+        status: 'pending_agent_confirmation',
+        weightKg: '999.00',
+      }),
+    );
+    settlementRepo.seed(
+      makeSettlement({
+        id: 'S1',
+        status: 'processed',
+        superKg: '100.00',
+        superRate: '185.00',
+        normalKg: '0.00',
+      }),
+    );
+    settlementRepo.seed(
+      makeSettlement({ id: 'S2', status: 'pending', superKg: '9999.00' }),
+    );
+    chargeRepo.seed(
+      makeCharge({ id: 1, totalCharge: '4750.00', settlementId: null }),
+    );
+    chargeRepo.seed(
+      makeCharge({
+        id: 2,
+        totalCharge: '9500.00',
+        settlementId: 'SET-2026-06-001',
+      }),
+    );
 
     const [row] = await service.directory();
     expect(row.lifetimeDeliveredKg).toBe(100);
@@ -614,7 +863,12 @@ describe('EstateLifetimeService — directory() (EST-01 amended)', () => {
 
   it('a brand-new owner with no history returns 0s, never null/NaN, and hasOutstanding false', async () => {
     const { service, estateRepo, ownerRepo } = build();
-    estateRepo.seed(makeEstate({ id: 2, registeredOn: new Date().toISOString().slice(0, 10) }));
+    estateRepo.seed(
+      makeEstate({
+        id: 2,
+        registeredOn: new Date().toISOString().slice(0, 10),
+      }),
+    );
     ownerRepo.seed(makeOwner({ id: 2 }));
 
     const [row] = await service.directory();
@@ -626,15 +880,41 @@ describe('EstateLifetimeService — directory() (EST-01 amended)', () => {
     expect(row.tenureMonths).toBe(0);
   });
 
-  it('does not bleed one estate\'s figures into another\'s', async () => {
-    const { service, estateRepo, ownerRepo, collectionRepo, chargeRepo } = build();
-    estateRepo.seed(makeEstate({ id: 1, ownerId: 1, name: 'Green Valley Estate' }));
-    estateRepo.seed(makeEstate({ id: 2, ownerId: 2, name: 'Silver Peak Estate' }));
+  it("does not bleed one estate's figures into another's", async () => {
+    const { service, estateRepo, ownerRepo, collectionRepo, chargeRepo } =
+      build();
+    estateRepo.seed(
+      makeEstate({ id: 1, ownerId: 1, name: 'Green Valley Estate' }),
+    );
+    estateRepo.seed(
+      makeEstate({ id: 2, ownerId: 2, name: 'Silver Peak Estate' }),
+    );
     ownerRepo.seed(makeOwner({ id: 1, name: 'K. Perera' }));
     ownerRepo.seed(makeOwner({ id: 2, name: 'M. Silva' }));
-    collectionRepo.seed(makeCollection({ id: 'A', estateId: 1, status: 'confirmed', weightKg: '100.00' }));
-    collectionRepo.seed(makeCollection({ id: 'B', estateId: 2, status: 'confirmed', weightKg: '250.00' }));
-    chargeRepo.seed(makeCharge({ id: 1, estateId: 1, totalCharge: '1000.00', settlementId: null }));
+    collectionRepo.seed(
+      makeCollection({
+        id: 'A',
+        estateId: 1,
+        status: 'confirmed',
+        weightKg: '100.00',
+      }),
+    );
+    collectionRepo.seed(
+      makeCollection({
+        id: 'B',
+        estateId: 2,
+        status: 'confirmed',
+        weightKg: '250.00',
+      }),
+    );
+    chargeRepo.seed(
+      makeCharge({
+        id: 1,
+        estateId: 1,
+        totalCharge: '1000.00',
+        settlementId: null,
+      }),
+    );
 
     const rows = await service.directory();
     const gv = rows.find((r) => r.estateName === 'Green Valley Estate')!;

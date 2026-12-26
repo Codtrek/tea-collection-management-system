@@ -17,6 +17,14 @@ interface RequestTracker {
   accountHash: string | null;
 }
 
+/** The parts of an Express request the tracker reads. */
+interface TrackedRequest {
+  ip?: string;
+  socket?: { remoteAddress?: string };
+  headers?: { authorization?: unknown };
+  body?: { email?: unknown; phone?: unknown; nic?: unknown };
+}
+
 @Injectable()
 export class IdentityThrottlerGuard extends ThrottlerGuard {
   constructor(
@@ -30,10 +38,9 @@ export class IdentityThrottlerGuard extends ThrottlerGuard {
     super(options, storageService, reflector);
   }
 
-  protected async getTracker(
-    req: Record<string, any>,
-  ): Promise<string> {
-    const ip = req.ip ?? req.socket?.remoteAddress ??'unknown';
+  protected async getTracker(raw: Record<string, any>): Promise<string> {
+    const req = raw as TrackedRequest;
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
 
     let userId: string | null = null;
 
@@ -61,16 +68,9 @@ export class IdentityThrottlerGuard extends ThrottlerGuard {
 
     const body = req.body ?? {};
 
-  
-
     // Supports the current mobile login/register DTO field names.
-    const accountValue = [
-      body.email,
-      body.phone,
-      body.nic,
-    ].find(
-      (value) =>
-        typeof value === 'string' && value.trim().length > 0,
+    const accountValue = [body.email, body.phone, body.nic].find(
+      (value) => typeof value === 'string' && value.trim().length > 0,
     );
 
     const accountHash =
@@ -94,9 +94,7 @@ export class IdentityThrottlerGuard extends ThrottlerGuard {
     trackerString: string,
     throttlerName: string,
   ): string {
-    const tracker = JSON.parse(
-      trackerString,
-    ) as RequestTracker;
+    const tracker = JSON.parse(trackerString) as RequestTracker;
 
     // Strict account/user bucket; shared across endpoints.
     if (throttlerName === 'short') {

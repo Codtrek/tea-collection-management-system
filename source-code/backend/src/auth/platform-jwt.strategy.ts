@@ -42,7 +42,9 @@ export class PlatformJwtStrategy extends PassportStrategy(
     payload: PlatformJwtPayload,
   ): Promise<PlatformPrincipal> {
     if (payload.role !== 'SUPER_ADMIN') {
-      throw new UnauthorizedException('This token cannot access platform auth.');
+      throw new UnauthorizedException(
+        'This token cannot access platform auth.',
+      );
     }
 
     const userId = Number(payload.sub);

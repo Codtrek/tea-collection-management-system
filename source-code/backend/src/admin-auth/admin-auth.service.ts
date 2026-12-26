@@ -10,7 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { EntityManager, In, Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { User } from '../users/user.entity';
 import { AdminPasswordHistoryEntity } from './admin-password-history.entity';
 import {
@@ -180,7 +180,10 @@ export class AdminAuthService {
     }
 
     const now = new Date();
-    if (user.locked_until && new Date(user.locked_until).getTime() > now.getTime()) {
+    if (
+      user.locked_until &&
+      new Date(user.locked_until).getTime() > now.getTime()
+    ) {
       await this.audit.log({
         actorUserId: user.id,
         action: 'LOGIN_FAILED',
@@ -394,7 +397,7 @@ export class AdminAuthService {
         mustChangePassword: false,
         user: this.profile(user),
         passwordExpiresAt: addDays(
-          new Date(user.password_changed_at!),
+          new Date(user.password_changed_at),
           this.passwordMaxAgeDays,
         ).toISOString(),
       },

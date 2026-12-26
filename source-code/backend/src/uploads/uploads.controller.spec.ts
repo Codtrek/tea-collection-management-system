@@ -8,7 +8,6 @@ import { AuthGuard } from '@nestjs/passport';
 import type { Request } from 'express';
 import type { AuthService } from '../auth/auth.service';
 import { PERMISSION_META } from '../auth/permissions';
-import type { CloudinaryService } from '../cloudinary/cloudinary.service';
 import {
   StrictFileTypeValidator,
   allowedUploadMimeTypesForRole,
@@ -46,8 +45,9 @@ describe('UploadsController security', () => {
 
     const permissionMeta = Reflect.getMetadata(
       PERMISSION_META,
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- read as a metadata key, never called
       UploadsController.prototype.uploadDocument,
-    );
+    ) as unknown;
     expect(permissionMeta).toBeUndefined();
   });
 
@@ -60,7 +60,7 @@ describe('UploadsController security', () => {
     });
     const controller = new UploadsController({
       uploadFile,
-    } as unknown as CloudinaryService);
+    });
     return { controller, uploadFile };
   };
 
@@ -89,20 +89,26 @@ describe('UploadsController security', () => {
     ['Administrator', 'image/webp', webpBuf],
     ['Officer', 'application/pdf', pdfBuf],
     ['Manager', 'image/png', pngBuf],
-  ])('rejects %s uploading %s with ForbiddenException', async (role, mime, buf) => {
-    const { controller, uploadFile } = makeController();
-    const req = { user: { sub: '1', role } } as Request & {
-      user: UploadPrincipal;
-    };
-    await expect(
-      controller.uploadDocument(req, fileWith(mime, buf)),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(uploadFile).not.toHaveBeenCalled();
-  });
+  ])(
+    'rejects %s uploading %s with ForbiddenException',
+    async (role, mime, buf) => {
+      const { controller, uploadFile } = makeController();
+      const req = { user: { sub: '1', role } } as Request & {
+        user: UploadPrincipal;
+      };
+      await expect(
+        controller.uploadDocument(req, fileWith(mime, buf)),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(uploadFile).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('UploadAuthGuard', () => {
-  const makeContext = (headers: Record<string, string>, user?: UploadPrincipal) => {
+  const makeContext = (
+    headers: Record<string, string>,
+    user?: UploadPrincipal,
+  ) => {
     const req = { headers, user } as unknown as Request & {
       user?: UploadPrincipal;
     };

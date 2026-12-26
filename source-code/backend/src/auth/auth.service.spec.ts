@@ -242,12 +242,10 @@ describe('AuthService — shared mobile login for estate roles', () => {
         findByPhone: jest.fn().mockResolvedValue(user),
         markLogin: jest.fn().mockResolvedValue(undefined),
         setLoginFailures: jest.fn().mockResolvedValue(undefined),
-        getEstateOwnerProfile: jest
-          .fn()
-          .mockResolvedValue({
-            name: 'Mobile User',
-            estate: 'Green Valley Estate',
-          }),
+        getEstateOwnerProfile: jest.fn().mockResolvedValue({
+          name: 'Mobile User',
+          estate: 'Green Valley Estate',
+        }),
         getEstateManagerProfile: jest.fn().mockResolvedValue({
           name: 'Mobile User',
           estate: 'Green Valley Estate',
@@ -420,9 +418,9 @@ describe('AuthService — Estate Owner sessions honor token versions', () => {
     });
 
     user.token_version = 5;
-    await expect(
-      svc.requireEstateSession('previous-token'),
-    ).rejects.toThrow(UnauthorizedException);
+    await expect(svc.requireEstateSession('previous-token')).rejects.toThrow(
+      UnauthorizedException,
+    );
   });
 });
 

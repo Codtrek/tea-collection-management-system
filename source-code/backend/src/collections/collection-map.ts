@@ -243,7 +243,8 @@ export function gradingState(
 ): GradingState | null {
   if (record.status !== 'confirmed') return null;
   if (record.settlementId) return 'settled';
-  if (record.lockedAt && now.getTime() < record.lockedAt.getTime()) return 'open';
+  if (record.lockedAt && now.getTime() < record.lockedAt.getTime())
+    return 'open';
   return 'locked';
 }
 
@@ -251,7 +252,10 @@ export function gradingState(
  * Only deliveries past the correction window may feed a settlement or any payment figure.
  * An OPEN delivery can still change, so paying (or even counting) it would be premature.
  */
-export function isPayable(record: GradedRecord, now: Date = new Date()): boolean {
+export function isPayable(
+  record: GradedRecord,
+  now: Date = new Date(),
+): boolean {
   const state = gradingState(record, now);
   return state === 'locked' || state === 'settled';
 }

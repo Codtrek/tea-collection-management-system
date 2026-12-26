@@ -53,9 +53,7 @@ const ROLE_UPLOAD_MIME_ALLOWLIST: Readonly<Record<string, readonly string[]>> =
     Administrator: PDF_UPLOAD_MIME_TYPES,
   });
 
-export function allowedUploadMimeTypesForRole(
-  role: string,
-): readonly string[] {
+export function allowedUploadMimeTypesForRole(role: string): readonly string[] {
   return ROLE_UPLOAD_MIME_ALLOWLIST[role] ?? [];
 }
 

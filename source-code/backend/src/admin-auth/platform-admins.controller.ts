@@ -41,10 +41,7 @@ export class PlatformAdminsController {
   }
 
   @Post()
-  create(
-    @Body() dto: CreatePlatformAdminDto,
-    @Req() request: AdminRequest,
-  ) {
+  create(@Body() dto: CreatePlatformAdminDto, @Req() request: AdminRequest) {
     return this.admins.create(dto, request.user, auditContext(request));
   }
 
@@ -62,11 +59,6 @@ export class PlatformAdminsController {
     @Body() dto: SetPlatformAdminStatusDto,
     @Req() request: AdminRequest,
   ) {
-    return this.admins.setStatus(
-      id,
-      dto,
-      request.user,
-      auditContext(request),
-    );
+    return this.admins.setStatus(id, dto, request.user, auditContext(request));
   }
 }

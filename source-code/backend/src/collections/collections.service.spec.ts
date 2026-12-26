@@ -52,7 +52,10 @@ function makeRecord(
   };
 }
 
-function line(grade: 'super' | 'normal', weightKg: string): DeliveryGradeLineEntity {
+function line(
+  grade: 'super' | 'normal',
+  weightKg: string,
+): DeliveryGradeLineEntity {
   return { grade, weightKg } as DeliveryGradeLineEntity;
 }
 
@@ -168,7 +171,10 @@ describe('CollectionsService', () => {
 
     it('edits the ESTATE weight only — grade lines are untouched', async () => {
       repo.seed(
-        makeRecord({ status: 'collected', gradeLines: [line('super', '150.00')] }),
+        makeRecord({
+          status: 'collected',
+          gradeLines: [line('super', '150.00')],
+        }),
       );
       const result = await service.update(
         'GV-2026-0001',
@@ -315,7 +321,9 @@ describe('CollectionsService', () => {
       expect(gradedTotalKg(rec)).toBe(44.5);
       expect(weightSummary(rec).weightKg).toBe(44.5);
       expect(weightSummary(rec).estateWeightKg).toBe(999);
-      expect(weightSummary(makeRecord({ weightKg: '80.00' })).weightKg).toBe(80);
+      expect(weightSummary(makeRecord({ weightKg: '80.00' })).weightKg).toBe(
+        80,
+      );
     });
   });
 
@@ -325,7 +333,14 @@ describe('CollectionsService', () => {
       const past = new Date(Date.now() - 10 * 60_000);
       repo.seed(makeRecord({ id: 'O', status: 'confirmed', lockedAt: future }));
       repo.seed(makeRecord({ id: 'L', status: 'confirmed', lockedAt: past }));
-      repo.seed(makeRecord({ id: 'S', status: 'confirmed', lockedAt: past, settlementId: 'SET-1' }));
+      repo.seed(
+        makeRecord({
+          id: 'S',
+          status: 'confirmed',
+          lockedAt: past,
+          settlementId: 'SET-1',
+        }),
+      );
       repo.seed(makeRecord({ id: 'G', status: 'confirmed', lockedAt: null }));
       const all = await service.findAll();
       const state = (id: string) => all.find((r) => r.id === id)?.gradingState;

@@ -29,7 +29,9 @@ export class AdminPasswordRotationService {
     this.maxAgeDays = configuredMaxAgeDays(config);
   }
 
-  async run(now: Date = new Date()): Promise<{ expired: number; warned: number }> {
+  async run(
+    now: Date = new Date(),
+  ): Promise<{ expired: number; warned: number }> {
     const expired = await this.expireOverdue(now);
     const warned = await this.recordAdvanceWarnings(now);
     return { expired, warned };

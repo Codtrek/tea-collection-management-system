@@ -4,7 +4,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditLogEntity } from '../audit/audit-log.entity';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
-import { gradeKg, toAppStatus, weightSummary, type PublicCollection } from '../collections/collection-map';
+import {
+  gradeKg,
+  toAppStatus,
+  weightSummary,
+  type PublicCollection,
+} from '../collections/collection-map';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
 import {
   estateAdvanceOutstanding,
@@ -13,7 +18,11 @@ import {
 import { EstateAdvanceRecoveryEntity } from './estate-advance-recovery.entity';
 import { fertilizerOutstanding } from '../fertilizer/fertilizer-balance';
 import { FertilizerChargeEntity } from '../fertilizer/fertilizer-charge.entity';
-import { formatBatchId, formatChargeId, formatRequestId } from '../fertilizer/fertilizer-map';
+import {
+  formatBatchId,
+  formatChargeId,
+  formatRequestId,
+} from '../fertilizer/fertilizer-map';
 import { FertilizerPaymentEntity } from '../fertilizer/fertilizer-payment.entity';
 import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
 import { StockMovementEntity } from '../fertilizer/stock-movement.entity';
@@ -47,7 +56,9 @@ import { SettlementEntity } from './settlement.entity';
 function toPublicCollection(entity: CollectionRecordEntity): PublicCollection {
   return {
     id: entity.id,
-    estateId: entity.estateRef ?? (entity.estateId !== null ? String(entity.estateId) : ''),
+    estateId:
+      entity.estateRef ??
+      (entity.estateId !== null ? String(entity.estateId) : ''),
     estateName: entity.estateName,
     route: entity.routeName,
     ...weightSummary(entity),
@@ -59,7 +70,9 @@ function toPublicCollection(entity: CollectionRecordEntity): PublicCollection {
     mismatch: entity.mismatch ?? undefined,
     provisional: entity.provisional ?? undefined,
     lastUpdatedBy: entity.lastUpdatedBy ?? undefined,
-    lastUpdatedOn: entity.lastUpdatedOn ? entity.lastUpdatedOn.toISOString() : undefined,
+    lastUpdatedOn: entity.lastUpdatedOn
+      ? entity.lastUpdatedOn.toISOString()
+      : undefined,
   };
 }
 
@@ -78,12 +91,16 @@ function toPublicSettlement(entity: SettlementEntity): PublicSettlement {
     fertilizerDeduction: Number(entity.fertilizerDeduction),
     advanceDeduction: Number(entity.advanceDeduction),
     adjustment: Number(entity.adjustmentAmount ?? 0),
-    ...(entity.grossAmount != null ? { grossAmount: Number(entity.grossAmount) } : {}),
+    ...(entity.grossAmount != null
+      ? { grossAmount: Number(entity.grossAmount) }
+      : {}),
     status: toAppSettlementStatus(entity.status),
     selfDelivery: entity.selfDelivery,
     missingBank: entity.missingBank || undefined,
     processedBy: entity.processedBy ?? undefined,
-    processedOn: entity.processedOn ? entity.processedOn.toISOString() : undefined,
+    processedOn: entity.processedOn
+      ? entity.processedOn.toISOString()
+      : undefined,
   };
 }
 
@@ -127,8 +144,18 @@ function monthsBetween(from: Date, to: Date): number {
 }
 
 const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
 ];
 
 @Injectable()
@@ -191,15 +218,14 @@ export class EstateLifetimeService {
         this.paymentRepo.find({ where: { estateId: estate.id } }),
       ]);
 
-    const deliveredKg = confirmed.reduce((s, c) => s + weightSummary(c).weightKg, 0);
+    const deliveredKg = confirmed.reduce(
+      (s, c) => s + weightSummary(c).weightKg,
+      0,
+    );
     const superKg = confirmed.reduce((s, c) => s + gradeKg(c, 'super'), 0);
     const normalKg = deliveredKg - superKg;
 
-    const earnedRs = processed.reduce(
-      (s, r) =>
-        s + settlementGross(r),
-      0,
-    );
+    const earnedRs = processed.reduce((s, r) => s + settlementGross(r), 0);
 
     const fertilizerRs = charges.reduce((s, c) => s + Number(c.totalCharge), 0);
     const advancesRs = advances.reduce((s, a) => s + Number(a.amount), 0);
@@ -248,8 +274,10 @@ export class EstateLifetimeService {
         earnedRs: Math.round(earnedRs),
         fertilizerRs: Math.round(fertilizerRs),
         fertilizerOrders: requests.length,
-        gradeSuperPct: deliveredKg > 0 ? round1((superKg / deliveredKg) * 100) : 0,
-        gradeNormalPct: deliveredKg > 0 ? round1((normalKg / deliveredKg) * 100) : 0,
+        gradeSuperPct:
+          deliveredKg > 0 ? round1((superKg / deliveredKg) * 100) : 0,
+        gradeNormalPct:
+          deliveredKg > 0 ? round1((normalKg / deliveredKg) * 100) : 0,
         advancesRs: Math.round(advancesRs),
       },
       outstanding: {
@@ -257,7 +285,8 @@ export class EstateLifetimeService {
         undeductedDispatchCount: outstandingCharges.length,
         advancesRs: Math.round(advanceOwed),
         openAdvanceCount: openAdvances.length,
-        lastSettlementRs: lastSettlementRs !== null ? Math.round(lastSettlementRs) : null,
+        lastSettlementRs:
+          lastSettlementRs !== null ? Math.round(lastSettlementRs) : null,
         lastSettlementDate: lastSettlement?.processedOn
           ? lastSettlement.processedOn.toISOString()
           : null,
@@ -285,25 +314,39 @@ export class EstateLifetimeService {
 
   async timeline(
     formattedId: string,
-    filters: { type?: string; from?: string; to?: string; page?: number; limit?: number },
+    filters: {
+      type?: string;
+      from?: string;
+      to?: string;
+      page?: number;
+      limit?: number;
+    },
   ): Promise<TimelinePage> {
     const estate = await this.findEstate(formattedId);
     const page = Math.max(0, filters.page ?? 0);
     const limit = Math.min(100, Math.max(1, filters.limit ?? 25));
 
-    const [collections, settlements, advances, chargesWithMovement, movements, requests, batches, auditEntries] =
-      await Promise.all([
-        this.collectionRepo.find({ where: { estateId: estate.id } }),
-        this.settlementRepo.find({ where: { estateId: estate.id } }),
-        this.advanceRepo.find({ where: { estateId: estate.id } }),
-        this.chargeRepo.find({ where: { estateId: estate.id } }),
-        // Same estate scope a charge's stock_movement carries — resolves a
-        // Fertilizer entry's recordHref without querying per charge.
-        this.movementRepo.find({ where: { estateId: estate.id } }),
-        this.requestRepo.find({ where: { estateId: estate.id } }),
-        this.batchRepo.find(),
-        this.auditRepo.find({ where: { module: 'Estate Owner' } }),
-      ]);
+    const [
+      collections,
+      settlements,
+      advances,
+      chargesWithMovement,
+      movements,
+      requests,
+      batches,
+      auditEntries,
+    ] = await Promise.all([
+      this.collectionRepo.find({ where: { estateId: estate.id } }),
+      this.settlementRepo.find({ where: { estateId: estate.id } }),
+      this.advanceRepo.find({ where: { estateId: estate.id } }),
+      this.chargeRepo.find({ where: { estateId: estate.id } }),
+      // Same estate scope a charge's stock_movement carries — resolves a
+      // Fertilizer entry's recordHref without querying per charge.
+      this.movementRepo.find({ where: { estateId: estate.id } }),
+      this.requestRepo.find({ where: { estateId: estate.id } }),
+      this.batchRepo.find(),
+      this.auditRepo.find({ where: { module: 'Estate Owner' } }),
+    ]);
     const movementById = new Map(movements.map((m) => [m.id, m]));
     const requestById = new Map(requests.map((r) => [r.id, r]));
     const batchById = new Map(batches.map((b) => [b.id, b]));
@@ -316,7 +359,13 @@ export class EstateLifetimeService {
         id: `col-${c.id}`,
         type: 'Delivery',
         date: new Date(c.collectionDate).toISOString(),
-        description: `Delivery ${c.id} — ${weightSummary(c).weightKg} kg${weightSummary(c).graded ? ` ${weightSummary(c).gradeLines.map((l) => l.grade).join(' + ')}` : ' (Ungraded)'}`,
+        description: `Delivery ${c.id} — ${weightSummary(c).weightKg} kg${
+          weightSummary(c).graded
+            ? ` ${weightSummary(c)
+                .gradeLines.map((l) => l.grade)
+                .join(' + ')}`
+            : ' (Ungraded)'
+        }`,
         recordHref: `/collections/${c.id}`,
       });
     }
@@ -327,7 +376,9 @@ export class EstateLifetimeService {
       entries.push({
         id: `set-${s.id}`,
         type: 'Settlement',
-        date: s.processedOn ? s.processedOn.toISOString() : s.createdAt.toISOString(),
+        date: s.processedOn
+          ? s.processedOn.toISOString()
+          : s.createdAt.toISOString(),
         description: `Settlement processed — Rs. ${Math.round(net).toLocaleString()} net`,
         value: Math.round(net),
         recordHref: '/estates/settlements',
@@ -357,9 +408,13 @@ export class EstateLifetimeService {
       // A route-stop delivery (Fertilizer-Delivery-Addendum) has no stock movement of its
       // own — its item comes from the request.
       const movement =
-        c.stockMovementId !== null ? movementById.get(c.stockMovementId) : undefined;
+        c.stockMovementId !== null
+          ? movementById.get(c.stockMovementId)
+          : undefined;
       const batch = movement ? batchById.get(movement.batchId) : undefined;
-      const viaRequest = c.fertilizerRequestId ? requestById.get(c.fertilizerRequestId) : undefined;
+      const viaRequest = c.fertilizerRequestId
+        ? requestById.get(c.fertilizerRequestId)
+        : undefined;
       const itemLabel = batch
         ? `${batch.item} dispatched`
         : viaRequest
@@ -393,7 +448,9 @@ export class EstateLifetimeService {
     entries.sort((a, b) => b.date.localeCompare(a.date));
 
     const filtered = entries.filter(
-      (e) => (!filters.type || e.type === filters.type) && inRange(e.date, filters.from, filters.to),
+      (e) =>
+        (!filters.type || e.type === filters.type) &&
+        inRange(e.date, filters.from, filters.to),
     );
 
     const registrationEntry: TimelineEntry = {
@@ -413,7 +470,11 @@ export class EstateLifetimeService {
     const start = page * limit;
     const pageRows = filtered.slice(start, start + limit);
     const remainingAfterPage = filtered.length - (start + pageRows.length);
-    if (includeRegistration && remainingAfterPage <= 0 && pageRows.length < limit) {
+    if (
+      includeRegistration &&
+      remainingAfterPage <= 0 &&
+      pageRows.length < limit
+    ) {
       pageRows.push(registrationEntry);
     }
 
@@ -445,13 +506,19 @@ export class EstateLifetimeService {
     const revenueByPeriod = new Map<string, number>();
     for (const s of processed) {
       const gross = settlementGross(s);
-      revenueByPeriod.set(s.period, (revenueByPeriod.get(s.period) ?? 0) + gross);
+      revenueByPeriod.set(
+        s.period,
+        (revenueByPeriod.get(s.period) ?? 0) + gross,
+      );
     }
     // in date order, labelled with the year (the labels used to be sorted as text)
     const revenueTrend = revenueTrendOf(revenueByPeriod);
 
     const superKg = confirmed.reduce((s, c) => s + gradeKg(c, 'super'), 0);
-    const totalKg = confirmed.reduce((s, c) => s + weightSummary(c).weightKg, 0);
+    const totalKg = confirmed.reduce(
+      (s, c) => s + weightSummary(c).weightKg,
+      0,
+    );
     const superPct = totalKg > 0 ? Math.round((superKg / totalKg) * 100) : 0;
 
     const { deliveredVsAvgPct } = await this.compareToFactoryAverage(estate.id);
@@ -479,7 +546,17 @@ export class EstateLifetimeService {
   // aggregation and shouldn't slow those down.
 
   async directory(): Promise<EstateDirectoryRow[]> {
-    const [estates, owners, confirmed, processed, charges, documents, payments, advances, recoveries] = await Promise.all([
+    const [
+      estates,
+      owners,
+      confirmed,
+      processed,
+      charges,
+      documents,
+      payments,
+      advances,
+      recoveries,
+    ] = await Promise.all([
       this.estateRepo.find(),
       this.ownerRepo.find(),
       this.collectionRepo.find({ where: { status: 'confirmed' } }),
@@ -495,7 +572,7 @@ export class EstateLifetimeService {
     const now = new Date();
     const cutoff = new Date();
     cutoff.setMonth(cutoff.getMonth() - 5); // this month + 5 back = 6 months
-    const trendMonths = [...Array(6)].map((_, i) => {
+    const trendMonths = Array.from({ length: 6 }, (_, i) => {
       const d = new Date(cutoff);
       d.setMonth(d.getMonth() + i);
       return d.toISOString().slice(0, 7); // 'YYYY-MM'
@@ -507,8 +584,14 @@ export class EstateLifetimeService {
       const ownSettlements = processed.filter((s) => s.estateId === estate.id);
       const ownCharges = charges.filter((c) => c.estateId === estate.id);
 
-      const deliveredKg = ownDeliveries.reduce((s, c) => s + weightSummary(c).weightKg, 0);
-      const superKg = ownDeliveries.reduce((s, c) => s + gradeKg(c, 'super'), 0);
+      const deliveredKg = ownDeliveries.reduce(
+        (s, c) => s + weightSummary(c).weightKg,
+        0,
+      );
+      const superKg = ownDeliveries.reduce(
+        (s, c) => s + gradeKg(c, 'super'),
+        0,
+      );
 
       const earnedRs = ownSettlements.reduce(
         (s, r) => s + settlementGross(r),
@@ -521,20 +604,35 @@ export class EstateLifetimeService {
       ).outstandingRs;
       const advanceRs = advanceOwed.get(estate.id) ?? 0;
 
-      const lastDelivery = [...ownDeliveries].sort((a, b) => b.collectionDate.localeCompare(a.collectionDate))[0];
+      const lastDelivery = [...ownDeliveries].sort((a, b) =>
+        b.collectionDate.localeCompare(a.collectionDate),
+      )[0];
 
       const lastSettlement = [...ownSettlements].sort((a, b) =>
-        (b.processedOn?.toISOString() ?? '').localeCompare(a.processedOn?.toISOString() ?? ''),
+        (b.processedOn?.toISOString() ?? '').localeCompare(
+          a.processedOn?.toISOString() ?? '',
+        ),
       )[0];
       const lastPaymentRs = lastSettlement
         ? Math.round(settlementNet(lastSettlement))
         : null;
 
       const qualityTrend = trendMonths.map((month) => {
-        const monthDeliveries = ownDeliveries.filter((c) => c.collectionDate.slice(0, 7) === month);
-        const monthKg = monthDeliveries.reduce((s, c) => s + weightSummary(c).weightKg, 0);
-        const monthSuperKg = monthDeliveries.reduce((s, c) => s + gradeKg(c, 'super'), 0);
-        return { month, superPct: monthKg > 0 ? round1((monthSuperKg / monthKg) * 100) : 0 };
+        const monthDeliveries = ownDeliveries.filter(
+          (c) => c.collectionDate.slice(0, 7) === month,
+        );
+        const monthKg = monthDeliveries.reduce(
+          (s, c) => s + weightSummary(c).weightKg,
+          0,
+        );
+        const monthSuperKg = monthDeliveries.reduce(
+          (s, c) => s + gradeKg(c, 'super'),
+          0,
+        );
+        return {
+          month,
+          superPct: monthKg > 0 ? round1((monthSuperKg / monthKg) * 100) : 0,
+        };
       });
 
       return {
@@ -548,7 +646,9 @@ export class EstateLifetimeService {
         ytdDeliveriesKg: Number(estate.ytdDeliveriesKg),
         lastDeliveryDate: lastDelivery?.collectionDate ?? null,
         lastPaymentRs,
-        lastPaymentDate: lastSettlement?.processedOn ? lastSettlement.processedOn.toISOString() : null,
+        lastPaymentDate: lastSettlement?.processedOn
+          ? lastSettlement.processedOn.toISOString()
+          : null,
         outstandingRs: Math.round(fertilizerRs) + Math.round(advanceRs),
         fertilizerOutstandingRs: Math.round(fertilizerRs),
         advanceOutstandingRs: Math.round(advanceRs),
@@ -573,7 +673,9 @@ export class EstateLifetimeService {
     q: DateRangeQuery,
   ): Promise<PaginatedResult<PublicCollection>> {
     const estate = await this.findEstate(formattedId);
-    const all = await this.collectionRepo.find({ where: { estateId: estate.id } });
+    const all = await this.collectionRepo.find({
+      where: { estateId: estate.id },
+    });
     const paged = this.paginate(all, q, (r) => r.collectionDate);
     return { ...paged, rows: paged.rows.map((r) => toPublicCollection(r)) };
   }
@@ -583,9 +685,13 @@ export class EstateLifetimeService {
     q: DateRangeQuery,
   ): Promise<PaginatedResult<PublicSettlement>> {
     const estate = await this.findEstate(formattedId);
-    const all = await this.settlementRepo.find({ where: { estateId: estate.id } });
+    const all = await this.settlementRepo.find({
+      where: { estateId: estate.id },
+    });
     const paged = this.paginate(all, q, (r) =>
-      r.processedOn ? r.processedOn.toISOString().slice(0, 10) : r.createdAt.toISOString().slice(0, 10),
+      r.processedOn
+        ? r.processedOn.toISOString().slice(0, 10)
+        : r.createdAt.toISOString().slice(0, 10),
     );
     return { ...paged, rows: paged.rows.map((r) => toPublicSettlement(r)) };
   }
@@ -620,14 +726,20 @@ export class EstateLifetimeService {
     const requestById = new Map(requests.map((r) => [r.id, r]));
     const batchById = new Map(batches.map((b) => [b.id, b]));
 
-    const paged = this.paginate(charges, q, (c) => c.calculatedAt.toISOString().slice(0, 10));
+    const paged = this.paginate(charges, q, (c) =>
+      c.calculatedAt.toISOString().slice(0, 10),
+    );
     return {
       ...paged,
       rows: paged.rows.map((c) => {
         const movement =
-          c.stockMovementId !== null ? movementById.get(c.stockMovementId) : undefined;
+          c.stockMovementId !== null
+            ? movementById.get(c.stockMovementId)
+            : undefined;
         const batch = movement ? batchById.get(movement.batchId) : undefined;
-        const linkedRequest = c.fertilizerRequestId ? requestById.get(c.fertilizerRequestId) : undefined;
+        const linkedRequest = c.fertilizerRequestId
+          ? requestById.get(c.fertilizerRequestId)
+          : undefined;
         return {
           id: formatChargeId(c.id),
           date: c.calculatedAt.toISOString(),
@@ -636,7 +748,9 @@ export class EstateLifetimeService {
           ratePerKg: Number(c.ratePerKg),
           totalCharge: Number(c.totalCharge),
           settlementId: c.settlementId,
-          requestId: linkedRequest ? formatRequestId(linkedRequest.id, linkedRequest.createdAt) : null,
+          requestId: linkedRequest
+            ? formatRequestId(linkedRequest.id, linkedRequest.createdAt)
+            : null,
           batchId: batch ? formatBatchId(batch.id) : null,
           lotNumber: batch?.lotNumber ?? null,
         };
@@ -657,7 +771,8 @@ export class EstateLifetimeService {
     // Default window: last 90 days, unless an explicit range is given.
     const defaultFrom = new Date();
     defaultFrom.setDate(defaultFrom.getDate() - 90);
-    const from = q.from ?? (q.to ? undefined : defaultFrom.toISOString().slice(0, 10));
+    const from =
+      q.from ?? (q.to ? undefined : defaultFrom.toISOString().slice(0, 10));
 
     const filtered = rows
       .filter((r) => inRange(dateOf(r), from, q.to))
@@ -680,13 +795,18 @@ export class EstateLifetimeService {
    * doing lately vs the factory" is more useful than dragging in 2019 data
    * for every comparison.
    */
-  private async factoryAverages(): Promise<{ avgMonthlyKg: number; avgSuperPct: number }> {
+  private async factoryAverages(): Promise<{
+    avgMonthlyKg: number;
+    avgSuperPct: number;
+  }> {
     const estates = await this.estateRepo.find();
     const cutoff = new Date();
     cutoff.setMonth(cutoff.getMonth() - 6);
     const cutoffStr = cutoff.toISOString().slice(0, 10);
 
-    const all = await this.collectionRepo.find({ where: { status: 'confirmed' } });
+    const all = await this.collectionRepo.find({
+      where: { status: 'confirmed' },
+    });
     const recent = all.filter((c) => c.collectionDate >= cutoffStr);
     const totalKg = recent.reduce((s, c) => s + weightSummary(c).weightKg, 0);
     const superKg = recent.reduce((s, c) => s + gradeKg(c, 'super'), 0);
@@ -698,9 +818,10 @@ export class EstateLifetimeService {
     };
   }
 
-  private async compareToFactoryAverage(
-    estateId: number,
-  ): Promise<{ deliveredVsAvgPct: number | null; qualityVsAvgPct: number | null }> {
+  private async compareToFactoryAverage(estateId: number): Promise<{
+    deliveredVsAvgPct: number | null;
+    qualityVsAvgPct: number | null;
+  }> {
     const cutoff = new Date();
     cutoff.setMonth(cutoff.getMonth() - 6);
     const cutoffStr = cutoff.toISOString().slice(0, 10);
@@ -709,7 +830,10 @@ export class EstateLifetimeService {
       where: { estateId, status: 'confirmed' },
     });
     const recentOwn = own.filter((c) => c.collectionDate >= cutoffStr);
-    const ownRecentKg = recentOwn.reduce((s, c) => s + weightSummary(c).weightKg, 0);
+    const ownRecentKg = recentOwn.reduce(
+      (s, c) => s + weightSummary(c).weightKg,
+      0,
+    );
     const ownMonthlyKg = round1(ownRecentKg / 6);
     const ownSuperKg = recentOwn.reduce((s, c) => s + gradeKg(c, 'super'), 0);
     const ownSuperPct = recentOwn.length
@@ -720,11 +844,18 @@ export class EstateLifetimeService {
 
     const deliveredVsAvgPct =
       factoryAvg.avgMonthlyKg > 0
-        ? round1(((ownMonthlyKg - factoryAvg.avgMonthlyKg) / factoryAvg.avgMonthlyKg) * 100)
+        ? round1(
+            ((ownMonthlyKg - factoryAvg.avgMonthlyKg) /
+              factoryAvg.avgMonthlyKg) *
+              100,
+          )
         : null;
     const qualityVsAvgPct =
       ownSuperPct !== null && factoryAvg.avgSuperPct > 0
-        ? round1(((ownSuperPct - factoryAvg.avgSuperPct) / factoryAvg.avgSuperPct) * 100)
+        ? round1(
+            ((ownSuperPct - factoryAvg.avgSuperPct) / factoryAvg.avgSuperPct) *
+              100,
+          )
         : null;
 
     return { deliveredVsAvgPct, qualityVsAvgPct };

@@ -47,7 +47,10 @@ export class UploadsController {
       );
     }
 
-    const result = await this.cloudinaryService.uploadFile(file, 'harboost/docs');
+    const result = await this.cloudinaryService.uploadFile(
+      file,
+      'harboost/docs',
+    );
 
     return {
       url: result.secure_url,
