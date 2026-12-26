@@ -1,0 +1,73 @@
+name: Preview cleanup
+
+# Removes a branch's preview when its PR is merged or closed, or when the branch is deleted, so a
+# finished branch doesn't keep a backend (and its database connections) running. Never dev.
+on:
+  pull_request:
+    types: [closed]
+  delete:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch whose preview to remove (not dev)
+        required: true
+
+# Not the deploy's group: a queued cleanup must never cancel a queued deploy.
+concurrency:
+  group: preview-cleanup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_USER: harboostuser
+
+jobs:
+  remove:
+    # a branch (not a tag) was deleted; a closed PR from this repository (forks get no secrets)
+    if: >-
+      (github.event_name == 'delete' && github.event.ref_type == 'branch') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BRANCH: ${{ github.event.pull_request.head.ref || (github.event_name == 'delete' && github.event.ref) || inputs.branch }}
+    steps:
+      - name: Validate branch name
+        run: |
+          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "Unsupported branch name: $BRANCH"; exit 1; }
+          if [ "$BRANCH" = dev ]; then
+            echo "::notice::dev's preview is never removed here."
+            echo "SKIP=true" >> "$GITHUB_ENV"
+          fi
+
+      # Deploy tooling always comes from dev, as in preview.yml.
+      - name: Check out deploy tooling
+        if: env.SKIP != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          path: tooling
+          sparse-checkout: source-code/deploy/preview
+
+      - name: Set up SSH
+        if: env.SKIP != 'true'
+        env:
+          SSH_KEY: ${{ secrets.PREVIEW_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PREVIEW_KNOWN_HOSTS }}
+          HOST: ${{ secrets.PREVIEW_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host preview\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' "$HOST" "$SSH_USER" > ~/.ssh/config
+
+      - name: Remove the branch's preview
+        if: env.SKIP != 'true'
+        run: |
+          scp tooling/source-code/deploy/preview/*.sh preview:/opt/preview/
+          ssh preview 'chmod +x /opt/preview/*.sh'
+          ssh preview "/opt/preview/preview-gone.sh '$BRANCH'"
