@@ -1,23 +1,23 @@
 name: Branch preview
 
+# dev:   deployed only after "Azure Dev Migrations" succeeds for that commit (workflow_run), so new
+#        code never goes live on a database that doesn't have its migrations yet.
+# other: only when someone starts it by hand (Run workflow, with the branch's name); no push starts
+#        one, because two previews at once make the server slow. It gets the one "other branch"
+#        place beside dev's preview and never removes dev's preview (preview-up.sh). It isn't
+#        updated by later pushes: run it again. Removed when its PR is merged or closed, when the
+#        branch is deleted, or by hand (preview-cleanup.yml).
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: Branch to deploy as a preview
+        description: Branch to preview. dev needs a successful migration run; any other branch runs beside dev and slows the server
         required: true
         default: dev
-  push:
-    branches:
-      - dev
-      - 'feature/**'
-      # To deploy on pushes to ANY branch, replace the list above with:
-      # - '**'
-    paths:
-      - 'source-code/admin/**'
-      - 'source-code/backend/**'
-      - 'source-code/deploy/preview/**'
-      - '.github/workflows/preview.yml'
+  workflow_run:
+    workflows: [Azure Dev Migrations]
+    types: [completed]
+    branches: [dev]
 
 # One deploy at a time: they share the port registry and the single preview slot.
 concurrency:
@@ -26,20 +26,73 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read # the gate reads the migration runs
 
 env:
   SSH_USER: harboostuser
 
 jobs:
+  # Decides what to deploy, or nothing. No secrets here.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+      branch: ${{ steps.decide.outputs.branch }}
+      sha: ${{ steps.decide.outputs.sha }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          dev_head() { gh api "repos/$REPO/commits/dev" --jq .sha; }
+          skip() { echo "::notice::$1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          case "$EVENT" in
+            workflow_run)
+              BRANCH=dev
+              [ "$RUN_CONCLUSION" = success ] \
+                || skip "Azure Dev Migrations ended '$RUN_CONCLUSION': dev's preview keeps the code it has."
+              [ "$RUN_SHA" = "$(dev_head)" ] \
+                || skip "dev has a newer commit; its own migration run deploys it."
+              SHA=$RUN_SHA ;;
+            workflow_dispatch)
+              BRANCH=$INPUT_BRANCH
+              [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::Unsupported branch name: $BRANCH"; exit 1; }
+              if [ "$BRANCH" = dev ]; then
+                SHA=$(dev_head)
+                LAST=$(gh run list -R "$REPO" --workflow azure-dev-migration.yml --branch dev \
+                         --commit "$SHA" --limit 1 --json status,conclusion \
+                         --jq '.[0] | "\(.status)/\(.conclusion)"')
+                [ "$LAST" = completed/success ] || {
+                  echo "::error::Azure Dev Migrations has not succeeded for dev ${SHA::7} (latest: ${LAST:-none}). Deploy dev after it does."
+                  exit 1
+                }
+              else
+                SHA=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)
+              fi ;;
+            *) skip "Nothing to deploy for $EVENT." ;;
+          esac
+
+          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::Unsupported branch name: $BRANCH"; exit 1; }
+          { echo "go=true"; echo "branch=$BRANCH"; echo "sha=$SHA"; } >> "$GITHUB_OUTPUT"
+          echo "Deploying $BRANCH at ${SHA::7}"
+
   deploy:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      BRANCH: ${{ inputs.branch || github.ref_name }}
+      BRANCH: ${{ needs.gate.outputs.branch }}
+      SHA: ${{ needs.gate.outputs.sha }}
     steps:
-      - name: Validate branch name
-        run: |
-          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "Unsupported branch name: $BRANCH"; exit 1; }
 
       # Deploy tooling always comes from dev so older branches don't need the scripts.
       - name: Check out deploy tooling
@@ -48,11 +101,19 @@ jobs:
           ref: dev
           path: tooling
 
-      - name: Check out the branch to preview
+      - name: Check out the commit to preview
         uses: actions/checkout@v4
         with:
-          ref: ${{ env.BRANCH }}
+          ref: ${{ env.SHA }}
           path: app
+
+      # Code from before DB_POOL_SIZE (#176) holds up to 10 connections, not 3.
+      - name: Check the branch caps its database connections
+        run: |
+          [ -f app/source-code/backend/src/db-pool.ts ] || {
+            echo "::error::$BRANCH is older than DB_POOL_SIZE and would hold up to 10 database connections. Merge dev into it, push, and start the preview again."
+            exit 1
+          }
 
       - uses: actions/setup-node@v4
         with:
@@ -105,7 +166,7 @@ jobs:
           ssh preview 'docker image prune -f' > /dev/null
 
           URL="https://harboost.duckdns.org:$PORT"
-          SHORT_SHA="${GITHUB_SHA::7}"
+          SHORT_SHA="${SHA::7}"
           TIMESTAMP="$(date -u '+%Y-%m-%d %H:%M UTC')"
 
           cat <<EOF >> "$GITHUB_STEP_SUMMARY"
@@ -116,7 +177,7 @@ jobs:
           | **URL** | [${URL}](${URL}) |
           | **API Base** | [\`${URL}/api\`](${URL}/api) |
           | **Branch** | \`${BRANCH}\` |
-          | **Commit** | [\`${SHORT_SHA}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}) |
+          | **Commit** | [\`${SHORT_SHA}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SHA}) |
           | **Triggered By** | \`${GITHUB_EVENT_NAME}\` (@${GITHUB_ACTOR}) |
           | **Container** | \`tea-preview-${PORT}\` |
           | **Port** | \`${PORT}\` (internal \`$((PORT + 10000))\`) |
