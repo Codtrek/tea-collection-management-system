@@ -393,6 +393,7 @@ export const StopCard = ({
   const isAccepted = stop.status === "accepted";
   const isLoaded = stop.status === "loaded";
   const isDelivered = stop.status === "delivered";
+  const isRejected = stop.status === "rejected";
   const isCancelled = stop.status === "cancelled";
 
   return (
@@ -479,6 +480,11 @@ export const StopCard = ({
 
               {isAccepted &&
                 `Accepted at ${stop.acceptedAt || "—"}`}
+
+              {isCancelled &&
+                (stop.cancelledAt
+                  ? `Cancelled at ${stop.cancelledAt}`
+                  : "Cancelled by estate owner")}
 
               {isLoaded &&
                 (stop.collectionNote?.trim()
@@ -594,7 +600,8 @@ export const StopCard = ({
         {isCancelled && (
           <View style={styles.cancelledContainer}>
             <Text style={styles.cancelledText}>
-              Reason: {stop.reason || "Cancelled"}
+              {stop.source === "backend" ? "Owner cancellation reason" : "Reason"}:{" "}
+              {stop.reason || "Cancelled"}
             </Text>
 
             {Boolean(stop.note?.trim()) && (
@@ -602,6 +609,13 @@ export const StopCard = ({
                 Note: {stop.note}
               </Text>
             )}
+          </View>
+        )}
+        {isRejected && (
+          <View style={styles.cancelledContainer}>
+            <Text style={styles.cancelledText}>
+              Rejection reason: {stop.reason || "No reason recorded"}
+            </Text>
           </View>
         )}
       </TouchableOpacity>

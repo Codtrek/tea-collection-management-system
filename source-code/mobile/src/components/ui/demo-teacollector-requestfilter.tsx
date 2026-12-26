@@ -13,6 +13,7 @@ export type RequestFilter =
   | "all"
   | "pending"
   | "accepted"
+  | "rejected"
   | "loaded"
   | "cancelled"
   | "history";
@@ -42,6 +43,10 @@ export const collectionFilters: RequestFilterOption<RequestFilter>[] = [
   {
     key: "accepted",
     label: "Accepted",
+  },
+  {
+    key: "rejected",
+    label: "Rejected",
   },
   {
     key: "loaded",
