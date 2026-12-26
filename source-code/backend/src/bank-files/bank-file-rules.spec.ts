@@ -1,4 +1,5 @@
 import {
+  addRefusal,
   centsToAmount,
   formatBankFileId,
   leaveOutText,
@@ -25,6 +26,7 @@ const payment = (over: Partial<PaymentCandidate> = {}): PaymentCandidate => ({
   bankBranch: 'Example Branch',
   accountNumber: '0001234567',
   inFile: null,
+  added: null,
   leftOut: null,
   ...over,
 });
@@ -36,11 +38,13 @@ const held = {
   at: new Date(),
 };
 
+const added = { id: 5, note: 'Checked: not paid yet', by: 'A', at: new Date() };
+
 describe('which payments go into a bank file', () => {
   it('takes a final, bank-paid, positive payment with full details', () => {
     expect(leftOutReason(payment())).toBeNull();
-    // payroll and old settlements don't record how they were going to be paid
-    expect(leftOutReason(payment({ processedMethod: null }))).toBeNull();
+    // an old one whose method wasn't recorded, added by hand
+    expect(leftOutReason(payment({ processedMethod: null, added }))).toBeNull();
     expect(leftOutReason(payment({ cents: 1 }))).toBeNull();
   });
 
@@ -54,7 +58,23 @@ describe('which payments go into a bank file', () => {
     ['legacy', { state: 'legacy' }, 'Old record, kept for reading only'],
     ['not_processed', { state: 'draft' }, 'Not processed yet'],
     ['cash', { method: 'cash', processedMethod: 'cash' }, 'Paid in cash'],
-    ['cash', { method: 'cash', processedMethod: null }, 'Paid in cash'],
+    [
+      'not_recorded',
+      { processedMethod: null },
+      'Payment method was not recorded',
+    ],
+    [
+      'not_recorded',
+      { method: 'cash', processedMethod: null },
+      'Payment method was not recorded',
+    ],
+    // added by hand, then the payee moved to cash
+    ['cash', { method: 'cash', processedMethod: null, added }, 'Paid in cash'],
+    [
+      'method_changed',
+      { processedMethod: 'cash', added },
+      'Payment method changed from cash to bank since it was processed',
+    ],
     [
       'method_changed',
       { method: 'cash' },
@@ -88,6 +108,35 @@ describe('which payments go into a bank file', () => {
     'leaves out %s %j',
     (code, over, reason) => {
       expect(leftOutReason(payment(over))).toEqual({ code, reason });
+    },
+  );
+
+  it.each([
+    [{ processedMethod: null }, null],
+    // the answer to "how was it meant to be paid?" is recorded: nobody can change it by hand
+    [
+      { processedMethod: 'cash' },
+      'Payment method changed from cash to bank since it was processed',
+    ],
+    [{ processedMethod: 'cash', method: 'cash' }, 'Paid in cash'],
+    // every other rule still applies
+    [{ processedMethod: null, method: 'cash' }, 'Paid in cash'],
+    [{ processedMethod: null, cents: 0 }, 'Nothing to pay (Rs. 0 or less)'],
+    [
+      { processedMethod: null, accountNumber: '' },
+      'Missing bank details: account number',
+    ],
+    [{ processedMethod: null, inFile: 3 }, 'Already in file BF-00003'],
+    [{ processedMethod: null, state: 'draft' }, 'Not processed yet'],
+    [
+      { processedMethod: null, state: 'legacy' },
+      'Old record, kept for reading only',
+    ],
+    [{}, 'This payment already goes into the file.'],
+  ] as Array<[Partial<PaymentCandidate>, string | null]>)(
+    'adding %j by hand: %s',
+    (over, refusal) => {
+      expect(addRefusal(payment(over))).toBe(refusal);
     },
   );
 

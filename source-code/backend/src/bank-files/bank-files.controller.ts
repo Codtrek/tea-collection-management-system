@@ -20,6 +20,7 @@ import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { RequirePermission, RequirePermissionLevel } from '../auth/permissions';
 import { BankFilesService } from './bank-files.service';
 import {
+  AddByHandDto,
   BankFileReasonDto,
   BankFileScopeDto,
   CreateBankFileDto,
@@ -83,6 +84,24 @@ export class BankFilesController {
     @Param('leftOutId', ParseIntPipe) id: number,
   ) {
     return this.bankFiles.putBack(req.user, id);
+  }
+
+  /** For an old payment whose method wasn't recorded: someone checked it still has to be paid. */
+  @RequirePermissionLevel('approve', 'bankFiles')
+  @Post('added')
+  @HttpCode(204)
+  addByHand(@Req() req: AuthedRequest, @Body() dto: AddByHandDto) {
+    return this.bankFiles.addByHand(req.user, dto);
+  }
+
+  @RequirePermissionLevel('approve', 'bankFiles')
+  @Post('added/:addedId/undo')
+  @HttpCode(204)
+  undoAdd(
+    @Req() req: AuthedRequest,
+    @Param('addedId', ParseIntPipe) id: number,
+  ) {
+    return this.bankFiles.undoAdd(req.user, id);
   }
 
   @RequirePermissionLevel('edit', 'bankFiles')

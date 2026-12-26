@@ -931,6 +931,8 @@ export class EmployeesService {
         row.status = 'Processed';
         row.processedBy = actor.name;
         row.processedOn = now;
+        row.payoutMethod =
+          employees.get(row.employeeId)?.paymentMethod ?? 'bank';
         row.missingBank = false;
         row.excludedReason = null;
         row.excludedBy = null;

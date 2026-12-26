@@ -7,7 +7,7 @@ import { BankFilesController } from './bank-files.controller';
 import { BankFilesService } from './bank-files.service';
 import { BankPaymentFileLineEntity } from './bank-payment-file-line.entity';
 import { BankPaymentFileEntity } from './bank-payment-file.entity';
-import { BankPaymentLeftOutEntity } from './bank-payment-left-out.entity';
+import { BankPaymentChoiceEntity } from './bank-payment-choice.entity';
 import { BankPaymentsReader } from './bank-payments.reader';
 
 @Module({
@@ -15,7 +15,7 @@ import { BankPaymentsReader } from './bank-payments.reader';
     TypeOrmModule.forFeature([
       BankPaymentFileEntity,
       BankPaymentFileLineEntity,
-      BankPaymentLeftOutEntity,
+      BankPaymentChoiceEntity,
       BankFileSettingsEntity,
     ]),
     AuditModule,

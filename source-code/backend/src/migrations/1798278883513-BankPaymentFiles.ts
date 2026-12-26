@@ -46,20 +46,30 @@ ALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN
 `;
 
 /**
- * Bank payment files (docs/specs/Bank-File-Addendum.md): four new tables, two permissions and two
- * inbox types. No existing row changes.
+ * Bank payment files (docs/specs/Bank-File-Addendum.md): one new column, four new tables, two
+ * permissions and two inbox types. No existing row changes.
+ * - `payroll_runs.payout_method`: how a payslip was going to be paid, written when it is processed.
+ *   Rows processed before this stay empty: nobody recorded it, so it isn't guessed.
  * - `bank_payment_files` and `bank_payment_file_lines`: a file, and a copy of each payment in it.
  *   A line carries its file's status through a foreign key, and the partial unique indexes let a
  *   settlement or payroll row be in only one file that isn't cancelled.
- * - `bank_payment_left_out`: payments someone kept out of the files, with the reason.
+ * - `bank_payment_choices`: payments someone left out by hand, or added by hand because their
+ *   method was never recorded, with the reason.
  * - `bank_file_settings`: the first month each factory makes files for. It starts empty, and no
  *   file can be made until the Administrator sets it.
  *
- * Down: drops the tables, permissions and inbox rows. It STOPS first if a file isn't cancelled:
- * those files are the only record of which payments may already be with the bank.
+ * Down: drops the column, tables, permissions and inbox rows. It STOPS first if a file isn't cancelled:
+ * those files are the only record of which payments may already be with the bank. The recorded
+ * payslip methods are lost; after a new `up` those rows count as "not recorded" and stay out of files.
  */
 export class BankPaymentFiles1798278883513 implements MigrationInterface {
   async up(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(
+      `ALTER TABLE "payroll_runs" ADD "payout_method" character varying(4)`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "payroll_runs" ADD CONSTRAINT "payroll_runs_payout_method_check" CHECK (((payout_method)::text = ANY ((ARRAY['bank'::character varying, 'cash'::character varying])::text[])))`,
+    );
     await queryRunner.query(
       `CREATE TABLE "bank_file_settings" ("factory_id" integer NOT NULL, "start_month" character varying(7) NOT NULL, "set_by_user_id" integer NOT NULL, "set_by" character varying(100) NOT NULL, "set_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "bank_file_settings_start_month_check" CHECK ("start_month" ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'), CONSTRAINT "PK_a61cdadc8ace85c5167fb282db6" PRIMARY KEY ("factory_id"))`,
     );
@@ -82,16 +92,16 @@ export class BankPaymentFiles1798278883513 implements MigrationInterface {
       `CREATE UNIQUE INDEX "bank_payment_file_lines_settlement_live_key" ON "bank_payment_file_lines" ("settlement_id") WHERE ((file_status)::text <> 'cancelled'::text)`,
     );
     await queryRunner.query(
-      `CREATE TABLE "bank_payment_left_out" ("id" SERIAL NOT NULL, "factory_id" integer NOT NULL, "settlement_id" character varying(20), "payroll_run_id" character varying(20), "reason" character varying(30) NOT NULL, "note" character varying(300), "left_out_by_user_id" integer NOT NULL, "left_out_by" character varying(100) NOT NULL, "left_out_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "put_back_by_user_id" integer, "put_back_by" character varying(100), "put_back_at" TIMESTAMP WITH TIME ZONE, CONSTRAINT "bank_payment_left_out_put_back_check" CHECK (("put_back_at" IS NULL) = ("put_back_by_user_id" IS NULL)), CONSTRAINT "bank_payment_left_out_note_check" CHECK ("reason" <> 'other' OR "note" IS NOT NULL), CONSTRAINT "bank_payment_left_out_reason_check" CHECK ("reason" IN ('paid_another_way', 'details_being_checked', 'on_hold', 'other')), CONSTRAINT "bank_payment_left_out_one_source_check" CHECK (("settlement_id" IS NULL) <> ("payroll_run_id" IS NULL)), CONSTRAINT "PK_042e980a12bb543325b5525c088" PRIMARY KEY ("id"))`,
+      `CREATE TABLE "bank_payment_choices" ("id" SERIAL NOT NULL, "factory_id" integer NOT NULL, "settlement_id" character varying(20), "payroll_run_id" character varying(20), "choice" character varying(10) NOT NULL, "reason" character varying(30), "note" character varying(300), "made_by_user_id" integer NOT NULL, "made_by" character varying(100) NOT NULL, "made_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "undone_by_user_id" integer, "undone_by" character varying(100), "undone_at" TIMESTAMP WITH TIME ZONE, CONSTRAINT "bank_payment_choices_undone_check" CHECK (("undone_at" IS NULL) = ("undone_by_user_id" IS NULL)), CONSTRAINT "bank_payment_choices_note_check" CHECK ("note" IS NOT NULL OR ("choice" = 'left_out' AND "reason" <> 'other')), CONSTRAINT "bank_payment_choices_reason_check" CHECK (("choice" = 'left_out') = ("reason" IS NOT NULL) AND "reason" IN ('paid_another_way', 'details_being_checked', 'on_hold', 'other')), CONSTRAINT "bank_payment_choices_choice_check" CHECK ("choice" IN ('left_out', 'added')), CONSTRAINT "bank_payment_choices_one_source_check" CHECK (("settlement_id" IS NULL) <> ("payroll_run_id" IS NULL)), CONSTRAINT "PK_63e3086960957403b90253cbc07" PRIMARY KEY ("id"))`,
     );
     await queryRunner.query(
-      `CREATE INDEX "idx_bank_payment_left_out_factory" ON "bank_payment_left_out" ("factory_id")`,
+      `CREATE INDEX "idx_bank_payment_choices_factory" ON "bank_payment_choices" ("factory_id")`,
     );
     await queryRunner.query(
-      `CREATE UNIQUE INDEX "bank_payment_left_out_payroll_open_key" ON "bank_payment_left_out" ("payroll_run_id") WHERE (put_back_at IS NULL)`,
+      `CREATE UNIQUE INDEX "bank_payment_choices_payroll_open_key" ON "bank_payment_choices" ("payroll_run_id") WHERE (undone_at IS NULL)`,
     );
     await queryRunner.query(
-      `CREATE UNIQUE INDEX "bank_payment_left_out_settlement_open_key" ON "bank_payment_left_out" ("settlement_id") WHERE (put_back_at IS NULL)`,
+      `CREATE UNIQUE INDEX "bank_payment_choices_settlement_open_key" ON "bank_payment_choices" ("settlement_id") WHERE (undone_at IS NULL)`,
     );
     await queryRunner.query(
       `ALTER TABLE "bank_file_settings" ADD CONSTRAINT "bank_file_settings_factory_id_fkey" FOREIGN KEY ("factory_id") REFERENCES "factories"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`,
@@ -124,19 +134,19 @@ export class BankPaymentFiles1798278883513 implements MigrationInterface {
       `ALTER TABLE "bank_payment_file_lines" ADD CONSTRAINT "bank_payment_file_lines_file_fkey" FOREIGN KEY ("file_id", "file_status") REFERENCES "bank_payment_files"("id","status") ON DELETE RESTRICT ON UPDATE CASCADE`,
     );
     await queryRunner.query(
-      `ALTER TABLE "bank_payment_left_out" ADD CONSTRAINT "bank_payment_left_out_factory_id_fkey" FOREIGN KEY ("factory_id") REFERENCES "factories"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`,
+      `ALTER TABLE "bank_payment_choices" ADD CONSTRAINT "bank_payment_choices_factory_id_fkey" FOREIGN KEY ("factory_id") REFERENCES "factories"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`,
     );
     await queryRunner.query(
-      `ALTER TABLE "bank_payment_left_out" ADD CONSTRAINT "bank_payment_left_out_settlement_id_fkey" FOREIGN KEY ("settlement_id") REFERENCES "settlements"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`,
+      `ALTER TABLE "bank_payment_choices" ADD CONSTRAINT "bank_payment_choices_settlement_id_fkey" FOREIGN KEY ("settlement_id") REFERENCES "settlements"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`,
     );
     await queryRunner.query(
-      `ALTER TABLE "bank_payment_left_out" ADD CONSTRAINT "bank_payment_left_out_payroll_run_id_fkey" FOREIGN KEY ("payroll_run_id") REFERENCES "payroll_runs"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`,
+      `ALTER TABLE "bank_payment_choices" ADD CONSTRAINT "bank_payment_choices_payroll_run_id_fkey" FOREIGN KEY ("payroll_run_id") REFERENCES "payroll_runs"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`,
     );
     await queryRunner.query(
-      `ALTER TABLE "bank_payment_left_out" ADD CONSTRAINT "bank_payment_left_out_left_out_by_user_id_fkey" FOREIGN KEY ("left_out_by_user_id") REFERENCES "users"("id") ON DELETE NO ACTION ON UPDATE NO ACTION`,
+      `ALTER TABLE "bank_payment_choices" ADD CONSTRAINT "bank_payment_choices_made_by_user_id_fkey" FOREIGN KEY ("made_by_user_id") REFERENCES "users"("id") ON DELETE NO ACTION ON UPDATE NO ACTION`,
     );
     await queryRunner.query(
-      `ALTER TABLE "bank_payment_left_out" ADD CONSTRAINT "bank_payment_left_out_put_back_by_user_id_fkey" FOREIGN KEY ("put_back_by_user_id") REFERENCES "users"("id") ON DELETE NO ACTION ON UPDATE NO ACTION`,
+      `ALTER TABLE "bank_payment_choices" ADD CONSTRAINT "bank_payment_choices_undone_by_user_id_fkey" FOREIGN KEY ("undone_by_user_id") REFERENCES "users"("id") ON DELETE NO ACTION ON UPDATE NO ACTION`,
     );
     await queryRunner.query(`
 INSERT INTO role_permissions (role, module, level) VALUES
@@ -169,9 +179,15 @@ ON CONFLICT (role, module) DO NOTHING;
     await queryRunner.query(
       `DELETE FROM role_permissions WHERE module IN ('bankFiles', 'bankFilesCancel')`,
     );
-    await queryRunner.query(`DROP TABLE "bank_payment_left_out"`);
+    await queryRunner.query(`DROP TABLE "bank_payment_choices"`);
     await queryRunner.query(`DROP TABLE "bank_payment_file_lines"`);
     await queryRunner.query(`DROP TABLE "bank_payment_files"`);
     await queryRunner.query(`DROP TABLE "bank_file_settings"`);
+    await queryRunner.query(
+      `ALTER TABLE "payroll_runs" DROP CONSTRAINT "payroll_runs_payout_method_check"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "payroll_runs" DROP COLUMN "payout_method"`,
+    );
   }
 }

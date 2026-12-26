@@ -9,7 +9,7 @@ import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { SettlementEntity } from '../estates/settlement.entity';
 import { keyToLabel } from '../reports/reports-map';
 import { BankPaymentFileLineEntity } from './bank-payment-file-line.entity';
-import { BankPaymentLeftOutEntity } from './bank-payment-left-out.entity';
+import { BankPaymentChoiceEntity } from './bank-payment-choice.entity';
 import {
   toCents,
   type PayeeType,
@@ -51,25 +51,30 @@ export class BankPaymentsReader {
     const lines = await m.getRepository(BankPaymentFileLineEntity).find({
       where: { [link]: In(ids), fileStatus: Not('cancelled') },
     });
-    const holds = await m.getRepository(BankPaymentLeftOutEntity).find({
-      where: { [link]: In(ids), putBackAt: IsNull() },
+    const choices = await m.getRepository(BankPaymentChoiceEntity).find({
+      where: { [link]: In(ids), undoneAt: IsNull() },
     });
     const inFile = new Map(lines.map((l) => [l[link], l.fileId]));
-    const leftOut = new Map(holds.map((h) => [h[link], h]));
+    const byPayment = new Map(choices.map((c) => [c[link], c]));
     return rows.map((r) => {
-      const hold = leftOut.get(r.sourceId);
+      const c = byPayment.get(r.sourceId);
       return {
         ...r,
         inFile: inFile.get(r.sourceId) ?? null,
-        leftOut: hold
-          ? {
-              id: hold.id,
-              reason: hold.reason,
-              note: hold.note,
-              by: hold.leftOutBy,
-              at: hold.leftOutAt,
-            }
-          : null,
+        added:
+          c?.choice === 'added'
+            ? { id: c.id, note: c.note!, by: c.madeBy, at: c.madeAt }
+            : null,
+        leftOut:
+          c?.choice === 'left_out'
+            ? {
+                id: c.id,
+                reason: c.reason!,
+                note: c.note,
+                by: c.madeBy,
+                at: c.madeAt,
+              }
+            : null,
       };
     });
   }
@@ -114,6 +119,7 @@ export class BankPaymentsReader {
         bankBranch: clean(estate?.bankBranch),
         accountNumber: clean(estate?.bankAccount),
         inFile: null,
+        added: null,
         leftOut: null,
       };
     });
@@ -146,11 +152,12 @@ export class BankPaymentsReader {
         state: r.status === 'Processed' ? 'final' : 'draft',
         amountKnown: true,
         method: e?.paymentMethod ?? 'bank',
-        processedMethod: null,
+        processedMethod: r.payoutMethod,
         bankName: clean(e?.bankName),
         bankBranch: clean(e?.bankBranch),
         accountNumber: clean(e?.bankAccount),
         inFile: null,
+        added: null,
         leftOut: null,
       };
     });

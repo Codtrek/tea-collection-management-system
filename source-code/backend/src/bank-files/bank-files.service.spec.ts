@@ -14,7 +14,7 @@ import { BankFileSettingsEntity } from './bank-file-settings.entity';
 import { BankFilesService, type BankFileCaller } from './bank-files.service';
 import { BankPaymentFileLineEntity } from './bank-payment-file-line.entity';
 import { BankPaymentFileEntity } from './bank-payment-file.entity';
-import { BankPaymentLeftOutEntity } from './bank-payment-left-out.entity';
+import { BankPaymentChoiceEntity } from './bank-payment-choice.entity';
 import type { BankPaymentsReader } from './bank-payments.reader';
 
 /**
@@ -45,7 +45,7 @@ function world(
 ) {
   const files = new Rows<BankPaymentFileEntity>();
   const lines = new Rows<BankPaymentFileLineEntity>();
-  const leftOut = new Rows<BankPaymentLeftOutEntity>();
+  const choices = new Rows<BankPaymentChoiceEntity>();
   const settings = new Rows<BankFileSettingsEntity>(null);
   const settlements = new Rows<SettlementEntity>();
   const inbox = inboxWorld({
@@ -63,7 +63,7 @@ function world(
     ...inbox.entries,
     [BankPaymentFileEntity, files],
     [BankPaymentFileLineEntity, lines],
-    [BankPaymentLeftOutEntity, leftOut],
+    [BankPaymentChoiceEntity, choices],
     [BankFileSettingsEntity, settings],
     [SettlementEntity, settlements],
     [PayrollRunEntity, new Rows<PayrollRunEntity>()],
@@ -78,7 +78,11 @@ function world(
   }
 
   const payments = new Map<string, PaymentCandidate>();
-  const add = (id: string, cents: number) => {
+  const add = (
+    id: string,
+    cents: number,
+    over: Partial<PaymentCandidate> = {},
+  ) => {
     settlements.seed({
       id,
       estateId: 1,
@@ -99,7 +103,9 @@ function world(
       bankBranch: 'Example Branch',
       accountNumber: ACCOUNT,
       inFile: null,
+      added: null,
       leftOut: null,
+      ...over,
     });
   };
   const reader = {
@@ -111,21 +117,18 @@ function world(
               l.settlementId === p.sourceId &&
               files.rows.find((f) => f.id === l.fileId)!.status !== 'cancelled',
           );
-          const hold = leftOut.rows.find(
-            (h) => h.settlementId === p.sourceId && !h.putBackAt,
+          const c = choices.rows.find(
+            (x) => x.settlementId === p.sourceId && !x.undoneAt,
           );
+          const made = c && { id: c.id, by: c.madeBy, at: new Date() };
           return {
             ...p,
             inFile: line?.fileId ?? null,
-            leftOut: hold
-              ? {
-                  id: hold.id,
-                  reason: hold.reason,
-                  note: hold.note,
-                  by: hold.leftOutBy,
-                  at: new Date(),
-                }
-              : null,
+            added: c?.choice === 'added' ? { ...made!, note: c.note! } : null,
+            leftOut:
+              c?.choice === 'left_out'
+                ? { ...made!, reason: c.reason!, note: c.note }
+                : null,
           };
         }),
       ),
@@ -161,7 +164,7 @@ function world(
     });
   return {
     ...{ service, add, create, audited, reader },
-    ...{ files, lines, leftOut, settings, inbox, tx },
+    ...{ files, lines, choices, settings, inbox, tx },
   };
 }
 
@@ -334,10 +337,122 @@ describe('BankFilesService', () => {
     expect(await w.service.preview(admin, 'owners', MONTH)).toMatchObject({
       count: 0,
     });
-    await w.service.putBack(admin, w.leftOut.rows[0].id);
+    await w.service.putBack(admin, w.choices.rows[0].id);
     expect(await w.create(1, 50)).toMatchObject({ count: 1, total: 50 });
     // now it is in a file
     await expect(leave()).rejects.toMatchObject({ status: 409 });
+  });
+
+  describe('a payment whose method was not recorded', () => {
+    const old = { processedMethod: null } as const;
+    const addS1 = (w: ReturnType<typeof world>, reason = 'Checked: unpaid') =>
+      w.service.addByHand(admin, { type: 'owners', id: 'S1', reason });
+
+    it('stays out until someone adds it with a reason, and that can be undone', async () => {
+      const w = world();
+      w.add('S1', 10000, old);
+      expect(await w.service.preview(admin, 'owners', MONTH)).toMatchObject({
+        count: 0,
+        leftOut: [
+          {
+            code: 'not_recorded',
+            reason: 'Payment method was not recorded',
+            addByHand: { allowed: true, why: null },
+          },
+        ],
+      });
+      await expect(addS1(w, `into ${ACCOUNT}`)).rejects.toMatchObject({
+        status: 400,
+      });
+      await addS1(w);
+      await expect(addS1(w)).rejects.toMatchObject({ status: 409 });
+      expect(await w.service.preview(admin, 'owners', MONTH)).toMatchObject({
+        count: 1,
+        payments: [{ added: { by: 'User 1', reason: 'Checked: unpaid' } }],
+      });
+      const { id } = w.choices.rows[0];
+      // it is an add, not a leave-out
+      await expect(w.service.putBack(admin, id)).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(w.service.undoAdd(otherFactory, id)).rejects.toMatchObject({
+        status: 404,
+      });
+      await w.service.undoAdd(admin, id);
+      await expect(w.service.undoAdd(admin, id)).rejects.toMatchObject({
+        status: 409,
+      });
+      expect(await w.service.preview(admin, 'owners', MONTH)).toMatchObject({
+        count: 0,
+      });
+      expect(w.audited).toMatchObject([
+        {
+          input: {
+            action: 'Added a payment to bank files by hand',
+            record: 'S1',
+            reason: 'Checked: unpaid',
+          },
+        },
+        { input: { action: 'Took back a payment added by hand' } },
+      ]);
+    });
+
+    it('can’t be undone while it is in a file', async () => {
+      const w = world();
+      w.add('S1', 10000, old);
+      await addS1(w);
+      await w.create(1, 100);
+      await expect(
+        w.service.undoAdd(admin, w.choices.rows[0].id),
+      ).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('never adds one recorded as cash, or paid in cash now', async () => {
+      for (const over of [
+        { processedMethod: 'cash' },
+        { processedMethod: null, method: 'cash' },
+      ] as const) {
+        const w = world();
+        w.add('S1', 10000, over);
+        await expect(addS1(w)).rejects.toMatchObject({ status: 409 });
+        expect(w.choices.rows).toHaveLength(0);
+      }
+    });
+
+    it('is left out or added, never both', async () => {
+      const w = world();
+      w.add('S1', 10000, old);
+      const leave = () =>
+        w.service.leaveOut(admin, {
+          type: 'owners',
+          id: 'S1',
+          reason: 'on_hold',
+        });
+      await leave();
+      await expect(addS1(w)).rejects.toMatchObject({ status: 409 });
+      await w.service.putBack(admin, w.choices.rows[0].id);
+      await addS1(w);
+      await expect(leave()).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('two people adding it at once: one of them', async () => {
+      const w = world();
+      w.add('S1', 10000, old);
+      const { won, refused } = await atTheSameMoment(
+        () => addS1(w),
+        () => addS1(w),
+      );
+      expect(won).toHaveLength(1);
+      expect(refused).toEqual([expect.objectContaining({ status: 409 })]);
+      expect(w.choices.rows).toHaveLength(1);
+    });
+
+    it('is not added when the audit entry fails', async () => {
+      const w = world({ auditFails: true });
+      w.add('S1', 10000, old);
+      await expect(addS1(w)).rejects.toMatchObject({ status: 500 });
+      expect(w.choices.rows).toHaveLength(0);
+    });
   });
 
   it('needs a reason to move the start month earlier, not later', async () => {

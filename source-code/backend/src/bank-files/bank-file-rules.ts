@@ -28,9 +28,13 @@ export const LEAVE_OUT_LABELS: Record<LeaveOutReason, string> = {
   other: 'Other',
 };
 
+/** What someone can decide by hand about one payment. */
+export type PaymentChoice = 'left_out' | 'added';
+
 export type LeftOutCode =
   | 'in_file'
   | 'left_out'
+  | 'not_recorded'
   | 'not_processed'
   | 'legacy'
   | 'cash'
@@ -74,13 +78,15 @@ export interface PaymentCandidate {
   amountKnown: boolean;
   /** how the payee is paid now */
   method: 'bank' | 'cash';
-  /** how it was going to be paid when it was processed; null when that wasn't recorded */
+  /** how it was going to be paid when it was processed; null when that wasn't recorded (old rows) */
   processedMethod: 'bank' | 'cash' | null;
   bankName: string;
   bankBranch: string;
   accountNumber: string;
   /** the active file it is already in */
   inFile: number | null;
+  /** its method wasn't recorded, and someone added it by hand */
+  added: { id: number; note: string; by: string; at: Date } | null;
   /** left out by hand and not put back */
   leftOut: {
     id: number;
@@ -130,6 +136,13 @@ export function leftOutReason(
   if (p.state === 'draft') {
     return { code: 'not_processed', reason: 'Not processed yet' };
   }
+  // The method now says nothing about an old payment: it may have been handed over in cash.
+  if (p.processedMethod === null && !p.added) {
+    return {
+      code: 'not_recorded',
+      reason: 'Payment method was not recorded',
+    };
+  }
   if (p.processedMethod !== null && p.processedMethod !== p.method) {
     return {
       code: 'method_changed',
@@ -161,6 +174,20 @@ export function leftOutReason(
     };
   }
   return null;
+}
+
+/**
+ * Why a payment whose method wasn't recorded can't be added by hand either, or null when it can.
+ * Adding only answers "how was it meant to be paid?"; every other rule still applies.
+ */
+export function addRefusal(p: PaymentCandidate): string | null {
+  const why = leftOutReason(p);
+  if (!why) return 'This payment already goes into the file.';
+  if (why.code !== 'not_recorded') return why.reason;
+  return (
+    leftOutReason({ ...p, added: { id: 0, note: '', by: '', at: new Date(0) } })
+      ?.reason ?? null
+  );
 }
 
 /** Splits a month's payments into the file's lines and the left-out list, both by payee name. */

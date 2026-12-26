@@ -43,7 +43,8 @@ export const PAYROLL_ISSUES: readonly PayrollIssue[] = [
 export interface PayrollViewRow extends PublicPayrollRow {
   role: string;
   routes: RouteRef[];
-  paymentMethod: EmployeePaymentMethod;
+  /** Pending: how the employee is paid now. Processed: what was recorded then, null on old rows. */
+  paymentMethod: EmployeePaymentMethod | null;
   deductionsTotal: number;
   net: number;
   /** the data problems shown as chips — never the status */

@@ -50,7 +50,8 @@ export class DownloadBankFileDto {
   format: BankFileFormat;
 }
 
-export class LeaveOutDto {
+/** One payment. */
+class PaymentDto {
   @IsIn(PAYEE_TYPES)
   type: PayeeType;
 
@@ -59,7 +60,17 @@ export class LeaveOutDto {
   @IsNotEmpty()
   @MaxLength(20)
   id: string;
+}
 
+export class AddByHandDto extends PaymentDto {
+  @trim()
+  @IsString()
+  @IsNotEmpty({ message: 'Please say why it has to be paid by bank.' })
+  @MaxLength(300)
+  reason: string;
+}
+
+export class LeaveOutDto extends PaymentDto {
   @IsIn(LEAVE_OUT_REASONS)
   reason: LeaveOutReason;
 

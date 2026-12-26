@@ -3,6 +3,7 @@ import { keyToLabel } from '../reports/reports-map';
 import type { BankPaymentFileLineEntity } from './bank-payment-file-line.entity';
 import type { BankPaymentFileEntity } from './bank-payment-file.entity';
 import {
+  addRefusal,
   formatBankFileId,
   type BankFileStatus,
   type LeftOutCode,
@@ -64,6 +65,8 @@ export interface PublicPreviewPayment {
   branch: string;
   accountMasked: string;
   amount: number;
+  /** its method wasn't recorded, and someone added it by hand: it can be undone */
+  added: { id: number; by: string; at: string; reason: string } | null;
 }
 
 export interface PublicPreviewLeftOut {
@@ -75,6 +78,11 @@ export interface PublicPreviewLeftOut {
   reason: string;
   /** set when someone left it out by hand: it can be put back */
   byHand: { id: number; by: string; at: string } | null;
+  /**
+   * For a payment whose method wasn't recorded: whether it can be added by hand, and if not, why.
+   * null for every other reason.
+   */
+  addByHand: { allowed: boolean; why: string | null } | null;
 }
 
 export interface PublicBankFilePreview {
@@ -156,6 +164,14 @@ export const toPreviewPayment = (
   branch: p.bankBranch,
   accountMasked: maskAccount(p.accountNumber),
   amount: p.cents / 100,
+  added: p.added
+    ? {
+        id: p.added.id,
+        by: p.added.by,
+        at: iso(p.added.at)!,
+        reason: p.added.note,
+      }
+    : null,
 });
 
 export const toPreviewLeftOut = (x: LeftOutPayment): PublicPreviewLeftOut => ({
@@ -173,4 +189,13 @@ export const toPreviewLeftOut = (x: LeftOutPayment): PublicPreviewLeftOut => ({
           at: iso(x.payment.leftOut.at)!,
         }
       : null,
+  addByHand: x.code === 'not_recorded' ? addable(x.payment) : null,
 });
+
+function addable(p: PaymentCandidate): {
+  allowed: boolean;
+  why: string | null;
+} {
+  const why = addRefusal(p);
+  return { allowed: why === null, why };
+}

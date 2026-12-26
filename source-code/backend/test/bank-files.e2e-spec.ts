@@ -96,13 +96,15 @@ describe('bank payment files (real database)', () => {
     employeeId: number,
     month: string,
     status = 'Processed',
+    /** how it was going to be paid; null = an old row, processed before that was recorded */
+    method: 'bank' | 'cash' | null = status === 'Processed' ? 'bank' : null,
   ): Promise<string> => {
     const id = `BFP-${++seq}`;
     await db.query(
       `INSERT INTO payroll_runs (id, employee_id, employee_name, period, gross,
-                                 deductions_advances, status, factory_id)
-       SELECT $1, e.id, e.name, $3, 50000.10, 1000.05, $4, 1 FROM employees e WHERE e.id = $2`,
-      [id, employeeId, keyToLabel(month), status],
+                                 deductions_advances, status, payout_method, factory_id)
+       SELECT $1, e.id, e.name, $3, 50000.10, 1000.05, $4, $5, 1 FROM employees e WHERE e.id = $2`,
+      [id, employeeId, keyToLabel(month), status, method],
     );
     return id;
   };
@@ -224,7 +226,7 @@ describe('bank payment files (real database)', () => {
     // the first test needs a factory that never set a start month
     await db.query('DELETE FROM bank_payment_file_lines');
     await db.query('DELETE FROM bank_payment_files');
-    await db.query('DELETE FROM bank_payment_left_out');
+    await db.query('DELETE FROM bank_payment_choices');
     await db.query('DELETE FROM bank_file_settings');
   });
 
@@ -659,6 +661,290 @@ describe('bank payment files (real database)', () => {
     });
   });
 
+  describe('how a payslip was going to be paid', () => {
+    const process = (month: string) =>
+      call('admin', 'post', '/employees/payroll/process', {
+        period: keyToLabel(month),
+      });
+    /** Changes how someone is paid the way the portal does: the employee form. */
+    const payBy = async (
+      employeeId: number,
+      paymentMethod: 'bank' | 'cash',
+    ) => {
+      const e = await db.query<Record<string, unknown>>(
+        `SELECT name, nic, dob::text, contact, address, role, department, hire_date::text AS "hireDate",
+                employment_type AS "employmentType", has_login AS "hasLogin",
+                bank_name AS bank, bank_branch AS branch, bank_account AS account
+           FROM employees WHERE id = $1`,
+        [employeeId],
+      );
+      await call('admin', 'put', `/employees/EMP-000${employeeId}`, {
+        ...e.rows[0],
+        paymentMethod,
+      }).expect(200);
+    };
+    const methodOf = async (id: string) =>
+      (
+        await db.query<{ m: string | null }>(
+          'SELECT payout_method AS m FROM payroll_runs WHERE id = $1',
+          [id],
+        )
+      ).rows[0].m;
+
+    it('someone who moves from cash to bank is never paid again for an old cash payslip', async () => {
+      const person = employees[0];
+      const cashMonth = newMonth();
+      const bankMonth = newMonth();
+      await payBy(person, 'cash');
+      const old = await payroll(person, cashMonth, 'Pending');
+      expect(await methodOf(old)).toBeNull();
+      expect((await process(cashMonth)).status).toBeLessThan(300);
+      expect(await methodOf(old)).toBe('cash');
+
+      await payBy(person, 'bank');
+
+      // the old payslip still says cash, on the row and in the Payroll list
+      expect(await methodOf(old)).toBe('cash');
+      const list = await call(
+        'admin',
+        'get',
+        `/employees/payroll/month?month=${cashMonth}`,
+      );
+      expect(list.status).toBe(200);
+      expect(
+        (list.body as { rows: { id: string; paymentMethod: string }[] }).rows,
+      ).toMatchObject([{ id: old, paymentMethod: 'cash' }]);
+      // it goes into no file, and nobody can add it by hand
+      const p = await preview(cashMonth, 'staff');
+      expect(p.payments).toEqual([]);
+      expect(p.leftOut).toMatchObject([
+        { id: old, code: 'method_changed', addByHand: null },
+      ]);
+      const add = await call('admin', 'post', '/bank-files/added', {
+        type: 'staff',
+        id: old,
+        reason: 'Paid by bank now',
+      });
+      expect(add.status).toBe(409);
+      expect(add.text).toMatch(/changed from cash to bank/);
+      expect((await create(cashMonth, 'staff')).status).toBe(400); // nothing to put in
+      const forced = await call('admin', 'post', '/bank-files', {
+        type: 'staff',
+        month: cashMonth,
+        expectedCount: 1,
+        expectedTotal: 49000.05,
+      });
+      expect(forced.status).toBe(409);
+
+      // the next month is processed as bank, and that one goes in
+      const next = await payroll(person, bankMonth, 'Pending');
+      expect((await process(bankMonth)).status).toBeLessThan(300);
+      expect(await methodOf(next)).toBe('bank');
+      const file = await created(bankMonth, 'staff');
+      const lines = await db.query<{ id: string }>(
+        'SELECT payroll_run_id AS id FROM bank_payment_file_lines WHERE file_id = $1',
+        [file.id],
+      );
+      expect(lines.rows).toEqual([{ id: next }]);
+    });
+
+    it('only the row being processed gets a method: older rows stay empty', async () => {
+      const month = newMonth();
+      const old = await payroll(employees[1], month, 'Processed', null);
+      const now = await payroll(employees[2], month, 'Pending');
+      expect((await process(month)).status).toBeLessThan(300);
+      expect([await methodOf(old), await methodOf(now)]).toEqual([
+        null,
+        'bank',
+      ]);
+    });
+  });
+
+  describe('a payment whose method was not recorded', () => {
+    const add = (
+      id: string,
+      type = 'staff',
+      reason = 'Checked the cash book: not paid yet',
+      as = 'admin',
+    ) => call(as, 'post', '/bank-files/added', { type, id, reason });
+
+    it('stays out until it is added by hand; add and undo are audited', async () => {
+      const month = newMonth();
+      const old = await payroll(employees[0], month, 'Processed', null);
+      const good = await payroll(employees[1], month);
+      let p = await preview(month, 'staff');
+      expect(p.payments.map((x) => x.id)).toEqual([good]);
+      expect(p.leftOut).toMatchObject([
+        {
+          id: old,
+          reason: 'Payment method was not recorded',
+          addByHand: { allowed: true, why: null },
+        },
+      ]);
+
+      await add(old, 'staff', ' ').expect(400);
+      const withAccount = await add(old, 'staff', 'send to 0011 223 344');
+      expect(withAccount.status).toBe(400);
+      expect(withAccount.text).toMatch(/leave the account number out/);
+      await add(good).expect(409); // already goes in
+      await add('BFP-none').expect(404);
+      await add(old).expect(204);
+      await add(old).expect(409);
+      await call('admin', 'post', '/bank-files/left-out', {
+        type: 'staff',
+        id: old,
+        reason: 'on_hold',
+      }).expect(409);
+
+      p = await preview(month, 'staff');
+      const mine = p.payments.find((x) => x.id === old)!;
+      expect(mine.added).toMatchObject({
+        by: 'A. Bandara',
+        reason: 'Checked the cash book: not paid yet',
+      });
+      const undo = () =>
+        call('admin', 'post', `/bank-files/added/${mine.added!.id}/undo`);
+      await undo().expect(204);
+      await undo().expect(409);
+      expect((await preview(month, 'staff')).count).toBe(1);
+
+      // added again and put in a file: it can't be undone any more
+      await add(old).expect(204);
+      const file = await created(month, 'staff');
+      expect(file.count).toBe(2);
+      const open = await db.query<{ id: number }>(
+        `SELECT id FROM bank_payment_choices WHERE payroll_run_id = $1 AND undone_at IS NULL`,
+        [old],
+      );
+      await call(
+        'admin',
+        'post',
+        `/bank-files/added/${open.rows[0].id}/undo`,
+      ).expect(409);
+      // the row itself still says nothing was recorded
+      const row = await db.query(
+        'SELECT payout_method FROM payroll_runs WHERE id = $1',
+        [old],
+      );
+      expect(row.rows).toEqual([{ payout_method: null }]);
+
+      const audit = await db.query(
+        `SELECT action, details, reason FROM audit_logs WHERE record = $1 ORDER BY id`,
+        [old],
+      );
+      const addEntry = {
+        action: 'Added a payment to bank files by hand',
+        details: 'Its payment method was not recorded',
+        reason: 'Checked the cash book: not paid yet',
+      };
+      expect(audit.rows).toEqual([
+        addEntry,
+        {
+          action: 'Took back a payment added by hand',
+          details:
+            'Was added by A. Bandara: Checked the cash book: not paid yet',
+          reason: null,
+        },
+        addEntry,
+      ]);
+    });
+
+    it('works the same for settlements from before the generator', async () => {
+      const month = newMonth();
+      const old = await settlement(estates[0], month, '75.00', {
+        method: null,
+      });
+      expect((await preview(month)).leftOut).toMatchObject([
+        { id: old, code: 'not_recorded' },
+      ]);
+      await add(old, 'owners').expect(204);
+      expect(await created(month)).toMatchObject({ count: 1, total: 75 });
+    });
+
+    it('adding answers only the missing method: the other rules still apply', async () => {
+      const month = newMonth();
+      const zero = await settlement(estates[0], month, '0.00', {
+        method: null,
+      });
+      const noDetails = await settlement(5, month, '70.00', { method: null });
+      expect((await preview(month)).leftOut.map((x) => x.addByHand)).toEqual(
+        expect.arrayContaining([
+          { allowed: false, why: 'Nothing to pay (Rs. 0 or less)' },
+          {
+            allowed: false,
+            why: expect.stringMatching(/^Missing bank details/) as string,
+          },
+        ]),
+      );
+      await add(zero, 'owners').expect(409);
+      await add(noDetails, 'owners').expect(409);
+    });
+
+    it('two people adding it at once: one of them, 10 times', async () => {
+      for (let i = 0; i < 10; i++) {
+        const id = await payroll(employees[0], newMonth(), 'Processed', null);
+        const both = await Promise.all([add(id), add(id)]);
+        expect(both.map((r) => r.status).sort()).toEqual([204, 409]);
+      }
+    });
+
+    it('adding or undoing while a file is made: the file is exactly what the screen showed', async () => {
+      for (let i = 0; i < 10; i++) {
+        const month = newMonth();
+        await payroll(employees[1], month);
+        const old = await payroll(employees[0], month, 'Processed', null);
+        const make = (expectedCount: number, expectedTotal: number) =>
+          call('admin', 'post', '/bank-files', {
+            type: 'staff',
+            month,
+            expectedCount,
+            expectedTotal,
+          });
+        if (i % 2) {
+          const [file, added] = await Promise.all([
+            make(1, 49000.05),
+            add(old),
+          ]);
+          expect(added.status).toBe(204);
+          expect([201, 409]).toContain(file.status);
+          if (file.status === 201) {
+            expect((file.body as PublicBankFile).count).toBe(1);
+          }
+        } else {
+          await add(old).expect(204);
+          const { added } = (await preview(month, 'staff')).payments.find(
+            (x) => x.id === old,
+          )!;
+          const [file, undone] = await Promise.all([
+            make(2, 98000.1),
+            call('admin', 'post', `/bank-files/added/${added!.id}/undo`),
+          ]);
+          // in the file, or taken back: never both
+          expect([
+            [201, 409],
+            [409, 204],
+          ]).toContainEqual([file.status, undone.status]);
+        }
+      }
+      expect(await doublePaid()).toBe(0);
+    });
+
+    it('nothing is added when its audit entry fails', async () => {
+      const id = await payroll(employees[0], newMonth(), 'Processed', null);
+      await db.query(
+        `ALTER TABLE audit_logs ADD CONSTRAINT bft_no_add CHECK (action <> 'Added a payment to bank files by hand') NOT VALID`,
+      );
+      const res = await add(id);
+      await db.query('ALTER TABLE audit_logs DROP CONSTRAINT bft_no_add');
+      expect(res.status).toBe(500);
+      const rows = await db.query(
+        'SELECT 1 FROM bank_payment_choices WHERE payroll_run_id = $1',
+        [id],
+      );
+      expect(rows.rows).toEqual([]);
+    });
+  });
+
   describe('who may do what', () => {
     it('Manager: sees and decides; Officer: nothing', async () => {
       const month = newMonth();
@@ -685,6 +971,12 @@ describe('bank payment files (real database)', () => {
           { type: 'owners', id: 'BFT-1', reason: 'on_hold' },
         ],
         ['put', '/bank-files/settings', { startMonth: '2030-05' }],
+        [
+          'post',
+          '/bank-files/added',
+          { type: 'owners', id: 'BFT-1', reason: 'x' },
+        ],
+        ['post', '/bank-files/added/1/undo'],
       ];
       const status = async (as: string) => {
         const out: number[] = [];
@@ -694,7 +986,7 @@ describe('bank payment files (real database)', () => {
       expect(await status('officer')).toEqual(steps.map(() => 403));
       expect(await status('manager')).toEqual([
         ...[200, 200, 200],
-        ...[403, 403, 403, 403, 403, 403],
+        ...[403, 403, 403, 403, 403, 403, 403, 403],
       ]);
       const seen = await call('manager', 'get', `/bank-files/${id}`);
       expect(seen.text).toContain('••••3344');
@@ -856,7 +1148,7 @@ describe('bank payment files (real database)', () => {
     const text = await db.query<{ t: string }>(
       `SELECT coalesce(string_agg(a::text, ' '), '') AS t FROM audit_logs a
        UNION ALL SELECT coalesce(string_agg(n::text, ' '), '') FROM notifications n
-       UNION ALL SELECT coalesce(string_agg(l::text, ' '), '') FROM bank_payment_left_out l
+       UNION ALL SELECT coalesce(string_agg(l::text, ' '), '') FROM bank_payment_choices l
        UNION ALL SELECT coalesce(string_agg(f::text, ' '), '') FROM bank_payment_files f`,
     );
     const everything = [...text.rows.map((r) => r.t), ...logged].join('\n');

@@ -35,6 +35,7 @@ import {
   type PublicBankFileSettings,
 } from './bank-file-map';
 import {
+  addRefusal,
   centsToAmount,
   formatBankFileId,
   leaveOutText,
@@ -44,13 +45,18 @@ import {
   sumCents,
   toCents,
   type PayeeType,
+  type PaymentChoice,
 } from './bank-file-rules';
 import { BankFileSettingsEntity } from './bank-file-settings.entity';
 import { BankPaymentFileLineEntity } from './bank-payment-file-line.entity';
 import { BankPaymentFileEntity } from './bank-payment-file.entity';
-import { BankPaymentLeftOutEntity } from './bank-payment-left-out.entity';
+import { BankPaymentChoiceEntity } from './bank-payment-choice.entity';
 import { BankPaymentsReader, SOURCES } from './bank-payments.reader';
-import type { CreateBankFileDto, LeaveOutDto } from './dto/bank-file.dto';
+import type {
+  AddByHandDto,
+  CreateBankFileDto,
+  LeaveOutDto,
+} from './dto/bank-file.dto';
 
 /** The caller, from the session check (never from the request). */
 export interface BankFileCaller {
@@ -459,7 +465,7 @@ export class BankFilesService {
     );
   }
 
-  /* ── leaving payments out ── */
+  /* ── deciding about one payment by hand ── */
 
   async leaveOut(caller: BankFileCaller, dto: LeaveOutDto): Promise<void> {
     const note = dto.note || null;
@@ -480,6 +486,11 @@ export class BankFilesService {
             `${p.leftOut.by} already left this payment out.`,
           );
         }
+        if (p.added) {
+          throw new ConflictException(
+            `${p.added.by} added this payment by hand. Undo that first.`,
+          );
+        }
         if (p.state !== 'final') {
           throw new ConflictException(
             'Only a processed payment can be left out.',
@@ -488,17 +499,11 @@ export class BankFilesService {
         if (note && mentionsAccount(note, [p.accountNumber])) {
           throw new BadRequestException(ACCOUNT_IN_TEXT);
         }
-        const repo = m.getRepository(BankPaymentLeftOutEntity);
-        await repo.save(
-          repo.create({
-            factoryId: actor.factoryId,
-            [SOURCES[dto.type].link]: p.sourceId,
-            reason: dto.reason,
-            note,
-            leftOutByUserId: actor.sub,
-            leftOutBy: actor.name,
-          }),
-        );
+        await this.saveChoice(m, actor, dto.type, p.sourceId, {
+          choice: 'left_out',
+          reason: dto.reason,
+          note,
+        });
         await this.audit.recordOrThrow(
           actor,
           {
@@ -514,18 +519,98 @@ export class BankFilesService {
     );
   }
 
-  async putBack(caller: BankFileCaller, id: number): Promise<void> {
+  /**
+   * Lets a payment into the files although nobody recorded how it was meant to be paid. Only that
+   * question is answered by hand: a payment recorded as cash, or with any other problem, is refused.
+   */
+  async addByHand(caller: BankFileCaller, dto: AddByHandDto): Promise<void> {
+    const actor = await this.actor(caller);
+    await this.guarded('add by hand', () =>
+      this.dataSource.transaction(async (m) => {
+        const p = await this.lockPayment(m, actor.factoryId, dto.type, dto.id);
+        if (p.leftOut) {
+          throw new ConflictException(
+            `${p.leftOut.by} left this payment out. Put it back first.`,
+          );
+        }
+        if (p.added) {
+          throw new ConflictException(
+            `${p.added.by} already added this payment by hand.`,
+          );
+        }
+        const refusal = addRefusal(p);
+        if (refusal) {
+          throw new ConflictException(
+            `This payment can’t be added by hand. ${refusal.replace(/\.$/, '')}.`,
+          );
+        }
+        if (mentionsAccount(dto.reason, [p.accountNumber])) {
+          throw new BadRequestException(ACCOUNT_IN_TEXT);
+        }
+        await this.saveChoice(m, actor, dto.type, p.sourceId, {
+          choice: 'added',
+          reason: null,
+          note: dto.reason,
+        });
+        await this.audit.recordOrThrow(
+          actor,
+          {
+            action: 'Added a payment to bank files by hand',
+            module: auditModule(dto.type),
+            record: p.sourceId,
+            recordHref: '/bank-files',
+            details: 'Its payment method was not recorded',
+            reason: dto.reason,
+          },
+          m,
+        );
+      }),
+    );
+  }
+
+  /** A left-out payment can go into files again. */
+  putBack(caller: BankFileCaller, id: number): Promise<void> {
+    return this.undoChoice(caller, id, 'left_out', {
+      missing: 'This payment isn’t left out.',
+      already: 'put it back',
+      action: 'Put a payment back for bank files',
+      details: (row) =>
+        `Was left out by ${row.madeBy}: ${leaveOutText(row.reason!, row.note)}`,
+    });
+  }
+
+  /** Takes back an add by hand, unless the payment is in a file. */
+  undoAdd(caller: BankFileCaller, id: number): Promise<void> {
+    return this.undoChoice(caller, id, 'added', {
+      missing: 'This payment wasn’t added by hand.',
+      already: 'took it out again',
+      action: 'Took back a payment added by hand',
+      details: (row) => `Was added by ${row.madeBy}: ${row.note}`,
+    });
+  }
+
+  private async undoChoice(
+    caller: BankFileCaller,
+    id: number,
+    choice: PaymentChoice,
+    text: {
+      missing: string;
+      already: string;
+      action: string;
+      details: (row: BankPaymentChoiceEntity) => string;
+    },
+  ): Promise<void> {
     const actor = await this.actor(caller);
     const { factoryId } = actor;
-    const missing = 'This payment isn’t left out.';
     const seen = await loadOwned(
-      this.dataSource.getRepository(BankPaymentLeftOutEntity),
+      this.dataSource.getRepository(BankPaymentChoiceEntity),
       id,
       factoryId,
-      missing,
+      text.missing,
     );
+    if (seen.choice !== choice) throw new NotFoundException(text.missing);
     const type: PayeeType = seen.settlementId ? 'owners' : 'staff';
-    await this.guarded('put back', () =>
+    await this.guarded('undo', () =>
       this.dataSource.transaction(async (m) => {
         const p = await this.lockPayment(
           m,
@@ -535,29 +620,55 @@ export class BankFilesService {
         );
         const row = await loadOwnedForUpdate(
           m,
-          BankPaymentLeftOutEntity,
+          BankPaymentChoiceEntity,
           id,
           factoryId,
-          missing,
+          text.missing,
         );
-        if (row.putBackAt) {
-          throw new ConflictException(`${row.putBackBy} already put it back.`);
+        if (row.undoneAt) {
+          throw new ConflictException(
+            `${row.undoneBy} already ${text.already}.`,
+          );
         }
-        row.putBackAt = new Date();
-        row.putBackByUserId = actor.sub;
-        row.putBackBy = actor.name;
-        await m.getRepository(BankPaymentLeftOutEntity).save(row);
+        if (p.inFile !== null) {
+          throw new ConflictException(
+            `This payment is already in file ${formatBankFileId(p.inFile)}. Cancel that file first.`,
+          );
+        }
+        row.undoneAt = new Date();
+        row.undoneByUserId = actor.sub;
+        row.undoneBy = actor.name;
+        await m.getRepository(BankPaymentChoiceEntity).save(row);
         await this.audit.recordOrThrow(
           actor,
           {
-            action: 'Put a payment back for bank files',
+            action: text.action,
             module: auditModule(type),
             record: p.sourceId,
             recordHref: '/bank-files',
-            details: `Was left out by ${row.leftOutBy}: ${leaveOutText(row.reason, row.note)}`,
+            details: text.details(row),
           },
           m,
         );
+      }),
+    );
+  }
+
+  private async saveChoice(
+    m: EntityManager,
+    actor: Actor,
+    type: PayeeType,
+    sourceId: string,
+    choice: Pick<BankPaymentChoiceEntity, 'choice' | 'reason' | 'note'>,
+  ): Promise<void> {
+    const repo = m.getRepository(BankPaymentChoiceEntity);
+    await repo.save(
+      repo.create({
+        ...choice,
+        factoryId: actor.factoryId,
+        [SOURCES[type].link]: sourceId,
+        madeByUserId: actor.sub,
+        madeBy: actor.name,
       }),
     );
   }

@@ -133,8 +133,12 @@ export const LOOKUPS = {
     sql: `SELECT id::text AS id FROM bank_payment_files WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   bankLeftOut: {
-    sql: `SELECT id::text AS id FROM bank_payment_left_out
-          WHERE factory_id = $1 AND put_back_at IS NULL ORDER BY id LIMIT 1`,
+    sql: `SELECT id::text AS id FROM bank_payment_choices
+          WHERE factory_id = $1 AND choice = 'left_out' AND undone_at IS NULL ORDER BY id LIMIT 1`,
+  },
+  bankAdded: {
+    sql: `SELECT id::text AS id FROM bank_payment_choices
+          WHERE factory_id = $1 AND choice = 'added' AND undone_at IS NULL ORDER BY id LIMIT 1`,
   },
   expenseCategory: {
     sql: `SELECT id::text AS id FROM expense_categories ORDER BY id LIMIT 1`,
@@ -265,6 +269,11 @@ export const PARAM_RULES: ParamRule[] = [
     path: /^\/bank-files\/left-out\/:leftOutId/,
     param: 'leftOutId',
     lookup: 'bankLeftOut',
+  },
+  {
+    path: /^\/bank-files\/added\/:addedId/,
+    param: 'addedId',
+    lookup: 'bankAdded',
   },
   { path: /^\/bank-files\/:id/, param: 'id', lookup: 'bankFile' },
 ];

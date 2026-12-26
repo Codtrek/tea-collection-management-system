@@ -183,6 +183,7 @@ function makePayroll(
     missingBank: false,
     processedBy: null,
     processedOn: null,
+    payoutMethod: null,
     excludedReason: null,
     excludedBy: null,
     excludedOn: null,
@@ -877,6 +878,28 @@ describe('EmployeesService', () => {
 
       const result = await service.processPayroll({}, officer);
       expect(result.map((r) => r.id).sort()).toEqual(['PR-A', 'PR-B']);
+    });
+
+    it('records how each row is going to be paid; a later change never touches it', async () => {
+      employeeRepo.seed(makeEmployee({ ...noBank, paymentMethod: 'cash' }));
+      employeeRepo.seed(makeEmployee({ id: 2 }));
+      const old = makePayroll({ id: 'PR-OLD', status: 'Processed' });
+      payrollRepo.seed(old);
+      payrollRepo.seed(makePayroll({ id: 'PR-A', employeeId: 1 }));
+      payrollRepo.seed(makePayroll({ id: 'PR-B', employeeId: 2 }));
+      await service.processPayroll({}, officer);
+      const methods = async () =>
+        Object.fromEntries(
+          (await payrollRepo.find()).map((r) => [r.id, r.payoutMethod]),
+        );
+      const recorded = {
+        'PR-A': 'cash',
+        'PR-B': 'bank',
+        'PR-OLD': null, // processed before this was recorded: not guessed
+      };
+      expect(await methods()).toEqual(recorded);
+      await employeeRepo.save(makeEmployee({ paymentMethod: 'bank' }));
+      expect(await methods()).toEqual(recorded);
     });
 
     it('recovers what the row reserved; the advance is marked recovered only once its balance is 0', async () => {
