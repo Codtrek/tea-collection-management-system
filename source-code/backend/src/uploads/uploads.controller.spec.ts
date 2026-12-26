@@ -177,7 +177,12 @@ describe('UploadsController security', () => {
     expect(permissionMeta).toBeUndefined();
   });
 
-  const makeController = (options?: { existingHash?: boolean }) => {
+  const makeController = (options?: {
+    existingHash?: boolean;
+    existing?: Partial<UploadedMediaEntity>;
+    /** Simulates losing a concurrent insert race: save() fails 23505 and findOne then returns this row. */
+    raceWinner?: Partial<UploadedMediaEntity> | null;
+  }) => {
     const uploadFile = jest.fn().mockResolvedValue({
       secure_url: 'mock-cloudinary-url',
       public_id: 'harboost/docs/x',
@@ -186,13 +191,20 @@ describe('UploadsController security', () => {
     });
     const findOne = jest
       .fn()
-      .mockResolvedValue(
-        options?.existingHash ? { id: 1, sha256: 'existing' } : null,
-      );
+      .mockResolvedValueOnce(
+        options?.existing ??
+          (options?.existingHash ? { id: 1, sha256: 'existing' } : null),
+      )
+      .mockResolvedValue(options?.raceWinner ?? null);
     const create = jest.fn((data: unknown) => data);
-    const save = jest.fn((data: Record<string, unknown>) =>
-      Promise.resolve({ ...data, id: 101 }),
-    );
+    const save =
+      options?.raceWinner !== undefined
+        ? jest.fn(() =>
+            Promise.reject(Object.assign(new Error('dup'), { code: '23505' })),
+          )
+        : jest.fn((data: Record<string, unknown>) =>
+            Promise.resolve({ ...data, id: 101 }),
+          );
 
     const controller = new UploadsController(
       { uploadFile } as unknown as CloudinaryService,
@@ -233,6 +245,93 @@ describe('UploadsController security', () => {
     expect(uploadFile).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
   });
+
+  const storedRow = (
+    overrides: Partial<UploadedMediaEntity> = {},
+  ): Partial<UploadedMediaEntity> => ({
+    id: 77,
+    sha256: computeSha256(jpegBuf),
+    public_id: 'harboost/docs/first',
+    url: 'https://cdn.example/first.jpg',
+    mime_type: 'image/jpeg',
+    uploaded_by_user_id: 1,
+    uploaded_by_role: 'CollectionAgent',
+    ...overrides,
+  });
+  const agentReq = (sub = '1', role = 'CollectionAgent') =>
+    ({ user: { sub, role } }) as Request & { user: UploadPrincipal };
+
+  it('returns the stored record on a same-user retry without re-uploading', async () => {
+    const { controller, uploadFile, save } = makeController({
+      existing: storedRow(),
+    });
+    const res = await controller.uploadDocument(
+      agentReq(),
+      fileWith('image/jpeg', jpegBuf),
+    );
+    expect(res).toEqual({
+      uploadedMediaId: 77,
+      url: 'https://cdn.example/first.jpg',
+      publicId: 'harboost/docs/first',
+      format: 'jpg',
+      resourceType: 'image',
+      sha256: computeSha256(jpegBuf),
+    });
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a different user', '2', 'CollectionAgent', {}],
+    ['the same user id with a different role', '1', 'Estate Owner', {}],
+    [
+      'a null stored user id',
+      'not-a-number',
+      'CollectionAgent',
+      { uploaded_by_user_id: null },
+    ],
+  ])(
+    'rejects a duplicate from %s with 409 without re-uploading',
+    async (_label, sub, role, overrides) => {
+      const { controller, uploadFile, save } = makeController({
+        existing: storedRow(overrides),
+      });
+      await expect(
+        controller.uploadDocument(
+          agentReq(sub, role),
+          fileWith('image/jpeg', jpegBuf),
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(uploadFile).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns the winning record when a concurrent same-user upload wins the insert race', async () => {
+    const { controller, findOne } = makeController({
+      raceWinner: storedRow(),
+    });
+    const res = await controller.uploadDocument(
+      agentReq(),
+      fileWith('image/jpeg', jpegBuf),
+    );
+    expect(res.uploadedMediaId).toBe(77);
+    expect(res.url).toBe('https://cdn.example/first.jpg');
+    expect(findOne).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a different user', storedRow({ uploaded_by_user_id: 2 })],
+    ['nobody (row vanished)', null],
+  ])(
+    'rejects with 409 when the insert race is won by %s',
+    async (_label, winner) => {
+      const { controller } = makeController({ raceWinner: winner });
+      await expect(
+        controller.uploadDocument(agentReq(), fileWith('image/jpeg', jpegBuf)),
+      ).rejects.toBeInstanceOf(ConflictException);
+    },
+  );
 
   it.each([
     ['CollectionAgent', 'application/pdf', pdfBuf],

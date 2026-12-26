@@ -32,6 +32,44 @@ import { UploadedMediaEntity } from './uploaded-media.entity';
 
 const IMAGE_MIMES = new Set<string>(IMAGE_UPLOAD_MIME_TYPES);
 
+const DUPLICATE_MESSAGE =
+  'This file has already been uploaded. Duplicate uploads are not allowed.';
+
+const FORMAT_BY_MIME: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'application/pdf': 'pdf',
+};
+
+/** True only for the same signed-in user and role; two null user ids never match. */
+export function isSameUploader(
+  existing: UploadedMediaEntity,
+  userIdNum: number,
+  role: string,
+): boolean {
+  return (
+    Number.isInteger(userIdNum) &&
+    existing.uploaded_by_user_id === userIdNum &&
+    existing.uploaded_by_role === role
+  );
+}
+
+/** The standard upload response, rebuilt from a stored `uploaded_media` row. */
+export function toUploadResponse(existing: UploadedMediaEntity) {
+  return {
+    uploadedMediaId: existing.id,
+    url: existing.url,
+    publicId: existing.public_id,
+    format:
+      FORMAT_BY_MIME[existing.mime_type] ??
+      existing.mime_type.split('/').pop() ??
+      '',
+    resourceType: existing.mime_type === 'application/pdf' ? 'raw' : 'image',
+    sha256: existing.sha256,
+  };
+}
+
 @Scope('factory', 'files')
 @UseGuards(UploadAuthGuard)
 @Controller('uploads')
@@ -71,18 +109,20 @@ export class UploadsController {
       : { capturedAt: null, latitude: null, longitude: null };
 
     const sha256 = computeSha256(file.buffer);
+    const userIdNum = Number(req.user.sub);
     const existing = await this.uploadedMediaRepo.findOne({
       where: { sha256 },
     });
     if (existing) {
-      throw new ConflictException(
-        'This file has already been uploaded. Duplicate uploads are not allowed.',
-      );
+      // A retry after a client-side timeout: the first attempt already saved it.
+      if (isSameUploader(existing, userIdNum, req.user.role)) {
+        return toUploadResponse(existing);
+      }
+      throw new ConflictException(DUPLICATE_MESSAGE);
     }
 
     const result = await this.cloudinaryService.uploadFile(file, 'harboost/docs');
 
-    const userIdNum = Number(req.user.sub);
     const record = this.uploadedMediaRepo.create({
       sha256,
       public_id: result.public_id,
@@ -104,9 +144,14 @@ export class UploadsController {
           ? String((error as { code?: unknown }).code)
           : '';
       if (code === '23505') {
-        throw new ConflictException(
-          'This file has already been uploaded. Duplicate uploads are not allowed.',
-        );
+        // Lost a race with a concurrent upload of the same bytes.
+        const winner = await this.uploadedMediaRepo.findOne({
+          where: { sha256 },
+        });
+        if (winner && isSameUploader(winner, userIdNum, req.user.role)) {
+          return toUploadResponse(winner);
+        }
+        throw new ConflictException(DUPLICATE_MESSAGE);
       }
       throw error;
     }

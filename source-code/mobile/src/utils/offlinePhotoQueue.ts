@@ -6,7 +6,9 @@ import { getCollectorSession } from "@/utils/collectorSession";
 
 const DB_NAME = "harboost-offline.db";
 const EVIDENCE_DIR_NAME = "offline-evidence";
-const DEFAULT_UPLOAD_TIMEOUT_MS = 15_000;
+// Multi-MB photos on weak rural connections need time to finish; a premature
+// abort sends a photo the server may already have saved into the retry queue.
+const DEFAULT_UPLOAD_TIMEOUT_MS = 45_000;
 
 export type QueuedPhotoStatus = "pending" | "rejected";
 
