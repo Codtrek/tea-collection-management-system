@@ -41,8 +41,8 @@ async function main(): Promise<void> {
       }
       await db.query('BEGIN');
       await db.query(
-        `INSERT INTO agent_day_status (agent_id, day, status, shift_started_at)
-         VALUES ($1, $2, 'AVAILABLE', $3)
+        `INSERT INTO agent_day_status (agent_id, factory_id, day, status, shift_started_at)
+         VALUES ($1, (SELECT factory_id FROM collection_agents WHERE id = $1), $2, 'AVAILABLE', $3)
          ON CONFLICT (agent_id, day) DO UPDATE SET
            status = 'AVAILABLE', shift_started_at = EXCLUDED.shift_started_at, shift_ended_at = NULL`,
         [agentId, today, new Date(now.getTime() - 95 * 60_000)],

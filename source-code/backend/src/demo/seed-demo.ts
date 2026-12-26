@@ -39,6 +39,7 @@ import { loadFacts, loadRows } from './demo-db';
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
 import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
+import { seededFactoryId, stampSeededRows } from './stamp-factory';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 import { defaultRouteCode } from '../route-management/route-code';
 
@@ -915,7 +916,10 @@ async function main(): Promise<void> {
     await assertLocalServer(db);
     await db.query('BEGIN');
     if (process.argv.includes('--reset')) await reset(db);
-    else await seed(db);
+    else {
+      await seed(db);
+      await stampSeededRows(db, await seededFactoryId(db));
+    }
     await db.query('COMMIT');
     if (!process.argv.includes('--reset')) await report(db);
   } catch (err) {

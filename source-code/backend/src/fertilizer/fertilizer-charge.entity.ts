@@ -6,6 +6,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
@@ -27,6 +28,7 @@ import type { PaymentMethod } from './fertilizer-map';
 @Entity('fertilizer_charges')
 @Index('idx_fertilizer_charges_estate', ['estateId'])
 @Index('idx_fertilizer_charges_settlement', ['settlementId'])
+@Index('idx_fertilizer_charges_factory', ['factoryId'])
 export class FertilizerChargeEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -94,4 +96,12 @@ export class FertilizerChargeEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'calculated_at', nullable: true })
   calculatedAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'fertilizer_charges_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

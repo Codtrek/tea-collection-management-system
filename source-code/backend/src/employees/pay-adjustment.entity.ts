@@ -9,6 +9,7 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 import { EmployeeEntity } from './employee.entity';
 
@@ -35,6 +36,7 @@ import { EmployeeEntity } from './employee.entity';
   'pay_adjustments_status_check',
   `((status)::text = ANY ((ARRAY['pending'::character varying, 'approved'::character varying, 'rejected'::character varying])::text[]))`,
 )
+@Index('idx_pay_adjustments_factory', ['factoryId'])
 export class PayAdjustmentEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -104,6 +106,14 @@ export class PayAdjustmentEntity {
     cascade: true,
   })
   lines: PayAdjustmentLineEntity[];
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'pay_adjustments_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }
 
 /** One employee in an adjustment: what they were on, old → new rates, the monthly cost change. */
