@@ -11,6 +11,14 @@ import type { ExecutionContext } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 
+/** The parts of the incoming request the tracker reads. */
+interface TrackedRequest {
+  ip?: string;
+  socket?: { remoteAddress?: string };
+  headers?: { authorization?: unknown };
+  body?: Record<string, unknown>;
+}
+
 interface RequestTracker {
   ip: string;
   userId: string | null;
@@ -30,15 +38,14 @@ export class IdentityThrottlerGuard extends ThrottlerGuard {
     super(options, storageService, reflector);
   }
 
-  protected async getTracker(
-    req: Record<string, any>,
-  ): Promise<string> {
-    const ip = req.ip ?? req.socket?.remoteAddress ??'unknown';
+  protected async getTracker(req: Record<string, any>): Promise<string> {
+    const request = req as TrackedRequest;
+    const ip = request.ip ?? request.socket?.remoteAddress ?? 'unknown';
 
     let userId: string | null = null;
 
     // Verify the JWT before trusting its subject.
-    const authorization = req.headers?.authorization;
+    const authorization = request.headers?.authorization;
 
     if (
       typeof authorization === 'string' &&
@@ -59,18 +66,11 @@ export class IdentityThrottlerGuard extends ThrottlerGuard {
       }
     }
 
-    const body = req.body ?? {};
-
-  
+    const body = request.body ?? {};
 
     // Supports the current mobile login/register DTO field names.
-    const accountValue = [
-      body.email,
-      body.phone,
-      body.nic,
-    ].find(
-      (value) =>
-        typeof value === 'string' && value.trim().length > 0,
+    const accountValue = [body.email, body.phone, body.nic].find(
+      (value) => typeof value === 'string' && value.trim().length > 0,
     );
 
     const accountHash =
@@ -94,9 +94,7 @@ export class IdentityThrottlerGuard extends ThrottlerGuard {
     trackerString: string,
     throttlerName: string,
   ): string {
-    const tracker = JSON.parse(
-      trackerString,
-    ) as RequestTracker;
+    const tracker = JSON.parse(trackerString) as RequestTracker;
 
     // Strict account/user bucket; shared across endpoints.
     if (throttlerName === 'short') {

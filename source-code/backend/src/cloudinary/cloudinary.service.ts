@@ -23,8 +23,10 @@ export class CloudinaryService {
           unique_filename: true,
         },
         (error, result) => {
-          if (error) return reject(error);
-          if (!result) return reject(new Error('Cloudinary upload returned empty'));
+          // Cloudinary passes a plain response object, not an Error.
+          if (error) return reject(new Error(error.message, { cause: error }));
+          if (!result)
+            return reject(new Error('Cloudinary upload returned empty'));
           resolve(result);
         },
       );

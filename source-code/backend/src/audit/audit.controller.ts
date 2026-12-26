@@ -36,7 +36,9 @@ export class AuditController {
     @Query('search') search?: string,
   ): Promise<PublicAuditEntry[]> {
     if (req.user.role !== 'Administrator') {
-      throw new ForbiddenException('Only an Administrator can view audit logs.');
+      throw new ForbiddenException(
+        'Only an Administrator can view audit logs.',
+      );
     }
     return this.auditService.list({ module, user, search });
   }

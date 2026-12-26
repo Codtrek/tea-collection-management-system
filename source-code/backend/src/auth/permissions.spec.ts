@@ -82,7 +82,9 @@ describe('JwtAuthGuard permission check', () => {
 
   const ctx = (handler: keyof Ctl, role = 'Officer') =>
     ({
-      getHandler: () => Ctl.prototype[handler],
+      getHandler: () =>
+        Object.getOwnPropertyDescriptor(Ctl.prototype, handler)!
+          .value as object,
       getClass: () => Ctl,
       switchToHttp: () => ({
         getRequest: () => ({ user: { sub: '1', role } }),

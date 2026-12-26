@@ -3,14 +3,19 @@ import type { DbRole } from '../users/user.entity';
 import { PORTAL_ROLES, type PortalRole } from '../admin/admin-map';
 
 /** Roles the factory web portal's permission model (`AppRole`) is built around. */
-export type AppRole = 'Administrator' | 'Officer' | 'Manager' | 'Estate Owner' | 'Estate Manager';
+export type AppRole =
+  | 'Administrator'
+  | 'Officer'
+  | 'Manager'
+  | 'Estate Owner'
+  | 'Estate Manager';
 
 const DB_TO_APP_ROLE: Partial<Record<DbRole, AppRole>> = {
   factory_admin: 'Administrator',
   factory_officer: 'Officer',
   factory_manager: 'Manager',
   estate_owner: 'Estate Owner',
-  estate_manager: 'Estate Manager'
+  estate_manager: 'Estate Manager',
 };
 
 /**
@@ -56,6 +61,11 @@ const PORTAL_TO_DB_ROLE: Record<PortalRole, DbRole> = {
 };
 
 /** Portal role → `users.role` / `factory_employees.role`. */
-export function toDbRole(role: PortalRole): 'factory_admin' | 'factory_officer' | 'factory_manager' {
-  return PORTAL_TO_DB_ROLE[role] as 'factory_admin' | 'factory_officer' | 'factory_manager';
+export function toDbRole(
+  role: PortalRole,
+): 'factory_admin' | 'factory_officer' | 'factory_manager' {
+  return PORTAL_TO_DB_ROLE[role] as
+    | 'factory_admin'
+    | 'factory_officer'
+    | 'factory_manager';
 }

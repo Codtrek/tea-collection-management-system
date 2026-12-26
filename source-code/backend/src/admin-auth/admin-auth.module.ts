@@ -43,10 +43,6 @@ import { PwnedPasswordsService } from './pwned-passwords.service';
     PlatformAdminsService,
     PwnedPasswordsService,
   ],
-  exports: [
-    AdminAuditService,
-    AdminJwtGuard,
-    AdminRolesGuard,
-  ],
+  exports: [AdminAuditService, AdminJwtGuard, AdminRolesGuard],
 })
 export class AdminAuthModule {}

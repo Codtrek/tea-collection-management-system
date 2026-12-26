@@ -1,4 +1,12 @@
-import { IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateIf } from 'class-validator';
+import {
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 
 export class PatchCollectionRequestDto {
   @ValidateIf((_object, value) => value !== undefined)

@@ -1,4 +1,10 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import type { AppRole } from '../../auth/role-map';
@@ -27,11 +33,26 @@ export class CollectionRequestService {
     if (role !== 'Estate Owner') {
       throw new ForbiddenException('Only estate owners can view this list.');
     }
-    const { entities: estates, raw } = await this.estates.createQueryBuilder('estate')
-      .select(['estate.id', 'estate.name', 'estate.location', 'estate.areaAcres', 'estate.ytdDeliveriesKg'])
+    const { entities: estates, raw } = await this.estates
+      .createQueryBuilder('estate')
+      .select([
+        'estate.id',
+        'estate.name',
+        'estate.location',
+        'estate.areaAcres',
+        'estate.ytdDeliveriesKg',
+      ])
       .innerJoin(EstateOwnerEntity, 'owner', 'owner.id = estate.ownerId')
-      .leftJoin(EstateManager, 'assignedManager', 'assignedManager.id = estate.managerId')
-      .leftJoin(EstateEmployee, 'managerEmployee', 'managerEmployee.id = assignedManager.employee_id')
+      .leftJoin(
+        EstateManager,
+        'assignedManager',
+        'assignedManager.id = estate.managerId',
+      )
+      .leftJoin(
+        EstateEmployee,
+        'managerEmployee',
+        'managerEmployee.id = assignedManager.employee_id',
+      )
       .leftJoin(User, 'managerUser', 'managerUser.id = managerEmployee.user_id')
       .addSelect('estate.id', 'owner_estate_id')
       .addSelect("NULLIF(TRIM(managerEmployee.name), '')", 'manager_name')
@@ -46,11 +67,16 @@ export class CollectionRequestService {
         manager_phone: string | null;
         manager_nic: string | null;
       }>();
-    const managerDetails = new Map(raw.map((row) => [Number(row.owner_estate_id), {
-      managerName: row.manager_name,
-      managerPhone: row.manager_phone,
-      managerNic: row.manager_nic,
-    }]));
+    const managerDetails = new Map(
+      raw.map((row) => [
+        Number(row.owner_estate_id),
+        {
+          managerName: row.manager_name,
+          managerPhone: row.manager_phone,
+          managerNic: row.manager_nic,
+        },
+      ]),
+    );
     const linked = await this.approvedEstateIds(estates.map((e) => e.id));
     // `linked`: a factory has taken the estate on, so it can request collection
     return estates.map((e) => ({
@@ -84,16 +110,32 @@ export class CollectionRequestService {
       .leftJoin('request.factory', 'factory')
       .addSelect(['factory.id', 'factory.name'])
       .leftJoin('request.requestedBy', 'requester')
-      .leftJoin(EstateOwnerEntity, 'requestOwner', "requestOwner.userId = requester.id AND requester.role = 'estate_owner'")
-      .leftJoin(EstateEmployee, 'requestEmployee', "requestEmployee.user_id = requester.id AND requester.role = 'estate_manager'")
-      .addSelect("COALESCE(NULLIF(TRIM(requestOwner.name), ''), NULLIF(TRIM(requestEmployee.name), ''), requester.name)", 'requester_name')
+      .leftJoin(
+        EstateOwnerEntity,
+        'requestOwner',
+        "requestOwner.userId = requester.id AND requester.role = 'estate_owner'",
+      )
+      .leftJoin(
+        EstateEmployee,
+        'requestEmployee',
+        "requestEmployee.user_id = requester.id AND requester.role = 'estate_manager'",
+      )
+      .addSelect(
+        "COALESCE(NULLIF(TRIM(requestOwner.name), ''), NULLIF(TRIM(requestEmployee.name), ''), requester.name)",
+        'requester_name',
+      )
       .innerJoin(EstateOwnerEntity, 'owner', 'owner.id = estate.ownerId')
       .where('owner.userId = :userId', { userId })
       .orderBy('request.createdAt', 'DESC')
       .addOrderBy('request.id', 'DESC')
-      .getRawAndEntities<{ request_id: number; requester_name: string | null }>();
-    const names = new Map(raw.map(row => [row.request_id, row.requester_name]));
-    return entities.map(request => {
+      .getRawAndEntities<{
+        request_id: number;
+        requester_name: string | null;
+      }>();
+    const names = new Map(
+      raw.map((row) => [row.request_id, row.requester_name]),
+    );
+    return entities.map((request) => {
       const name = names.get(request.id);
       return { ...request, requestedBy: name ? { name } : null };
     });
@@ -117,9 +159,13 @@ export class CollectionRequestService {
         .innerJoin('manager.employee', 'employee')
         .andWhere('employee.user_id = :userId', { userId })
         .andWhere('employee.is_active = true')
-        .andWhere('(estate.managerId IS NULL OR estate.managerId = manager.id)');
+        .andWhere(
+          '(estate.managerId IS NULL OR estate.managerId = manager.id)',
+        );
     } else {
-      throw new ForbiddenException('Only estate owners and managers can view this request.');
+      throw new ForbiddenException(
+        'Only estate owners and managers can view this request.',
+      );
     }
 
     const request = await query.getOne();
@@ -128,17 +174,29 @@ export class CollectionRequestService {
   }
 
   private ownedEstateIds(userId: number) {
-    return this.estates.createQueryBuilder('estate')
+    return this.estates
+      .createQueryBuilder('estate')
       .select('estate.id')
       .innerJoin(EstateOwnerEntity, 'owner', 'owner.id = estate.ownerId')
       .where('owner.userId = :userId', { userId });
   }
 
-  async updatePending(id: number, dto: PatchCollectionRequestDto, userId: number, role: AppRole) {
+  async updatePending(
+    id: number,
+    dto: PatchCollectionRequestDto,
+    userId: number,
+    role: AppRole,
+  ) {
     if (role !== 'Estate Owner') {
-      throw new ForbiddenException('Only estate owners can edit collection requests.');
+      throw new ForbiddenException(
+        'Only estate owners can edit collection requests.',
+      );
     }
-    if (dto.estateId === undefined && dto.notes === undefined && dto.teaWeightKg === undefined) {
+    if (
+      dto.estateId === undefined &&
+      dto.notes === undefined &&
+      dto.teaWeightKg === undefined
+    ) {
       throw new BadRequestException('Provide estateId, notes or teaWeightKg.');
     }
 
@@ -148,7 +206,8 @@ export class CollectionRequestService {
         'estateId' | 'factoryId' | 'notes' | 'teaWeightKg'
       >
     > = {};
-    if (dto.teaWeightKg !== undefined) changes.teaWeightKg = dto.teaWeightKg.toFixed(2);
+    if (dto.teaWeightKg !== undefined)
+      changes.teaWeightKg = dto.teaWeightKg.toFixed(2);
     if (dto.notes !== undefined) changes.notes = dto.notes?.trim() || null;
     if (dto.estateId !== undefined) {
       // moving the request to another estate moves it to that estate's factory
@@ -165,33 +224,51 @@ export class CollectionRequestService {
     }
 
     const estates = this.ownedEstateIds(userId);
-    const update = this.requests.createQueryBuilder().update().set(changes)
+    const update = this.requests
+      .createQueryBuilder()
+      .update()
+      .set(changes)
       .where('id = :id AND status = :status', { id, status: 'open' })
-      .andWhere(`estate_id IN (${estates.getQuery()})`, estates.getParameters());
+      .andWhere(
+        `estate_id IN (${estates.getQuery()})`,
+        estates.getParameters(),
+      );
     if (dto.estateId !== undefined) {
-      update.andWhere(`:destination IN (${estates.getQuery()})`, { destination: dto.estateId });
+      update.andWhere(`:destination IN (${estates.getQuery()})`, {
+        destination: dto.estateId,
+      });
     }
     const result = await update.execute();
     if (!result.affected) {
-      throw new NotFoundException('The pending request or selected estate is unavailable.');
+      throw new NotFoundException(
+        'The pending request or selected estate is unavailable.',
+      );
     }
     return { id };
   }
 
   async deletePending(id: number, userId: number, role: AppRole) {
     if (role !== 'Estate Owner') {
-      throw new ForbiddenException('Only estate owners can delete collection requests.');
+      throw new ForbiddenException(
+        'Only estate owners can delete collection requests.',
+      );
     }
 
     const ownedEstates = this.ownedEstateIds(userId);
 
-    const result = await this.requests.createQueryBuilder()
+    const result = await this.requests
+      .createQueryBuilder()
       .delete()
       .where('id = :id AND status = :status', { id, status: 'open' })
-      .andWhere(`estate_id IN (${ownedEstates.getQuery()})`, ownedEstates.getParameters())
+      .andWhere(
+        `estate_id IN (${ownedEstates.getQuery()})`,
+        ownedEstates.getParameters(),
+      )
       .execute();
     if (!result.affected) {
-      throw new NotFoundException('This request is no longer available to delete.');
+      throw new NotFoundException(
+        'This request is no longer available to delete.',
+      );
     }
     return { id };
   }
@@ -213,7 +290,9 @@ export class CollectionRequestService {
         .innerJoin('manager.employee', 'employee')
         .andWhere('employee.user_id = :userId', { userId })
         .andWhere('employee.is_active = true')
-        .andWhere('(estate.managerId IS NULL OR estate.managerId = manager.id)');
+        .andWhere(
+          '(estate.managerId IS NULL OR estate.managerId = manager.id)',
+        );
     } else {
       throw new ForbiddenException(
         'Only estate owners and managers can request collection.',

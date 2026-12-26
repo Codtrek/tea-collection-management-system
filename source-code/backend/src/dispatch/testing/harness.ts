@@ -1,6 +1,5 @@
 import { EmployeeAttendanceEntity } from '../../employees/employee-attendance.entity';
 import { AgentAttendanceLink } from '../agent-attendance-link.service';
-import type { ConfigService } from '@nestjs/config';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../../audit/audit.service';
 import type { CollectionRecordEntity } from '../../collections/collection-record.entity';
@@ -169,7 +168,7 @@ export function buildHarness() {
   );
   const cache = new PositionCacheService({
     get: () => undefined,
-  } as unknown as ConfigService);
+  });
   const settings = {
     factoryLocation: jest.fn().mockResolvedValue(null),
     get: jest.fn().mockResolvedValue({

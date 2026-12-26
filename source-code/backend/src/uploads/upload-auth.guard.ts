@@ -54,7 +54,9 @@ export class UploadAuthGuard extends AuthGuard(['jwt', 'jwt-agent']) {
 
     const role = req.user?.role;
     if (!role || allowedUploadMimeTypesForRole(role).length === 0) {
-      throw new ForbiddenException('Your role is not permitted to upload files.');
+      throw new ForbiddenException(
+        'Your role is not permitted to upload files.',
+      );
     }
 
     return true;

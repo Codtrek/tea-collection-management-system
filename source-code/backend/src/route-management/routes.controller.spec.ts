@@ -11,7 +11,8 @@ type Level = 'none' | 'view' | 'edit' | 'approve';
 const need = (handler: keyof RoutesController): PermissionRequirement =>
   Reflect.getMetadata(
     PERMISSION_META,
-    RoutesController.prototype[handler] as object,
+    Object.getOwnPropertyDescriptor(RoutesController.prototype, handler)!
+      .value as object,
   ) as PermissionRequirement;
 
 const can = (
