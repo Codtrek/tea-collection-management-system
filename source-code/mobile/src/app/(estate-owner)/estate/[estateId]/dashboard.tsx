@@ -100,10 +100,6 @@ export default function EstateDashboard() {
                 setSelectedRequest(updated);
               }}
               onClose={() => setSelectedRequest(null)}
-              onDeleted={(id) => {
-                setRequests((items) => items?.filter((item) => item.id !== id) ?? null);
-                setSelectedRequest(null);
-              }}
             />
           )}
         </>
