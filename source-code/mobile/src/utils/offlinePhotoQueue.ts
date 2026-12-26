@@ -9,6 +9,8 @@ const EVIDENCE_DIR_NAME = "offline-evidence";
 // Multi-MB photos on weak rural connections need time to finish; a premature
 // abort sends a photo the server may already have saved into the retry queue.
 const DEFAULT_UPLOAD_TIMEOUT_MS = 45_000;
+export const PHOTO_TOO_LARGE_MESSAGE =
+  "Photo is larger than the 10 MB upload limit. Please retake or compress it.";
 
 export type QueuedPhotoStatus = "pending" | "rejected";
 
@@ -365,14 +367,27 @@ export async function uploadPhotoToServer(
     }
 
     if (!response.ok) {
-      const message =
+      const serverMessage =
         typeof payload === "object" &&
         payload !== null &&
         "message" in payload &&
         (typeof payload.message === "string" || Array.isArray(payload.message))
           ? payload.message
-          : `Upload failed with status ${response.status}.`;
-      throw new ApiError(message, response.status);
+          : null;
+      // 413 is permanent (never retried): say plainly what to do, unless the
+      // server already named the limit (proxies send generic text or HTML).
+      if (response.status === 413) {
+        const specific =
+          typeof serverMessage === "string" && /10\s?MB/i.test(serverMessage);
+        throw new ApiError(
+          specific ? serverMessage : PHOTO_TOO_LARGE_MESSAGE,
+          413,
+        );
+      }
+      throw new ApiError(
+        serverMessage ?? `Upload failed with status ${response.status}.`,
+        response.status,
+      );
     }
 
     if (

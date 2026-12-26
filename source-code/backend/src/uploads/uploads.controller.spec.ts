@@ -4,14 +4,21 @@ import {
   ForbiddenException,
   UnauthorizedException,
   type ExecutionContext,
+  type INestApplication,
+  type NestInterceptor,
+  type Type,
 } from '@nestjs/common';
-import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA, INTERCEPTORS_METADATA } from '@nestjs/common/constants';
+import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import request from 'supertest';
+import type { App } from 'supertest/types';
 import { AuthGuard } from '@nestjs/passport';
 import type { Request } from 'express';
 import type { Repository } from 'typeorm';
 import type { AuthService } from '../auth/auth.service';
 import { PERMISSION_META } from '../auth/permissions';
-import type { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import {
   computeSha256,
   validateImageIntegrity,
@@ -21,7 +28,12 @@ import {
   allowedUploadMimeTypesForRole,
 } from './strict-file-type.validator';
 import { UploadAuthGuard, type UploadPrincipal } from './upload-auth.guard';
-import type { UploadedMediaEntity } from './uploaded-media.entity';
+import {
+  FILE_TOO_LARGE_MESSAGE,
+  MAX_UPLOAD_SIZE_BYTES,
+  TOO_MANY_FILES_MESSAGE,
+} from './upload-limit.filter';
+import { UploadedMediaEntity } from './uploaded-media.entity';
 import { UploadsController } from './uploads.controller';
 
 const fileWith = (mimetype: string, buffer: Buffer): Express.Multer.File =>
@@ -529,6 +541,110 @@ describe('validateImageIntegrity', () => {
         now,
       ),
     ).toThrow(BadRequestException);
+  });
+});
+
+describe('POST /uploads size limits', () => {
+  it('passes limits { fileSize: 10 MB, files: 1 } to the FileInterceptor', () => {
+    const interceptors = Reflect.getMetadata(
+      INTERCEPTORS_METADATA,
+      UploadsController.prototype.uploadDocument,
+    ) as Array<Type<NestInterceptor>>;
+    expect(interceptors).toHaveLength(1);
+    const instance = new interceptors[0]() as unknown as {
+      multer: { limits?: unknown };
+    };
+    expect(MAX_UPLOAD_SIZE_BYTES).toBe(10 * 1024 * 1024);
+    expect(instance.multer.limits).toEqual({
+      fileSize: 10 * 1024 * 1024,
+      files: 1,
+    });
+  });
+
+  let app: INestApplication<App>;
+  const uploadFile = jest.fn();
+  const findOne = jest.fn();
+  const save = jest.fn();
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [UploadsController],
+      providers: [
+        { provide: CloudinaryService, useValue: { uploadFile } },
+        {
+          provide: getRepositoryToken(UploadedMediaEntity),
+          useValue: { findOne, save, create: jest.fn((d: unknown) => d) },
+        },
+      ],
+    })
+      .overrideGuard(UploadAuthGuard)
+      .useValue({
+        canActivate: (ctx: ExecutionContext) => {
+          const req = ctx
+            .switchToHttp()
+            .getRequest<Request & { user: UploadPrincipal }>();
+          req.user = { sub: '1', role: 'CollectionAgent' };
+          return true;
+        },
+      })
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(() => {
+    uploadFile.mockReset();
+    findOne.mockReset();
+    save.mockReset();
+  });
+
+  it('refuses a file just over 10 MB with 413 and a clear message, before any processing', async () => {
+    const oversized = Buffer.alloc(MAX_UPLOAD_SIZE_BYTES + 1024);
+    oversized.set([0xff, 0xd8, 0xff, 0xe0]);
+    const res = await request(app.getHttpServer())
+      .post('/uploads')
+      .attach('file', oversized, {
+        filename: 'big.jpg',
+        contentType: 'image/jpeg',
+      });
+    expect(res.status).toBe(413);
+    expect(res.body).toMatchObject({
+      statusCode: 413,
+      message: FILE_TOO_LARGE_MESSAGE,
+    });
+    expect(findOne).not.toHaveBeenCalled();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('refuses more than one file with 400 and a clear message', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const res = await request(app.getHttpServer())
+      .post('/uploads')
+      .attach('file', jpeg, { filename: 'a.jpg', contentType: 'image/jpeg' })
+      .attach('file', jpeg, { filename: 'b.jpg', contentType: 'image/jpeg' });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({
+      statusCode: 400,
+      message: TOO_MANY_FILES_MESSAGE,
+    });
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('leaves other 400 responses unchanged', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/uploads')
+      .field('capturedAt', '2026-12-26T10:00:00Z');
+    expect(res.status).toBe(400);
+    expect((res.body as { message?: unknown }).message).not.toBe(
+      TOO_MANY_FILES_MESSAGE,
+    );
+    expect(uploadFile).not.toHaveBeenCalled();
   });
 });
 

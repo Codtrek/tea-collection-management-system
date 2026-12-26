@@ -8,6 +8,7 @@ import {
   Post,
   Req,
   UploadedFile,
+  UseFilters,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
@@ -28,6 +29,10 @@ import {
   allowedUploadMimeTypesForRole,
 } from './strict-file-type.validator';
 import { UploadAuthGuard, type UploadPrincipal } from './upload-auth.guard';
+import {
+  MAX_UPLOAD_SIZE_BYTES,
+  UploadLimitExceptionFilter,
+} from './upload-limit.filter';
 import { UploadedMediaEntity } from './uploaded-media.entity';
 
 const IMAGE_MIMES = new Set<string>(IMAGE_UPLOAD_MIME_TYPES);
@@ -81,13 +86,20 @@ export class UploadsController {
   ) {}
 
   @Post()
-  @UseInterceptors(FileInterceptor('file'))
+  @UseFilters(UploadLimitExceptionFilter)
+  // Multer enforces the size while streaming, so an oversized file is refused
+  // (413) before it is fully buffered in memory.
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_UPLOAD_SIZE_BYTES, files: 1 },
+    }),
+  )
   async uploadDocument(
     @Req() req: Request & { user: UploadPrincipal },
     @UploadedFile(
       new ParseFilePipe({
         validators: [
-          new MaxFileSizeValidator({ maxSize: 10 * 1024 * 1024 }), // 10 MB limit
+          new MaxFileSizeValidator({ maxSize: MAX_UPLOAD_SIZE_BYTES }), // 10 MB limit
           new StrictFileTypeValidator(),
         ],
       }),
