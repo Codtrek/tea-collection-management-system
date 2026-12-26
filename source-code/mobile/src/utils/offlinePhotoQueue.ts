@@ -1,0 +1,475 @@
+import { Directory, File, Paths } from "expo-file-system";
+import * as SQLite from "expo-sqlite";
+import { API_URL, ApiError } from "@/app/services/api/client";
+import { readSessionValue } from "@/app/services/api/estate-owner.api";
+import { getCollectorSession } from "@/utils/collectorSession";
+
+const DB_NAME = "harboost-offline.db";
+const EVIDENCE_DIR_NAME = "offline-evidence";
+const DEFAULT_UPLOAD_TIMEOUT_MS = 15_000;
+
+export type UploadResponse = {
+  url: string;
+  publicId: string;
+  format: string;
+  resourceType: string;
+};
+
+export type QueuedPhoto = {
+  id: string;
+  uri: string;
+  fileName: string;
+  mimeType: string;
+  category: string;
+  title: string;
+  date: string;
+  time: string;
+  createdAt: number;
+  attempts: number;
+  lastError?: string;
+};
+
+type QueuedPhotoRow = {
+  id: string;
+  owner_key: string;
+  uri: string;
+  file_name: string;
+  mime_type: string;
+  category: string;
+  title: string;
+  date: string;
+  time: string;
+  created_at: number;
+  attempts: number;
+  last_error: string | null;
+};
+
+export type UploadOrQueueResult =
+  | { status: "uploaded"; result: UploadResponse }
+  | { status: "queued"; item: QueuedPhoto; reason: string };
+
+export type SyncQueueResult = {
+  uploaded: Array<{ id: string; result: UploadResponse }>;
+  failed: Array<{ id: string; error: string; retryable: boolean }>;
+  remaining: QueuedPhoto[];
+};
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+function normalizeImageMime(mimeType?: string, uri?: string): string {
+  const normalized = mimeType?.trim().toLowerCase();
+  if (normalized && ALLOWED_IMAGE_MIME_TYPES.has(normalized)) {
+    return normalized;
+  }
+  const lowerUri = uri?.toLowerCase() ?? "";
+  if (lowerUri.endsWith(".png")) return "image/png";
+  if (lowerUri.endsWith(".webp")) return "image/webp";
+  return "image/jpeg";
+}
+
+function defaultFileName(id: string, mimeType: string): string {
+  const ext =
+    mimeType === "image/png"
+      ? "png"
+      : mimeType === "image/webp"
+        ? "webp"
+        : "jpg";
+  return `evidence-${id}.${ext}`;
+}
+
+function rowToQueuedPhoto(row: QueuedPhotoRow): QueuedPhoto {
+  return {
+    id: row.id,
+    uri: row.uri,
+    fileName: row.file_name,
+    mimeType: row.mime_type,
+    category: row.category,
+    title: row.title,
+    date: row.date,
+    time: row.time,
+    createdAt: row.created_at,
+    attempts: row.attempts,
+    lastError: row.last_error ?? undefined,
+  };
+}
+
+let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+async function getDb(): Promise<SQLite.SQLiteDatabase> {
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      const db = await SQLite.openDatabaseAsync(DB_NAME);
+      await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS offline_photos (
+          id TEXT PRIMARY KEY NOT NULL,
+          owner_key TEXT NOT NULL,
+          uri TEXT NOT NULL,
+          file_name TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          category TEXT NOT NULL,
+          title TEXT NOT NULL,
+          date TEXT NOT NULL,
+          time TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_offline_photos_owner_created
+          ON offline_photos (owner_key, created_at DESC);
+      `);
+      return db;
+    })();
+  }
+  return dbPromise;
+}
+
+function getEvidenceDirectory(): Directory {
+  const dir = new Directory(Paths.document, EVIDENCE_DIR_NAME);
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
+  }
+  return dir;
+}
+
+function persistPhotoFile(sourceUri: string, fileName: string): string {
+  try {
+    const dir = getEvidenceDirectory();
+    const destination = new File(dir, fileName);
+    if (destination.uri === sourceUri) {
+      return sourceUri;
+    }
+    const source = new File(sourceUri);
+    if (!source.exists) {
+      return sourceUri;
+    }
+    if (destination.exists) {
+      destination.delete();
+    }
+    source.copy(destination);
+    return destination.uri;
+  } catch {
+    // Keep the original URI if copying to documentDirectory fails.
+    return sourceUri;
+  }
+}
+
+function deletePersistedPhotoFile(uri: string): void {
+  try {
+    const dir = new Directory(Paths.document, EVIDENCE_DIR_NAME);
+    if (!uri.startsWith(dir.uri)) {
+      return;
+    }
+    const file = new File(uri);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Best-effort cleanup after upload.
+  }
+}
+
+async function resolveAuthToken(): Promise<string | null> {
+  const collector = await getCollectorSession();
+  if (collector?.accessToken) {
+    return collector.accessToken;
+  }
+  return readSessionValue("accessToken");
+}
+
+async function resolveOwnerKey(): Promise<string> {
+  const collector = await getCollectorSession();
+  if (collector?.agent?.id !== undefined) {
+    return `agent-${collector.agent.id}`;
+  }
+  const stored = await readSessionValue("user");
+  try {
+    const user = stored ? (JSON.parse(stored) as { id?: unknown }) : null;
+    if (typeof user?.id === "number" || typeof user?.id === "string") {
+      return String(user.id);
+    }
+  } catch {
+    // Fallback to anonymous bucket if user JSON is unreadable.
+  }
+  return "anon";
+}
+
+export async function getOfflinePhotoQueue(): Promise<QueuedPhoto[]> {
+  try {
+    const [db, ownerKey] = await Promise.all([getDb(), resolveOwnerKey()]);
+    const rows = await db.getAllAsync<QueuedPhotoRow>(
+      `SELECT * FROM offline_photos
+       WHERE owner_key = ?
+       ORDER BY created_at DESC`,
+      [ownerKey],
+    );
+    return rows.map(rowToQueuedPhoto);
+  } catch {
+    return [];
+  }
+}
+
+export async function enqueueOfflinePhoto(item: QueuedPhoto): Promise<void> {
+  const [db, ownerKey] = await Promise.all([getDb(), resolveOwnerKey()]);
+  await db.runAsync(
+    `INSERT OR REPLACE INTO offline_photos
+      (id, owner_key, uri, file_name, mime_type, category, title, date, time, created_at, attempts, last_error)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      item.id,
+      ownerKey,
+      item.uri,
+      item.fileName,
+      item.mimeType,
+      item.category,
+      item.title,
+      item.date,
+      item.time,
+      item.createdAt,
+      item.attempts,
+      item.lastError ?? null,
+    ],
+  );
+}
+
+export async function removeQueuedPhoto(id: string): Promise<void> {
+  const [db, ownerKey] = await Promise.all([getDb(), resolveOwnerKey()]);
+  const rows = await db.getAllAsync<{ uri: string }>(
+    `SELECT uri FROM offline_photos WHERE id = ? AND owner_key = ?`,
+    [id, ownerKey],
+  );
+  await db.runAsync(
+    `DELETE FROM offline_photos WHERE id = ? AND owner_key = ?`,
+    [id, ownerKey],
+  );
+  for (const row of rows) {
+    deletePersistedPhotoFile(row.uri);
+  }
+}
+
+export function isRetryableUploadError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return (
+      error.status === 408 ||
+      error.status === 429 ||
+      (typeof error.status === "number" && error.status >= 500)
+    );
+  }
+  if (error instanceof Error) {
+    const name = error.name.toLowerCase();
+    const message = error.message.toLowerCase();
+    return (
+      name === "aborterror" ||
+      name === "typeerror" ||
+      message.includes("network request failed") ||
+      message.includes("failed to fetch") ||
+      message.includes("timeout") ||
+      message.includes("timed out")
+    );
+  }
+  return false;
+}
+
+export async function uploadPhotoToServer(
+  item: Pick<QueuedPhoto, "uri" | "fileName" | "mimeType">,
+  token: string,
+  timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
+): Promise<UploadResponse> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  const formData = new FormData();
+  formData.append("file", {
+    uri: item.uri,
+    name: item.fileName,
+    type: item.mimeType,
+  } as unknown as Blob);
+
+  try {
+    const response = await fetch(`${API_URL}/uploads`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: formData,
+      signal: controller.signal,
+    });
+
+    const text = await response.text();
+    let payload: unknown;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        // Non-JSON response handled below.
+      }
+    }
+
+    if (!response.ok) {
+      const message =
+        typeof payload === "object" &&
+        payload !== null &&
+        "message" in payload &&
+        (typeof payload.message === "string" || Array.isArray(payload.message))
+          ? payload.message
+          : `Upload failed with status ${response.status}.`;
+      throw new ApiError(message, response.status);
+    }
+
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      !("url" in payload) ||
+      typeof payload.url !== "string"
+    ) {
+      throw new ApiError(
+        "Invalid upload response from server.",
+        response.status,
+      );
+    }
+
+    return payload as UploadResponse;
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error(
+        "Upload timed out due to slow or insufficient bandwidth.",
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export async function uploadOrQueuePhoto(input: {
+  id: string;
+  uri: string;
+  mimeType?: string;
+  fileName?: string;
+  category: string;
+  title: string;
+  date: string;
+  time: string;
+  timeoutMs?: number;
+}): Promise<UploadOrQueueResult> {
+  const mimeType = normalizeImageMime(input.mimeType, input.uri);
+  const fileName = input.fileName ?? defaultFileName(input.id, mimeType);
+  const item: QueuedPhoto = {
+    id: input.id,
+    uri: input.uri,
+    mimeType,
+    fileName,
+    category: input.category,
+    title: input.title,
+    date: input.date,
+    time: input.time,
+    createdAt: Date.now(),
+    attempts: 0,
+  };
+
+  const token = await resolveAuthToken();
+  if (!token) {
+    throw new ApiError("Please sign in before uploading photo evidence.", 401);
+  }
+
+  try {
+    const result = await uploadPhotoToServer(item, token, input.timeoutMs);
+    return { status: "uploaded", result };
+  } catch (error) {
+    if (!isRetryableUploadError(error)) {
+      throw error;
+    }
+    const reason =
+      error instanceof Error ? error.message : "No sufficient connection.";
+    const permanentUri = persistPhotoFile(input.uri, fileName);
+    const queuedItem: QueuedPhoto = {
+      ...item,
+      uri: permanentUri,
+      attempts: 1,
+      lastError: reason,
+    };
+    await enqueueOfflinePhoto(queuedItem);
+    return { status: "queued", item: queuedItem, reason };
+  }
+}
+
+let syncInFlight: Promise<SyncQueueResult> | null = null;
+
+export async function syncOfflinePhotoQueue(
+  timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
+): Promise<SyncQueueResult> {
+  if (syncInFlight) {
+    return syncInFlight;
+  }
+
+  syncInFlight = (async () => {
+    const queue = await getOfflinePhotoQueue();
+    if (queue.length === 0) {
+      return { uploaded: [], failed: [], remaining: [] };
+    }
+
+    const token = await resolveAuthToken();
+    if (!token) {
+      return {
+        uploaded: [],
+        failed: queue.map((q) => ({
+          id: q.id,
+          error: "Sign in required to retry upload.",
+          retryable: true,
+        })),
+        remaining: queue,
+      };
+    }
+
+    const uploaded: Array<{ id: string; result: UploadResponse }> = [];
+    const failed: Array<{ id: string; error: string; retryable: boolean }> = [];
+    const [db, ownerKey] = await Promise.all([getDb(), resolveOwnerKey()]);
+
+    for (const item of queue) {
+      try {
+        const result = await uploadPhotoToServer(item, token, timeoutMs);
+        uploaded.push({ id: item.id, result });
+        await db.runAsync(
+          `DELETE FROM offline_photos WHERE id = ? AND owner_key = ?`,
+          [item.id, ownerKey],
+        );
+        deletePersistedPhotoFile(item.uri);
+      } catch (error) {
+        const retryable = isRetryableUploadError(error);
+        const message =
+          error instanceof Error ? error.message : "Upload failed.";
+        failed.push({ id: item.id, error: message, retryable });
+
+        if (retryable) {
+          await db.runAsync(
+            `UPDATE offline_photos
+             SET attempts = attempts + 1, last_error = ?
+             WHERE id = ? AND owner_key = ?`,
+            [message, item.id, ownerKey],
+          );
+          // Connection is still too weak or offline; keep the rest queued.
+          break;
+        }
+
+        // Drop non-retryable entries (e.g. 400/401/403) so they don't loop forever.
+        await db.runAsync(
+          `DELETE FROM offline_photos WHERE id = ? AND owner_key = ?`,
+          [item.id, ownerKey],
+        );
+        deletePersistedPhotoFile(item.uri);
+      }
+    }
+
+    const remaining = await getOfflinePhotoQueue();
+    return { uploaded, failed, remaining };
+  })();
+
+  try {
+    return await syncInFlight;
+  } finally {
+    syncInFlight = null;
+  }
+}

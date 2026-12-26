@@ -1,14 +1,14 @@
-
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import * as ImagePicker from "expo-image-picker";
 
 import {
-  View,
-  StyleSheet,
   Alert,
-  ScrollView,
-  Pressable,
+  AppState,
   Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
 } from "react-native";
 
 import {
@@ -19,12 +19,19 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 
-import AppText from "@/components/ui/AppText";
 import AppCard from "@/components/ui/AppCard";
+import AppText from "@/components/ui/AppText";
 import GeneralHeader from "@/components/ui/GeneralHeader";
 
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
+import {
+  getOfflinePhotoQueue,
+  syncOfflinePhotoQueue,
+  uploadOrQueuePhoto,
+} from "@/utils/offlinePhotoQueue";
+
+type UploadStatus = "uploading" | "uploaded" | "pending" | "failed";
 
 type EvidenceItem = {
   id: string;
@@ -33,6 +40,9 @@ type EvidenceItem = {
   date: string;
   time: string;
   uri?: string;
+  remoteUrl?: string;
+  uploadStatus?: UploadStatus;
+  errorMessage?: string;
 };
 
 const evidenceItems: EvidenceItem[] = [
@@ -66,28 +76,122 @@ const evidenceItems: EvidenceItem[] = [
   },
 ];
 
+const STATUS_LABELS: Record<UploadStatus, string> = {
+  uploading: "Uploading...",
+  uploaded: "Uploaded",
+  pending: "Saved Offline",
+  failed: "Upload Failed",
+};
+
 export default function PhotoEvidence() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const [capturedEvidence, setCapturedEvidence] =
-    useState<EvidenceItem[]>([]);
+  const [capturedEvidence, setCapturedEvidence] = useState<EvidenceItem[]>([]);
+  const [syncing, setSyncing] = useState(false);
 
-  const allEvidenceItems = [
-    ...capturedEvidence,
-    ...evidenceItems,
-  ];
+  const pendingCount = capturedEvidence.filter(
+    (item) => item.uploadStatus === "pending",
+  ).length;
 
-  // Capture photo evidence
+  const syncPendingPhotos = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const result = await syncOfflinePhotoQueue();
+      if (result.uploaded.length === 0 && result.failed.length === 0) {
+        return;
+      }
+
+      const uploadedMap = new Map(
+        result.uploaded.map((entry) => [entry.id, entry.result.url]),
+      );
+      const failedMap = new Map(
+        result.failed.map((entry) => [entry.id, entry]),
+      );
+
+      setCapturedEvidence((current) =>
+        current.map((item) => {
+          const remoteUrl = uploadedMap.get(item.id);
+          if (remoteUrl) {
+            return {
+              ...item,
+              remoteUrl,
+              uploadStatus: "uploaded",
+              errorMessage: undefined,
+            };
+          }
+          const failure = failedMap.get(item.id);
+          if (failure) {
+            return {
+              ...item,
+              uploadStatus: failure.retryable ? "pending" : "failed",
+              errorMessage: failure.error,
+            };
+          }
+          return item;
+        }),
+      );
+    } finally {
+      setSyncing(false);
+    }
+  }, []);
+
+  // Load saved offline photos and attempt to sync on mount
+  useEffect(() => {
+    let active = true;
+
+    (async () => {
+      const queued = await getOfflinePhotoQueue();
+      if (!active || queued.length === 0) {
+        return;
+      }
+
+      setCapturedEvidence((current) => {
+        const existingIds = new Set(current.map((item) => item.id));
+        const restored: EvidenceItem[] = queued
+          .filter((item) => !existingIds.has(item.id))
+          .map((item) => ({
+            id: item.id,
+            category: item.category,
+            title: item.title,
+            date: item.date,
+            time: item.time,
+            uri: item.uri,
+            uploadStatus: "pending",
+            errorMessage: item.lastError,
+          }));
+        return [...restored, ...current];
+      });
+
+      await syncPendingPhotos();
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [syncPendingPhotos]);
+
+  // Retry queued uploads automatically whenever app returns to foreground
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void syncPendingPhotos();
+      }
+    });
+    return () => subscription.remove();
+  }, [syncPendingPhotos]);
+
+  const allEvidenceItems = [...capturedEvidence, ...evidenceItems];
+
+  // Capture photo evidence and upload immediately (or queue offline on weak/no bandwidth)
   const captureEvidence = async () => {
     try {
-      const permission =
-        await ImagePicker.requestCameraPermissionsAsync();
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
 
       if (!permission.granted) {
         Alert.alert(
           "Camera Permission Required",
-          "Allow Harboost to access your camera to capture photo evidence."
+          "Allow Harboost to access your camera to capture photo evidence.",
         );
         return;
       }
@@ -98,12 +202,12 @@ export default function PhotoEvidence() {
         quality: 0.8,
       });
 
-      if (result.canceled || !result.assets?.[0]?.uri) {
+      const asset = result.assets?.[0];
+      if (result.canceled || !asset?.uri) {
         return;
       }
 
       const now = new Date();
-
       const date = now
         .toLocaleDateString("en-US", {
           month: "short",
@@ -111,32 +215,86 @@ export default function PhotoEvidence() {
           year: "numeric",
         })
         .toUpperCase();
-
       const time = now.toLocaleTimeString("en-US", {
         hour: "2-digit",
         minute: "2-digit",
       });
 
+      const id = `captured-${now.getTime()}`;
       const newEvidence: EvidenceItem = {
-        id: `captured-${now.getTime()}`,
+        id,
         category: "Captured Photo",
         title: "Field Evidence",
         date,
         time,
-        uri: result.assets[0].uri,
+        uri: asset.uri,
+        uploadStatus: "uploading",
       };
 
-      setCapturedEvidence((current) => [
-        newEvidence,
-        ...current,
-      ]);
+      setCapturedEvidence((current) => [newEvidence, ...current]);
 
+      try {
+        const outcome = await uploadOrQueuePhoto({
+          id,
+          uri: asset.uri,
+          mimeType: asset.mimeType ?? undefined,
+          fileName: asset.fileName ?? undefined,
+          category: newEvidence.category,
+          title: newEvidence.title,
+          date,
+          time,
+        });
+
+        if (outcome.status === "uploaded") {
+          setCapturedEvidence((current) =>
+            current.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    remoteUrl: outcome.result.url,
+                    uploadStatus: "uploaded",
+                    errorMessage: undefined,
+                  }
+                : item,
+            ),
+          );
+        } else {
+          setCapturedEvidence((current) =>
+            current.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    uploadStatus: "pending",
+                    errorMessage: outcome.reason,
+                  }
+                : item,
+            ),
+          );
+          Alert.alert(
+            "Saved Offline",
+            "Your connection is too weak to upload right now. This photo has been saved on your device and will retry automatically.",
+          );
+        }
+      } catch (uploadError) {
+        const message =
+          uploadError instanceof Error
+            ? uploadError.message
+            : "Could not upload photo evidence.";
+        setCapturedEvidence((current) =>
+          current.map((item) =>
+            item.id === id
+              ? { ...item, uploadStatus: "failed", errorMessage: message }
+              : item,
+          ),
+        );
+        Alert.alert("Upload Failed", message);
+      }
     } catch (error) {
       console.error("Unable to open camera:", error);
 
       Alert.alert(
         "Camera Error",
-        "The camera could not be opened. Please close and reopen the app, then try again."
+        "The camera could not be opened. Please close and reopen the app, then try again.",
       );
     }
   };
@@ -147,7 +305,6 @@ export default function PhotoEvidence() {
       edges={["top", "left", "right"]}
     >
       <View style={styles.screen}>
-
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
@@ -157,9 +314,7 @@ export default function PhotoEvidence() {
             },
           ]}
         >
-
           {/* GENERAL HEADER */}
-
           <GeneralHeader
             title="Your Estate Name"
             description="Estate Manager"
@@ -169,7 +324,6 @@ export default function PhotoEvidence() {
           />
 
           {/* PAGE TITLE */}
-
           <View style={styles.pageTitleRow}>
             <Ionicons
               name="images-outline"
@@ -185,8 +339,41 @@ export default function PhotoEvidence() {
             </AppText>
           </View>
 
-          {/* CAPTURE EVIDENCE CARD */}
+          {/* OFFLINE QUEUE BANNER */}
+          {pendingCount > 0 && (
+            <View style={styles.offlineBanner}>
+              <View style={styles.offlineBannerTextWrap}>
+                <Ionicons
+                  name="cloud-offline-outline"
+                  size={18}
+                  color={colors.warning}
+                />
+                <AppText
+                  variant="caption"
+                  style={styles.offlineBannerText}
+                >
+                  {pendingCount} photo{pendingCount === 1 ? "" : "s"} saved
+                  offline waiting for signal
+                </AppText>
+              </View>
+              <Pressable
+                style={styles.retryButton}
+                onPress={() => void syncPendingPhotos()}
+                disabled={syncing}
+                accessibilityRole="button"
+                accessibilityLabel="Retry uploading offline photos"
+              >
+                <AppText
+                  variant="caption"
+                  style={styles.retryButtonText}
+                >
+                  {syncing ? "Syncing..." : "Retry Now"}
+                </AppText>
+              </Pressable>
+            </View>
+          )}
 
+          {/* CAPTURE EVIDENCE CARD */}
           <View style={styles.captureCard}>
             <Pressable
               style={({ pressed }) => [
@@ -220,7 +407,6 @@ export default function PhotoEvidence() {
           </View>
 
           {/* RECENT UPLOADS HEADER */}
-
           <View style={styles.uploadHeader}>
             <AppText
               variant="caption"
@@ -238,22 +424,17 @@ export default function PhotoEvidence() {
           </View>
 
           {/* RECENT UPLOADS USING APPCARD */}
-
           <View style={styles.evidenceList}>
-
             {allEvidenceItems.map((item, index) => (
-
               <AppCard key={item.id}>
-
                 <View style={styles.evidenceContent}>
-
                   {/* IMAGE */}
-
                   <View style={styles.imageContainer}>
                     <Image
                       source={{
                         uri:
                           item.uri ??
+                          item.remoteUrl ??
                           (index === 0
                             ? "https://images.unsplash.com/photo-1594631252845-29fc4cc8cde9"
                             : index === 1
@@ -267,16 +448,43 @@ export default function PhotoEvidence() {
                   </View>
 
                   {/* EVIDENCE DETAILS */}
-
                   <View style={styles.evidenceDetails}>
+                    <View style={styles.badgeRow}>
+                      <View style={styles.categoryContainer}>
+                        <AppText
+                          variant="caption"
+                          style={styles.categoryText}
+                        >
+                          {item.category}
+                        </AppText>
+                      </View>
 
-                    <View style={styles.categoryContainer}>
-                      <AppText
-                        variant="caption"
-                        style={styles.categoryText}
-                      >
-                        {item.category}
-                      </AppText>
+                      {item.uploadStatus && (
+                        <View
+                          style={[
+                            styles.statusBadge,
+                            item.uploadStatus === "pending" &&
+                              styles.statusPending,
+                            item.uploadStatus === "failed" &&
+                              styles.statusFailed,
+                            item.uploadStatus === "uploaded" &&
+                              styles.statusUploaded,
+                          ]}
+                        >
+                          <AppText
+                            variant="caption"
+                            style={[
+                              styles.statusText,
+                              item.uploadStatus === "pending" &&
+                                styles.statusPendingText,
+                              item.uploadStatus === "failed" &&
+                                styles.statusFailedText,
+                            ]}
+                          >
+                            {STATUS_LABELS[item.uploadStatus]}
+                          </AppText>
+                        </View>
+                      )}
                     </View>
 
                     <AppText
@@ -301,11 +509,9 @@ export default function PhotoEvidence() {
                         {item.date} · {item.time}
                       </AppText>
                     </View>
-
                   </View>
 
                   {/* MORE BUTTON */}
-
                   <Pressable
                     style={styles.moreButton}
                     hitSlop={8}
@@ -318,15 +524,10 @@ export default function PhotoEvidence() {
                       color={colors.text.secondary}
                     />
                   </Pressable>
-
                 </View>
-
               </AppCard>
-
             ))}
-
           </View>
-
         </ScrollView>
       </View>
     </SafeAreaView>
@@ -334,9 +535,7 @@ export default function PhotoEvidence() {
 }
 
 // STYLES
-
 const styles = StyleSheet.create({
-
   container: {
     flex: 1,
     backgroundColor: colors.black,
@@ -353,7 +552,6 @@ const styles = StyleSheet.create({
   },
 
   // PAGE TITLE
-
   pageTitleRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -365,8 +563,45 @@ const styles = StyleSheet.create({
     marginLeft: spacing.xs,
   },
 
-  // CAPTURE EVIDENCE
+  // OFFLINE BANNER
+  offlineBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    borderRadius: 8,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    marginBottom: spacing.md,
+    gap: spacing.sm,
+  },
 
+  offlineBannerTextWrap: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+
+  offlineBannerText: {
+    color: colors.text.primary,
+    flex: 1,
+  },
+
+  retryButton: {
+    backgroundColor: colors.warning,
+    borderRadius: 6,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+  },
+
+  retryButtonText: {
+    color: colors.white,
+  },
+
+  // CAPTURE EVIDENCE
   captureCard: {
     backgroundColor: colors.background,
     borderWidth: 1,
@@ -402,7 +637,6 @@ const styles = StyleSheet.create({
   },
 
   // RECENT UPLOADS HEADER
-
   uploadHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -419,7 +653,6 @@ const styles = StyleSheet.create({
   },
 
   // EVIDENCE LIST
-
   evidenceList: {
     width: "100%",
   },
@@ -451,17 +684,59 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
+  badgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 3,
+  },
+
   categoryContainer: {
     alignSelf: "flex-start",
     backgroundColor: colors.successBackground,
     borderRadius: 3,
     paddingHorizontal: 5,
     paddingVertical: 2,
-    marginBottom: 3,
   },
 
   categoryText: {
     color: colors.primary,
+  },
+
+  statusBadge: {
+    borderRadius: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    backgroundColor: colors.surface,
+  },
+
+  statusUploaded: {
+    backgroundColor: colors.successBackground,
+  },
+
+  statusPending: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.warning,
+  },
+
+  statusFailed: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.error,
+  },
+
+  statusText: {
+    color: colors.primary,
+  },
+
+  statusPendingText: {
+    color: colors.warning,
+  },
+
+  statusFailedText: {
+    color: colors.error,
   },
 
   evidenceTitle: {
@@ -485,5 +760,4 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-
 });
