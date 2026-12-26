@@ -396,6 +396,62 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     });
   });
 
+  /** Routes from #185 (Profile). They are `self` routes: the user is the token's subject. A
+   *  body naming factory A's user must not reach A's row. */
+  describe('routes added by #185', () => {
+    /** Factory A's first staff login: its id and stored email. */
+    const staffOfA = async () =>
+      (
+        await db.query<{ id: number; email: string | null }>(
+          `SELECT u.id, u.email FROM users u
+             JOIN factory_employees fe ON fe.user_id = u.id
+            WHERE fe.factory_id = $1
+            ORDER BY u.id LIMIT 1`,
+          [factoryA],
+        )
+      ).rows[0];
+
+    const patchMe = (body: Record<string, unknown>) =>
+      request(app.getHttpServer())
+        .patch('/auth/me')
+        .set('Authorization', `Bearer ${tokens.factory}`)
+        .send(body);
+
+    it("PATCH /auth/me with factory A's user id changes only the caller's own email", async () => {
+      const a = await staffOfA();
+      const mine = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${tokens.factory}`)
+        .expect(200);
+      const ownBefore = (mine.body as { email?: string | null }).email ?? null;
+      const email = `sweep-${Date.now()}@example.test`;
+
+      const res = await patchMe({ email, userId: a.id, id: a.id, sub: a.id });
+      try {
+        expect(res.status).toBe(200);
+        const body = res.body as { id?: unknown; email?: unknown };
+        expect(body.email).toBe(email);
+        expect(body.id).not.toBe(a.id);
+        expect(leaked(res.body)).toEqual([]);
+        expect(await staffOfA()).toEqual(a);
+      } finally {
+        // put B's own email back, so a rerun starts the same
+        await patchMe({ email: ownBefore });
+      }
+    });
+
+    it('GET /auth/me shows nothing of factory A', async () => {
+      const a = await staffOfA();
+      const res = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${tokens.factory}`)
+        .expect(200);
+      expect(leaked(res.body)).toEqual([]);
+      expect((res.body as { id?: unknown }).id).not.toBe(a.id);
+      if (a.email) expect(JSON.stringify(res.body)).not.toContain(a.email);
+    });
+  });
+
   it("leaves factory A's rows unchanged", async () => {
     expect(await tableHashes()).toEqual(before);
   });
