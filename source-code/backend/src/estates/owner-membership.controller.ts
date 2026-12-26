@@ -20,7 +20,8 @@ import { Scope } from '../auth/factory-scope';
 /**
  * The owner app's side of Multi-Factory-Addendum §3–§4: the factory directory, "Request to join"
  * per estate, each link's status, and the decisions in "Factory updates". Estate owners only
- * (`requireEstateOwner`); an owner only ever reaches their own estates and notifications.
+ * (`requireEstateOwner`), except the notification inbox, which estate managers read too; each
+ * user only ever reaches their own estates and notifications.
  */
 @Scope('owner')
 @Controller('mobile')
@@ -62,13 +63,22 @@ export class OwnerMembershipController {
     );
   }
 
+  /** Owners and estate managers (#220: a manager hears when a report is returned or reviewed). */
   @Get('notifications')
   async notifications(@Req() req: Request) {
-    return this.inbox.list(await this.ownerId(req));
+    return this.inbox.list(await this.estateUserId(req));
   }
 
   @Patch('notifications/:id/read')
   async markRead(@Req() req: Request, @Param('id', ParseIntPipe) id: number) {
-    return this.inbox.markRead(await this.ownerId(req), id);
+    return this.inbox.markRead(await this.estateUserId(req), id);
+  }
+
+  /** The signed-in owner or manager; the inbox reads only their own rows. */
+  private async estateUserId(req: Request): Promise<number> {
+    const { userId } = await this.auth.requireEstateSession(
+      ExtractJwt.fromAuthHeaderAsBearerToken()(req),
+    );
+    return userId;
   }
 }
