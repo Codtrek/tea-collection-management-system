@@ -198,7 +198,7 @@ export class RoutesService {
     now: Date = new Date(),
   ): Promise<PublicRouteRow[]> {
     const factoryId = actorFactoryId(actor);
-    await this.stops.applyDue(now);
+    await this.stops.applyDue(now, factoryId);
     const rows = await this.routes.find({ where: { factoryId } });
     const out = await this.toRows(rows, localDate(now));
     return out
@@ -226,7 +226,7 @@ export class RoutesService {
     now: Date = new Date(),
   ): Promise<PublicRouteDetail> {
     const factoryId = actorFactoryId(actor);
-    await this.stops.applyDue(now);
+    await this.stops.applyDue(now, factoryId);
     const route = await this.factoryRoute(factoryId, routeId);
     const today = localDate(now);
     const [row] = await this.toRows([route], today);
@@ -367,7 +367,7 @@ export class RoutesService {
     now: Date = new Date(),
   ): Promise<RouteEditorAgent[]> {
     const factoryId = actorFactoryId(actor);
-    await this.stops.applyDue(now);
+    await this.stops.applyDue(now, factoryId);
     const agents = (await this.directory.all()).filter(
       (a) => a.factoryId === factoryId,
     );
@@ -528,7 +528,7 @@ export class RoutesService {
     if (!reason?.trim()) {
       throw new BadRequestException('Give a reason for archiving the route.');
     }
-    await this.stops.applyDue(now);
+    await this.stops.applyDue(now, factoryId);
     const today = localDate(now);
     const blockers = archiveBlockers({
       estates: (await this.estates.find({ where: { routeId } })).length,

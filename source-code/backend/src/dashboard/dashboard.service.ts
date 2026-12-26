@@ -305,6 +305,7 @@ export class DashboardService {
                   now,
                   await collectionsP,
                   await requestsP,
+                  factoryId,
                 ),
               null,
             )
@@ -409,6 +410,7 @@ export class DashboardService {
     now: Date,
     collections: PublicCollection[] | null,
     requests: PublicRequest[] | null,
+    factoryId: number | undefined,
   ): Promise<NonNullable<DashboardSummary['todayView']>> {
     const lastWeek = addDays(today, -7);
     const view: NonNullable<DashboardSummary['todayView']> = {};
@@ -420,7 +422,10 @@ export class DashboardService {
       leafOrGrading
         ? this.collectionReport.report({ from: lastWeek, to: lastWeek }, now)
         : null,
-      showsFigure(perms, 'agents') ? this.dispatch.board(now, today) : null,
+      // the agents figure counts the caller's factory's board only
+      showsFigure(perms, 'agents') && factoryId !== undefined
+        ? this.dispatch.board(factoryId, now, today)
+        : null,
     ]);
     if (todayReport && lastWeekReport) {
       const kg = todayReport.cards.factoryKg.value;

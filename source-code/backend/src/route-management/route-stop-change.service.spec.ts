@@ -503,3 +503,41 @@ describe('RouteStopChangeService (Routes-Addendum §4)', () => {
     });
   });
 });
+
+describe('scheduled stop changes per factory (F3)', () => {
+  const due = (changeGroup: string, factoryId: number) =>
+    ({
+      changeGroup,
+      factoryId,
+      routeId: factoryId,
+      estateIds: [],
+      status: 'pending',
+      effectiveDate: TODAY,
+    }) as never;
+
+  it("a routes request applies only its own factory's due changes", async () => {
+    const h = setup();
+    h.pending.seed(due('g-b', 2));
+    const apply = jest
+      .spyOn(
+        h.stops as unknown as { applyGroup: () => Promise<number> },
+        'applyGroup',
+      )
+      .mockResolvedValue(1);
+    expect(await h.stops.applyDue(NEXT_DAY, 1)).toBe(0);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('the minute job applies every factory, and one failing change does not stop the others', async () => {
+    const h = setup();
+    h.pending.seed(due('g-a', 1), due('g-b', 2));
+    jest
+      .spyOn(
+        h.stops as unknown as { applyGroup: () => Promise<number> },
+        'applyGroup',
+      )
+      .mockRejectedValueOnce(new Error('deadlock'))
+      .mockResolvedValueOnce(1);
+    expect(await h.stops.applyDue(NEXT_DAY)).toBe(1);
+  });
+});
