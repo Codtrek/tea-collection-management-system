@@ -1,14 +1,13 @@
-name: Mobile Install
+name: Mobile CI
 
-# Install-only check for the Expo app: the lockfile must install as committed.
-# Typecheck and lint join this job once the existing mobile errors are fixed (issue #101).
+# Required status check for PRs into dev: the Expo app's lockfile must install as committed, and it
+# must typecheck, lint (no --fix) and pass its tests.
+# No "paths" filter on pull requests on purpose: a required check that is skipped never reports,
+# which blocks the PR.
 
 on:
   pull_request:
     branches: [dev]
-    paths:
-      - source-code/mobile/**
-      - .github/workflows/mobile-install.yml
   push:
     branches: [dev]
     paths:
@@ -20,8 +19,10 @@ permissions:
   contents: read
 
 jobs:
-  install:
+  mobile-ci:
+    name: mobile-ci
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     defaults:
       run:
@@ -42,5 +43,19 @@ jobs:
           cache: pnpm
           cache-dependency-path: source-code/mobile/pnpm-lock.yaml
 
+      # pnpm, not npm: the app is locked with pnpm-lock.yaml (no package-lock.json).
       - name: Install dependencies (lockfile must match)
+        id: install
         run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
+
+      # Each check below runs even if an earlier one failed, so one run shows every problem.
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run lint
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm test
