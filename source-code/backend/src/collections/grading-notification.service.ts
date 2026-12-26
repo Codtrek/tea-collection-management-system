@@ -1,11 +1,13 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { actorFactoryId } from '../auth/session-check';
 import { DispatchNotifier } from '../dispatch/dispatch-notifier.service';
 import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { EstateEntity } from '../estates/estate.entity';
@@ -24,6 +26,8 @@ import {
 
 /** A 'sending' row older than this was claimed by a process that died — it is put back in the queue. */
 export const STALE_SENDING_MS = 5 * 60_000;
+/** Most notifications one sweep sends for one factory, so one factory's backlog can't hold back another's. */
+export const SWEEP_BATCH_PER_FACTORY = 50;
 
 /* ── Queue operations — plain functions over a repository so the grading transaction can
  *    run them on its own EntityManager (the notification is queued atomically with the grading). ── */
@@ -143,6 +147,8 @@ export class GradingNotificationService {
     private readonly audit: AuditService,
   ) {}
 
+  private readonly logger = new Logger(GradingNotificationService.name);
+
   /** The status shown on the delivery detail — the latest notification wins. */
   async statusFor(deliveryId: string): Promise<NotificationStatus | undefined> {
     const rows = await this.outbox.find({ where: { deliveryId } });
@@ -155,11 +161,17 @@ export class GradingNotificationService {
     return latest.kind === 'correction' ? 'Correction sent' : 'Sent';
   }
 
-  /** Officer resend of a failed notification. */
+  /** Officer resend of a failed notification, for a delivery of the officer's own factory. */
   async resend(
     deliveryId: string,
-    actor: { name: string; role: string; sub?: number | null },
+    actor: {
+      name: string;
+      role: string;
+      sub?: number | null;
+      factoryId?: number;
+    },
   ): Promise<void> {
+    await this.assertDelivery(deliveryId, actorFactoryId(actor));
     const rows = await this.outbox.find({
       where: { deliveryId, status: 'failed' },
     });
@@ -199,21 +211,51 @@ export class GradingNotificationService {
     const queued = await this.outbox.find({ where: { status: 'queued' } });
     const due = queued
       .filter((r) => r.sendAfter.getTime() <= now.getTime())
-      .sort((a, b) => a.id - b.id)
-      .slice(0, 50);
+      .sort((a, b) => a.id - b.id);
+
+    // Each factory's notifications are sent as their own batch: a backlog or an error in one
+    // factory doesn't hold back another's.
+    const factoryOf = await this.factoriesOf(due.map((r) => r.deliveryId));
+    const batches = new Map<number | null, GradingNotificationEntity[]>();
+    for (const row of due) {
+      const factoryId = factoryOf.get(row.deliveryId) ?? null;
+      const batch = batches.get(factoryId) ?? [];
+      if (batch.length < SWEEP_BATCH_PER_FACTORY) batch.push(row);
+      batches.set(factoryId, batch);
+    }
 
     let sent = 0;
-    for (const row of due) {
-      // Claim: only one process can move queued → sending for a given row.
-      const claim = await this.outbox.update(
-        { id: row.id, status: 'queued' },
-        { status: 'sending', attempts: row.attempts + 1, updatedAt: now },
-      );
-      if (claim.affected !== 1) continue;
-      if (await this.sendOne({ ...row, attempts: row.attempts + 1 }, now))
-        sent += 1;
+    for (const [factoryId, batch] of batches) {
+      try {
+        for (const row of batch) {
+          // Claim: only one process can move queued → sending for a given row.
+          const claim = await this.outbox.update(
+            { id: row.id, status: 'queued' },
+            { status: 'sending', attempts: row.attempts + 1, updatedAt: now },
+          );
+          if (claim.affected !== 1) continue;
+          if (await this.sendOne({ ...row, attempts: row.attempts + 1 }, now))
+            sent += 1;
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Owner notifications for factory #${factoryId ?? 'none'} stopped: ${(err as Error).message}`,
+        );
+      }
     }
     return sent;
+  }
+
+  /** delivery id → its factory (missing for a deleted record, which `sendOne` cancels). */
+  private async factoriesOf(ids: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (ids.length === 0) return out;
+    const rows = await this.records.find({
+      where: { id: In([...new Set(ids)]) },
+      select: { id: true, factoryId: true },
+    });
+    for (const r of rows) if (r.factoryId) out.set(r.id, r.factoryId);
+    return out;
   }
 
   private async sendOne(
@@ -329,9 +371,11 @@ export class GradingNotificationService {
     };
   }
 
-  /** For an officer: confirm the delivery exists before acting on its notification. */
-  async assertDelivery(deliveryId: string): Promise<void> {
-    const record = await this.records.findOne({ where: { id: deliveryId } });
+  /** For an officer: the delivery must exist in their factory (else 404) before acting on its notification. */
+  async assertDelivery(deliveryId: string, factoryId: number): Promise<void> {
+    const record = await this.records.findOne({
+      where: { id: deliveryId, factoryId },
+    });
     if (!record)
       throw new NotFoundException(`No collection record "${deliveryId}".`);
   }
