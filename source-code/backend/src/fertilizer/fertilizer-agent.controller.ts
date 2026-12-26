@@ -18,6 +18,7 @@ import {
 } from './dto/fertilizer-flow.dto';
 import { FertilizerDeliveryService } from './fertilizer-delivery.service';
 import type { PublicAgentTask } from './fertilizer-map';
+import { Scope } from '../auth/factory-scope';
 
 type AgentRequest = Request & { user: AgentJwtPayload };
 
@@ -27,6 +28,7 @@ type AgentRequest = Request & { user: AgentJwtPayload };
  * only on what was handed to him. Delivered / failed carry a device time + sync key so an
  * offline phone can send them later, once.
  */
+@Scope('agent', 'dispatch')
 @Controller('dispatch/me/fertilizer')
 @UseGuards(AgentJwtGuard)
 export class FertilizerAgentController {

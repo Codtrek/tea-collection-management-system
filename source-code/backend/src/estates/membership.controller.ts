@@ -27,6 +27,7 @@ import {
   type MembershipRequestDetail,
   type MembershipRequestRow,
 } from './estate-membership.service';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -43,6 +44,7 @@ const STATUSES: MembershipStatus[] = [
  * (`estateMemberships: approve`); the Administrator views (capped: a separated duty). Every query
  * is filtered by the caller's own factory, resolved on the server for each request.
  */
+@Scope('factory', 'memberships')
 @Controller('estate-memberships')
 @UseGuards(JwtAuthGuard)
 export class MembershipController {

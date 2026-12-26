@@ -15,12 +15,14 @@ import { RequestMembershipDto } from './dto/membership.dto';
 import { EstateMembershipService } from './estate-membership.service';
 import { FactoryDirectoryService } from './factory-directory.service';
 import { OwnerInboxService } from './owner-inbox.service';
+import { Scope } from '../auth/factory-scope';
 
 /**
  * The owner app's side of Multi-Factory-Addendum §3–§4: the factory directory, "Request to join"
  * per estate, each link's status, and the decisions in "Factory updates". Estate owners only
  * (`requireEstateOwner`); an owner only ever reaches their own estates and notifications.
  */
+@Scope('owner')
 @Controller('mobile')
 export class OwnerMembershipController {
   constructor(

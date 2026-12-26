@@ -18,6 +18,7 @@ import { UsersService } from '../users/users.service';
 import type { MeasureKey } from './performance-rules';
 import { lastCompleteMonth, PerformanceService } from './performance.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: JwtPayload };
 
@@ -43,6 +44,7 @@ const isMonth = (v: string | undefined): v is string =>
   !!v && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 
 /** Performance (Performance-Addendum) — `performance: view`, checked in PerformanceService. */
+@Scope('factory', 'people')
 @Controller('performance')
 @UseGuards(JwtAuthGuard)
 export class PerformanceController {

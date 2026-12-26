@@ -9,9 +9,11 @@ import {
   DashboardService,
 } from './dashboard.service';
 import { RequirePermission } from '../auth/permissions';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
+@Scope('factory', 'insight')
 @Controller('dashboard')
 @UseGuards(JwtAuthGuard)
 export class DashboardController {

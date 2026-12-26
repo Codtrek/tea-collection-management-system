@@ -5,7 +5,9 @@ import { ExtractJwt } from 'passport-jwt';
 import { AuthService } from '../auth/auth.service';
 import { RegisterOwnedEstateDto } from './dto/register-owned-estate.dto';
 import { EstatesService } from './estates.service';
+import { Scope } from '../auth/factory-scope';
 
+@Scope('owner')
 @Controller('mobile/estates')
 export class OwnedEstatesController {
   constructor(private readonly auth: AuthService, private readonly estates: EstatesService, private readonly employees: OwnerEmployeesService) {}

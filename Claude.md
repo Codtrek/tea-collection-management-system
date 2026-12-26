@@ -70,6 +70,7 @@ calls and paper records with a coordinated mobile + web system.
 - Migrations: TypeORM, migration:generate --dryrun empty, up/down/up on a throwaway DB, and an Azure-copy test with a read-only check script (counts only) before merge.
   - Create migrations with the TypeORM command so they get the real timestamp: `npm run migration:generate -- src/migrations/<Name>` (or `npx typeorm-ts-node-commonjs migration:create src/migrations/<Name>` for a data-only one). Never hand-number them, and never renumber one that is already in an open PR.
   - Never edit a migration that has been applied on Azure; write a new one. (So old migrations may still mention `init.sql`.)
+  - A PR that needs an Azure-copy test stays a **draft** until its results are posted on the PR (GitHub can't merge a draft). Mark it ready only after that, even if it is already approved.
 - Migrations, seeds and e2e runs use local or throwaway databases only. Never Azure, never through a tunnel (a tunnel to Azure uses port 15432 only).
 - Never print or log .env values or secrets.
 - Break-glass (admin:recover) and platform scripts are run only by hand over SSH on the Azure VM. Never from CI, never in .env or pipeline variables.
@@ -1744,6 +1745,46 @@ Specs: `Salary-Advances-Addendum.md` §6, `Estate-Owner-Advances-Addendum.md` §
 - **"Route 2" on `/routes/1` is not a bug:** the seed names routes "Route 2"…"Route 5", so route id 1 is "Route 2".
 - **E2E:** `admin/e2e/estate-location.spec.ts` (throwaway DB; it gives the factory a point if the seed has none and puts EST-0003's pin back after).
   - On a low-memory machine the dev server stalls on module requests. Run against a build instead: a local `vite preview` config, not committed.
+
+## Multi-factory separation, F0 (2026-12-24, `feat/factory-scope-f0`, no migration)
+
+Step 0 of keeping each factory's data separate. It logs; it refuses nothing and changes no answer.
+- **Every endpoint declares `@Scope(kind, area?)`** (`auth/factory-scope.ts`), on the class or the method (the method wins). This includes new ones: `factory-scope.coverage.spec.ts` fails without it.
+  - Kinds:
+    - `factory`: portal staff, the caller's factory only;
+    - `agent`: the agent's factory;
+    - `owner`: estates the caller owns or manages;
+    - `platform`: the factory registry and platform admins, never factory records;
+    - `public`: before sign-in;
+    - `self`: the caller's own session.
+  - `factory` and `agent` routes name an area: routes, memberships, estates-core, collections, files, dispatch, money, people, fertilizer, holidays, insight or settings.
+  - The scope must match the guard: JwtAuthGuard is factory/self, AgentJwtGuard is agent/self, and the admin/platform guards are platform/self.
+- **`SCOPE_ENFORCED`** lists the areas whose routes refuse other factories' records. An area joins it in the PR that separates it; the sweep then covers it.
+- **Logging only:**
+  - `FactoryScopeInterceptor` (global) keeps `{ route, kind, area, actorFactoryId }` in an AsyncLocalStorage context. It logs a route without `@Scope` and a factory/agent caller without a factory.
+  - `FactoryLeakSubscriber` (TypeORM `afterLoad`) counts loaded rows whose `factoryId`/`factory_id` isn't the caller's. The interceptor logs the counts, at most once a minute per route.
+  - Wrap reads that may legitimately see another factory (e.g. "is this estate approved elsewhere?") in `allowCrossFactory()`.
+  - Log lines hold only the method, the route template (never the URL), the scope, entity class names and counts. "No @Scope" is logged once per route; the other two warnings at most once a minute per route.
+  - `FACTORY_SCOPE_LOG=off` switches all of it off. It is logging only: separation is enforced in the services, never by this switch.
+- **The factory always comes from the server** (`factoryOf()` → `actorFactoryId()`). The agent principal carries `factoryId` from the database; it never goes into a token.
+  - `factory-input.spec.ts` fails if a DTO, `@Query`, `@Param`, header or path takes a factory.
+  - The only exceptions are the two owner-app targets: `create-collection-request.dto.ts` and `membership.dto.ts`.
+- **Helpers for the next PRs** (`common/factory-scope.helpers.ts`):
+  - `scopedWhere`;
+  - `loadOwned`: another factory's row is a 404, like a missing one;
+  - `loadOwnedForUpdate`: the factory check and `FOR UPDATE` in one query;
+  - `runPerFactory`: a scheduled job runs once per factory, each in its own transaction, and one factory's failure doesn't stop the others;
+  - `factoryCacheKey` → `f:<id>:…`.
+- **Redis:** a value that differs per factory is keyed with `factoryCacheKey()`. `cache-keys.spec.ts` lists the files that use Redis and the allowed key prefixes.
+- **Second factory, locally:** `npm run seed:second-factory` (after `seed`) adds factory "XFB Second Factory".
+  - It has an Administrator, Manager, Officer, an agent, a route and an approved estate, on phones 0779000001–05 with the seeds' dev password.
+  - It runs on local databases only. It writes the factory row as active directly, so it is for testing only.
+- **Cross-factory sweep:** `test/cross-factory.e2e-spec.ts`, run with `npm run test:e2e -- cross-factory` and an explicit local `DATABASE_URL`.
+  - It signs in as B and calls every `SCOPE_ENFORCED` route with A's ids, which come from `test/cross-factory.fixtures.ts` (one lookup per kind of id).
+  - It expects 400/403/404 or an empty answer, no A names or ids in lists, and A's rows unchanged.
+  - Routes added after F0 whose area isn't switched on yet get explicit cases in the last block, so they are checked from day one. Today that's the agent collection-request routes (#182), the portal inbox (#159) and Profile's `PATCH`/`GET /auth/me` (#185: a body naming A's user changes only the caller's own email). The test adds one open collection request and one inbox item for A, tagged so a rerun reuses them, because the seeds have neither.
+  - CI: `.github/workflows/cross-factory.yml`, job "Cross-factory isolation". PostgreSQL 18 runs on the runner itself, because `local-db-guard` refuses a container's address.
+  - `test/jest-e2e.json` lets ts-jest load `@nestjs/schedule`, which is ESM only.
 
 ## Money decisions: locks and a fail-closed audit (2026-12-24, `fix/money-approval-locks`, no migration)
 

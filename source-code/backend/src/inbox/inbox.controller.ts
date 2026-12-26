@@ -15,6 +15,7 @@ import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { PortalOnly } from '../auth/permissions';
 import { actorFactoryId } from '../auth/session-check';
 import { type InboxOwner, InboxService } from './inbox.service';
+import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -29,6 +30,7 @@ const ownerOf = (req: AuthedRequest): InboxOwner => ({
  * ordinary requests: like every request but POST /auth/activity, they never extend the idle
  * session, so the bell's 60-second refresh can't keep an unattended portal signed in.
  */
+@Scope('factory', 'insight')
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
 export class InboxController {
