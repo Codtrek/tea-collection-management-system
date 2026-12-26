@@ -11,16 +11,18 @@ import { MonthPicker } from '@/components/patterns/MonthPicker'
 import { Button, buttonClasses } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { useToast } from '@/components/ui/Toast'
+import { useAuth } from '@/context/AuthContext'
 import { formatCurrency, formatDate } from '@/lib/format'
 import { currentMonth, monthOptionsFor } from '@/lib/month'
-import { createBankFile, previewBankFile, putBack } from '@/services/bank-files'
+import { createBankFile, previewBankFile, putBack, undoAdd } from '@/services/bank-files'
+import { AddByHandModal } from './AddByHandModal'
 import { PAYEE_LABEL, paymentCount, readScope } from './bank-file-view'
 import { LeaveOutModal } from './LeaveOutModal'
 import { PaysNobodyNotice } from './PaysNobodyNotice'
 import type { PayeeType, PreviewLeftOut, PreviewPayment } from './types'
 
 const paymentColumns: Column<PreviewPayment>[] = [
-  { key: 'payee', header: 'Payee', minWidth: 170, sortable: true, sortValue: (p) => p.payeeName, render: (p) => <Payee name={p.payeeName} description={p.description} id={p.id} /> },
+  { key: 'payee', header: 'Payee', minWidth: 170, sortable: true, sortValue: (p) => p.payeeName, render: (p) => <PaidPayee payment={p} /> },
   { key: 'bank', header: 'Bank', minWidth: 160, render: (p) => <Payee name={p.bank} description={p.branch} /> },
   { key: 'account', header: 'Account', minWidth: 100, render: (p) => <span className="tabular-nums">{p.accountMasked}</span> },
   { key: 'amount', header: 'Amount', align: 'right', minWidth: 120, sortable: true, sortValue: (p) => p.amount, render: (p) => <span className="font-medium">{formatCurrency(p.amount)}</span> },
@@ -41,6 +43,7 @@ const leftOutColumns: Column<PreviewLeftOut>[] = [
             Left out by {p.byHand.by} on {formatDate(p.byHand.at)}
           </p>
         )}
+        {p.addByHand?.why && <p className="text-xs text-text-muted">Can’t be added by hand: {p.addByHand.why}</p>}
       </div>
     ),
   },
@@ -63,6 +66,19 @@ function Payee({ name, description, id }: { name: string; description: string; i
   )
 }
 
+function PaidPayee({ payment: p }: { payment: PreviewPayment }) {
+  return (
+    <div>
+      <Payee name={p.payeeName} description={p.description} id={p.id} />
+      {p.added && (
+        <p className="mt-1 text-xs text-text-muted">
+          Added by hand by {p.added.by} on {formatDate(p.added.at)}: {p.added.reason}
+        </p>
+      )}
+    </div>
+  )
+}
+
 /*
   Make a bank payment file for one payee type and month (Bank-File-Addendum): what goes in, what is
   left out and why, then create. The type and month live in the URL, so Payment Settlements and
@@ -73,10 +89,13 @@ export function CreateBankFilePage() {
   const qc = useQueryClient()
   const { toast } = useToast()
   const [params, setParams] = useSearchParams()
+  const { can } = useAuth()
+  const canAdd = can('bankFiles', 'approve')
   const thisMonth = currentMonth()
   const { type, month } = readScope(params, thisMonth)
   const setScope = (next: { type?: PayeeType; month?: string }) => setParams({ type, month, ...next }, { replace: true })
   const [leaving, setLeaving] = useState<PreviewPayment | null>(null)
+  const [adding, setAdding] = useState<PreviewLeftOut | null>(null)
   const [confirming, setConfirming] = useState(false)
 
   const preview = useQuery({
@@ -92,6 +111,17 @@ export function CreateBankFilePage() {
     mutationFn: (p: PreviewLeftOut) => putBack(p.byHand!.id),
     onSuccess: (_, p) => {
       toast(`${p.payeeName} can go into a file again`)
+      refresh()
+    },
+    onError: (err) => {
+      toast(err.message, 'danger')
+      refresh()
+    },
+  })
+  const undo = useMutation({
+    mutationFn: (p: PreviewPayment) => undoAdd(p.added!.id),
+    onSuccess: (_, p) => {
+      toast(`${p.payeeName} is left out again`)
       refresh()
     },
     onError: (err) => {
@@ -188,11 +218,23 @@ export function CreateBankFilePage() {
             rowKey={(p) => p.id}
             valign="top"
             emptyState={<EmptyState title={`Nothing to pay by bank for ${showing.period}`} description={showing.leftOut.length > 0 ? 'Every payment is left out. The reasons are below.' : 'No settlements or payroll for this month yet.'} />}
-            actions={(p) => (
-              <Button size="sm" variant="secondary" aria-label={`Leave out ${p.payeeName}`} onClick={() => setLeaving(p)}>
-                Leave out
-              </Button>
-            )}
+            actions={(p) =>
+              !p.added ? (
+                <Button size="sm" variant="secondary" aria-label={`Leave out ${p.payeeName}`} onClick={() => setLeaving(p)}>
+                  Leave out
+                </Button>
+              ) : canAdd ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`Undo adding ${p.payeeName}`}
+                  loading={undo.isPending && undo.variables?.id === p.id}
+                  onClick={() => undo.mutate(p)}
+                >
+                  Undo
+                </Button>
+              ) : null
+            }
           />
 
           {showing.leftOut.length > 0 && (
@@ -214,6 +256,10 @@ export function CreateBankFilePage() {
                     >
                       Put back
                     </Button>
+                  ) : p.addByHand?.allowed && canAdd ? (
+                    <Button size="sm" variant="secondary" aria-label={`Add ${p.payeeName} by hand`} onClick={() => setAdding(p)}>
+                      Add by hand
+                    </Button>
                   ) : null
                 }
               />
@@ -222,6 +268,7 @@ export function CreateBankFilePage() {
         </>
       )}
 
+      {adding && <AddByHandModal type={type} payment={adding} onClose={() => setAdding(null)} />}
       {leaving && <LeaveOutModal type={type} payment={leaving} onClose={() => setLeaving(null)} />}
       {showing && (
         <LightConfirmModal

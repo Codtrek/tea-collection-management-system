@@ -27,7 +27,10 @@ SELECT 'SET-E2E-' || e.n, e.id, estates.name, m.period, 0, 0, 48250.35 * e.n, 12
 UPDATE employees SET bank_name = 'Example Bank', bank_branch = 'Example Town',
        bank_account = '00' || lpad((id * 1234567)::text, 8, '0'), payment_method = 'bank'
  WHERE factory_id = 1;
-INSERT INTO payroll_runs (id, employee_id, employee_name, period, gross, deductions_advances, status, factory_id)
-SELECT 'PAY-E2E-' || id, id, name, m.period, 61500.50, 2000.25, 'Processed', 1
-  FROM (SELECT * FROM employees WHERE factory_id = 1 AND status = 'Active' ORDER BY id LIMIT 3) x, m;
+-- three processed as bank, one old payslip with no recorded method, one processed as cash (paid by bank now)
+INSERT INTO payroll_runs (id, employee_id, employee_name, period, gross, deductions_advances, status, payout_method, factory_id)
+SELECT 'PAY-E2E-' || n, id, name, m.period, 61500.50, 2000.25, 'Processed',
+       CASE WHEN n <= 3 THEN 'bank' WHEN n = 5 THEN 'cash' END, 1
+  FROM (SELECT id, name, row_number() OVER (ORDER BY id) AS n
+          FROM employees WHERE factory_id = 1 AND status = 'Active' ORDER BY id LIMIT 5) x, m;
 COMMIT;

@@ -159,7 +159,33 @@ test.describe.serial('bank payment files', () => {
     await expect(page).toHaveURL(/type=staff&month=/)
     await expect(page.getByRole('heading', { name: 'Goes in the file (3)' })).toBeVisible()
     expect(await total(page)).toBe(3 * 5950025)
+    // paid in cash then, by bank now: out for good, with no way to add it
+    await expect(page.getByText('Payment method changed from cash to bank since it was processed')).toBeVisible()
+    await expect(page.getByText('Payment method was not recorded')).toBeVisible()
+    await expect(page.getByRole('button', { name: /by hand$/ })).toHaveCount(1)
     await shot(page, '12-create-staff')
+  })
+
+  test('a payslip with no recorded method is added by hand, with a reason, and taken back', async ({ page }) => {
+    await open(page, '/employees/payroll')
+    await page.getByRole('button', { name: 'Previous month' }).click()
+    await expect(page.getByText(/payment method not recorded/)).toHaveCount(1)
+    await page.getByRole('button', { name: 'Bank File' }).click()
+    await page.getByRole('button', { name: /by hand$/ }).click()
+    await expect(dialog(page).getByRole('alert')).toContainText('may already have been made')
+    const add = dialog(page).getByRole('button', { name: 'Add by hand' })
+    await expect(add).toBeDisabled()
+    await dialog(page).getByRole('textbox', { name: /Reason/ }).fill('Checked the cash book: not paid yet')
+    await shot(page, '30-add-by-hand')
+    await add.click()
+    await expect(page.getByRole('heading', { name: 'Goes in the file (4)' })).toBeVisible()
+    await page.reload() // saved, not only on this screen
+    await expect(page.getByText(/^Added by hand by .*Checked the cash book: not paid yet$/)).toBeVisible()
+    expect(await total(page)).toBe(4 * 5950025)
+    await shot(page, '31-added-by-hand')
+    await page.getByRole('button', { name: /^Undo adding/ }).click()
+    await expect(page.getByRole('heading', { name: 'Goes in the file (3)' })).toBeVisible()
+    await expect(page.getByText('Payment method was not recorded')).toBeVisible()
   })
 
   test('cancelling takes two people', async ({ page, browser }) => {

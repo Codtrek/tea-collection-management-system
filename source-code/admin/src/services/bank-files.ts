@@ -25,6 +25,9 @@ export const createBankFile = (input: { type: PayeeType; month: string; expected
   post<BankFile>('/bank-files', input)
 export const leaveOut = (input: { type: PayeeType; id: string; reason: LeaveOutReason; note?: string }) =>
   post<void>('/bank-files/left-out', input)
+/** An old payment whose method wasn't recorded: the Administrator checked it still has to be paid by bank. */
+export const addByHand = (input: { type: PayeeType; id: string; reason: string }) => post<void>('/bank-files/added', input)
+export const undoAdd = (addedId: number) => post<void>(`/bank-files/added/${addedId}/undo`)
 export const putBack = (leftOutId: number) => post<void>(`/bank-files/left-out/${leftOutId}/put-back`)
 
 /** Built by the server on every download, and recorded. */

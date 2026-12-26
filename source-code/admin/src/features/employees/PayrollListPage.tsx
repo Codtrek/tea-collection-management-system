@@ -102,6 +102,7 @@ export function PayrollListPage() {
             <span className="id">{r.employeeId}</span> · {r.role}
             {r.routes.length > 0 && ` · ${r.routes.map((x) => x.name).join(', ')}`}
             {r.paymentMethod === 'cash' && ' · paid in cash'}
+            {r.paymentMethod === null && ' · payment method not recorded'}
           </p>
           <ProblemChips row={r} />
         </div>

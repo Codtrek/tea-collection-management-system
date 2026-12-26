@@ -58,6 +58,8 @@ export interface PreviewPayment {
   branch: string
   accountMasked: string
   amount: number
+  /** its method wasn't recorded, and someone added it by hand: it can be undone */
+  added: { id: number; by: string; at: string; reason: string } | null
 }
 
 export interface PreviewLeftOut {
@@ -69,6 +71,8 @@ export interface PreviewLeftOut {
   reason: string
   /** set when someone left it out by hand: it can be put back */
   byHand: { id: number; by: string; at: string } | null
+  /** only when the payment method wasn't recorded: whether it can be added by hand, and if not, why */
+  addByHand: { allowed: boolean; why: string | null } | null
 }
 
 export interface BankFilePreview {

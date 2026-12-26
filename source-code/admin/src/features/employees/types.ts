@@ -241,7 +241,8 @@ export type PayrollIssue = 'noBank' | 'zeroGross' | 'carriedForward' | 'hasDeduc
 export interface PayrollViewRow extends PayrollRow {
   role: string
   routes: RouteRef[]
-  paymentMethod: EmployeePaymentMethod
+  /** Pending: how they are paid now. Processed: what was recorded then, null on old payslips. */
+  paymentMethod: EmployeePaymentMethod | null
   deductionsTotal: number
   net: number
   problems: { noBank: boolean; zeroGross: boolean; carriedForward: number }
