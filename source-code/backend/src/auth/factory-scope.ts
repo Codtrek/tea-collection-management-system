@@ -62,6 +62,7 @@ export const SCOPE_ENFORCED: ReadonlySet<ScopeArea> = new Set<ScopeArea>([
   'estates-core',
   'collections',
   'dispatch',
+  'money',
 ]);
 
 /** What the scope interceptor knows about the current request. */

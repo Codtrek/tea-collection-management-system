@@ -67,6 +67,17 @@ const GUARDED_TABLES = [
   'grading_notifications',
   'settlement_adjustments',
   'complaints',
+  // money (F4): rows that hang on an advance, a settlement or a request of A's
+  'advance_recoveries',
+  'advance_reschedules',
+  'estate_advance_recoveries',
+  'estate_advance_reschedules',
+  'settlement_delivery_exclusions',
+  'pay_adjustment_lines',
+  'pay_rates',
+  'fertilizer_requests',
+  'fertilizer_charges',
+  'fertilizer_payments',
 ];
 
 type Caller = 'factory' | 'officer' | 'manager' | 'agent';
@@ -171,12 +182,87 @@ const STRICT_404: Partial<
       body: { reason: 'sweep' },
     },
   },
+  // F4: B's Administrator approves advances and pay changes; B's Officer records; B's Manager
+  // gives the fertilizer sign-off and excludes deliveries (the default permissions)
+  money: {
+    'GET /employees/advances/:id': { as: 'factory' },
+    'POST /employees/advances/:id/reschedules': {
+      as: 'officer',
+      body: { installmentAmount: 1000, startMonth: '2099-01', note: 'sweep' },
+    },
+    'PATCH /employees/advances/:id/reschedules/:rid/decide': {
+      as: 'factory',
+      body: { decision: 'reject', reason: 'sweep' },
+    },
+    'POST /employees/advances/:id/repayments': {
+      as: 'officer',
+      body: { amount: 100, paidOn: '2026-08-10', reference: 'SWEEP' },
+    },
+    'PATCH /employees/advances/:id/decide': {
+      as: 'factory',
+      body: { decision: 'reject', reason: 'sweep' },
+    },
+    'PATCH /employees/pay-adjustments/:aid/decide': {
+      as: 'factory',
+      body: { decision: 'reject', reason: 'sweep' },
+    },
+    'GET /estates/advances/:aid': { as: 'factory' },
+    'POST /estates/advances/:aid/reschedules': {
+      as: 'officer',
+      body: { installmentAmount: 1000, startMonth: '2099-01', note: 'sweep' },
+    },
+    'PATCH /estates/advances/:aid/reschedules/:rid': {
+      as: 'factory',
+      body: { decision: 'reject', reason: 'sweep' },
+    },
+    'POST /estates/advances/:aid/repayments': {
+      as: 'officer',
+      body: {
+        kind: 'cash',
+        amount: 100,
+        paidOn: '2026-08-10',
+        reference: 'SWEEP',
+      },
+    },
+    'POST /estates/settlements/deliveries/:deliveryId/exclude': {
+      as: 'manager',
+      body: { month: '2099-01', reason: 'sweep test' },
+    },
+    'GET /estates/settlements/:sid': { as: 'factory' },
+    'PATCH /fertilizer/requests/:id/manager-decide': {
+      as: 'manager',
+      body: { decision: 'reject', reason: 'sweep' },
+    },
+    'PATCH /fertilizer/requests/:id/payment-method': {
+      as: 'officer',
+      body: { method: 'cash' },
+    },
+    'POST /fertilizer/requests/:id/payments': {
+      as: 'officer',
+      body: { amount: 100, paidOn: '2026-08-10', method: 'cash' },
+    },
+  },
 };
 
 /** Rows hashed with a filter: B's own inbox may change (read-all), A's rows may not. */
 const GUARDED_QUERIES: Record<string, string> = {
   "notifications (all but factory B's)": `SELECT n FROM notifications n
      WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
+  // money (F4): B may write its own rows here (its payroll, its drafts); A's may not change
+  ...Object.fromEntries(
+    [
+      'salary_advances',
+      'estate_advances',
+      'settlements',
+      'payroll_runs',
+      'pay_adjustments',
+      'employees',
+    ].map((t) => [
+      `${t} (all but factory B's)`,
+      `SELECT n FROM ${t} n
+         WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
+    ]),
+  ),
 };
 
 /** No request in this test is throttled (it makes a few hundred in seconds). */
@@ -349,6 +435,39 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
           [routeA, SWEEP_TAG],
         )
       ).rows[0].id;
+    // money (F4): a pending reschedule on one of A's salary and estate advances, and a pending
+    // pay change of A's (the seed has none of these)
+    for (const [table, parent] of [
+      ['advance_reschedules', 'salary_advances'],
+      ['estate_advance_reschedules', 'estate_advances'],
+    ] as const) {
+      const has = await firstOf(
+        `SELECT x.id FROM ${table} x JOIN ${parent} a ON a.id = x.advance_id
+          WHERE a.factory_id = $1 AND x.note = $2`,
+        [factoryA, SWEEP_TAG],
+      );
+      if (has === undefined) {
+        await db.query(
+          `INSERT INTO ${table} (advance_id, installment_amount, start_period, note, status)
+           SELECT id, 1000, 'January 2099', $2, 'Pending' FROM ${parent}
+            WHERE factory_id = $1 ORDER BY id LIMIT 1`,
+          [factoryA, SWEEP_TAG],
+        );
+      }
+    }
+    const change = await firstOf(
+      `SELECT id FROM pay_adjustments WHERE factory_id = $1 AND reason = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (change === undefined) {
+      await db.query(
+        `INSERT INTO pay_adjustments
+           (status, scope, direction, kind, amount, effective_date, reason,
+            total_monthly_change, requested_by, factory_id)
+         VALUES ('pending', 'all', 'increase', 'percent', 1, '2099-01-01', $2, 0, 'sweep', $1)`,
+        [factoryA, SWEEP_TAG],
+      );
+    }
   };
 
   beforeAll(async () => {
@@ -682,6 +801,94 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
 
   /** Routes from #159 (portal inbox). Their area (insight) isn't switched on yet, so they're
    *  checked here one by one. */
+  describe('money (F4)', () => {
+    const as = (who: Caller) => `Bearer ${tokens[who]}`;
+    const idOfA = async (sql: string) =>
+      (await db.query<{ id: string }>(sql, [factoryA])).rows[0].id;
+    /** A's employees, as the API formats them. */
+    const employeesOfA = async () =>
+      (
+        await db.query<{ id: string }>(
+          `SELECT 'EMP-' || lpad(id::text, 4, '0') AS id FROM employees WHERE factory_id = $1`,
+          [factoryA],
+        )
+      ).rows.map((r) => r.id);
+
+    it("POST /estates/advances to factory A's estate answers 404 and issues nothing", async () => {
+      const estate = await idOfA(
+        `SELECT 'EST-' || lpad(estate_id::text, 4, '0') AS id FROM estate_factory_memberships
+          WHERE factory_id = $1 AND status = 'approved' ORDER BY estate_id LIMIT 1`,
+      );
+      const res = await request(app.getHttpServer())
+        .post('/estates/advances')
+        .set('Authorization', as('officer'))
+        .send({ estateId: estate, amount: 1000, reason: 'sweep' });
+      expect({ status: res.status, leaked: leaked(res.body) }).toEqual({
+        status: 404,
+        leaked: [],
+      });
+    });
+
+    it("POST /employees/advances for factory A's employee answers 404 and requests nothing", async () => {
+      const [employee] = await employeesOfA();
+      const res = await request(app.getHttpServer())
+        .post('/employees/advances')
+        .set('Authorization', as('officer'))
+        .send({ employeeId: employee, amount: 1000, reason: 'sweep' });
+      expect(res.status).toBe(404);
+    });
+
+    it("payroll Generate and Process by factory B never include factory A's employees", async () => {
+      const ofA = new Set(await employeesOfA());
+      const gen = await request(app.getHttpServer())
+        .post('/employees/payroll/generate')
+        .set('Authorization', as('officer'))
+        .send({ period: 'January 2099' });
+      expect(gen.status).toBe(201);
+      const rows = gen.body as { employeeId: string }[];
+      expect(rows.filter((r) => ofA.has(r.employeeId))).toEqual([]);
+      const proc = await request(app.getHttpServer())
+        .post('/employees/payroll/process')
+        .set('Authorization', as('factory'))
+        .send({ period: 'August 2026' });
+      // A's August rows are Pending in the seed: B finds none of its own to process
+      expect(proc.status).toBe(409);
+    });
+
+    it("settlements Prepare and Process by factory B never touch factory A's drafts", async () => {
+      const month = '2026-08';
+      const prep = await request(app.getHttpServer())
+        .post('/estates/settlements/prepare')
+        .set('Authorization', as('officer'))
+        .send({ month });
+      expect(prep.status).toBe(201);
+      expect(leaked(prep.body)).toEqual([]);
+      const proc = await request(app.getHttpServer())
+        .post('/estates/settlements/process')
+        .set('Authorization', as('factory'))
+        .send({ month });
+      expect(proc.status).toBe(409);
+      expect(leaked(proc.body)).toEqual([]);
+    });
+
+    it("a pay change by factory B can't include factory A's employees", async () => {
+      const res = await request(app.getHttpServer())
+        .post('/employees/pay-adjustments/preview')
+        .set('Authorization', as('manager'))
+        .send({
+          scope: 'employees',
+          employeeIds: await employeesOfA(),
+          direction: 'increase',
+          kind: 'percent',
+          amount: 5,
+          rounding: 0,
+          effectiveDate: '2099-01-01',
+        });
+      expect(res.status).toBe(201);
+      expect((res.body as { lines: unknown[] }).lines).toEqual([]);
+    });
+  });
+
   describe('routes added by #159', () => {
     it('GET /notifications lists nothing of factory A', async () => {
       const res = await as('factory', 'get', '/notifications');

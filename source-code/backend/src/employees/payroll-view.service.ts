@@ -37,17 +37,19 @@ export class PayrollViewService {
     private readonly employeeRoutes: EmployeeRoutesService,
   ) {}
 
+  /** One month of the caller's factory's payroll (its employees, rows and advances only). */
   async month(
     q: PayrollQuery,
+    factoryId: number,
     now: Date = new Date(),
   ): Promise<PayrollMonthResult> {
     const [runs, employees, routesByEmployee, routes, allAdvances, recoveries] =
       await Promise.all([
-        this.payrollRepo.find(),
-        this.employeeRepo.find(),
-        this.employeeRoutes.routesByEmployee(now),
-        this.employeeRoutes.routes(),
-        this.advanceRepo.find(),
+        this.payrollRepo.find({ where: { factoryId } }),
+        this.employeeRepo.find({ where: { factoryId } }),
+        this.employeeRoutes.routesByEmployee(now, factoryId),
+        this.employeeRoutes.routes(factoryId),
+        this.advanceRepo.find({ where: { factoryId } }),
         this.recoveryRepo.find(),
       ]);
     const byId = new Map(employees.map((e) => [e.id, e]));
