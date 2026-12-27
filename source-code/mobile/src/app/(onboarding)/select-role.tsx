@@ -42,7 +42,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   userRoleTitle: {
-    ...typography.subheading,
+    ...typography.subHeading,
     color: colors.primary,
     marginBottom: spacing.sm,
   },

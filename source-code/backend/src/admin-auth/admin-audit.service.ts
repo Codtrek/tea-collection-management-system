@@ -11,7 +11,8 @@ export interface AdminAuditEntry {
   metadata?: Record<string, unknown> | null;
 }
 
-const SECRET_KEY = /(password|secret|token|cookie|authorization|credential|api[-_]?key)/i;
+const SECRET_KEY =
+  /(password|secret|token|cookie|authorization|credential|api[-_]?key)/i;
 
 function redact(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redact);
@@ -29,10 +30,7 @@ function redact(value: unknown): unknown {
 export class AdminAuditService {
   constructor(private readonly dataSource: DataSource) {}
 
-  async log(
-    entry: AdminAuditEntry,
-    manager?: EntityManager,
-  ): Promise<void> {
+  async log(entry: AdminAuditEntry, manager?: EntityManager): Promise<void> {
     const metadata = entry.metadata ? redact(entry.metadata) : null;
     await (manager ?? this.dataSource.manager).query(
       `INSERT INTO admin_audit_logs

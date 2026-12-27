@@ -35,7 +35,6 @@ import { EmployeeAttendanceEntity } from './employee-attendance.entity';
 import {
   formatEmployeeId,
   parseEmployeeId,
-  type DbAttendanceStatus,
   type PublicAdvance,
   type PublicAttendance,
   type PublicEmployee,

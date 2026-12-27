@@ -24,6 +24,42 @@ import { spacing } from "@/theme/spacing";
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
+const MenuItem = ({
+  icon,
+  title,
+  onPress,
+}: {
+  icon: IconName;
+  title: string;
+  onPress: () => void;
+}) => (
+  <Pressable
+    style={({ pressed }) => [
+      styles.menuItem,
+      pressed && styles.menuItemPressed,
+    ]}
+    onPress={onPress}
+    accessibilityRole="button"
+    accessibilityLabel={title}
+  >
+    <Ionicons
+      name={icon}
+      size={19}
+      color={colors.text.primary}
+    />
+
+    <AppText variant="bodySmall" style={styles.menuText}>
+      {title}
+    </AppText>
+
+    <Ionicons
+      name="chevron-forward"
+      size={17}
+      color={colors.text.tertiary}
+    />
+  </Pressable>
+);
+
 export default function EmployeeProfile() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -90,42 +126,6 @@ export default function EmployeeProfile() {
         break;
     }
   };
-
-  const MenuItem = ({
-    icon,
-    title,
-    onPress,
-  }: {
-    icon: IconName;
-    title: string;
-    onPress: () => void;
-  }) => (
-    <Pressable
-      style={({ pressed }) => [
-        styles.menuItem,
-        pressed && styles.menuItemPressed,
-      ]}
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={title}
-    >
-      <Ionicons
-        name={icon}
-        size={19}
-        color={colors.text.primary}
-      />
-
-      <AppText variant="bodySmall" style={styles.menuText}>
-        {title}
-      </AppText>
-
-      <Ionicons
-        name="chevron-forward"
-        size={17}
-        color={colors.text.tertiary}
-      />
-    </Pressable>
-  );
 
   return (
     <SafeAreaView

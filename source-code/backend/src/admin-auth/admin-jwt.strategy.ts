@@ -56,10 +56,7 @@ function adminCookieExtractor(request: Request): string | null {
 }
 
 @Injectable()
-export class AdminJwtStrategy extends PassportStrategy(
-  Strategy,
-  'admin-jwt',
-) {
+export class AdminJwtStrategy extends PassportStrategy(Strategy, 'admin-jwt') {
   constructor(
     config: ConfigService,
     @InjectRepository(User) private readonly users: Repository<User>,
@@ -99,10 +96,7 @@ export class AdminJwtStrategy extends PassportStrategy(
       throw new UnauthorizedException();
     }
 
-    if (
-      payload.scope === ADMIN_SESSION_SCOPE &&
-      payload.role !== user.role
-    ) {
+    if (payload.scope === ADMIN_SESSION_SCOPE && payload.role !== user.role) {
       throw new UnauthorizedException();
     }
 
