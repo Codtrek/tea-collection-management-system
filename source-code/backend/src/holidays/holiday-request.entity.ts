@@ -6,6 +6,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 
 export type HolidayRequestKind = 'weekly_rule' | 'closure' | 'emergency';
@@ -42,6 +43,7 @@ export interface AttendanceSnapshot {
   `((status)::text = ANY ((ARRAY['pending'::character varying, 'approved'::character varying, 'rejected'::character varying, 'kept'::character varying, 'reverted'::character varying])::text[]))`,
 )
 @Index('idx_holiday_requests_status', ['status'])
+@Index('idx_holiday_requests_factory', ['factoryId'])
 export class HolidayRequestEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -87,4 +89,12 @@ export class HolidayRequestEntity {
 
   @Column({ type: 'jsonb', nullable: true })
   snapshot: AttendanceSnapshot[] | null;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'holiday_requests_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

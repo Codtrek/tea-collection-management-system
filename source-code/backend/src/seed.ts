@@ -14,6 +14,7 @@ import { Client } from 'pg';
 import { assertLocalDatabaseUrl, assertLocalServer } from './local-db-guard';
 import { AGENT_JOB_ROLE } from './employees/employee-roles';
 import { defaultRouteCode } from './route-management/route-code';
+import { stampSeededRows } from './demo/stamp-factory';
 
 const DEV_PASSWORD = 'Password123!';
 
@@ -2478,7 +2479,7 @@ async function seed() {
       `SELECT id FROM factories WHERE name = $1`,
       [FACTORY_NAME],
       // a new factory starts not accepting (platform script); the seeded one takes new estates
-      `INSERT INTO factories (name, location, accepting_new_suppliers) VALUES ($1, $2, true) RETURNING id`,
+      `INSERT INTO factories (name, location, status, accepting_new_suppliers) VALUES ($1, $2, 'active', true) RETURNING id`,
       [FACTORY_NAME, 'Nuwara Eliya'],
     );
 
@@ -3447,6 +3448,8 @@ async function seed() {
           AND NOT EXISTS (SELECT 1 FROM pay_rates p WHERE p.scope = 'employee' AND p.employee_id = e.id)`,
     );
     console.log('Seeded pay history from the employees\' rates');
+    // plain SQL above doesn't pass through FactoryStampSubscriber
+    await stampSeededRows(client, factoryId);
   } finally {
     await client.end();
   }
