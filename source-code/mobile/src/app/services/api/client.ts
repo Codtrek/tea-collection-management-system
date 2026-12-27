@@ -15,7 +15,7 @@ function resolveApiUrl(): string {
   return `http://${devHost ?? "localhost"}:${API_PORT}`;
 }
 
-const API_URL = resolveApiUrl();
+export const API_URL = resolveApiUrl();
 
 export class ApiError extends Error {
   readonly messages: string[];
