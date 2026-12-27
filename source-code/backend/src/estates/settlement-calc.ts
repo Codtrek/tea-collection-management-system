@@ -65,8 +65,9 @@ export function computeGross(
  * window (OPEN) can change, so it is skipped — it stays unlinked and unpaid until it
  * locks. Anything that links deliveries to a settlement, or prices them, goes through here.
  */
-export function payableDeliveries<
-  T extends Parameters<typeof isPayable>[0],
->(deliveries: T[], now: Date = new Date()): T[] {
+export function payableDeliveries<T extends Parameters<typeof isPayable>[0]>(
+  deliveries: T[],
+  now: Date = new Date(),
+): T[] {
   return deliveries.filter((d) => isPayable(d, now));
 }

@@ -261,7 +261,9 @@ describe('PasswordResetService', () => {
       if (role === 'collection_agent') {
         expect(agentDirectory.byUserId).toHaveBeenCalledWith(21);
         expect(agentDirectory.roleByUserId).toHaveBeenCalledWith(21);
-        expect(agentDirectory.passwordResetNicByUserId).toHaveBeenCalledWith(21);
+        expect(agentDirectory.passwordResetNicByUserId).toHaveBeenCalledWith(
+          21,
+        );
         expect(usersService.getPasswordResetNic).not.toHaveBeenCalled();
       } else {
         expect(usersService.getPasswordResetNic).toHaveBeenCalledWith(21, role);

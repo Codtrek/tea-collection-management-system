@@ -11,6 +11,7 @@ type Level = 'none' | 'view' | 'edit' | 'approve';
 const need = (handler: keyof RoutesController): PermissionRequirement =>
   Reflect.getMetadata(
     PERMISSION_META,
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- read as a metadata key, never called
     RoutesController.prototype[handler] as object,
   ) as PermissionRequirement;
 
