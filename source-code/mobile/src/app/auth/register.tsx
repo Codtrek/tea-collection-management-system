@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
-import * as SecureStore from "expo-secure-store";
+import { StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { getAuthPalette } from "@/components/auth/authTheme";
@@ -19,6 +18,7 @@ import { useCollectorAuth } from "@/context/CollectorAuthContext";
 import { spacing } from "@/theme";
 import { register } from "../services/api/auth.api";
 import { ApiError, getErrorMessages } from "../services/api/client";
+import { saveEstateSession } from "@/utils/estateSession";
 import {
   getPhoneNumberError,
   getPhoneNumberResponseError,
@@ -51,18 +51,6 @@ export default function SignUpScreen() {
   const [loading, setLoading] = useState(false);
   const passwordsMismatch = confirmPassword !== "" && confirmPassword !== password;
 
-  //this function won't be necessary when running on mobile
-    async function persistSession(accessToken: string, user: object) {
-      const serializedUser = JSON.stringify(user);
-      if (Platform.OS === "web") {
-        localStorage.setItem("accessToken", accessToken);
-        localStorage.setItem("user", serializedUser);
-        return;
-      }
-  
-      await SecureStore.setItemAsync("accessToken", accessToken);
-      await SecureStore.setItemAsync("user", serializedUser);
-    }
   async function handleRegister() {
     setFormError("");
     setFieldErrors({});
@@ -99,7 +87,7 @@ export default function SignUpScreen() {
     try {
       setLoading(true);
 
-      const { accessToken, user } = await register(
+      const session = await register(
         name,
         normalizedPhoneNumber,
         normalizedNIC,
@@ -109,7 +97,7 @@ export default function SignUpScreen() {
 
       // the account is active at once: keep the session, as sign-in does, so the owner home can
       // load their estates
-      await persistSession(accessToken, user);
+      await saveEstateSession(session);
       await activateEstateRole("Estate Owner");
       router.replace("/(estate-owner)/home");
     } catch (error) {

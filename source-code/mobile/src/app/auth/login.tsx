@@ -1,11 +1,10 @@
-import { Platform } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import * as SecureStore from "expo-secure-store";
 
 import MobileLoginForm from "@/components/auth/MobileLoginForm";
 import MobileLoginScreen from "@/components/auth/MobileLoginScreen";
 import { login } from "../services/api/auth.api";
 import { useCollectorAuth } from "@/context/CollectorAuthContext";
+import { saveEstateSession } from "@/utils/estateSession";
 import {
   isPasswordRecoveryUserType,
   type PasswordRecoveryUserType,
@@ -25,18 +24,6 @@ export default function LogInScreen() {
     beginPasswordChange,
     activateEstateRole,
   } = useCollectorAuth();
-
-  async function persistSession(accessToken: string, user: object) {
-    const serializedUser = JSON.stringify(user);
-    if (Platform.OS === "web") {
-      localStorage.setItem("accessToken", accessToken);
-      localStorage.setItem("user", serializedUser);
-      return;
-    }
-
-    await SecureStore.setItemAsync("accessToken", accessToken);
-    await SecureStore.setItemAsync("user", serializedUser);
-  }
 
   async function handleLogIn(phoneNumber: string, password: string) {
     
@@ -61,7 +48,7 @@ export default function LogInScreen() {
     }
 
     // Estate Owner / Estate Manager login
-    await persistSession(result.accessToken, result.user);
+    await saveEstateSession(result);
 
     switch (result.user.role) {
       case "Estate Owner":
