@@ -27,7 +27,7 @@ export default function DemoTeaCollectorHome({ setTab, setSheet, fertRequests }:
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
             <View style={{ flex: 1, paddingRight: 8 }}>
               <Text style={{ fontSize: 12, color: '#BFE0C6', textTransform: 'uppercase', letterSpacing: 1.5 }}>
-                Today's collection
+                Today’s collection
               </Text>
               <Text style={{
                 fontFamily: fonts.display,
@@ -115,7 +115,7 @@ export default function DemoTeaCollectorHome({ setTab, setSheet, fertRequests }:
                   borderColor: "#3F8F5F",
                 }}
               >
-                View Today's Stops
+                View Today’s Stops
               </Btn>
             </ImageBackground>
           </View>

@@ -45,15 +45,13 @@ export class AdminPasswordRotationTasks {
     } finally {
       if (acquired) {
         try {
-          await this.redis.client.eval(
-            RELEASE_LOCK_SCRIPT,
-            1,
-            LOCK_KEY,
-            token,
-          );
+          await this.redis.client.eval(RELEASE_LOCK_SCRIPT, 1, LOCK_KEY, token);
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          this.logger.warn(`Could not release password rotation lock: ${message}`);
+          const message =
+            error instanceof Error ? error.message : String(error);
+          this.logger.warn(
+            `Could not release password rotation lock: ${message}`,
+          );
         }
       }
     }
