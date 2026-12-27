@@ -8,13 +8,14 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { AuditService } from './audit.service';
 import type { PublicAuditEntry } from './audit-map';
 import { RequirePermission } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 /**
  * ADM-04 — read-only audit trail. Administrator-only (the portal already wraps
@@ -40,6 +41,11 @@ export class AuditController {
         'Only an Administrator can view audit logs.',
       );
     }
-    return this.auditService.list({ module, user, search });
+    return this.auditService.list({
+      factoryId: actorFactoryId(req.user),
+      module,
+      user,
+      search,
+    });
   }
 }

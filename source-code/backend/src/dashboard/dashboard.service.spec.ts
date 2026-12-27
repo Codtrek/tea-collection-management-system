@@ -320,13 +320,28 @@ function build(
     s.memberships,
   );
   const actor: DashboardActor = { name: 'T', role, sub: 1, factoryId: 7 };
-  return { service, actor, calls };
+  return { service, actor, calls, services };
 }
 
 // 00:30 on 17 Nov in Colombo is still 16 Nov in UTC
 const NOW = new Date('2026-11-16T19:00:00Z');
 
 describe('DashboardService.summary', () => {
+  it('every report, figure and activity row is read for the signed-in user’s factory (F6)', async () => {
+    const { service, actor, calls, services } = build('Manager');
+    await service.summary(actor, NOW);
+    const reportCalls = (
+      services.collectionReport.report as jest.Mock
+    ).mock.calls.map((c: unknown[]) => c[1]);
+    expect(reportCalls.length).toBeGreaterThan(0);
+    expect(new Set(reportCalls)).toEqual(new Set([7]));
+    for (const name of ['leafPurchase', 'expenses', 'audit']) {
+      const made = calls.filter((c) => c.startsWith(`${name}(`));
+      expect(made.length).toBeGreaterThan(0);
+      for (const c of made) expect(c).toMatch(/,7\]\)$|"factoryId":7/);
+    }
+  });
+
   it('"today" is the Colombo date, not the UTC one', async () => {
     const { service, actor, calls } = build('Officer');
     const s = await service.summary(actor, NOW);
@@ -506,13 +521,11 @@ describe('DashboardService.summary', () => {
     const a = await admin.service.summary(admin.actor, NOW);
     expect(a.actions.map((x) => x.key)).not.toContain('estateRequests');
     expect(admin.calls.some((c) => c.startsWith('memberships'))).toBe(false);
-    // a login without a factory never reads another factory's queue
+    // a login without a factory is refused (403) before anything is read
     const lost = build('Officer');
-    const l = await lost.service.summary(
-      { ...lost.actor, factoryId: undefined },
-      NOW,
-    );
-    expect(l.actions.map((x) => x.key)).not.toContain('estateRequests');
+    await expect(
+      lost.service.summary({ ...lost.actor, factoryId: undefined }, NOW),
+    ).rejects.toThrow("Your login isn't linked to a factory.");
     expect(lost.calls.some((c) => c.startsWith('memberships'))).toBe(false);
   });
 

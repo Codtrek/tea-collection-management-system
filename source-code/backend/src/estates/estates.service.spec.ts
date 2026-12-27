@@ -24,6 +24,10 @@ import type { RouteEntity } from './route.entity';
 import type { SettlementEntity } from './settlement.entity';
 import type { EstateAdvanceRecoveryEntity } from './estate-advance-recovery.entity';
 import { routeRow } from '../route-management/testing/route-row';
+import { attachSerialTx, type SerialTxManager } from '../testing/tx-fakes';
+import { EstateEntity as EstateEntityClass } from './estate.entity';
+import { EstateAdvanceEntity as EstateAdvanceEntityClass } from './estate-advance.entity';
+import { EstateAdvanceRecoveryEntity as EstateAdvanceRecoveryEntityClass } from './estate-advance-recovery.entity';
 
 /** Minimal in-memory stand-in for the TypeORM Repository surface the service uses. */
 class FakeRepository<T extends { id: string | number }> {
@@ -125,6 +129,7 @@ describe('EstatesService', () => {
   let suspendForInactiveEstate: jest.Mock;
   let createUser: jest.Mock;
   let estateAudit: jest.Mock;
+  let tx: SerialTxManager;
 
   const admin: Actor = {
     name: 'A. Bandara',
@@ -165,6 +170,12 @@ describe('EstatesService', () => {
     suspendForInactiveEstate = jest.fn().mockResolvedValue(true);
     createUser = jest.fn().mockResolvedValue({ id: 77 });
     estateAudit = jest.fn().mockResolvedValue(undefined);
+    // the advance issue's transaction: one at a time, rolled back when it throws
+    tx = attachSerialTx([
+      [EstateEntityClass, estateRepo],
+      [EstateAdvanceEntityClass, advanceRepo],
+      [EstateAdvanceRecoveryEntityClass, recoveryRepo],
+    ]);
 
     service = new EstatesService(
       estateRepo as unknown as Repository<EstateEntity>,
@@ -179,6 +190,7 @@ describe('EstatesService', () => {
       { createUser } as unknown as UsersService,
       {
         record: estateAudit,
+        recordOrThrow: estateAudit,
       } as unknown as import('../audit/audit.service').AuditService,
       {
         get: () => Promise.resolve(DEFAULT_ESTATE_ADVANCE_SETTINGS),
@@ -624,7 +636,76 @@ describe('EstatesService', () => {
             'identity check by NIC couldn’t run',
           ) as string,
         }),
+        expect.anything(),
       );
+    });
+  });
+
+  describe('issueAdvance — locked, fail-closed, this factory’s limit (F6)', () => {
+    const issue = (actor: Actor = officer, amount = 25000) =>
+      service.issueAdvance(
+        { estateId: 'EST-0001', amount, reason: 'x' },
+        actor,
+      );
+    const officerB: Actor = { ...officer, sub: 8, factoryId: 2 };
+    let undo: (() => void)[] = [];
+    const afterThis = (fn: () => void) => undo.push(fn);
+    afterEach(() => {
+      undo.forEach((fn) => fn());
+      undo = [];
+    });
+
+    it('another factory’s open advance to the same estate doesn’t count towards this factory’s limit', async () => {
+      estateRepo.seed(makeEstate());
+      linkedTo[2] = [1, 9];
+      afterThis(() => (linkedTo[2] = [9]));
+      const theirs = await issue(officerB, 90000);
+      expect(theirs.amount).toBe(90000);
+      // factory 1 has no open advance of its own: allowed
+      await expect(issue(officer, 25000)).resolves.toMatchObject({
+        amount: 25000,
+      });
+      const check = await service.advanceIssueCheck('EST-0001', officer, 1);
+      expect(check.limit.ok).toBe(false); // its own Rs. 25,000 is now open
+      const saved = await advanceRepo.find();
+      expect(saved.map((a) => a.factoryId).sort()).toEqual([1, 2]);
+    });
+
+    it('two issues at the same moment: the second waits for the first and is refused (one open advance)', async () => {
+      estateRepo.seed(makeEstate());
+      const [a, b] = await Promise.allSettled([issue(), issue()]);
+      const results = [a, b].map((r) => r.status);
+      expect(results.sort()).toEqual(['fulfilled', 'rejected']);
+      const refused = [a, b].find((r) => r.status === 'rejected');
+      expect(
+        (
+          (refused as PromiseRejectedResult).reason as ConflictException
+        ).getResponse(),
+      ).toMatchObject({ rule: 'one_open' });
+      expect(await advanceRepo.find()).toHaveLength(1);
+    });
+
+    it('takes the estate’s lock before reading the advances', async () => {
+      estateRepo.seed(makeEstate());
+      const lock = jest.spyOn(estateRepo, 'findOne');
+      const read = jest.spyOn(advanceRepo, 'find');
+      await issue();
+      const locked = lock.mock.calls.findIndex(
+        ([o]) => (o as { lock?: unknown }).lock !== undefined,
+      );
+      expect(locked).toBeGreaterThanOrEqual(0);
+      expect(read).toHaveBeenCalled();
+      expect(lock.mock.invocationCallOrder[locked]).toBeLessThan(
+        Math.min(...read.mock.invocationCallOrder),
+      );
+    });
+
+    it('if the audit row can’t be written, nothing is issued', async () => {
+      estateRepo.seed(makeEstate());
+      estateAudit.mockRejectedValueOnce(new Error('audit down'));
+      await expect(issue()).rejects.toThrow('audit down');
+      expect(await advanceRepo.find()).toEqual([]);
+      expect(tx.rolledBack).toBe(1);
     });
   });
 });

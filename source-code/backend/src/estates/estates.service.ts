@@ -4,7 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { type EntityManager, Repository } from 'typeorm';
+import { lockPeople } from '../common/money-locks';
 import {
   advanceLimitError,
   estateAdvanceLimit,
@@ -287,25 +288,37 @@ export class EstatesService {
    * check, with today's numbers: nobody issues to an estate they own, then Active, one open
    * advance per estate and the maximum (advances/advance-limits.ts). The issue form shows the same
    * answer before submitting (GET /estates/:id/advance-context).
+   *
+   * Only the caller's factory's advances count towards the limit: an advance another factory
+   * gave the same estate is that factory's money and is recovered from its own settlements.
+   * The issue passes its transaction's `m` so the advances are read under the estate's lock.
    */
   async advanceIssueCheck(
     formattedId: string,
     actor: Actor,
     amountRs?: number,
+    m?: EntityManager,
   ): Promise<{
     estate: EstateEntity;
     limit: AdvanceLimitVerdict;
     selfIssue: SelfIssueCheck;
   }> {
-    const estate = await this.findEntity(formattedId);
+    const factoryId = actorFactoryId(actor);
+    const estate = await this.findEntity(formattedId, m);
+    const advanceRepo = m
+      ? m.getRepository(EstateAdvanceEntity)
+      : this.advanceRepo;
+    const recoveryRepo = m
+      ? m.getRepository(EstateAdvanceRecoveryEntity)
+      : this.recoveryRepo;
     const [owner, advances, recoveries, settings] = await Promise.all([
       this.ownerRepo.findOne({ where: { id: estate.ownerId } }),
-      this.advanceRepo.find({ where: { estateId: estate.id } }),
-      this.recoveryRepo.find(),
+      advanceRepo.find({ where: { estateId: estate.id, factoryId } }),
+      recoveryRepo.find(),
       this.advanceSettings.get(),
     ]);
     const open = advances
-      .filter((a) => a.estateId === estate.id)
+      .filter((a) => a.estateId === estate.id && a.factoryId === factoryId)
       .sort((a, b) => b.dateIssued.localeCompare(a.dateIssued))
       .map((a) => ({
         id: a.id,
@@ -342,58 +355,71 @@ export class EstatesService {
     if (!linked.has(parseEstateId(dto.estateId))) {
       throw new NotFoundException(`No estate "${dto.estateId}".`);
     }
-    const { estate, limit, selfIssue } = await this.advanceIssueCheck(
-      dto.estateId,
-      actor,
-      dto.amount,
-    );
-    if (selfIssue.blocked) throw selfIssueError();
-    if (!limit.ok) throw advanceLimitError(limit);
-    const { maxInstallmentMonths } = await this.advanceSettings.get();
-    const installment = dto.installmentAmount ?? dto.amount;
-    const error = planError(dto.amount, installment, maxInstallmentMonths);
-    if (error) throw new BadRequestException(error);
-    const thisMonth = localDate(new Date()).slice(0, 7);
-    const startKey = dto.startMonth ?? addMonths(thisMonth, 1);
-    if (startKey < thisMonth) {
-      throw new BadRequestException(
-        'The repayment can’t start in a month that has already passed.',
+    // One transaction, the estate's lock first (common/money-locks.ts): two issues at the same
+    // moment wait for each other, so the second sees the first's advance when it checks the
+    // limit. The audit row is the last write; if it fails, nothing is issued.
+    const saved = await this.advanceRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { estateIds: [parseEstateId(dto.estateId)] });
+      const { estate, limit, selfIssue } = await this.advanceIssueCheck(
+        dto.estateId,
+        actor,
+        dto.amount,
+        m,
       );
-    }
-    const plan = {
-      installment,
-      months: monthsForInstallment(dto.amount, installment),
-      startPeriod: keyToLabel(startKey),
-    };
+      if (selfIssue.blocked) throw selfIssueError();
+      if (!limit.ok) throw advanceLimitError(limit);
+      const { maxInstallmentMonths } = await this.advanceSettings.get();
+      const installment = dto.installmentAmount ?? dto.amount;
+      const error = planError(dto.amount, installment, maxInstallmentMonths);
+      if (error) throw new BadRequestException(error);
+      const thisMonth = localDate(new Date()).slice(0, 7);
+      const startKey = dto.startMonth ?? addMonths(thisMonth, 1);
+      if (startKey < thisMonth) {
+        throw new BadRequestException(
+          'The repayment can’t start in a month that has already passed.',
+        );
+      }
+      const plan = {
+        installment,
+        months: monthsForInstallment(dto.amount, installment),
+        startPeriod: keyToLabel(startKey),
+      };
 
-    const advance = this.advanceRepo.create({
-      id: this.generateAdvanceId(),
-      factoryId,
-      estateId: estate.id,
-      estateName: estate.name,
-      amount: String(dto.amount),
-      reason: dto.reason,
-      dateIssued: new Date().toISOString().slice(0, 10),
-      issuedBy: actor.name,
-      status: 'pending_deduction',
-      installmentAmount: String(plan.installment),
-      installmentMonths: plan.months,
-      startPeriod: plan.startPeriod,
-    });
-
-    const saved = await this.advanceRepo.save(advance);
-    await this.audit.record(actor, {
-      action: `Issued advance Rs. ${dto.amount}`,
-      module: 'Estate Owner',
-      record: saved.id,
-      recordHref: `/estates/${formatEstateId(estate.id)}`,
-      details: [
-        `${estate.name} — ${dto.reason} — ${planText(plan)}`,
-        `within the limit ${rs(limit.limitRs ?? 0)}`,
-        ...(selfIssue.identityChecked
-          ? []
-          : ['identity check by NIC couldn’t run (a NIC is missing)']),
-      ].join(' — '),
+      const advanceRepo = m.getRepository(EstateAdvanceEntity);
+      const row = await advanceRepo.save(
+        advanceRepo.create({
+          id: this.generateAdvanceId(),
+          factoryId,
+          estateId: estate.id,
+          estateName: estate.name,
+          amount: String(dto.amount),
+          reason: dto.reason,
+          dateIssued: new Date().toISOString().slice(0, 10),
+          issuedBy: actor.name,
+          status: 'pending_deduction',
+          installmentAmount: String(plan.installment),
+          installmentMonths: plan.months,
+          startPeriod: plan.startPeriod,
+        }),
+      );
+      await this.audit.recordOrThrow(
+        actor,
+        {
+          action: `Issued advance Rs. ${dto.amount}`,
+          module: 'Estate Owner',
+          record: row.id,
+          recordHref: `/estates/${formatEstateId(estate.id)}`,
+          details: [
+            `${estate.name} — ${dto.reason} — ${planText(plan)}`,
+            `within the limit ${rs(limit.limitRs ?? 0)}`,
+            ...(selfIssue.identityChecked
+              ? []
+              : ['identity check by NIC couldn’t run (a NIC is missing)']),
+          ].join(' — '),
+        },
+        m,
+      );
+      return row;
     });
     return this.toPublicAdvance(saved);
   }
@@ -493,11 +519,15 @@ export class EstatesService {
     return (estateId, month) => counts.get(`${estateId}|${month}`) ?? 0;
   }
 
-  private async findEntity(formattedId: string): Promise<EstateEntity> {
+  private async findEntity(
+    formattedId: string,
+    m?: EntityManager,
+  ): Promise<EstateEntity> {
     const id = parseEstateId(formattedId);
+    const repo = m ? m.getRepository(EstateEntity) : this.estateRepo;
     const estate = Number.isNaN(id)
       ? null
-      : await this.estateRepo.findOne({ where: { id } });
+      : await repo.findOne({ where: { id } });
     if (!estate) {
       throw new NotFoundException(`No estate "${formattedId}".`);
     }

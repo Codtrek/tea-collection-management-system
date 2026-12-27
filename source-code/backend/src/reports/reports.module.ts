@@ -13,6 +13,7 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
 import { SystemSettingEntity } from '../admin/system-setting.entity';
 import { DispatchModule } from '../dispatch/dispatch.module';
 import { CollectionsModule } from '../collections/collections.module';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { SettlementEntity } from '../estates/settlement.entity';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
@@ -42,6 +43,8 @@ import { ReportsService } from './reports.service';
       // read-only EstateEntity binding).
       CollectionRecordEntity,
       EstateEntity,
+      // the estates each factory works with (reports count and list only those)
+      EstateMembershipEntity,
       SettlementEntity,
       PayrollRunEntity,
       // Leaf Purchase Report — rate versions (written by ADM-01)

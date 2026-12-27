@@ -8,7 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
-import { toRequester } from '../inbox/portal-inbox';
+import { toRequester, inboxActor } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { SettlementEntity } from '../estates/settlement.entity';
 import {
@@ -438,7 +438,7 @@ export class GradingService {
         { old: oldLines, new: newLines, reason: request.reason },
         now,
       );
-      await toRequester(m, actor, request.requestedByUserId, {
+      await toRequester(m, inboxActor(actor), request.requestedByUserId, {
         type: 'grade_correction_decided',
         title: `Grade correction approved — ${record.id}`,
         body: `${describe(oldLines)} → ${describe(newLines)}, approved by ${actor.name}.`,
@@ -491,7 +491,7 @@ export class GradingService {
     // the decision and the requester's inbox item commit together (or neither does)
     await this.tx(async (m) => {
       await m.getRepository(GradeCorrectionRequestEntity).save(request);
-      await toRequester(m, actor, request.requestedByUserId, {
+      await toRequester(m, inboxActor(actor), request.requestedByUserId, {
         type: 'grade_correction_decided',
         title: `Grade correction rejected — ${request.deliveryId}`,
         body: `Rejected by ${actor.name}: ${dto.note}`,

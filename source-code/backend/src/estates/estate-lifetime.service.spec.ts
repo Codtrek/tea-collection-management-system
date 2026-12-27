@@ -10,6 +10,7 @@ import type { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.e
 import type { StockMovementEntity } from '../fertilizer/stock-movement.entity';
 import type { EstateAdvanceEntity } from './estate-advance.entity';
 import type { EstateDocumentEntity } from './estate-document.entity';
+import type { EstateMembershipEntity } from './estate-membership.entity';
 import { EstateLifetimeService } from './estate-lifetime.service';
 import type { EstateOwnerEntity } from './estate-owner.entity';
 import type { EstateEntity } from './estate.entity';
@@ -20,7 +21,10 @@ import type { SettlementEntity } from './settlement.entity';
 class FakeRepository<T extends { id: string | number }> {
   private readonly store = new Map<string | number, T>();
 
+  /** Rows belong to factory 1 unless a test says otherwise. */
   seed(record: T): void {
+    const row = record as T & { factoryId?: number | null };
+    if (row.factoryId === undefined) row.factoryId = 1;
     this.store.set(record.id, record);
   }
 
@@ -28,8 +32,15 @@ class FakeRepository<T extends { id: string | number }> {
     const rows = [...this.store.values()];
     if (!opts?.where) return Promise.resolve(rows);
     const entries = Object.entries(opts.where) as [keyof T, unknown][];
+    // `In([...])` (TypeORM's FindOperator) matches any of its values
+    const matches = (value: unknown, want: unknown) => {
+      const op = want as { _type?: string; _value?: unknown[] } | null;
+      return op && typeof op === 'object' && op._type === 'in'
+        ? (op._value ?? []).includes(value)
+        : value === want;
+    };
     return Promise.resolve(
-      rows.filter((r) => entries.every(([k, v]) => r[k] === v)),
+      rows.filter((r) => entries.every(([k, v]) => matches(r[k], v))),
     );
   }
 
@@ -192,7 +203,7 @@ function makeRequest(
     item: 'Urea Fertilizer',
     quantityKg: '400.00',
     justification: null,
-    factoryId: null,
+    factoryId: 1,
     origin: 'web',
     status: 'Dispatched',
     approvedQtyKg: '400.00',
@@ -277,6 +288,7 @@ function build() {
   const auditRepo = new FakeRepository<AuditLogEntity>();
   const paymentRepo = new FakeRepository<FertilizerPaymentEntity>();
   const recoveryRepo = new FakeRepository<EstateAdvanceRecoveryEntity>();
+  const membershipRepo = new FakeRepository<EstateMembershipEntity>();
 
   const service = new EstateLifetimeService(
     estateRepo as unknown as Repository<EstateEntity>,
@@ -292,6 +304,7 @@ function build() {
     auditRepo as unknown as Repository<AuditLogEntity>,
     paymentRepo as unknown as Repository<FertilizerPaymentEntity>,
     recoveryRepo as unknown as Repository<EstateAdvanceRecoveryEntity>,
+    membershipRepo as unknown as Repository<EstateMembershipEntity>,
   );
 
   return {
@@ -309,6 +322,7 @@ function build() {
     recoveryRepo,
     auditRepo,
     paymentRepo,
+    membershipRepo,
   };
 }
 
@@ -340,7 +354,7 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
       }),
     );
 
-    const result = await service.lifetime('EST-0001');
+    const result = await service.lifetime('EST-0001', 1);
     expect(result.lifetime.deliveredKg).toBe(150);
     expect(result.lifetime.gradeSuperPct).toBeCloseTo((100 / 150) * 100, 1);
   });
@@ -362,7 +376,7 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
       makeSettlement({ id: 'B', status: 'pending', superKg: '9999.00' }),
     );
 
-    const result = await service.lifetime('EST-0001');
+    const result = await service.lifetime('EST-0001', 1);
     expect(result.lifetime.earnedRs).toBe(18500);
   });
 
@@ -380,7 +394,7 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
       }),
     );
 
-    const result = await service.lifetime('EST-0001');
+    const result = await service.lifetime('EST-0001', 1);
     expect(result.outstanding.fertilizerUndeductedRs).toBe(4750);
     expect(result.outstanding.undeductedDispatchCount).toBe(1);
     expect(result.lifetime.fertilizerRs).toBe(14250); // both charges count toward lifetime taken
@@ -397,7 +411,7 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
       }),
     );
 
-    const result = await service.lifetime('EST-0002');
+    const result = await service.lifetime('EST-0002', 1);
     expect(result.lifetime.deliveredKg).toBe(0);
     expect(result.lifetime.earnedRs).toBe(0);
     expect(result.outstanding.fertilizerUndeductedRs).toBe(0);
@@ -419,7 +433,7 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
       makeCollection({ id: 'B', status: 'confirmed', mismatch: null }),
     );
 
-    const result = await service.lifetime('EST-0001');
+    const result = await service.lifetime('EST-0001', 1);
     expect(result.disputes.total).toBe(1);
     expect(result.disputes.open).toBe(1);
     expect(result.disputes.resolved).toBe(0);
@@ -431,7 +445,7 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
       makeEstate({ routeName: 'Route 3', registeredOn: '2019-03-01' }),
     );
 
-    const result = await service.lifetime('EST-0001');
+    const result = await service.lifetime('EST-0001', 1);
     expect(result.routeHistory).toHaveLength(1);
     expect(result.routeHistory[0]).toMatchObject({
       route: 'Route 3',
@@ -442,7 +456,7 @@ describe('EstateLifetimeService — lifetime() (§3 shared selector)', () => {
 
   it('throws NotFoundException for an unknown estate id', async () => {
     const { service } = build();
-    await expect(service.lifetime('EST-9999')).rejects.toThrow();
+    await expect(service.lifetime('EST-9999', 1)).rejects.toThrow();
   });
 });
 
@@ -451,7 +465,7 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
     const { service, estateRepo } = build();
     estateRepo.seed(makeEstate({ registeredOn: '2019-03-01' }));
 
-    const result = await service.timeline('EST-0001', {});
+    const result = await service.timeline('EST-0001', 1, {});
     const last = result.entries[result.entries.length - 1];
     expect(last.type).toBe('Registered');
     expect(new Date(last.date).getFullYear()).toBe(2019);
@@ -481,7 +495,7 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
       makeCharge({ id: 1, calculatedAt: new Date('2026-04-01T00:00:00.000Z') }),
     );
 
-    const result = await service.timeline('EST-0001', { limit: 10 });
+    const result = await service.timeline('EST-0001', 1, { limit: 10 });
     const types = result.entries.map((e) => e.type);
     // newest (Apr fertilizer) first, then Mar settlement, then Feb advance, then Jan delivery, then Registered last
     expect(types).toEqual([
@@ -512,7 +526,7 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
       makeCharge({ id: 1, stockMovementId: 1, fertilizerRequestId: 10 }),
     );
 
-    const result = await service.timeline('EST-0001', {
+    const result = await service.timeline('EST-0001', 1, {
       type: 'Fertilizer',
       limit: 10,
     });
@@ -539,7 +553,7 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
       makeCharge({ id: 2, stockMovementId: 2, fertilizerRequestId: null }),
     );
 
-    const result = await service.timeline('EST-0001', {
+    const result = await service.timeline('EST-0001', 1, {
       type: 'Fertilizer',
       limit: 10,
     });
@@ -558,7 +572,7 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
       makeCharge({ id: 3, stockMovementId: 999, fertilizerRequestId: null }),
     );
 
-    const result = await service.timeline('EST-0001', {
+    const result = await service.timeline('EST-0001', 1, {
       type: 'Fertilizer',
       limit: 10,
     });
@@ -589,7 +603,7 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
       }),
     ); // different estate
 
-    const result = await service.timeline('EST-0001', { limit: 50 });
+    const result = await service.timeline('EST-0001', 1, { limit: 50 });
     const accountEntries = result.entries.filter((e) => e.type === 'Account');
     expect(accountEntries).toHaveLength(1);
   });
@@ -602,7 +616,7 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
     );
     advanceRepo.seed(makeAdvance({ id: 'B', dateIssued: '2026-02-01' }));
 
-    const result = await service.timeline('EST-0001', {
+    const result = await service.timeline('EST-0001', 1, {
       type: 'Delivery',
       limit: 50,
     });
@@ -621,7 +635,7 @@ describe('EstateLifetimeService — timeline() (§5 EST-10)', () => {
       );
     }
 
-    const page0 = await service.timeline('EST-0001', { limit: 25, page: 0 });
+    const page0 = await service.timeline('EST-0001', 1, { limit: 25, page: 0 });
     expect(page0.entries).toHaveLength(25);
     expect(page0.hasMore).toBe(true);
   });
@@ -641,7 +655,7 @@ describe('EstateLifetimeService — per-estate paginated lists (§7)', () => {
       makeCollection({ id: 'old', collectionDate: '2020-01-01' }),
     );
 
-    const result = await service.deliveries('EST-0001', {});
+    const result = await service.deliveries('EST-0001', 1, {});
     expect(result.rows.map((r) => r.id)).toEqual(['recent']);
   });
 
@@ -652,7 +666,7 @@ describe('EstateLifetimeService — per-estate paginated lists (§7)', () => {
       makeCollection({ id: 'old', collectionDate: '2020-01-01' }),
     );
 
-    const result = await service.deliveries('EST-0001', {
+    const result = await service.deliveries('EST-0001', 1, {
       from: '2019-01-01',
       to: '2021-01-01',
     });
@@ -672,8 +686,8 @@ describe('EstateLifetimeService — per-estate paginated lists (§7)', () => {
       }),
     );
 
-    const payments = await service.payments('EST-0001', {});
-    const advances = await service.advancesFor('EST-0001', {});
+    const payments = await service.payments('EST-0001', 1, {});
+    const advances = await service.advancesFor('EST-0001', 1, {});
     expect(payments.rows[0]).toMatchObject({
       id: 'SET-1',
       status: 'Processed',
@@ -702,7 +716,7 @@ describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
       }),
     );
 
-    const result = await service.fertilizerFor('EST-0001', {});
+    const result = await service.fertilizerFor('EST-0001', 1, {});
     expect(result.rows[0]).toMatchObject({
       id: 'FC-0001',
       item: 'Urea Fertilizer',
@@ -726,7 +740,7 @@ describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
       }),
     );
 
-    const result = await service.fertilizerFor('EST-0001', {});
+    const result = await service.fertilizerFor('EST-0001', 1, {});
     expect(result.rows[0].settlementId).toBeNull();
   });
 
@@ -753,7 +767,7 @@ describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
       }),
     );
 
-    const result = await service.fertilizerFor('EST-0001', {});
+    const result = await service.fertilizerFor('EST-0001', 1, {});
     const adHoc = result.rows.find((r) => r.id === 'FC-0001');
     const linked = result.rows.find((r) => r.id === 'FC-0002');
     expect(adHoc?.requestId).toBeNull();
@@ -774,7 +788,7 @@ describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
       }),
     );
 
-    const result = await service.fertilizerFor('EST-0001', {});
+    const result = await service.fertilizerFor('EST-0001', 1, {});
     expect(result.rows.map((r) => r.id)).toEqual(['FC-0001']);
   });
 
@@ -789,7 +803,7 @@ describe('EstateLifetimeService — fertilizerFor() (EST-03 amended)', () => {
       }),
     );
 
-    const result = await service.fertilizerFor('EST-0001', {
+    const result = await service.fertilizerFor('EST-0001', 1, {
       from: '2000-01-01',
     });
     expect(result.rows.map((r) => r.id)).toEqual(['FC-0001']);
@@ -853,7 +867,7 @@ describe('EstateLifetimeService — directory() (EST-01 amended)', () => {
       }),
     );
 
-    const [row] = await service.directory();
+    const [row] = await service.directory(1);
     expect(row.lifetimeDeliveredKg).toBe(100);
     expect(row.lifetimeEarnedRs).toBe(18500);
     expect(row.outstandingRs).toBe(4750);
@@ -871,7 +885,7 @@ describe('EstateLifetimeService — directory() (EST-01 amended)', () => {
     );
     ownerRepo.seed(makeOwner({ id: 2 }));
 
-    const [row] = await service.directory();
+    const [row] = await service.directory(1);
     expect(row.lifetimeDeliveredKg).toBe(0);
     expect(row.lifetimeEarnedRs).toBe(0);
     expect(row.outstandingRs).toBe(0);
@@ -916,7 +930,7 @@ describe('EstateLifetimeService — directory() (EST-01 amended)', () => {
       }),
     );
 
-    const rows = await service.directory();
+    const rows = await service.directory(1);
     const gv = rows.find((r) => r.estateName === 'Green Valley Estate')!;
     const sp = rows.find((r) => r.estateName === 'Silver Peak Estate')!;
     expect(gv.lifetimeDeliveredKg).toBe(100);
@@ -925,5 +939,163 @@ describe('EstateLifetimeService — directory() (EST-01 amended)', () => {
     expect(sp.outstandingRs).toBe(0);
     expect(gv.ownerName).toBe('K. Perera');
     expect(sp.ownerName).toBe('M. Silva');
+  });
+});
+
+describe('EstateLifetimeService — one factory’s figures only (F6)', () => {
+  /** The same estate worked with factory 1 and, earlier, factory 2. */
+  function twoFactories() {
+    const b = build();
+    b.estateRepo.seed(makeEstate());
+    b.ownerRepo.seed(makeOwner());
+    b.collectionRepo.seed(
+      makeCollection({
+        id: 'OWN',
+        weightKg: '100.00',
+        collectionDate: localToday(),
+      }),
+    );
+    b.collectionRepo.seed(
+      makeCollection({
+        id: 'OTHER',
+        weightKg: '900.00',
+        factoryId: 2,
+        collectionDate: localToday(),
+      }),
+    );
+    b.settlementRepo.seed(makeSettlement({ id: 'S-OWN' }));
+    b.settlementRepo.seed(
+      makeSettlement({ id: 'S-OTHER', factoryId: 2, superKg: '9000.00' }),
+    );
+    b.advanceRepo.seed(makeAdvance({ id: 'EADV-OWN', amount: '1000.00' }));
+    b.advanceRepo.seed(
+      makeAdvance({ id: 'EADV-OTHER', amount: '70000.00', factoryId: 2 }),
+    );
+    b.chargeRepo.seed(makeCharge({ id: 1, totalCharge: '100.00' }));
+    b.chargeRepo.seed(
+      makeCharge({ id: 2, totalCharge: '5000.00', factoryId: 2 }),
+    );
+    b.requestRepo.seed(makeRequest({ id: 1 }));
+    b.requestRepo.seed(makeRequest({ id: 2, factoryId: 2 }));
+    b.auditRepo.seed(makeAudit({ id: 'AUD-OWN' }));
+    b.auditRepo.seed(
+      makeAudit({
+        id: 'AUD-OTHER',
+        action: 'Other factory note',
+        factoryId: 2,
+      }),
+    );
+    b.documentRepo.seed({
+      id: 1,
+      estateId: 1,
+      name: 'Own copy',
+      uploadedOn: '2021-03-01',
+    });
+    b.documentRepo.seed({
+      id: 2,
+      estateId: 1,
+      name: 'Other factory copy',
+      uploadedOn: '2021-03-01',
+      factoryId: 2,
+    });
+    return b;
+  }
+  function localToday(): string {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  it('lifetime: deliveries, earnings, advances, fertilizer and orders of factory 1 only', async () => {
+    const { service } = twoFactories();
+    const r = await service.lifetime('EST-0001', 1);
+    expect(r.lifetime.deliveredKg).toBe(100);
+    expect(r.lifetime.advancesRs).toBe(1000);
+    expect(r.lifetime.fertilizerRs).toBe(100);
+    expect(r.lifetime.fertilizerOrders).toBe(1);
+    expect(r.outstanding.advancesRs).toBe(1000);
+    const other = await service.lifetime('EST-0001', 2);
+    expect(other.lifetime.deliveredKg).toBe(900);
+    expect(other.lifetime.advancesRs).toBe(70000);
+  });
+
+  it('timeline: no delivery, settlement, advance, charge or audit entry of factory 2', async () => {
+    const { service } = twoFactories();
+    const { entries } = await service.timeline('EST-0001', 1, { limit: 100 });
+    const ids = entries.map((e) => e.id);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'col-OWN',
+        'set-S-OWN',
+        'adv-EADV-OWN',
+        'fert-1',
+        'aud-AUD-OWN',
+      ]),
+    );
+    for (const id of [
+      'col-OTHER',
+      'set-S-OTHER',
+      'adv-EADV-OTHER',
+      'fert-2',
+      'aud-AUD-OTHER',
+    ]) {
+      expect(ids).not.toContain(id);
+    }
+  });
+
+  it('the tabs list factory 1’s rows only', async () => {
+    const { service } = twoFactories();
+    const all = { from: '2000-01-01' };
+    const ids = async <T extends { id: string }>(p: Promise<{ rows: T[] }>) =>
+      (await p).rows.map((r) => r.id);
+    expect(await ids(service.deliveries('EST-0001', 1, all))).toEqual(['OWN']);
+    expect(await ids(service.payments('EST-0001', 1, all))).toEqual(['S-OWN']);
+    expect(await ids(service.advancesFor('EST-0001', 1, all))).toEqual([
+      'EADV-OWN',
+    ]);
+    expect(await ids(service.fertilizerFor('EST-0001', 1, all))).toEqual([
+      'FC-0001',
+    ]);
+  });
+
+  it('directory: factory 1’s figures and documents only', async () => {
+    const { service } = twoFactories();
+    const [row] = await service.directory(1);
+    expect(row.lifetimeDeliveredKg).toBe(100);
+    expect(row.fertilizerOutstandingRs).toBe(100);
+    expect(row.advanceOutstandingRs).toBe(1000);
+    expect(row.documentCount).toBe(1);
+  });
+
+  it('analytics: the factory average is factory 1’s deliveries over factory 1’s suppliers', async () => {
+    const { service, membershipRepo, estateRepo, collectionRepo } =
+      twoFactories();
+    estateRepo.seed(makeEstate({ id: 2, name: 'Second Estate' }));
+    collectionRepo.seed(
+      makeCollection({
+        id: 'OWN-2',
+        estateId: 2,
+        weightKg: '300.00',
+        collectionDate: localToday(),
+      }),
+    );
+    membershipRepo.seed({
+      id: 1,
+      estateId: 1,
+      status: 'approved',
+    } as EstateMembershipEntity);
+    membershipRepo.seed({
+      id: 2,
+      estateId: 2,
+      status: 'approved',
+    } as EstateMembershipEntity);
+    // a supplier of factory 2 only: not one of factory 1's estates
+    membershipRepo.seed({
+      id: 3,
+      estateId: 3,
+      status: 'approved',
+      factoryId: 2,
+    } as EstateMembershipEntity);
+    const a = await service.analytics('EST-0001', 1);
+    // (100 + 300) kg over 2 suppliers over 6 months; factory 2's 900 kg not counted
+    expect(a.factoryAvgMonthlyKg).toBeCloseTo(400 / 2 / 6, 1);
   });
 });

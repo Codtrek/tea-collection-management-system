@@ -160,17 +160,24 @@ export class EstateAdvanceViewService {
     };
   }
 
-  async context(estateId: string): Promise<EstateAdvanceContext> {
+  /**
+   * The issue form's figures for one estate, from the caller's factory's advances and
+   * settlements only (the controller has already answered another factory's estate with 404).
+   */
+  async context(
+    estateId: string,
+    factoryId: number,
+  ): Promise<EstateAdvanceContext> {
     const estate = await this.estates.findById(estateId); // 404s an unknown id
     const id = parseEstateId(estate.id);
     const [advances, recoveries, settlements, settings] = await Promise.all([
-      this.advanceRepo.find({ where: { estateId: id } }),
+      this.advanceRepo.find({ where: { estateId: id, factoryId } }),
       this.recoveryRepo.find(),
-      this.settlementRepo.find({ where: { estateId: id } }),
+      this.settlementRepo.find({ where: { estateId: id, factoryId } }),
       this.settings.get(),
     ]);
     const open = advances
-      .filter((a) => a.estateId === id)
+      .filter((a) => a.estateId === id && a.factoryId === factoryId)
       .map((a) => {
         const own = recoveries.filter((r) => r.advanceId === a.id);
         return {
@@ -181,7 +188,12 @@ export class EstateAdvanceViewService {
       })
       .filter((a) => a.remaining > 0);
     const last3 = settlements
-      .filter((s) => s.estateId === id && s.status === 'processed')
+      .filter(
+        (s) =>
+          s.estateId === id &&
+          s.factoryId === factoryId &&
+          s.status === 'processed',
+      )
       .sort((a, b) => labelToKey(b.period).localeCompare(labelToKey(a.period)))
       .slice(0, 3);
     return {

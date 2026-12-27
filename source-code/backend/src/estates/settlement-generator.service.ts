@@ -12,7 +12,7 @@ import { round2 } from '../advances/installments';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import { lockPeople, lockSettlementIds } from '../common/money-locks';
-import { toHolders } from '../inbox/portal-inbox';
+import { toHolders, inboxActor } from '../inbox/portal-inbox';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
 import { localDate } from '../dispatch/dispatch-map';
@@ -401,7 +401,7 @@ export class SettlementGeneratorService {
     // in the same transaction: a run that rolls back tells nobody it was processed
     await toHolders(
       em,
-      actor,
+      inboxActor(actor),
       { module: 'estateOwners', level: 'edit' },
       {
         type: 'settlement_processed',

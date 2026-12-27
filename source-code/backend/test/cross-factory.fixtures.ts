@@ -110,7 +110,7 @@ export const LOOKUPS = {
           ORDER BY id LIMIT 1`,
   },
   expense: {
-    sql: `SELECT id FROM expense_entries WHERE created_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id FROM expense_entries WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   gradeRate: {
     sql: `SELECT id FROM grade_rates ORDER BY id LIMIT 1`,

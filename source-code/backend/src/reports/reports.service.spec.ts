@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { PermissionLevel } from '../admin/admin-map';
@@ -66,10 +67,30 @@ const access = {
       : Promise.resolve(),
 };
 
-const officer: Actor = { name: 'S. Fernando', role: 'Officer', sub: 2 };
-const otherOfficer: Actor = { name: 'P. Silva', role: 'Officer', sub: 5 };
-const manager: Actor = { name: 'R. Jayasuriya', role: 'Manager', sub: 3 };
-const admin: Actor = { name: 'A. Perera', role: 'Administrator', sub: 1 };
+const officer: Actor = {
+  name: 'S. Fernando',
+  role: 'Officer',
+  sub: 2,
+  factoryId: 1,
+};
+const otherOfficer: Actor = {
+  name: 'P. Silva',
+  role: 'Officer',
+  sub: 5,
+  factoryId: 1,
+};
+const manager: Actor = {
+  name: 'R. Jayasuriya',
+  role: 'Manager',
+  sub: 3,
+  factoryId: 1,
+};
+const admin: Actor = {
+  name: 'A. Perera',
+  role: 'Administrator',
+  sub: 1,
+  factoryId: 1,
+};
 
 const NOV_10 = new Date('2026-11-10T09:00:00+05:30');
 const NOV_15 = new Date('2026-11-15T09:00:00+05:30');
@@ -140,6 +161,30 @@ describe('ReportsService — daily expense entries', () => {
         details: expect.stringContaining('Electricity · Rs. 52,000') as string,
       }),
     );
+  });
+
+  it('a new entry carries the logging factory; another factory’s entry is 404 to view and to change (F6)', async () => {
+    const e = await log();
+    expect(entries.rows[0].factoryId).toBe(1);
+    const managerB: Actor = { ...manager, sub: 30, factoryId: 2 };
+    const officerB: Actor = { ...officer, sub: 31, factoryId: 2 };
+    const missing = new NotFoundException(`Expense ${e.id} not found.`);
+    await expect(service.getExpense(e.id, managerB, NOV_10)).rejects.toThrow(
+      missing,
+    );
+    await expect(
+      service.updateExpense(
+        e.id,
+        { amount: 1, reason: 'changed by another factory' },
+        managerB,
+        NOV_10,
+      ),
+    ).rejects.toThrow(missing);
+    await expect(
+      service.updateExpense(e.id, { amount: 1 }, officerB, NOV_10),
+    ).rejects.toThrow(missing);
+    expect(entries.rows[0].amount).toBe('52000');
+    expect(audit.record).toHaveBeenCalledTimes(1);
   });
 
   it('rejects a future date and an inactive category', async () => {

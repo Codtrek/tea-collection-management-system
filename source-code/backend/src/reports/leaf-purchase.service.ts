@@ -1,8 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
 import { localDate } from '../dispatch/dispatch-map';
-import { EstateEntity } from '../estates/estate.entity';
 import { monthOf, resolvePeriod, toFact } from './collection-report-rules';
 import { FinanceService } from './finance.service';
 import {
@@ -36,12 +33,12 @@ export class LeafPurchaseService {
   constructor(
     private readonly collection: CollectionReportService,
     private readonly finance: FinanceService,
-    @InjectRepository(EstateEntity)
-    private readonly estates: Repository<EstateEntity>,
   ) {}
 
+  /** One factory's leaf purchases: its deliveries, its settlements, the estates it works with. */
   async report(
     q: LeafPurchaseQuery,
+    factoryId: number,
     now: Date = new Date(),
   ): Promise<LeafPurchaseReport> {
     const today = localDate(now);
@@ -60,15 +57,15 @@ export class LeafPurchaseService {
       estates,
     ] = await Promise.all([
       this.collection.demoIds(),
-      this.collection.load(period),
-      this.collection.load(period.previous),
-      this.collection.load(period.lastYear),
-      this.collection.load(trendRange),
+      this.collection.load(period, factoryId),
+      this.collection.load(period.previous, factoryId),
+      this.collection.load(period.lastYear, factoryId),
+      this.collection.load(trendRange, factoryId),
       this.finance.rateVersions(),
-      this.finance.settlementRows(),
-      this.collection.monthsWithData(),
-      this.collection.pickers(),
-      this.estates.find({ order: { name: 'ASC' } }),
+      this.finance.settlementRows(factoryId),
+      this.collection.monthsWithData(factoryId),
+      this.collection.pickers(factoryId),
+      this.collection.linkedEstates(factoryId),
     ]);
     const facts = (
       rows: Awaited<ReturnType<CollectionReportService['load']>>,

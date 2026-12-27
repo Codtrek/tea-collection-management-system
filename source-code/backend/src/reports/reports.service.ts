@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import { SystemSettingEntity } from '../admin/system-setting.entity';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
+import { actorFactoryId } from '../auth/session-check';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import type {
@@ -37,6 +38,8 @@ export interface Actor {
   role: AppRole;
   /** users.id */
   sub: number | null;
+  /** the signed-in user's factory (from the session check, never the client) */
+  factoryId?: number;
 }
 
 const DEFAULT_EDIT_WINDOW_DAYS = 7;
@@ -192,7 +195,11 @@ export class ReportsService {
       'view daily expenses',
       'expenses',
     );
-    return this.toPublic(await this.findEntry(id), actor, now);
+    return this.toPublic(
+      await this.findEntry(id, actorFactoryId(actor)),
+      actor,
+      now,
+    );
   }
 
   async createExpense(
@@ -218,6 +225,7 @@ export class ReportsService {
     const saved = await this.expenseRepo.save(
       this.expenseRepo.create({
         id: formatExpenseId(Number(dto.date.slice(0, 4)), Number(seq)),
+        factoryId: actorFactoryId(actor),
         categoryId: category.id,
         description,
         amount: String(dto.amount),
@@ -244,7 +252,8 @@ export class ReportsService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicExpenseEntry> {
-    const entry = await this.findEntry(id);
+    // another factory's entry is 404, the same as a missing one, before anything is checked
+    const entry = await this.findEntry(id, actorFactoryId(actor));
     const ctx = await this.editContext(entry, actor, now);
     const why = editError(ctx, dto.date, dto.reason);
     if (why) throw this.refusal(ctx, why);
@@ -301,8 +310,12 @@ export class ReportsService {
       : new ForbiddenException(why);
   }
 
-  private async findEntry(id: string): Promise<ExpenseEntryEntity> {
-    const entry = await this.expenseRepo.findOne({ where: { id } });
+  /** One of the factory's entries; another factory's is answered like a missing one. */
+  private async findEntry(
+    id: string,
+    factoryId: number,
+  ): Promise<ExpenseEntryEntity> {
+    const entry = await this.expenseRepo.findOne({ where: { id, factoryId } });
     if (!entry) throw new NotFoundException(`Expense ${id} not found.`);
     return entry;
   }

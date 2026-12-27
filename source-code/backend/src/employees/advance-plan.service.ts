@@ -10,7 +10,7 @@ import { type EntityManager, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import { lockPeople } from '../common/money-locks';
-import { toRequester } from '../inbox/portal-inbox';
+import { toRequester, inboxActor } from '../inbox/portal-inbox';
 import {
   earlyRepayable,
   lastProcessedKey,
@@ -190,7 +190,7 @@ export class AdvancePlanService {
       r.decidedOn = new Date();
       r.decisionReason = why || null;
       await m.getRepository(AdvanceRescheduleEntity).save(r);
-      await toRequester(m, actor, r.requestedByUserId, {
+      await toRequester(m, inboxActor(actor), r.requestedByUserId, {
         type: 'advance_reschedule_decided',
         title: `Advance reschedule ${r.status.toLowerCase()} — ${advance.employeeName}`,
         body:

@@ -66,6 +66,7 @@ export const SCOPE_ENFORCED: ReadonlySet<ScopeArea> = new Set<ScopeArea>([
   'people',
   'fertilizer',
   'holidays',
+  'insight',
 ]);
 
 /** What the scope interceptor knows about the current request. */

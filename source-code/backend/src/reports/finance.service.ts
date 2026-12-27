@@ -100,8 +100,9 @@ export class FinanceService {
     );
   }
 
-  async settlementRows(): Promise<SettlementInput[]> {
-    return (await this.settlements.find()).map((s) => ({
+  /** One factory's settlements. */
+  async settlementRows(factoryId: number): Promise<SettlementInput[]> {
+    return (await this.settlements.find({ where: { factoryId } })).map((s) => ({
       id: s.id,
       month: labelToKey(s.period),
       status: s.status,
@@ -120,9 +121,10 @@ export class FinanceService {
   /** Every graded delivery in a range with its value at the rate in force (no filters, demo included). */
   async leafValues(
     range: DateRange,
+    factoryId: number,
   ): Promise<{ date: string; valueRs: number | null }[]> {
     const [rows, rates] = await Promise.all([
-      this.collection.load(range),
+      this.collection.load(range, factoryId),
       this.rateVersions(),
     ]);
     return valueDeliveries(
@@ -133,9 +135,12 @@ export class FinanceService {
   }
 
   /** Accrued leaf value per month over a range. */
-  async leafValueByMonth(range: DateRange): Promise<Map<string, number>> {
+  async leafValueByMonth(
+    range: DateRange,
+    factoryId: number,
+  ): Promise<Map<string, number>> {
     const [rows, rates] = await Promise.all([
-      this.collection.load(range),
+      this.collection.load(range, factoryId),
       this.rateVersions(),
     ]);
     return leafValueByMonth(
@@ -146,8 +151,10 @@ export class FinanceService {
 
   /* ── RPT-03 ── */
 
+  /** One factory's money in and out (categories are shared by every factory for now). */
   async expenseReport(
     q: ExpenseReportQuery,
+    factoryId: number,
     now: Date = new Date(),
   ): Promise<ExpenseReport> {
     const today = localDate(now);
@@ -165,14 +172,16 @@ export class FinanceService {
     };
     const [inputs, stockLost, categories, deliveryMonths, entryMonths] =
       await Promise.all([
-        this.inputs(span),
-        this.stockLost(period),
+        this.inputs(span, factoryId),
+        this.stockLost(period, factoryId),
         this.expenseCategories.find({
           order: { sortOrder: 'ASC', name: 'ASC' },
         }),
-        this.collection.monthsWithData(),
+        this.collection.monthsWithData(factoryId),
         this.expenses.manager.query<{ month: string }[]>(
-          `SELECT DISTINCT to_char(entry_date, 'YYYY-MM') AS month FROM expense_entries`,
+          `SELECT DISTINCT to_char(entry_date, 'YYYY-MM') AS month FROM expense_entries
+            WHERE factory_id = $1`,
+          [factoryId],
         ),
       ]);
     return buildExpenseReport({
@@ -195,7 +204,7 @@ export class FinanceService {
   }
 
   /** What finance-rules needs for a span. The small tables are read whole; dates are filtered there. */
-  async inputs(span: DateRange): Promise<FinanceInputs> {
+  async inputs(span: DateRange, factoryId: number): Promise<FinanceInputs> {
     const [
       leaf,
       payroll,
@@ -211,21 +220,24 @@ export class FinanceService {
       expenseCategories,
       payRates,
     ] = await Promise.all([
-      this.leafValues(span),
-      this.payroll.find(),
-      this.attendance.find({ where: { date: Between(span.from, span.to) } }),
-      this.employees.find(),
-      this.movements.find({ where: { type: 'Incoming' } }),
-      this.batches.find(),
-      this.expenses.find(),
-      this.settlementRows(),
+      this.leafValues(span, factoryId),
+      this.payroll.find({ where: { factoryId } }),
+      this.attendance.find({
+        where: { date: Between(span.from, span.to), factoryId },
+      }),
+      this.employees.find({ where: { factoryId } }),
+      this.movements.find({ where: { type: 'Incoming', factoryId } }),
+      this.batches.find({ where: { factoryId } }),
+      this.expenses.find({ where: { factoryId } }),
+      this.settlementRows(factoryId),
       this.estateRecoveries.find(),
-      this.estateAdvances.find(),
-      this.salaryAdvances.find({ where: { status: 'Approved' } }),
+      this.estateAdvances.find({ where: { factoryId } }),
+      this.salaryAdvances.find({ where: { status: 'Approved', factoryId } }),
       this.expenseCategories.find(),
       this.payRates.find(),
     ]);
     const categoryName = new Map(expenseCategories.map((c) => [c.id, c.name]));
+    const ownAdvance = new Set(estateAdvances.map((a) => a.id));
     const item = new Map(batches.map((b) => [b.id, b.item]));
     const withIncoming = new Set(movements.map((m) => m.batchId));
     const stockIns: StockInInput[] = [
@@ -281,12 +293,15 @@ export class FinanceService {
         enteredBy: e.enteredBy,
       })),
       settlements,
-      directRecoveries: recoveries.map((r) => ({
-        kind: r.kind,
-        status: r.status,
-        paidOn: r.paidOn,
-        amount: Number(r.amount),
-      })),
+      // repayments of this factory's estate advances only (a recovery has no factory of its own)
+      directRecoveries: recoveries
+        .filter((r) => ownAdvance.has(r.advanceId))
+        .map((r) => ({
+          kind: r.kind,
+          status: r.status,
+          paidOn: r.paidOn,
+          amount: Number(r.amount),
+        })),
       loans: [
         ...estateAdvances.map((a) => ({
           kind: 'estate' as const,
@@ -309,15 +324,19 @@ export class FinanceService {
   }
 
   /** Fertilizer written off in the period, per item and reason (kg). Never an expense. */
-  private async stockLost(period: DateRange): Promise<StockLostLine[]> {
+  private async stockLost(
+    period: DateRange,
+    factoryId: number,
+  ): Promise<StockLostLine[]> {
     const [writeOffs, batches] = await Promise.all([
       this.movements.find({
         where: {
           type: 'Write-off',
           movementDate: Between(period.from, period.to),
+          factoryId,
         },
       }),
-      this.batches.find(),
+      this.batches.find({ where: { factoryId } }),
     ]);
     const itemOf = new Map(batches.map((b) => [b.id, b.item]));
     const byKey = new Map<string, StockLostLine>();

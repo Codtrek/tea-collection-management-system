@@ -26,7 +26,7 @@ import { actorFactoryId } from '../auth/session-check';
 import { AgentProvisioningService } from '../dispatch/agent-provisioning.service';
 import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
 import { lockPeople } from '../common/money-locks';
-import { toHolders, toRequester } from '../inbox/portal-inbox';
+import { toHolders, toRequester, inboxActor } from '../inbox/portal-inbox';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { GeneratePayrollDto } from './dto/generate-payroll.dto';
 import { ProcessPayrollDto } from './dto/process-payroll.dto';
@@ -613,7 +613,7 @@ export class EmployeesService {
       advance.decisionReason = why || null;
 
       const row = await m.getRepository(SalaryAdvanceEntity).save(advance);
-      await toRequester(m, actor, advance.requestedByUserId, {
+      await toRequester(m, inboxActor(actor), advance.requestedByUserId, {
         type: 'advance_decided',
         title: `Salary advance ${decision === 'approve' ? 'approved' : 'rejected'} — ${advance.employeeName}`,
         body:
@@ -1018,7 +1018,7 @@ export class EmployeesService {
         const period = dto.period ?? 'every pending month';
         await toHolders(
           m,
-          actor,
+          inboxActor(actor),
           { module: 'payroll', level: 'edit' },
           {
             type: 'payroll_processed',
