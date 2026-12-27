@@ -33,8 +33,9 @@ export const FACTORY_SCOPE_LOG_ENV = 'FACTORY_SCOPE_LOG';
  * It never refuses a request and never changes an answer.
  *
  * A log line holds only the method, the route TEMPLATE (`/routes/:id`, never the URL), the scope,
- * entity class names and counts: no ids, names, factories or values. With `FACTORY_SCOPE_LOG=off`
- * it does nothing at all (no context, so the leak subscriber does nothing either).
+ * entity class names and counts: no ids, names, factories or values. `FACTORY_SCOPE_LOG=off`
+ * stops the logging only: the context stays, because `FactoryStampSubscriber` gives new records
+ * their factory from it.
  */
 @Injectable()
 export class FactoryScopeInterceptor implements NestInterceptor {
@@ -52,7 +53,7 @@ export class FactoryScopeInterceptor implements NestInterceptor {
   }
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    if (!this.enabled || context.getType() !== 'http') return next.handle();
+    if (context.getType() !== 'http') return next.handle();
     const req = context.switchToHttp().getRequest<{
       method?: string;
       url?: string;
@@ -78,7 +79,9 @@ export class FactoryScopeInterceptor implements NestInterceptor {
       allowed: 0,
     };
 
-    if (!decl) {
+    if (!this.enabled) {
+      // no logging, but new records still need the caller's factory
+    } else if (!decl) {
       if (!this.undeclaredSeen.has(route)) {
         this.undeclaredSeen.add(route);
         this.logger.warn(`${route} declares no @Scope.`);
@@ -104,7 +107,7 @@ export class FactoryScopeInterceptor implements NestInterceptor {
   }
 
   private report(ctx: FactoryScopeContext): void {
-    if (ctx.crossFactoryReads.size === 0) return;
+    if (!this.enabled || ctx.crossFactoryReads.size === 0) return;
     if (!this.due(`cross ${ctx.route}`)) return;
     const rows = [...ctx.crossFactoryReads.entries()]
       .map(([entity, n]) => `${entity} x${n}`)

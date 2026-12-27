@@ -7,6 +7,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 import type { EmployeeCategory, HolidayKind } from './working-days';
 
@@ -28,6 +29,7 @@ export type HolidaySource = 'manual' | 'google' | 'file';
 )
 @Index('idx_holidays_date', ['date'])
 @Index('idx_holidays_external_uid', ['externalUid'])
+@Index('idx_holidays_factory', ['factoryId', 'date'])
 export class HolidayEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -100,4 +102,12 @@ export class HolidayEntity {
 
   @Column({ name: 'imported_at', type: 'timestamptz', nullable: true })
   importedAt: Date | null;
+
+  /** The factory a closure belongs to. Empty = shared by every factory (public holidays and Poya days). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'holidays_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

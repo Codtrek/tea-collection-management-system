@@ -22,7 +22,8 @@ export class Factory {
   @Column({ type: 'text', nullable: true })
   location: string | null;
 
-  @Column({ type: 'varchar', length: 10, default: 'active' })
+  /** A new factory starts inactive; the platform job switches it on. */
+  @Column({ type: 'varchar', length: 10, default: 'inactive' })
   status: FactoryStatus;
 
   @Column({
