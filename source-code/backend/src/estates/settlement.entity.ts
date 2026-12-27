@@ -7,6 +7,7 @@ import {
   Index,
   PrimaryColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { TransportRateEntity } from '../admin/transport-rate.entity';
 import { EstateEntity } from './estate.entity';
 import { RouteEntity } from './route.entity';
@@ -37,6 +38,7 @@ import type { DbSettlementStatus } from './estate-map';
   'settlements_transport_status_check',
   `((transport_status)::text = ANY ((ARRAY['charged'::character varying, 'exempt'::character varying, 'no_deliveries'::character varying])::text[]))`,
 )
+@Index('idx_settlements_factory', ['factoryId'])
 export class SettlementEntity {
   /** Business key, e.g. 'SET-2026-07-001' — not a generated id. */
   @PrimaryColumn({ type: 'varchar', length: 20 })
@@ -228,4 +230,12 @@ export class SettlementEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'settlements_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

@@ -7,6 +7,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
 
@@ -23,6 +24,7 @@ import { FertilizerRequestEntity } from './fertilizer-request.entity';
 )
 @Index('idx_fert_payments_estate', ['estateId'])
 @Index('idx_fert_payments_request', ['requestId'])
+@Index('idx_fertilizer_payments_factory', ['factoryId'])
 export class FertilizerPaymentEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -57,4 +59,12 @@ export class FertilizerPaymentEntity {
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'fertilizer_payments_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

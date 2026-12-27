@@ -97,7 +97,8 @@ The owner-level verification drafted in #121 verified the wrong unit (the owner,
   - grade, transport and item rates;
   - later, employees, payroll, holidays, expenses, settings and permissions.
 - **Portal users** keep their one factory (`factory_employees.factory_id`). The server resolves it on each request, and every portal query filters by it.
-- **New tables from now on carry `factory_id`**, so the later steps don't keep growing.
+  - *Step 1 (F1, migration `FactoryOnEveryRecord1798276200570`):* added to every factory-side record, employees, payroll, holidays and expenses included. Rates, settings and permissions come later.
+- **New tables from now on carry `factory_id`**, so the later steps don't keep growing. Give a new one a rule in `FACTORY_STAMP_RULES` (`common/factory-stamp.subscriber.ts`).
 
 ## 6. Order of work (smallest safe step first; each its own PR)
 

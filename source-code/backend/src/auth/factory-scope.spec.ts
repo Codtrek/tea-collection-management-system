@@ -75,21 +75,22 @@ describe('FactoryScopeInterceptor (log only)', () => {
   const SAFE_LINE =
     /^(GET|POST|PUT|PATCH|DELETE|\?) (\/[A-Za-z0-9/:_-]*|\(unmatched route\)) (declares no @Scope\.|is a (factory|agent) route, but the caller has no factory\.|\([a-z-]+\) read rows of another factory: [A-Za-z]+ x\d+(, [A-Za-z]+ x\d+)*\.)$/;
 
-  it('FACTORY_SCOPE_LOG=off: no context, nothing logged, answer unchanged', async () => {
-    let seen: FactoryScopeContext | undefined = baseCtx();
+  it('FACTORY_SCOPE_LOG=off: nothing logged, answer unchanged, context kept for new records', async () => {
+    let seen: FactoryScopeContext | undefined;
     const out = await lastValueFrom(
       interceptor(' OFF ').intercept(
         ctxFor({ kind: 'factory', area: 'routes' }, {}),
         {
           handle: () => {
             seen = currentFactoryScope();
+            seen?.crossFactoryReads.set('RouteEntity', 1);
             return of('answer');
           },
         },
       ),
     );
     expect(out).toBe('answer');
-    expect(seen).toBeUndefined();
+    expect(seen).toMatchObject({ kind: 'factory', area: 'routes' });
     expect(warn).not.toHaveBeenCalled();
   });
 

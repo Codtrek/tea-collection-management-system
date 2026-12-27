@@ -5,11 +5,13 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { EstateEntity } from './estate.entity';
 
 /** Document metadata only — file upload storage (Cloudinary) is deferred, same as Collections photos. */
 @Entity('estate_documents')
 @Index('idx_estate_documents_estate', ['estateId'])
+@Index('idx_estate_documents_factory', ['factoryId'])
 export class EstateDocumentEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -27,4 +29,12 @@ export class EstateDocumentEntity {
     default: () => 'CURRENT_DATE',
   })
   uploadedOn: string;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'estate_documents_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }
