@@ -11,6 +11,7 @@ import { IdentityThrottlerGuard } from './auth/identity-throttler.guard';
 import { APP_THROTTLERS } from './auth/throttlers';
 import { FactoryScopeInterceptor } from './auth/factory-scope.interceptor';
 import { FactoryLeakSubscriber } from './auth/factory-leak.subscriber';
+import { FactoryStampSubscriber } from './common/factory-stamp.subscriber';
 
 import { AuthModule } from './auth/auth.module';
 import { CollectionsModule } from './collections/collections.module';
@@ -99,6 +100,8 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
       useClass: FactoryScopeInterceptor,
     },
     FactoryLeakSubscriber,
+    // step 1: every new factory-side record gets its factory_id
+    FactoryStampSubscriber,
   ],
 })
 export class AppModule {}

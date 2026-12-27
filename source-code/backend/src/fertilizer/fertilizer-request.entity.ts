@@ -47,6 +47,7 @@ import type {
   `((payment_method)::text = ANY ((ARRAY['deduct'::character varying, 'cash'::character varying, 'bank'::character varying])::text[]))`,
 )
 @Index('idx_fertilizer_requests_order', ['orderRef'])
+@Index('idx_fertilizer_requests_factory', ['factoryId'])
 export class FertilizerRequestEntity {
   @PrimaryGeneratedColumn()
   id: number;

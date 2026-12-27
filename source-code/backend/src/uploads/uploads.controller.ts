@@ -3,9 +3,11 @@ import {
   ConflictException,
   Controller,
   ForbiddenException,
+  Get,
   MaxFileSizeValidator,
   ParseFilePipe,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseFilters,
@@ -18,6 +20,7 @@ import type { Request } from 'express';
 import { Repository } from 'typeorm';
 import { Scope } from '../auth/factory-scope';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { FileLinkDto, UPLOAD_FOLDER } from './dto/file-link.dto';
 import {
   computeSha256,
   validateImageIntegrity,
@@ -60,21 +63,29 @@ export function isSameUploader(
   );
 }
 
-/** The standard upload response, rebuilt from a stored `uploaded_media` row. */
+/**
+ * The standard upload response, rebuilt from a stored `uploaded_media` row. Like a first upload's
+ * answer, it has no address that opens the file by itself (see `GET /uploads/link`).
+ */
 export function toUploadResponse(existing: UploadedMediaEntity) {
   return {
     uploadedMediaId: existing.id,
-    url: existing.url,
     publicId: existing.public_id,
     format:
       FORMAT_BY_MIME[existing.mime_type] ??
       existing.mime_type.split('/').pop() ??
       '',
-    resourceType: existing.mime_type === 'application/pdf' ? 'raw' : 'image',
+    // Cloudinary's own choice for the file (it keeps PDFs as `image`), read from its address
+    resourceType: existing.url.includes('/raw/') ? 'raw' : 'image',
     sha256: existing.sha256,
   };
 }
 
+/**
+ * Files: estate owners, estate managers and collectors upload photos, the Administrator uploads
+ * PDFs. A stored file opens only through a short-lived link from `GET /uploads/link`, for someone
+ * signed in.
+ */
 @Scope('factory', 'files')
 @UseGuards(UploadAuthGuard)
 @Controller('uploads')
@@ -108,6 +119,11 @@ export class UploadsController {
     @Body() metadata: ClientEvidenceMetadataInput = {},
   ) {
     const allowedMimes = allowedUploadMimeTypesForRole(req.user.role);
+    if (allowedMimes.length === 0) {
+      throw new ForbiddenException(
+        'Your role is not permitted to upload files.',
+      );
+    }
     const mime = file.mimetype.trim().toLowerCase();
     if (!allowedMimes.includes(mime)) {
       throw new ForbiddenException(
@@ -133,7 +149,7 @@ export class UploadsController {
       throw new ConflictException(DUPLICATE_MESSAGE);
     }
 
-    const result = await this.cloudinaryService.uploadFile(file, 'harboost/docs');
+    const result = await this.cloudinaryService.uploadFile(file, UPLOAD_FOLDER);
 
     const record = this.uploadedMediaRepo.create({
       sha256,
@@ -168,13 +184,23 @@ export class UploadsController {
       throw error;
     }
 
+    // what GET /uploads/link needs to open it again; no address that opens it by itself
     return {
       uploadedMediaId: saved.id,
-      url: result.secure_url,
       publicId: result.public_id,
       format: result.format,
       resourceType: result.resource_type,
       sha256,
     };
+  }
+
+  /** A link that opens the file for 5 minutes. */
+  @Get('link')
+  fileLink(@Query() q: FileLinkDto) {
+    return this.cloudinaryService.fileLink(
+      q.publicId,
+      q.format,
+      q.resourceType,
+    );
   }
 }

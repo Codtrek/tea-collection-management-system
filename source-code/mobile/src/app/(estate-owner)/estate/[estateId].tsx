@@ -7,6 +7,7 @@ import { isToday } from "date-fns";
 
 import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-owner/EstatePage";
 import { StatusPill } from "@/components/estate-owner";
+import { CollectionRequestDetailsModal } from "@/components/collection-request/CollectionRequestDetailsModal";
 import { AppButton, AppInput, AppText, Avatar, OfflineBanner } from "@/components/ui";
 import { colors } from "@/theme";
 import { getAttendanceSavedAt, useSavedEstateWorkers } from "@/data/estateWorkers";
@@ -49,6 +50,7 @@ export default function EstateDetails() {
   const updateEstate = useEstateStore((state) => state.updateEstate);
   const workers = useSavedEstateWorkers(estate?.id);
   const [form, setForm] = useState<"edit" | null>(null);
+  const [selectedRequest, setSelectedRequest] = useState<OwnerCollectionRequest | null>(null);
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
   const [amount, setAmount] = useState("");
@@ -248,7 +250,14 @@ export default function EstateDetails() {
         <View style={ui.section} accessibilityLabel="Collection requests">
           <AppText variant="subHeading" style={ui.bold}>Collection requests</AppText>
           {requests.map((request) => (
-            <View key={request.id} style={[ui.card, ui.row]}>
+            <Pressable
+              key={request.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Collection request from ${request.factory?.name ?? "Factory"}`}
+              accessibilityHint="Opens collection request details"
+              onPress={() => setSelectedRequest(request)}
+              style={({ pressed }) => [[ui.card, ui.row], pressed && styles.pressed]}
+            >
               <EstateIcon name="car-outline" size={22} />
               <View style={ui.grow}>
                 <AppText variant="bodySmall" style={ui.bold}>{request.factory?.name ?? "Factory"}</AppText>
@@ -257,7 +266,7 @@ export default function EstateDetails() {
                 </AppText>
               </View>
               <StatusPill label={REQUEST_PILLS[request.status].label} tone={REQUEST_PILLS[request.status].tone} />
-            </View>
+            </Pressable>
           ))}
         </View>
       )}
@@ -303,6 +312,23 @@ export default function EstateDetails() {
           </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
+      {selectedRequest && (
+        <CollectionRequestDetailsModal
+          request={selectedRequest}
+          onUpdated={(updated) => {
+            if (overview.data) {
+              overview.update({
+                ...overview.data,
+                requests: overview.data.requests.map((request) =>
+                  request.id === updated.id ? updated : request,
+                ),
+              });
+            }
+            setSelectedRequest(updated);
+          }}
+          onClose={() => setSelectedRequest(null)}
+        />
+      )}
     </EstatePage>
   );
 }

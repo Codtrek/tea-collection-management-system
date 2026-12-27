@@ -16,7 +16,6 @@ export type QueuedPhotoStatus = "pending" | "rejected";
 
 export type UploadResponse = {
   uploadedMediaId?: number;
-  url: string;
   publicId: string;
   format: string;
   resourceType: string;
@@ -393,8 +392,8 @@ export async function uploadPhotoToServer(
     if (
       typeof payload !== "object" ||
       payload === null ||
-      !("url" in payload) ||
-      typeof payload.url !== "string"
+      !("publicId" in payload) ||
+      typeof payload.publicId !== "string"
     ) {
       throw new ApiError(
         "Invalid upload response from server.",

@@ -9,6 +9,7 @@ import type { RouteEntity } from '../../estates/route.entity';
 import type { EmployeeEntity } from '../../employees/employee.entity';
 import { AGENT_JOB_ROLE } from '../../employees/employee-roles';
 import type { User } from '../../users/user.entity';
+import type { Factory } from '../../users/factory.entity';
 import type { AgentDayStatusEntity } from '../agent-day-status.entity';
 import { AgentDirectoryService } from '../agent-directory.service';
 import type { AgentLocationPingEntity } from '../agent-location-ping.entity';
@@ -71,6 +72,7 @@ export function buildHarness() {
   const agentRows = new FakeRepository<CollectionAgentEntity>();
   const employeeRows = new FakeRepository<EmployeeEntity>();
   const userRows = new FakeRepository<User>();
+  const factoryRows = new FakeRepository<Factory>();
   const weekdayRows = new FakeRepository<RouteScheduleWeekdayEntity>(null);
   const overrideRows = new FakeRepository<RouteScheduleOverrideEntity>();
   const attendanceRows = new FakeRepository<EmployeeAttendanceEntity>();
@@ -78,6 +80,7 @@ export function buildHarness() {
   [1, 2, 3, 4].forEach((id) =>
     routes.seed(routeRow({ id, factoryId: 1, name: `Route ${id}` })),
   );
+  factoryRows.seed({ id: 1, name: 'Kotmale MPT Factory' } as Factory);
   // Every route runs daily unless a spec sets a pattern (what the migration backfills).
   [1, 2, 3, 4].forEach((routeId) =>
     [0, 1, 2, 3, 4, 5, 6].forEach((weekday) =>
@@ -237,12 +240,14 @@ export function buildHarness() {
     schedule,
     hooks,
     cast<EstateEntity>(estates),
+    cast<Factory>(factoryRows),
   );
 
   let recSeq = 0;
   const h = {
     employeeRows,
     userRows,
+    factoryRows,
     agentRows,
     assignments,
     dayStatus,

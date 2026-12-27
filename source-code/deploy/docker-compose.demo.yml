@@ -6,6 +6,9 @@ services:
       - .env.demo
     environment:
       - NODE_ENV=demo
+      # database connections this backend may hold; the shared server allows 30 in all
+      # (needs code with DB_POOL_SIZE, i.e. built from dev after #176)
+      - DB_POOL_SIZE=3
     networks:
       - tea-cms-net
       - database

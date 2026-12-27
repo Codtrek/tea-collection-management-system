@@ -7,6 +7,7 @@ import {
   Index,
   PrimaryColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { EstateEntity } from './estate.entity';
 import type { DbAdvanceStatus } from './estate-map';
 
@@ -17,6 +18,7 @@ import type { DbAdvanceStatus } from './estate-map';
   `"status" IN ('pending_deduction', 'deducted')`,
 )
 @Index('idx_estate_advances_estate', ['estateId'])
+@Index('idx_estate_advances_factory', ['factoryId'])
 export class EstateAdvanceEntity {
   /** Business key, e.g. 'EADV-2026-0031' — not a generated id. */
   @PrimaryColumn({ type: 'varchar', length: 20 })
@@ -64,4 +66,12 @@ export class EstateAdvanceEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'estate_advances_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

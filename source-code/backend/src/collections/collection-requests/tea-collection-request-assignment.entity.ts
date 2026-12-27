@@ -139,6 +139,13 @@ export class CollectionRequestAssignmentEntity {
   })
   rejectedAt!: Date | null;
 
+  @Column({
+    name: 'rejection_reason',
+    type: 'text',
+    nullable: true,
+  })
+  rejectionReason!: string | null;
+
   // Collection information
   @Column({
     name: 'collected_at',

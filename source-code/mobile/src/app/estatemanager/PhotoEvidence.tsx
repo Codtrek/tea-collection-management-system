@@ -42,7 +42,6 @@ type EvidenceItem = {
   date: string;
   time: string;
   uri?: string;
-  remoteUrl?: string;
   latitude?: number;
   longitude?: number;
   uploadStatus?: UploadStatus;
@@ -133,20 +132,16 @@ export default function PhotoEvidence() {
         return;
       }
 
-      const uploadedMap = new Map(
-        result.uploaded.map((entry) => [entry.id, entry.result.url]),
-      );
+      const uploadedIds = new Set(result.uploaded.map((entry) => entry.id));
       const failedMap = new Map(
         result.failed.map((entry) => [entry.id, entry]),
       );
 
       setCapturedEvidence((current) =>
         current.map((item) => {
-          const remoteUrl = uploadedMap.get(item.id);
-          if (remoteUrl) {
+          if (uploadedIds.has(item.id)) {
             return {
               ...item,
-              remoteUrl,
               uploadStatus: "uploaded",
               errorMessage: undefined,
             };
@@ -291,7 +286,6 @@ export default function PhotoEvidence() {
               item.id === id
                 ? {
                     ...item,
-                    remoteUrl: outcome.result.url,
                     uploadStatus: "uploaded",
                     errorMessage: undefined,
                   }
@@ -474,7 +468,6 @@ export default function PhotoEvidence() {
                       source={{
                         uri:
                           item.uri ??
-                          item.remoteUrl ??
                           (index === 0
                             ? "https://images.unsplash.com/photo-1594631252845-29fc4cc8cde9"
                             : index === 1
