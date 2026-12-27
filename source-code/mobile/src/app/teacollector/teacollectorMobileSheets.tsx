@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, TextInput, ScrollView, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Sheet } from '@/components/ui/demo-teacollector-sheet';
@@ -355,13 +355,16 @@ export const DeclineSheet = ({
   const [showWarning, setShowWarning] = useState(false);
   const actionLabel = requestLabel === "pickup" ? "Decline pickup" : "Decline request";
 
-  useEffect(() => {
+  // Reset the form each time the sheet opens (state adjusted during render, not in an effect).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) {
       setReason(null);
       setNote('');
       setShowWarning(false);
     }
-  }, [open]);
+  }
 
   return (
     <>
@@ -439,13 +442,16 @@ export const CancelPickupSheet = ({ open, onBack, onConfirm, requestLabel = "pic
       ? "Cancel request"
       : "Cancel delivery";
 
-  useEffect(() => {
+  // Reset the form each time the sheet opens (state adjusted during render, not in an effect).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) {
       setReason(null);
       setNote('');
       setShowWarning(false);
     }
-  }, [open]);
+  }
 
   return (
     <>
@@ -528,13 +534,16 @@ export const BatchCancelRequestsSheet = ({
   const [showWarning, setShowWarning] = useState(false);
   const pluralRequestLabel = `${requestLabel}${requestCount === 1 ? '' : 's'}`;
 
-  useEffect(() => {
+  // Reset the form each time the sheet opens (state adjusted during render, not in an effect).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) {
       setReason(null);
       setNote('');
       setShowWarning(false);
     }
-  }, [open]);
+  }
 
   return (
     <>
@@ -667,13 +676,16 @@ export const CollectSheet = ({ open, stop, onClose, onBack, onSubmit }: any) => 
   const [photoUri, setPhotoUri] = useState<string>();
   const [remark, setRemark] = useState('');
   
-  useEffect(() => {
+  // Reset the form when a different stop is shown (state adjusted during render, not in an effect).
+  const [shownStopId, setShownStopId] = useState(stop?.id);
+  if (stop?.id !== shownStopId) {
+    setShownStopId(stop?.id);
     if (stop) {
       setWeight("");
       setPhotoUri(undefined);
       setRemark('');
     }
-  }, [stop?.id]);
+  }
 
   const addPhoto = async () => {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -835,7 +847,7 @@ export const ConfirmSheet = ({ open, weight, stop, onBack, onClose }: ConfirmShe
           fontSize: 15,
           color: c.muted,
         }}>
-          This stop moves to Tea Loaded — you can head to the factory once you've picked up everything on your list.
+          This stop moves to Tea Loaded — you can head to the factory once you’ve picked up everything on your list.
         </Text>
       </View>
 
@@ -949,7 +961,7 @@ export const FactoryMapSheet = ({ open, stopCount, totalWeight, onClose, onArriv
       <Btn variant="ghost" block style={{ marginBottom: 10 }}>
         Open Turn-by-Turn in Google Maps
       </Btn>
-      <Btn variant="primary" block onPress={onArrived}>I've Reached the Factory</Btn>
+      <Btn variant="primary" block onPress={onArrived}>I’ve Reached the Factory</Btn>
     </Sheet>
   );
 };

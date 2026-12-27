@@ -11,7 +11,10 @@ export class PwnedPasswordsService {
   private readonly logger = new Logger(PwnedPasswordsService.name);
 
   async assertNotPwned(password: string): Promise<void> {
-    const digest = createHash('sha1').update(password, 'utf8').digest('hex').toUpperCase();
+    const digest = createHash('sha1')
+      .update(password, 'utf8')
+      .digest('hex')
+      .toUpperCase();
     const prefix = digest.slice(0, 5);
     const suffix = digest.slice(5);
 

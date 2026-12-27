@@ -8,9 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import type { AdminPrincipal } from './admin-jwt.strategy';
-import {
-  ADMIN_ROLES_METADATA,
-} from './admin-roles.decorator';
+import { ADMIN_ROLES_METADATA } from './admin-roles.decorator';
 import type { AdminRole } from './admin-auth.constants';
 
 @Injectable()
@@ -24,12 +22,14 @@ export class AdminRolesGuard implements CanActivate {
     );
     if (!required?.length) return true;
 
-    const request = context.switchToHttp().getRequest<
-      Request & { user?: AdminPrincipal }
-    >();
+    const request = context
+      .switchToHttp()
+      .getRequest<Request & { user?: AdminPrincipal }>();
     if (!request.user) throw new UnauthorizedException();
     if (!required.includes(request.user.role)) {
-      throw new ForbiddenException('Your admin role cannot perform this action.');
+      throw new ForbiddenException(
+        'Your admin role cannot perform this action.',
+      );
     }
     return true;
   }

@@ -6,7 +6,9 @@ export class RegisterEstateManagerDto extends RegisterDto {
   @Min(1)
   estateId: number;
 
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Enter the date of birth as YYYY-MM-DD.' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'Enter the date of birth as YYYY-MM-DD.',
+  })
   @IsDateString({ strict: true })
   dateOfBirth: string;
 

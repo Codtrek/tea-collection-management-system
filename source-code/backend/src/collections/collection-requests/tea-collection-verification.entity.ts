@@ -81,5 +81,3 @@ export class TeaCollectionVerificationEntity {
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'NOW()' })
   createdAt!: Date;
 }
-
-

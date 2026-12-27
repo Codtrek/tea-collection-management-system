@@ -82,6 +82,7 @@ describe('JwtAuthGuard permission check', () => {
 
   const ctx = (handler: keyof Ctl, role = 'Officer') =>
     ({
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- read as a metadata key, never called
       getHandler: () => Ctl.prototype[handler],
       getClass: () => Ctl,
       switchToHttp: () => ({
