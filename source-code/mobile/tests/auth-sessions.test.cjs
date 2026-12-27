@@ -1,0 +1,315 @@
+/**
+ * What signing in, restarting and signing out do for each mobile role.
+ *
+ * Storage keys and shapes are written out in full on purpose: phones already hold sessions saved
+ * this way, so changing them would sign people out.
+ */
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const { launchApp, makeToken } = require("./helpers/app-harness.cjs");
+
+const LOGIN = "POST /auth/mobile/login";
+const REGISTER = "POST /auth/mobile/register";
+const AGENT_SESSION = "GET /auth/agent/session";
+const AGENT_PASSWORD = "POST /auth/agent/change-password";
+
+const AGENT = { id: 7, name: "R. Senanayake", phone: "0771234567", role: "Tea Collecting Agent" };
+
+const ok = (body) => ({ status: 200, body });
+const refused = (status, message, code) => ({ status, body: { message, code } });
+const offline = () => {
+  throw new TypeError("Network request failed");
+};
+
+function estateLogin(role) {
+  return {
+    accessToken: makeToken(role),
+    user: { id: "3", name: "K. Perera", role, phone: "0771234567" },
+  };
+}
+
+function savedEstateSession(role, token = makeToken(role)) {
+  return {
+    accessToken: token,
+    user: JSON.stringify({ id: "3", name: "K. Perera", role, phone: "0771234567" }),
+    mobileActiveRole: role,
+  };
+}
+
+function savedCollectorSession(token = makeToken("CollectionAgent")) {
+  return {
+    collectorSession: JSON.stringify({ accessToken: token, role: "CollectionAgent", agent: AGENT }),
+    mobileActiveRole: "CollectionAgent",
+  };
+}
+
+async function signIn(app) {
+  await app.type("Phone number", "077 123 4567");
+  await app.type("Password", "Password123!");
+  await app.press("Sign in");
+}
+
+async function launch(t, options) {
+  const app = await launchApp(options);
+  t.after(() => app.close());
+  return app;
+}
+
+const AREAS = ["(estate-owner)", "estate-manager", "teacollector"];
+function assertOnlyOpen(app, area) {
+  assert.deepEqual(AREAS.filter(app.canOpen), area ? [area] : []);
+  assert.equal(app.canOpen("auth/login"), !area, "sign-in is only open to signed-out users");
+}
+
+// ---- estate owner -----------------------------------------------------------------------------
+
+test("owner: signing in saves the session and opens the owner home", async (t) => {
+  const result = estateLogin("Estate Owner");
+  const app = await launch(t, { path: "auth/login", api: { [LOGIN]: ok(result) } });
+
+  await signIn(app);
+
+  assert.deepEqual(app.requests[0].body, { phone: "0771234567", password: "Password123!" });
+  assert.equal(app.destination, "(estate-owner)/home");
+  assertOnlyOpen(app, "(estate-owner)");
+  assert.deepEqual(app.storage, {
+    accessToken: result.accessToken,
+    user: JSON.stringify(result.user),
+    mobileActiveRole: "Estate Owner",
+  });
+});
+
+test("owner: registering saves the same session as signing in", async (t) => {
+  const result = estateLogin("Estate Owner");
+  const app = await launch(t, { path: "auth/register", api: { [REGISTER]: ok(result) } });
+
+  await app.type("Full name", "K. Perera");
+  await app.type("Phone number", "0771234567");
+  await app.type("NIC number", "199001234567");
+  await app.type("Password", "Password123!");
+  await app.type("Confirm password", "Password123!");
+  await app.press("Create account");
+
+  assert.equal(app.destination, "(estate-owner)/home");
+  assertOnlyOpen(app, "(estate-owner)");
+  assert.deepEqual(app.storage, {
+    accessToken: result.accessToken,
+    user: JSON.stringify(result.user),
+    mobileActiveRole: "Estate Owner",
+  });
+});
+
+test("owner: a restart opens the owner home without the network", async (t) => {
+  const app = await launch(t, { storage: savedEstateSession("Estate Owner") });
+
+  assert.equal(app.destination, "(estate-owner)/home");
+  assertOnlyOpen(app, "(estate-owner)");
+  assert.deepEqual(app.requests, []);
+});
+
+test("owner: a restart with an expired session goes to onboarding", async (t) => {
+  const expired = makeToken("Estate Owner", { expiresInSeconds: -60 });
+  const app = await launch(t, { storage: savedEstateSession("Estate Owner", expired) });
+
+  assert.equal(app.destination, "(onboarding)");
+  assertOnlyOpen(app, null);
+});
+
+test("owner: signing out clears the session, and a restart stays signed out", async (t) => {
+  const app = await launch(t, { storage: savedEstateSession("Estate Owner") });
+  await app.goTo("(estate-owner)/profile");
+  await app.press("Sign out");
+
+  assert.equal(app.destination, "auth/login");
+  assertOnlyOpen(app, null);
+  assert.deepEqual(app.storage, {});
+
+  const restarted = await launch(t, { storage: app.storage });
+  assert.equal(restarted.destination, "(onboarding)");
+});
+
+// ---- estate manager ---------------------------------------------------------------------------
+
+test("manager: signing in saves the session and opens the manager home", async (t) => {
+  const result = estateLogin("Estate Manager");
+  const app = await launch(t, { path: "auth/login", api: { [LOGIN]: ok(result) } });
+
+  await signIn(app);
+
+  assert.equal(app.destination, "estate-manager");
+  assertOnlyOpen(app, "estate-manager");
+  assert.deepEqual(app.storage, {
+    accessToken: result.accessToken,
+    user: JSON.stringify(result.user),
+    mobileActiveRole: "Estate Manager",
+  });
+});
+
+// KNOWN BUG, kept as it is by the refactor: the saved session is still valid, but only owners and
+// collectors are restored. fix/manager-session-restore should change this to "estate-manager".
+test("manager: a restart goes to onboarding although the session is still saved", async (t) => {
+  const storage = savedEstateSession("Estate Manager");
+  const app = await launch(t, { storage: { ...storage } });
+
+  assert.equal(app.destination, "(onboarding)");
+  assertOnlyOpen(app, null);
+  assert.deepEqual(app.storage, storage);
+});
+
+test("manager: signing out clears the session", async (t) => {
+  const app = await launch(t, {
+    path: "auth/login",
+    api: { [LOGIN]: ok(estateLogin("Estate Manager")) },
+  });
+  await signIn(app);
+  await app.goTo("estatemanager/EmployeeProfile");
+  await app.press("Log Out");
+
+  assert.equal(app.destination, "auth/login");
+  assertOnlyOpen(app, null);
+  assert.deepEqual(app.storage, {});
+});
+
+// ---- tea collector ----------------------------------------------------------------------------
+
+test("collector: signing in saves the session and opens the collector home", async (t) => {
+  const accessToken = makeToken("CollectionAgent");
+  const app = await launch(t, {
+    path: "auth/login",
+    api: { [LOGIN]: ok({ accessToken, agent: AGENT, mustChangePassword: false }) },
+  });
+
+  await signIn(app);
+
+  assert.equal(app.destination, "teacollector/teacollectorMobile");
+  assertOnlyOpen(app, "teacollector");
+  assert.deepEqual(app.storage, savedCollectorSession(accessToken));
+});
+
+test("collector: a temporary password must be changed before the collector home opens", async (t) => {
+  const temporary = makeToken("CollectionAgent");
+  const renewed = makeToken("CollectionAgent", { expiresInSeconds: 7200 });
+  const app = await launch(t, {
+    path: "auth/login",
+    api: {
+      [LOGIN]: ok({ accessToken: temporary, agent: AGENT, mustChangePassword: true }),
+      [AGENT_PASSWORD]: ok({ ok: true, accessToken: renewed }),
+    },
+  });
+
+  await signIn(app);
+  assert.equal(app.destination, "auth/collector-change-password");
+  assertOnlyOpen(app, null);
+  assert.equal(app.storage.mobileActiveRole, "CollectionAgentPending");
+
+  await app.type("New Password", "NewPassword1");
+  await app.type("Confirm New Password", "NewPassword1");
+  await app.press("Update password");
+
+  assert.equal(app.requests.at(-1).authorization, `Bearer ${temporary}`);
+  assert.equal(app.destination, "teacollector/teacollectorMobile");
+  assertOnlyOpen(app, "teacollector");
+  assert.deepEqual(app.storage, savedCollectorSession(renewed));
+});
+
+test("collector: a restart checks the session with the server, then opens the home", async (t) => {
+  const storage = savedCollectorSession();
+  const token = JSON.parse(storage.collectorSession).accessToken;
+  const app = await launch(t, {
+    storage,
+    api: { [AGENT_SESSION]: ok({ agent: AGENT, mustChangePassword: false }) },
+  });
+
+  assert.equal(app.requests[0].authorization, `Bearer ${token}`);
+  assert.equal(app.destination, "teacollector/teacollectorMobile");
+  assertOnlyOpen(app, "teacollector");
+});
+
+test("collector: a restart halfway through a password change returns to that screen", async (t) => {
+  const { collectorSession } = savedCollectorSession();
+  const app = await launch(t, {
+    storage: { collectorPendingSession: collectorSession, mobileActiveRole: "CollectionAgentPending" },
+    api: { [AGENT_SESSION]: ok({ agent: AGENT, mustChangePassword: true }) },
+  });
+
+  assert.equal(app.destination, "auth/collector-change-password");
+  assertOnlyOpen(app, null);
+});
+
+test("collector: a restart with no signal keeps the session and can be retried", async (t) => {
+  const storage = savedCollectorSession();
+  const api = { [AGENT_SESSION]: offline };
+  const app = await launch(t, { storage: { ...storage }, api });
+
+  assert.equal(app.destination, undefined);
+  assert.ok(app.sees("Unable to verify your Collector session"));
+  assert.deepEqual(app.storage, storage);
+
+  api[AGENT_SESSION] = ok({ agent: AGENT, mustChangePassword: false });
+  await app.press("Try again");
+  assert.equal(app.destination, "teacollector/teacollectorMobile");
+});
+
+test("collector: a restart with a revoked session signs out", async (t) => {
+  const app = await launch(t, {
+    storage: savedCollectorSession(),
+    api: { [AGENT_SESSION]: refused(401, "Your session has ended.") },
+  });
+
+  assert.equal(app.destination, "(onboarding)");
+  assertOnlyOpen(app, null);
+  assert.deepEqual(app.storage, {});
+});
+
+test("collector: a session revoked while the app is open signs out", async (t) => {
+  const app = await launch(t, {
+    storage: savedCollectorSession(),
+    api: {
+      [AGENT_SESSION]: ok({ agent: AGENT, mustChangePassword: false }),
+      "GET /dispatch/me/stops": refused(401, "Your session has ended."),
+    },
+  });
+  assertOnlyOpen(app, "teacollector");
+
+  await app.call("app/services/api/client.ts", "agentApiRequest", "/dispatch/me/stops");
+
+  assert.equal(app.destination, "auth/login");
+  assertOnlyOpen(app, null);
+  assert.deepEqual(app.storage, {});
+});
+
+// ---- every role -------------------------------------------------------------------------------
+
+test("a wrong password shows the message and saves nothing", async (t) => {
+  const message = "Incorrect phone number or password.";
+  const app = await launch(t, { path: "auth/login", api: { [LOGIN]: refused(401, message) } });
+
+  await signIn(app);
+
+  assert.ok(app.sees(message));
+  assert.equal(app.destination, undefined);
+  assertOnlyOpen(app, null);
+  assert.deepEqual(app.storage, {});
+});
+
+test("a first launch with nothing saved goes to onboarding", async (t) => {
+  const app = await launch(t);
+
+  assert.equal(app.destination, "(onboarding)");
+  assertOnlyOpen(app, null);
+});
+
+test("web: a sign-in is saved in the browser under the same keys", async (t) => {
+  const result = estateLogin("Estate Owner");
+  const app = await launch(t, {
+    platform: "web",
+    path: "auth/login",
+    api: { [LOGIN]: ok(result) },
+  });
+
+  await signIn(app);
+
+  assert.deepEqual(Object.keys(app.storage).sort(), ["accessToken", "mobileActiveRole", "user"]);
+  assert.equal(app.destination, "(estate-owner)/home");
+});
