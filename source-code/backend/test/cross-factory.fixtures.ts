@@ -88,25 +88,26 @@ export const LOOKUPS = {
   settlement: {
     sql: `SELECT id FROM settlements WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
+  // F5: batches, closures and holiday requests carry their own factory_id since M1
   batch: {
-    sql: `SELECT 'FB-' || ${pad('b.id')} AS id FROM fertilizer_batches b
-          WHERE EXISTS (SELECT 1 FROM stock_movements m JOIN fertilizer_requests q ON q.id = m.linked_request_id
-                        WHERE m.batch_id = b.id AND q.factory_id = $1)
-          ORDER BY b.id LIMIT 1`,
+    sql: `SELECT 'FB-' || ${pad('id')} AS id FROM fertilizer_batches WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   fertilizerRequest: {
     sql: `SELECT 'FR-' || extract(year FROM created_at)::int || '-' || ${pad('id')} AS id
           FROM fertilizer_requests WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   closure: {
-    sql: `SELECT id::text AS id FROM holidays WHERE type = 'closure' AND created_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id::text AS id FROM holidays
+          WHERE type = 'closure' AND factory_id = $1 AND cancelled_at IS NULL ORDER BY id LIMIT 1`,
   },
   holidayRequest: {
-    sql: `SELECT id::text AS id FROM holiday_requests WHERE requested_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id::text AS id FROM holiday_requests
+          WHERE factory_id = $1 AND status = 'pending' ORDER BY id LIMIT 1`,
   },
   declareGroup: {
     sql: `SELECT declare_group AS id FROM holidays
-          WHERE declare_group IS NOT NULL AND created_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+          WHERE declare_group IS NOT NULL AND factory_id = $1 AND cancelled_at IS NULL
+          ORDER BY id LIMIT 1`,
   },
   expense: {
     sql: `SELECT id FROM expense_entries WHERE created_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,

@@ -83,11 +83,15 @@ export class PayRatesService {
   }
 
   /** The Pay Rates tab: every role with its rate in force today, the next change and its people. */
-  async roles(now: Date = new Date()): Promise<PublicRolePay[]> {
+  /** F5: role rates (shared until per-factory pay rates) with the caller's factory's people only. */
+  async roles(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicRolePay[]> {
     const today = localDate(now);
     const [versions, people] = await Promise.all([
       this.versions(),
-      this.employees.find(),
+      this.employees.find({ where: { factoryId } }),
     ]);
     const roles = [
       ...new Set([

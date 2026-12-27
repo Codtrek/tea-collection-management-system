@@ -281,9 +281,10 @@ export class DashboardService {
       needCollections && factoryId !== undefined
         ? shared(() => this.collections.findAll(factoryId))
         : none;
-    const requestsP = needRequests
-      ? shared(() => this.fertilizerRequests())
-      : none;
+    const requestsP =
+      needRequests && factoryId !== undefined
+        ? shared(() => this.fertilizerRequests(factoryId))
+        : none;
     const reportP =
       (showsSection(actor.role, 'month') && has('intake')) || has('charts')
         ? shared(() => this.collectionReport.report({ thisMonth: true }, now))
@@ -379,9 +380,11 @@ export class DashboardService {
   }
 
   /** The queue's own read path: reconcile first, then list (GET /fertilizer/requests). */
-  private async fertilizerRequests(): Promise<PublicRequest[]> {
-    await this.fertilizerDeliveries.reconcile();
-    return this.fertilizerView.list();
+  private async fertilizerRequests(
+    factoryId: number,
+  ): Promise<PublicRequest[]> {
+    await this.fertilizerDeliveries.reconcile(new Date(), undefined, factoryId);
+    return this.fertilizerView.list(factoryId);
   }
 
   /**
@@ -617,7 +620,9 @@ export class DashboardService {
       can('holidayRequests')
         ? this.holidays.year(Number(today.slice(0, 4)), actor, now)
         : null,
-      can('expiredStock') ? this.fertilizer.expiryAlerts(now) : null,
+      can('expiredStock') && factoryId !== undefined
+        ? this.fertilizer.expiryAlerts(factoryId, now)
+        : null,
       can('gradingCorrections') && actor.factoryId !== undefined
         ? this.grading.pendingCorrectionDeliveryIds(actor.factoryId)
         : null,

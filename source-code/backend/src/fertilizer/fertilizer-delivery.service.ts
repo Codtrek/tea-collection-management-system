@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager } from 'typeorm';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { actorFactoryId } from '../auth/session-check';
 import { AgentDayStatusEntity } from '../dispatch/agent-day-status.entity';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { AgentSelfService } from '../dispatch/agent-self.service';
@@ -114,7 +115,10 @@ export class FertilizerDeliveryService implements OnModuleInit {
       'dispatch fertilizer',
       'fertilizer',
     );
-    const request = await this.view.find(formattedId);
+    const request = await this.view.findOwned(
+      formattedId,
+      actorFactoryId(actor),
+    );
     if (
       request.status !== 'Approved' &&
       request.status !== 'Partially approved'
@@ -176,7 +180,10 @@ export class FertilizerDeliveryService implements OnModuleInit {
       'move a commitment to live stock',
       'fertilizer',
     );
-    const request = await this.view.find(formattedId);
+    const request = await this.view.findOwned(
+      formattedId,
+      actorFactoryId(actor),
+    );
     let moved = 0;
     await this.requests.manager.transaction(async (em) => {
       moved = await this.ledger.staleFor(em, request.id, localDate(now));
@@ -234,7 +241,10 @@ export class FertilizerDeliveryService implements OnModuleInit {
       'fertilizer',
     );
     const reason = requireText(reasonText, 'A reason');
-    const request = await this.view.find(formattedId);
+    const request = await this.view.findOwned(
+      formattedId,
+      actorFactoryId(actor),
+    );
     if (!PRE_PICKUP.includes(request.status)) {
       throw new ConflictException(
         `The date can only change before pickup (this request is "${request.status}").`,
@@ -302,7 +312,10 @@ export class FertilizerDeliveryService implements OnModuleInit {
       'record a fertilizer handover',
       'fertilizer',
     );
-    const request = await this.view.find(formattedId);
+    const request = await this.view.findOwned(
+      formattedId,
+      actorFactoryId(actor),
+    );
     await this.reconcile(now, request.id);
     if (!PRE_PICKUP.includes(request.status)) {
       throw new ConflictException(
@@ -402,7 +415,10 @@ export class FertilizerDeliveryService implements OnModuleInit {
       'check returned fertilizer in',
       'fertilizer',
     );
-    const request = await this.view.find(formattedId);
+    const request = await this.view.findOwned(
+      formattedId,
+      actorFactoryId(actor),
+    );
     if (
       request.status !== 'Failed' &&
       request.status !== 'Partially delivered'
@@ -529,7 +545,10 @@ export class FertilizerDeliveryService implements OnModuleInit {
       'retry a fertilizer delivery',
       'fertilizer',
     );
-    const request = await this.view.find(formattedId);
+    const request = await this.view.findOwned(
+      formattedId,
+      actorFactoryId(actor),
+    );
     if (request.status !== 'Needs review') {
       throw new ConflictException(
         `Only a request in review can be retried (this one is "${request.status}").`,
@@ -599,7 +618,10 @@ export class FertilizerDeliveryService implements OnModuleInit {
       'fertilizer',
     );
     const reason = requireText(reasonText, 'A reason');
-    const request = await this.view.find(formattedId);
+    const request = await this.view.findOwned(
+      formattedId,
+      actorFactoryId(actor),
+    );
     if (request.status !== 'Rescheduled' && request.status !== 'Needs review') {
       throw new ConflictException(
         `Release applies to an undelivered remainder waiting at the factory (this request is "${request.status}").`,
@@ -635,13 +657,21 @@ export class FertilizerDeliveryService implements OnModuleInit {
    * Keep pre-pickup deliveries on a real collection day: a date the route no longer runs
    * (cancelled / moved in the route schedule) or a day that passed without a handover moves
    * to the first scheduled date on or after it (never earlier than today). Logged, and the
-   * owner gets the new date.
+   * owner gets the new date. With `factoryId`, only that factory's deliveries.
    */
-  async reconcile(now: Date = new Date(), requestId?: number): Promise<void> {
+  async reconcile(
+    now: Date = new Date(),
+    requestId?: number,
+    factoryId?: number,
+  ): Promise<void> {
     const today = localDate(now);
+    const where = {
+      ...(requestId !== undefined ? { requestId } : {}),
+      ...(factoryId !== undefined ? { factoryId } : {}),
+    };
     const open = (
       await this.deliveries.find(
-        requestId !== undefined ? { where: { requestId } } : undefined,
+        Object.keys(where).length > 0 ? { where } : undefined,
       )
     ).filter(
       (d) =>

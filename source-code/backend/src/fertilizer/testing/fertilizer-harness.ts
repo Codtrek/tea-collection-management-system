@@ -10,6 +10,7 @@ import { SerialTxManager } from '../../testing/tx-fakes';
 import { FakeRepository } from '../../dispatch/testing/fake-repository';
 import type { EstateOwnerEntity } from '../../estates/estate-owner.entity';
 import type { EstateEntity } from '../../estates/estate.entity';
+import type { EstateMembershipEntity } from '../../estates/estate-membership.entity';
 import { FertilizerAllocationEntity } from '../fertilizer-allocation.entity';
 import { FertilizerBatchEntity } from '../fertilizer-batch.entity';
 import { FertilizerChargeEntity } from '../fertilizer-charge.entity';
@@ -158,6 +159,22 @@ export function buildFertilizerHarness(
   const owners = new FakeRepo<EstateOwnerEntity>();
   const tokens = new FakeRepository<DevicePushTokenEntity>(null);
   const perms = new FakeRepository<RolePermissionEntity>(null);
+  // Both estates supply factory 1 (the harness's only factory).
+  const memberships = new FakeRepository<EstateMembershipEntity>(null);
+  memberships.seed(
+    {
+      estateId: 1,
+      factoryId: 1,
+      status: 'approved',
+      routeId: 1,
+    } as EstateMembershipEntity,
+    {
+      estateId: 2,
+      factoryId: 1,
+      status: 'approved',
+      routeId: 2,
+    } as EstateMembershipEntity,
+  );
   MATRIX.forEach(([role, module, level]) =>
     perms.seed({ role, module, level }),
   );
@@ -249,6 +266,7 @@ export function buildFertilizerHarness(
     cast(prices),
     cast(charges),
     cast(payments),
+    cast(memberships),
     ledger,
     settingsSvc,
     access,
@@ -297,6 +315,7 @@ export function buildFertilizerHarness(
     cast(requests),
     cast(charges),
     cast(allocations),
+    cast(memberships),
     access,
     audit as unknown as AuditService,
     positions,
@@ -316,6 +335,7 @@ export function buildFertilizerHarness(
     notices,
     prices,
     itemPrices,
+    memberships,
     owners,
     tokens,
     audit,
@@ -345,6 +365,7 @@ export function buildFertilizerHarness(
         lastUpdatedBy: null,
         lastUpdatedOn: null,
         createdAt: NOW,
+        factoryId: 1,
       } as FertilizerBatchEntity;
       void batches.save(row);
       return row;
@@ -388,7 +409,7 @@ export function buildFertilizerHarness(
     },
 
     async position(item = 'Urea Fertilizer', now: Date = NOW) {
-      return (await stock.listPositions(now)).find((p) => p.item === item)!;
+      return (await stock.listPositions(1, now)).find((p) => p.item === item)!;
     },
 
     async openAttempt(formattedId: string) {

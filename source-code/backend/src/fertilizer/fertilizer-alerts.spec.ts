@@ -11,9 +11,10 @@ import {
 } from './testing/fertilizer-harness';
 
 /** Expiry Alerts, Write off and expired-allocation guards (Fertilizer-Delivery-Addendum §5.2). */
-const actor = (a: { name: string; role: string }) => ({
+const actor = (a: { name: string; role: string; factoryId?: number }) => ({
   name: a.name,
   role: a.role as AppRole,
+  factoryId: a.factoryId ?? 1,
 });
 // TODAY is 2026-10-09; the harness runs every route daily.
 const D1 = '2026-10-10';
@@ -29,7 +30,7 @@ describe('expiryAlerts — buckets', () => {
     h.batch({ qty: 50, expiry: '2026-11-08', lot: 'D30' });
     h.batch({ qty: 999, expiry: '2026-11-09', lot: 'D31' }); // outside the window
 
-    const res = await h.stock.expiryAlerts(NOW);
+    const res = await h.stock.expiryAlerts(1, NOW);
 
     expect(res.summary).toEqual({
       expired: { count: 1, kg: 300 },
@@ -57,7 +58,7 @@ describe('expiryAlerts — can fully cover', () => {
     await h.request(77);
     await h.request(100);
 
-    const res = await h.stock.expiryAlerts(NOW);
+    const res = await h.stock.expiryAlerts(1, NOW);
     const soon = res.batches.find((b) => b.lotNumber === 'SOON')!;
     // 100 ✓ (200 left) · 400 ✗ · 77 ✓ (123 left) · 100 ✓ (23 left)
     expect(soon.cover).toEqual({ count: 3, coveredKg: 277, requestedKg: 677 });
@@ -68,7 +69,7 @@ describe('expiryAlerts — can fully cover', () => {
     const h = buildFertilizerHarness();
     h.batch({ qty: 300, expiry: '2026-08-10' });
     await h.request(77);
-    const res = await h.stock.expiryAlerts(NOW);
+    const res = await h.stock.expiryAlerts(1, NOW);
     expect(res.batches[0]).toMatchObject({ bucket: 'expired', cover: null });
   });
 
@@ -116,7 +117,7 @@ describe('writeOffBatch', () => {
       }),
       expect.objectContaining({ type: 'Write-off', quantityKg: '200' }),
     ]);
-    expect((await h.stock.expiryAlerts(NOW)).summary.expired).toEqual({
+    expect((await h.stock.expiryAlerts(1, NOW)).summary.expired).toEqual({
       count: 0,
       kg: 0,
     });
@@ -143,9 +144,9 @@ describe('writeOffBatch', () => {
     await expect(attempt).rejects.toMatchObject({
       response: { requests: [{ id, kg: 200 }] },
     });
-    const alert = (await h.stock.expiryAlerts(NOW)).batches[0];
+    const alert = (await h.stock.expiryAlerts(1, NOW)).batches[0];
     expect(alert.allocatedTo).toEqual([{ requestId: id, kg: 200 }]);
-    expect((await h.view.list(NOW)).find((r) => r.id === id)).toMatchObject({
+    expect((await h.view.list(1, NOW)).find((r) => r.id === id)).toMatchObject({
       staleCommittedKg: 200,
     });
 

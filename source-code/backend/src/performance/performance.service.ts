@@ -56,6 +56,7 @@ import {
   trendOf,
   weightAccuracy,
 } from './performance-rules';
+import { actorFactoryId } from '../auth/session-check';
 import { PerformanceNoteEntity } from './performance-note.entity';
 
 /** A collection request on a route day that ran: it was the agent's stop. */
@@ -98,6 +99,8 @@ interface Actor {
   role: AppRole;
   name?: string;
   sub?: number | null;
+  /** the portal user's factory, from the session check (never from the token) */
+  factoryId?: number;
 }
 
 /** One row of a drill-down: the record behind a measure. */
@@ -183,12 +186,13 @@ export class PerformanceService {
     now: Date = new Date(),
   ) {
     await this.requireView(actor);
+    const factoryId = actorFactoryId(actor);
     const period = periodOf(month, span, localDate(now));
     const before = previousThreeMonths(period.from);
-    const data = await this.load(before.from, period.to, now);
+    const data = await this.load(before.from, period.to, now, factoryId);
     const [people, agentLinks] = await Promise.all([
-      this.employees.find(),
-      this.agents.find(),
+      this.employees.find({ where: { factoryId } }),
+      this.agents.find({ where: { factoryId } }),
     ]);
     const agentOf = new Map(
       agentLinks
@@ -332,7 +336,8 @@ export class PerformanceService {
     now: Date = new Date(),
   ) {
     await this.requireView(actor);
-    const { e, agentId } = await this.person(employeeId);
+    const factoryId = actorFactoryId(actor);
+    const { e, agentId } = await this.person(employeeId, factoryId);
     const today = localDate(now);
     const last = lastCompleteMonth(today);
     const list = Array.from({ length: months }, (_, i) =>
@@ -342,6 +347,7 @@ export class PerformanceService {
       previousThreeMonths(`${list[0]}-01`).from,
       periodOf(last, 1, today).to,
       now,
+      factoryId,
     );
     const keys = agentId === null ? STAFF_MEASURES : AGENT_MEASURES;
     return {
@@ -388,13 +394,15 @@ export class PerformanceService {
     rows: DrillRow[];
   }> {
     await this.requireView(actor);
-    const { e, agentId } = await this.person(employeeId);
+    const factoryId = actorFactoryId(actor);
+    const { e, agentId } = await this.person(employeeId, factoryId);
     const today = localDate(now);
     const period = periodOf(month, 1, today);
     const data = await this.load(
       previousThreeMonths(period.from).from,
       period.to,
       now,
+      factoryId,
     );
     const routeName = (id: number) =>
       data.routes.find((r) => r.id === id)?.name ?? `Route ${id}`;
@@ -511,7 +519,7 @@ export class PerformanceService {
     );
     const text = note.trim();
     if (!text) throw new BadRequestException('Write the note first.');
-    const { e } = await this.person(employeeId);
+    const { e } = await this.person(employeeId, actorFactoryId(actor));
     const saved = await this.notes.save(
       this.notes.create({
         employeeId: e.id,
@@ -542,10 +550,13 @@ export class PerformanceService {
       .map(toNote);
   }
 
-  private async person(employeeId: number) {
+  /** F5: an employee of this factory; another factory's is 404, the same as a missing one. */
+  private async person(employeeId: number, factoryId: number) {
     const [e, agents] = await Promise.all([
-      this.employees.findOne({ where: { id: employeeId } }),
-      this.agents.find(),
+      Number.isInteger(employeeId)
+        ? this.employees.findOne({ where: { id: employeeId, factoryId } })
+        : Promise.resolve(null),
+      this.agents.find({ where: { factoryId } }),
     ]);
     if (!e)
       throw new NotFoundException(
@@ -557,7 +568,13 @@ export class PerformanceService {
 
   // ── data ───────────────────────────────────────────────────────────────
 
-  async load(from: string, to: string, now: Date): Promise<Data> {
+  /** F5: only this factory's assignments, deliveries, attendance, routes and closures. */
+  async load(
+    from: string,
+    to: string,
+    now: Date,
+    factoryId: number,
+  ): Promise<Data> {
     const [
       facts,
       schedules,
@@ -568,13 +585,16 @@ export class PerformanceService {
       routes,
       settings,
     ] = await Promise.all([
-      this.holidays.facts(from, to),
+      this.holidays.facts(from, to, factoryId),
       this.schedule.allSchedules(),
-      this.assignments.find(),
-      this.records.find({ relations: { gradeLines: true } }),
-      this.deliveries.find(),
-      this.attendance.find(),
-      this.routes.find(),
+      this.assignments.find({ where: { factoryId } }),
+      this.records.find({
+        where: { factoryId },
+        relations: { gradeLines: true },
+      }),
+      this.deliveries.find({ where: { factoryId } }),
+      this.attendance.find({ where: { factoryId } }),
+      this.routes.find({ where: { factoryId } }),
       this.collectionSettings.get(),
     ]);
     return {

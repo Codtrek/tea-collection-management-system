@@ -9,6 +9,7 @@ import { DispatchModule } from '../dispatch/dispatch.module';
 import { RouteAssignmentEntity } from '../dispatch/route-assignment.entity';
 import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { EstateEntity } from '../estates/estate.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { UsersModule } from '../users/users.module';
 import { AgentFertilizerHistoryService } from './agent-fertilizer-history.service';
@@ -59,6 +60,7 @@ import { StockMovementEntity } from './stock-movement.entity';
       SystemSettingEntity,
       CollectionAgentEntity,
       RouteAssignmentEntity,
+      EstateMembershipEntity,
     ]),
     UsersModule,
     AuditModule,
