@@ -21,6 +21,7 @@ import { EmployeesModule } from './employees/employees.module';
 import { HolidaysModule } from './holidays/holidays.module';
 import { PerformanceModule } from './performance/performance.module';
 import { EstatesModule } from './estates/estates.module';
+import { PluckingModule } from './plucking/plucking.module';
 import { FertilizerModule } from './fertilizer/fertilizer.module';
 import { ReportsModule } from './reports/reports.module';
 import { DashboardModule } from './dashboard/dashboard.module';
@@ -77,6 +78,7 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
     DispatchModule,
     RoutesModule,
     EstatesModule,
+    PluckingModule,
     EmployeesModule,
     HolidaysModule,
     PerformanceModule,
