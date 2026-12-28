@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
@@ -195,7 +195,7 @@ function ManagerCard({ employee, selected, destination, estates, saving, onMenu,
 
 function EstatePicker({ name, estateId, estates, onChange }: { name: string; estateId: string; estates: EmployeeDirectory["availableEstates"]; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
-  const menuHeight = useRef(new Animated.Value(0)).current;
+  const [menuHeight] = useState(() => new Animated.Value(0));
   const options = estates.filter(estate => String(estate.id) !== estateId);
   const targetHeight = Math.min(options.length * 50, 260);
   useEffect(() => {

@@ -199,6 +199,50 @@ describe('AgentSelfService — absence, stops', () => {
       d.id,
     ]);
   });
+
+  it('returns the effective permanent route and factory for the authenticated agent', async () => {
+    const h = buildHarness();
+    h.permanent(1, 1);
+
+    await expect(h.self.myRouteAssignments(h.uid(1), NOW)).resolves.toEqual({
+      date: TODAY,
+      assignments: [
+        {
+          routeId: 1,
+          routeName: 'Route 1',
+          factoryId: 1,
+          factoryName: 'Kotmale MPT Factory',
+          type: 'PERMANENT',
+          assignmentDate: TODAY,
+        },
+      ],
+    });
+  });
+
+  it('shows a temporary assignment to its Collector and hides the overridden permanent assignment', async () => {
+    const h = buildHarness();
+    h.permanent(1, 1);
+    h.cover(1, 2, 'ACTIVE');
+
+    const [cover, owner] = await Promise.all([
+      h.self.myRouteAssignments(h.uid(2), NOW),
+      h.self.myRouteAssignments(h.uid(1), NOW),
+    ]);
+
+    expect(cover).toMatchObject({
+      date: TODAY,
+      assignments: [
+        {
+          routeId: 1,
+          routeName: 'Route 1',
+          factoryName: 'Kotmale MPT Factory',
+          type: 'COVER',
+          assignmentDate: TODAY,
+        },
+      ],
+    });
+    expect(owner).toEqual({ date: TODAY, assignments: [] });
+  });
 });
 
 describe('AgentSelfService — login state is enforced on every call', () => {

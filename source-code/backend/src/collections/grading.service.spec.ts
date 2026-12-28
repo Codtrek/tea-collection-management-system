@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { gradedTotalKg, gradingState, isPayable } from './collection-map';
 import {
@@ -374,7 +375,7 @@ describe('grading lifecycle (OPEN → LOCKED → SETTLED)', () => {
         decisionNote: 'ok',
       });
       expect(h.adjustments.rows).toHaveLength(0); // not settled → no adjustment
-      const revisions = await h.grading.listRevisions(ID);
+      const revisions = await h.grading.listRevisions(ID, 1);
       expect(revisions.map((r) => r.revisionNo)).toEqual([1, 2]);
     });
 
@@ -487,6 +488,104 @@ describe('grading lifecycle (OPEN → LOCKED → SETTLED)', () => {
       );
       await h.grading.approveCorrection(id, {}, manager);
       expect(Number(h.adjustments.rows[0].amountRs)).toBe(-3700);
+    });
+  });
+
+  describe('another factory (F2)', () => {
+    /** The same roles, signed in to factory 2. */
+    const other = {
+      officer: { ...officer, sub: 70, factoryId: 2 },
+      manager: { ...manager, sub: 80, factoryId: 2 },
+    };
+
+    it('grading, finalizing and requesting a correction on factory 1’s delivery answer 404 and write nothing', async () => {
+      await expect(
+        h.grading.setGradeLines(ID, { lines: LINES }, other.officer),
+      ).rejects.toThrow(NotFoundException);
+      expect(record().status).toBe('collected');
+      expect(h.revisions.rows).toHaveLength(0);
+      expect(h.outbox.rows).toHaveLength(0);
+
+      await h.grading.setGradeLines(ID, { lines: LINES }, officer);
+      await expect(h.grading.finalize(ID, other.officer)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(record().finalizedAt).toBeNull();
+
+      setClock(minutes(T0, 31));
+      await expect(
+        h.grading.requestCorrection(
+          ID,
+          { lines: [{ grade: 'Super', weightKg: 90 }], reason: 'x' },
+          other.officer,
+        ),
+      ).rejects.toThrow(NotFoundException);
+      expect(h.requests.rows).toHaveLength(0);
+    });
+
+    it('a correction request carries its delivery’s factory; another factory can’t see, approve or reject it', async () => {
+      await h.grading.setGradeLines(ID, { lines: LINES }, officer);
+      setClock(minutes(T0, 31));
+      const { id } = await h.grading.requestCorrection(
+        ID,
+        { lines: [{ grade: 'Super', weightKg: 90 }], reason: 'Wrong split' },
+        officer,
+      );
+      expect(h.requests.rows[0].factoryId).toBe(1);
+
+      expect((await h.grading.pendingCorrections(1)).get(ID)).toBe(id);
+      expect((await h.grading.pendingCorrections(2)).size).toBe(0);
+      expect(await h.grading.pendingCorrectionDeliveryIds(2)).toEqual([]);
+
+      await expect(
+        h.grading.approveCorrection(id, {}, other.manager),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        h.grading.rejectCorrection(id, { note: 'no' }, other.manager),
+      ).rejects.toThrow(NotFoundException);
+      expect(h.requests.rows[0].status).toBe('pending');
+      expect(h.revisions.rows).toHaveLength(1);
+      expect(h.notifications.rows).toHaveLength(0);
+    });
+
+    it('revisions, corrections and the grading context of factory 1’s delivery answer 404 for factory 2', async () => {
+      await expect(h.grading.listRevisions(ID, 2)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(h.grading.listCorrections(ID, 2)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(h.grading.context(ID, 2)).rejects.toThrow(NotFoundException);
+    });
+
+    it('the usual range uses only this factory’s history with the estate', async () => {
+      for (const [n, factoryId] of [
+        [1, 2],
+        [2, 2],
+        [3, 2],
+      ] as const) {
+        h.records.seed(
+          makeRecord({
+            id: `B-${n}`,
+            status: 'confirmed',
+            factoryId,
+            gradeLines: [{ grade: 'super', weightKg: '500.00' } as never],
+          }),
+        );
+      }
+      expect((await h.grading.context(ID, 1)).usual).toBeNull();
+    });
+
+    it('a weight-mismatch complaint carries the delivery’s factory', async () => {
+      await h.grading.setGradeLines(
+        ID,
+        { lines: [{ grade: 'Super', weightKg: 300 }] },
+        officer,
+      );
+      expect(h.complaints.rows[0]).toMatchObject({
+        type: 'weight_mismatch',
+        factoryId: 1,
+      });
     });
   });
 });

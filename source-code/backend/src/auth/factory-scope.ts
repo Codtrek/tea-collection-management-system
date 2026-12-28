@@ -61,6 +61,7 @@ export const SCOPE_ENFORCED: ReadonlySet<ScopeArea> = new Set<ScopeArea>([
   'routes',
   'memberships',
   'estates-core',
+  'collections',
   'bank-files',
 ]);
 

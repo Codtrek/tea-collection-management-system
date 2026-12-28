@@ -1,10 +1,15 @@
-import React, { useState } from 'react';
-import { Alert,  Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '@/theme/colors';
 import { fonts } from '@/theme/fonts';
 import ConfirmationWarning from '@/components/ui/demo-teacollector-confirmationWarning';
 import type { CollectorProfile } from '@/utils/collectorSession';
+import {
+  getAgentRouteAssignments,
+  type AgentRouteAssignments,
+} from '@/app/services/api/agent-collection-request.api';
+import { getErrorMessages } from '@/app/services/api/client';
 
 
 
@@ -21,6 +26,45 @@ export default function DemoTeaCollectorProfile({
 }: DemoTeaCollectorProfileProps) {
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [routeAssignments, setRouteAssignments] = useState<AgentRouteAssignments>();
+  const [routeAssignmentError, setRouteAssignmentError] = useState<string>();
+  const [isLoadingAssignments, setIsLoadingAssignments] = useState(true);
+
+  const loadRouteAssignments = async () => {
+    setIsLoadingAssignments(true);
+    setRouteAssignmentError(undefined);
+    try {
+      setRouteAssignments(await getAgentRouteAssignments());
+    } catch (error) {
+      setRouteAssignmentError(
+        getErrorMessages(error, 'Could not load your route assignment.')[0],
+      );
+    } finally {
+      setIsLoadingAssignments(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    getAgentRouteAssignments()
+      .then((result) => {
+        if (active) setRouteAssignments(result);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setRouteAssignmentError(
+            getErrorMessages(error, 'Could not load your route assignment.')[0],
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingAssignments(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <ScrollView
       style={styles.screen}
@@ -38,7 +82,60 @@ export default function DemoTeaCollectorProfile({
           {profile?.name || "Collector"}
         </Text>
         <Text style={styles.role}>{profile?.role || "Role unavailable"}</Text>
-        <Text style={styles.employeeId}>EMP-2291 · Kotmale MPT Factory</Text>
+        <Text style={styles.employeeId}>Tea Collecting Agent</Text>
+      </View>
+
+      <Text style={styles.sectionLabel}>ROUTE ASSIGNMENT</Text>
+      <View style={styles.detailsCard}>
+        {isLoadingAssignments ? (
+          <View style={styles.assignmentMessage}>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={styles.assignmentHint}>Loading route assignment...</Text>
+          </View>
+        ) : routeAssignmentError ? (
+          <View style={styles.assignmentMessage}>
+            <Text style={styles.assignmentError}>{routeAssignmentError}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void loadRouteAssignments()}
+            >
+              <Text style={styles.retryText}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : routeAssignments?.assignments.length ? (
+          routeAssignments.assignments.map((assignment, index) => (
+            <React.Fragment key={assignment.routeId}>
+              {index > 0 ? <View style={styles.divider} /> : null}
+              <View style={styles.routeAssignment}>
+                <View style={styles.detailIcon}>
+                  <Ionicons name="git-branch-outline" size={20} color={colors.primary} />
+                </View>
+                <View style={styles.detailText}>
+                  <Text style={styles.detailLabel}>
+                    {assignment.type === 'COVER'
+                      ? 'Temporary Assignment (Today Only)'
+                      : 'Permanent Route'}
+                  </Text>
+                  <Text style={styles.detailValue}>{assignment.routeName}</Text>
+                  <Text style={styles.assignmentHint}>
+                    Factory: {assignment.factoryName ?? 'Factory unavailable'}
+                  </Text>
+                  {assignment.type === 'COVER' ? (
+                    <Text style={styles.assignmentHint}>
+                      {`Assignment date: ${assignment.assignmentDate} · Valid for today only`}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+            </React.Fragment>
+          ))
+        ) : (
+          <View style={styles.assignmentMessage}>
+            <Text style={styles.assignmentHint}>
+              No active route assignment for today.
+            </Text>
+          </View>
+        )}
       </View>
 
       <Text style={styles.sectionLabel}>CONTACT INFORMATION</Text>
@@ -208,6 +305,33 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 16,
     backgroundColor: colors.surface,
+  },
+  routeAssignment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 16,
+  },
+  assignmentMessage: {
+    minHeight: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+  },
+  assignmentHint: {
+    marginTop: 4,
+    fontSize: 13,
+    color: colors.text.secondary,
+  },
+  assignmentError: {
+    fontSize: 13,
+    color: colors.error,
+    textAlign: 'center',
+  },
+  retryText: {
+    marginTop: 8,
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '700',
   },
   detailRow: {
     flexDirection: 'row',

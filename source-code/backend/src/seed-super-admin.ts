@@ -30,7 +30,9 @@ function readConfig(): SuperAdminSeedConfig {
     return value === undefined || value.trim() === '';
   });
   if (missing.length > 0) {
-    throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
+    throw new Error(
+      `Missing required environment variables: ${missing.join(', ')}`,
+    );
   }
 
   const email = process.env.SUPER_ADMIN_EMAIL!.trim();
@@ -54,10 +56,14 @@ function readConfig(): SuperAdminSeedConfig {
     characterLength(email) > 120 ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
   ) {
-    invalid.push('SUPER_ADMIN_EMAIL must be a valid email address up to 120 characters');
+    invalid.push(
+      'SUPER_ADMIN_EMAIL must be a valid email address up to 120 characters',
+    );
   }
   if (password.length === 0 || Buffer.byteLength(password, 'utf8') > 72) {
-    invalid.push('SUPER_ADMIN_PASSWORD must be non-empty and at most 72 UTF-8 bytes');
+    invalid.push(
+      'SUPER_ADMIN_PASSWORD must be non-empty and at most 72 UTF-8 bytes',
+    );
   }
 
   if (invalid.length > 0) {
@@ -67,7 +73,9 @@ function readConfig(): SuperAdminSeedConfig {
   return { email, phone, name, nic, password };
 }
 
-function assertIsolatedDatabaseUrl(url: string | undefined): asserts url is string {
+function assertIsolatedDatabaseUrl(
+  url: string | undefined,
+): asserts url is string {
   if (!url) {
     throw new Error(
       'SUPER_ADMIN_SEED_DATABASE_URL is required; set it explicitly to your isolated local snapshot. DATABASE_URL is not used.',
@@ -75,20 +83,27 @@ function assertIsolatedDatabaseUrl(url: string | undefined): asserts url is stri
   }
   assertLocalDatabaseUrl(url);
 
-  const databaseName = decodeURIComponent(new URL(url).pathname.replace(/^\/+/, ''));
+  const databaseName = decodeURIComponent(
+    new URL(url).pathname.replace(/^\/+/, ''),
+  );
   if (!databaseName || databaseName.toLowerCase() === 'harboost_dev') {
     throw new Error('Refusing to seed the shared harboost_dev database.');
   }
 }
 
-async function assertIsolatedTargetDatabase(client: Client, expectedDbName: string): Promise<void> {
+async function assertIsolatedTargetDatabase(
+  client: Client,
+  expectedDbName: string,
+): Promise<void> {
   const result = await client.query<{ db_name: string }>(
     `SELECT current_database() AS db_name`,
   );
   const dbName = result.rows[0]?.db_name ?? '';
 
   if (!dbName || dbName.toLowerCase() === 'harboost_dev') {
-    throw new Error(`Refusing to run: target database "${dbName}" is protected.`);
+    throw new Error(
+      `Refusing to run: target database "${dbName}" is protected.`,
+    );
   }
 
   if (dbName !== expectedDbName) {
@@ -97,7 +112,10 @@ async function assertIsolatedTargetDatabase(client: Client, expectedDbName: stri
     );
   }
 
-  if (process.env.SEED_TARGET_DB && dbName !== process.env.SEED_TARGET_DB.trim()) {
+  if (
+    process.env.SEED_TARGET_DB &&
+    dbName !== process.env.SEED_TARGET_DB.trim()
+  ) {
     throw new Error(
       `Refusing to run: connected database "${dbName}" does not match SEED_TARGET_DB ("${process.env.SEED_TARGET_DB}").`,
     );
@@ -109,7 +127,9 @@ async function seedSuperAdmin(): Promise<void> {
   const databaseUrl = process.env.SUPER_ADMIN_SEED_DATABASE_URL;
   assertIsolatedDatabaseUrl(databaseUrl);
 
-  const expectedDbName = decodeURIComponent(new URL(databaseUrl).pathname.replace(/^\/+/, ''));
+  const expectedDbName = decodeURIComponent(
+    new URL(databaseUrl).pathname.replace(/^\/+/, ''),
+  );
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   try {

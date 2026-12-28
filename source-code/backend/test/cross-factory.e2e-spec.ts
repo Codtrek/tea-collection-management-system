@@ -5,13 +5,16 @@
  * area (`SCOPE_ENFORCED`) with factory A's ids. Nothing of A's may come back, and nothing of A's
  * may change:
  * - a route that takes an id answers 400, 403 or 404, or an empty answer (the same as for an
- *   id that doesn't exist), never A's record;
+ *   id that doesn't exist), never A's record. In an area listed in `STRICT_404`, only 404 is
+ *   accepted, asked by a B user who may do the action and with a valid body, so nothing but
+ *   the factory check can refuse it;
  * - a list answers without any of A's names or ids;
  * - after the sweep, A's rows in the separated tables are byte-for-byte the same.
  *
  * Needs a LOCAL database with `migration:run`, `seed` and `seed:second-factory`, Redis, and
  * DATABASE_URL set explicitly (it refuses any other host). Run: `npm run test:e2e -- cross-factory`.
  */
+import { randomBytes } from 'crypto';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { Test } from '@nestjs/testing';
@@ -20,6 +23,7 @@ import { Client } from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import { CloudinaryService } from '../src/cloudinary/cloudinary.service';
 import { SCOPE_ENFORCED } from '../src/auth/factory-scope';
 import { PORTAL_INBOX_TYPES } from '../src/inbox/inbox-types';
 import { readDevPassword } from '../src/demo/dev-password';
@@ -50,11 +54,58 @@ const GUARDED_TABLES = [
   // the routes added by #182 and #159 (their areas aren't switched on yet; see the last block)
   'tea_collection_requests',
   'tea_collection_request_assignments',
+  // collections (F2)
+  'tea_collection_records',
+  'delivery_grade_lines',
+  'delivery_grade_revisions',
+  'grade_correction_requests',
+  'grading_notifications',
+  'settlement_adjustments',
+  'complaints',
   'bank_payment_files',
   'bank_payment_file_lines',
   'bank_payment_choices',
   'bank_file_settings',
 ];
+
+type Caller = 'factory' | 'officer' | 'manager' | 'agent';
+
+/**
+ * Areas where another factory's record must answer exactly 404 (#235), from F2 on. For each
+ * route: who asks (a B user with the permission for it) and a body that passes validation.
+ */
+const STRICT_404: Partial<
+  Record<string, Record<string, { as: Caller; body?: object }>>
+> = {
+  collections: {
+    'GET /collections/:id': { as: 'factory' },
+    'GET /collections/:id/grading-context': { as: 'factory' },
+    'GET /collections/:id/revisions': { as: 'factory' },
+    'GET /collections/:id/corrections': { as: 'factory' },
+    'PUT /collections/:id': {
+      as: 'officer',
+      body: { weightKg: 100, date: '2026-08-10' },
+    },
+    'PUT /collections/:id/grade-lines': {
+      as: 'officer',
+      body: { lines: [{ grade: 'Super', weightKg: 10 }], reason: 'sweep' },
+    },
+    'POST /collections/:id/finalize': { as: 'officer' },
+    'POST /collections/:id/corrections': {
+      as: 'officer',
+      body: { lines: [{ grade: 'Super', weightKg: 10 }], reason: 'sweep' },
+    },
+    'POST /collections/corrections/:requestId/approve': {
+      as: 'manager',
+      body: { note: 'sweep' },
+    },
+    'POST /collections/corrections/:requestId/reject': {
+      as: 'manager',
+      body: { note: 'sweep' },
+    },
+    'POST /collections/:id/notification/resend': { as: 'officer' },
+  },
+};
 
 /** Rows hashed with a filter: B's own inbox may change (read-all), A's rows may not. */
 const GUARDED_QUERIES: Record<string, string> = {
@@ -73,6 +124,21 @@ const noLimit: ThrottlerStorage = {
     }),
 };
 
+/** Stands in for Cloudinary: nothing leaves the machine. Records what it was asked to store. */
+const uploaded: { folder: string; mimetype: string }[] = [];
+const fakeCloudinary = {
+  uploadFile: (file: Express.Multer.File, folder: string) => {
+    uploaded.push({ folder, mimetype: file.mimetype });
+    return Promise.resolve({
+      secure_url: 'https://files.example.test/image/authenticated/x',
+      public_id: `${folder}/3f2b8c1e-5d4a-4b6f-9a7e-1c2d3e4f5a6b`,
+      format: file.mimetype === 'application/pdf' ? 'pdf' : 'png',
+      resource_type: 'image',
+    });
+  },
+  fileLink: () => ({ url: 'https://files.example.test/x', expiresAt: 'soon' }),
+};
+
 const sweep = loadRoutes().filter(
   (r) =>
     (r.decl?.kind === 'factory' || r.decl?.kind === 'agent') &&
@@ -83,12 +149,14 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
   let app: INestApplication<App>;
   let db: Client;
   let factoryA: number;
-  let tokens: Record<'factory' | 'agent', string>;
+  let tokens: Record<Caller, string>;
   let markersA: string[];
   let before: Record<string, string>;
   /** A's open collection request and an unread inbox item of one of A's staff (see beforeAll). */
   let requestA: number;
   let notificationA: number;
+  /** One of A's approved estates (its number), for `POST /collections`. */
+  let estateA: number;
   /** A's bank payment file, a payment in it, one left out, and their month (see beforeAll). */
   let bankA: {
     fileId: number;
@@ -161,6 +229,31 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       );
       notificationA = r.rows[0].id;
     }
+    // a pending grade correction on one of A's deliveries (the seed has none)
+    const c = await db.query<{ id: number }>(
+      `SELECT id FROM grade_correction_requests WHERE factory_id = $1 AND reason = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (!c.rows[0]) {
+      await db.query(
+        `INSERT INTO grade_correction_requests
+           (delivery_id, lines, reason, status, requested_by, factory_id)
+         SELECT r.id, '[{"grade":"Super","weightKg":1}]', $2, 'pending', 'sweep', $1
+           FROM tea_collection_records r
+          WHERE r.factory_id = $1 AND r.status = 'confirmed'
+            AND NOT EXISTS (SELECT 1 FROM grade_correction_requests g
+                             WHERE g.delivery_id = r.id AND g.status = 'pending')
+          ORDER BY r.id LIMIT 1`,
+        [factoryA, SWEEP_TAG],
+      );
+    }
+    estateA = (
+      await db.query<{ id: number }>(
+        `SELECT estate_id AS id FROM estate_factory_memberships
+          WHERE factory_id = $1 AND status = 'approved' ORDER BY estate_id LIMIT 1`,
+        [factoryA],
+      )
+    ).rows[0].id;
     bankA = await ensureBankFileOfA();
   };
 
@@ -263,6 +356,8 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ThrottlerStorage)
       .useValue(noLimit)
+      .overrideProvider(CloudinaryService)
+      .useValue(fakeCloudinary)
       .compile();
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
@@ -274,17 +369,23 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     jobs.getTimeouts().forEach((name) => jobs.deleteTimeout(name));
 
     const password = readDevPassword();
-    const portal = await request(app.getHttpServer())
-      .post('/auth/login')
-      .send({ phone: SECOND_FACTORY_USERS.admin.phone, password })
-      .expect(201);
-    const agent = await request(app.getHttpServer())
-      .post('/auth/agent/login')
-      .send({ phone: SECOND_FACTORY_USERS.agent.phone, password })
-      .expect(201);
+    const signIn = async (path: string, phone: string) =>
+      (
+        (
+          await request(app.getHttpServer())
+            .post(path)
+            .send({ phone, password })
+            .expect(201)
+        ).body as { accessToken: string }
+      ).accessToken;
     tokens = {
-      factory: (portal.body as { accessToken: string }).accessToken,
-      agent: (agent.body as { accessToken: string }).accessToken,
+      factory: await signIn('/auth/login', SECOND_FACTORY_USERS.admin.phone),
+      officer: await signIn('/auth/login', SECOND_FACTORY_USERS.officer.phone),
+      manager: await signIn('/auth/login', SECOND_FACTORY_USERS.manager.phone),
+      agent: await signIn(
+        '/auth/agent/login',
+        SECOND_FACTORY_USERS.agent.phone,
+      ),
     };
 
     const manager = await request(app.getHttpServer())
@@ -333,6 +434,18 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     return url;
   };
 
+  /** The strict-404 setup for this route, if its area has one. */
+  const strictFor = (r: RouteInfo) => {
+    const area = STRICT_404[r.decl!.area!];
+    if (!area) return undefined;
+    const rule = area[r.route];
+    // every route of the area that takes an id needs one; lists are checked by their content
+    if (!rule && paramsOf(r.path).length > 0) {
+      throw new Error(`STRICT_404 has no entry for ${r.route}`);
+    }
+    return rule;
+  };
+
   const call = (r: RouteInfo, url: string) => {
     const agent = request(app.getHttpServer());
     const m = r.method.toLowerCase() as
@@ -341,12 +454,11 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       | 'put'
       | 'patch'
       | 'delete';
+    const strict = strictFor(r);
+    const caller: Caller = strict?.as ?? (r.decl!.kind as 'factory' | 'agent');
     return agent[m](url)
-      .set(
-        'Authorization',
-        `Bearer ${tokens[r.decl!.kind as 'factory' | 'agent']}`,
-      )
-      .send(m === 'get' ? undefined : {});
+      .set('Authorization', `Bearer ${tokens[caller]}`)
+      .send(m === 'get' ? undefined : (strict?.body ?? {}));
   };
 
   /** 400/403/404, or a 2xx with nothing in it (what a missing id gets). */
@@ -370,11 +482,58 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       .map((r) => [r.route, r] as const),
   )("%s with factory A's id is refused", async (_name, r) => {
     const res = await call(r, await urlFor(r));
+    if (strictFor(r)) {
+      expect({ status: res.status, leaked: leaked(res.body) }).toEqual({
+        status: 404,
+        leaked: [],
+      });
+      return;
+    }
     expect({
       status: res.status,
       refused: refused(res.status, res.body),
       leaked: leaked(res.body),
     }).toMatchObject({ refused: true, leaked: [] });
+  });
+
+  it('STRICT_404 names only routes that exist', () => {
+    const routes = new Set(sweep.map((r) => r.route));
+    const named = Object.values(STRICT_404).flatMap((m) => Object.keys(m!));
+    expect(named.filter((n) => !routes.has(n))).toEqual([]);
+  });
+
+  describe('collections (F2)', () => {
+    it("POST /collections for factory A's estate answers 404 and creates nothing", async () => {
+      const res = await request(app.getHttpServer())
+        .post('/collections')
+        .set('Authorization', `Bearer ${tokens.officer}`)
+        .send({
+          estateId: estateA,
+          reportedWeight: 50,
+          date: '2026-08-10',
+          reason: 'cross-factory sweep',
+        });
+      expect({ status: res.status, leaked: leaked(res.body) }).toEqual({
+        status: 404,
+        leaked: [],
+      });
+    });
+
+    it("GET /collections lists only factory B's records", async () => {
+      const res = await request(app.getHttpServer())
+        .get('/collections')
+        .set('Authorization', `Bearer ${tokens.factory}`)
+        .expect(200);
+      const ofA = await db.query<{ id: string }>(
+        `SELECT id FROM tea_collection_records WHERE factory_id = $1`,
+        [factoryA],
+      );
+      const listed = new Set(
+        (res.body as Array<{ id: string }>).map((r) => r.id),
+      );
+      expect(ofA.rows.length).toBeGreaterThan(0);
+      expect(ofA.rows.filter((r) => listed.has(r.id))).toEqual([]);
+    });
   });
 
   it.each(
@@ -642,6 +801,135 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
           [SWEEP_TAG, SECOND_FACTORY_NAME],
         );
       }
+    });
+  });
+
+  /** Files: the real sign-in checks decide who may upload and who may open a file. */
+  describe('uploads', () => {
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0,
+    ]);
+    const pdf = Buffer.from('%PDF-1.7\n%test', 'ascii');
+    const ID = 'harboost/docs/3f2b8c1e-5d4a-4b6f-9a7e-1c2d3e4f5a6b';
+    let more: Record<'manager' | 'officer' | 'owner', string>;
+
+    beforeAll(async () => {
+      const password = readDevPassword();
+      const signIn = async (path: string, phone: string) =>
+        (
+          (
+            await request(app.getHttpServer())
+              .post(path)
+              .send({ phone, password })
+              .expect(201)
+          ).body as { accessToken: string }
+        ).accessToken;
+      more = {
+        manager: await signIn(
+          '/auth/login',
+          SECOND_FACTORY_USERS.manager.phone,
+        ),
+        officer: await signIn(
+          '/auth/login',
+          SECOND_FACTORY_USERS.officer.phone,
+        ),
+        owner: await signIn(
+          '/auth/mobile/login',
+          SECOND_FACTORY_USERS.owner.phone,
+        ),
+      };
+    });
+
+    const upload = (
+      token: string | null,
+      buf: Buffer,
+      name: string,
+      type: string,
+    ) => {
+      // new bytes every time: the same bytes from another user are refused as a duplicate
+      const bytes = Buffer.concat([buf, randomBytes(16)]);
+      const r = request(app.getHttpServer()).post('/uploads');
+      if (token) void r.set('Authorization', `Bearer ${token}`);
+      return r.attach('file', bytes, { filename: name, contentType: type });
+    };
+
+    it('POST /uploads without a sign-in is 401', async () => {
+      const before = uploaded.length;
+      await upload(null, png, 'a.png', 'image/png').expect(401);
+      expect(uploaded.length).toBe(before);
+    });
+
+    it('POST /uploads with a made-up token is 401', async () => {
+      const fake = `h.${Buffer.from(JSON.stringify({ sub: '1', role: 'CollectionAgent' })).toString('base64url')}.s`;
+      await upload(fake, png, 'a.png', 'image/png').expect(401);
+    });
+
+    it('a collection agent uploads a photo (201), with no address in the answer', async () => {
+      const res = await upload(tokens.agent, png, 'a.png', 'image/png').expect(
+        201,
+      );
+      expect(res.body).toEqual({
+        uploadedMediaId: expect.any(Number) as number,
+        publicId: ID,
+        format: 'png',
+        resourceType: 'image',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
+      });
+      expect(uploaded.at(-1)).toEqual({
+        folder: 'harboost/docs',
+        mimetype: 'image/png',
+      });
+    });
+
+    it('an estate owner uploads a photo (201)', async () => {
+      await upload(more.owner, png, 'a.png', 'image/png').expect(201);
+    });
+
+    it('the Administrator uploads a PDF (201)', async () => {
+      await upload(tokens.factory, pdf, 'a.pdf', 'application/pdf').expect(201);
+    });
+
+    it.each(['manager', 'officer'] as const)(
+      'a %s may not upload (403)',
+      async (who) => {
+        const before = uploaded.length;
+        await upload(more[who], png, 'a.png', 'image/png').expect(403);
+        expect(uploaded.length).toBe(before);
+      },
+    );
+
+    it('a collection agent may not upload a PDF (403)', async () => {
+      await upload(tokens.agent, pdf, 'a.pdf', 'application/pdf').expect(403);
+    });
+
+    const link = (token: string | null, publicId = ID) => {
+      const r = request(app.getHttpServer())
+        .get('/uploads/link')
+        .query({ publicId, format: 'png', resourceType: 'image' });
+      return token ? r.set('Authorization', `Bearer ${token}`) : r;
+    };
+
+    it('GET /uploads/link without a sign-in is 401', async () => {
+      await link(null).expect(401);
+    });
+
+    it('GET /uploads/link gives a signed-in user a link', async () => {
+      for (const t of [
+        tokens.agent,
+        tokens.factory,
+        more.owner,
+        more.officer,
+      ]) {
+        const res = await link(t).expect(200);
+        expect(res.body).toEqual({
+          url: 'https://files.example.test/x',
+          expiresAt: 'soon',
+        });
+      }
+    });
+
+    it('GET /uploads/link refuses a file outside the upload folder (400)', async () => {
+      await link(tokens.factory, 'harboost/other/x').expect(400);
     });
   });
 

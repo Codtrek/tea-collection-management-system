@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
@@ -10,6 +11,7 @@ import {
 import type { Request } from 'express';
 import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
 import type { AgentJwtPayload } from '../../auth/jwt-payload.interface';
+import { RejectCollectionRequestDto } from './dto/reject-collection-request.dto';
 import { CollectionRequestAgentService } from './collection-request-agent.service';
 import { Scope } from '../../auth/factory-scope';
 
@@ -26,8 +28,8 @@ export class CollectionRequestAgentController {
   }
 
   @Get()
-  listPending(@Req() req: AgentRequest) {
-    return this.requests.listPending(this.uid(req));
+  list(@Req() req: AgentRequest) {
+    return this.requests.listForAgent(this.uid(req));
   }
 
   @Post(':id/accept')
@@ -36,7 +38,11 @@ export class CollectionRequestAgentController {
   }
 
   @Post(':id/reject')
-  reject(@Param('id', ParseIntPipe) id: number, @Req() req: AgentRequest) {
-    return this.requests.reject(this.uid(req), id);
+  reject(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: RejectCollectionRequestDto,
+    @Req() req: AgentRequest,
+  ) {
+    return this.requests.reject(this.uid(req), id, body?.reason ?? '');
   }
 }
