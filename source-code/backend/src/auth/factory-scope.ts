@@ -31,6 +31,7 @@ export type ScopeArea =
   | 'files'
   | 'dispatch'
   | 'money'
+  | 'bank-files'
   | 'people'
   | 'fertilizer'
   | 'holidays'
@@ -61,6 +62,7 @@ export const SCOPE_ENFORCED: ReadonlySet<ScopeArea> = new Set<ScopeArea>([
   'memberships',
   'estates-core',
   'collections',
+  'bank-files',
 ]);
 
 /** What the scope interceptor knows about the current request. */

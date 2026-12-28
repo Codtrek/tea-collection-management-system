@@ -28,7 +28,7 @@ describe('FactoryStampSubscriber', () => {
   const insert = async (
     table: string,
     entity: Row,
-    links: Record<string, Record<number, number | null>> = {},
+    links: Record<string, Record<number | string, number | null>> = {},
     s = sub(),
   ) => {
     const queries: string[] = [];
@@ -36,7 +36,7 @@ describe('FactoryStampSubscriber', () => {
       metadata: { tableName: table },
       entity,
       queryRunner: {
-        query: (sql: string, [id]: [number]) => {
+        query: (sql: string, [id]: [number | string]) => {
           const from = /FROM (\w+)/.exec(sql.replace(/\s+/g, ' '))![1];
           queries.push(from);
           const f = links[from]?.[id];
@@ -146,7 +146,45 @@ describe('FactoryStampSubscriber', () => {
     });
   });
 
-  it('covers exactly the tables that migration FactoryOnEveryRecord fills', () => {
+  it("a bank file line takes its file's factory; a choice its payment's", async () => {
+    const line = await asCaller('factory', 2, () =>
+      insert(
+        'bank_payment_file_lines',
+        { fileId: 4 },
+        { bank_payment_files: { 4: 1 } },
+      ),
+    );
+    expect(line.row.factoryId).toBe(1);
+    const settled = await insert(
+      'bank_payment_choices',
+      { settlementId: 'S-1', payrollRunId: null },
+      { settlements: { 'S-1': 3 } },
+    );
+    expect(settled.row.factoryId).toBe(3);
+    const payslip = await insert(
+      'bank_payment_choices',
+      { settlementId: null, payrollRunId: 'PR-1' },
+      { payroll_runs: { 'PR-1': 5 } },
+    );
+    expect(payslip.row.factoryId).toBe(5);
+    expect(payslip.queries).toEqual(['payroll_runs']);
+  });
+
+  it("a bank file and the start month take the signed-in staff member's factory", async () => {
+    for (const [table, property] of [
+      ['bank_payment_files', 'createdByUserId'],
+      ['bank_file_settings', 'setByUserId'],
+    ] as const) {
+      const { row } = await insert(
+        table,
+        { [property]: 8 },
+        { factory_employees: { 8: 2 } },
+      );
+      expect(row.factoryId).toBe(2);
+    }
+  });
+
+  it('covers the tables FactoryOnEveryRecord fills, and the later ones with a required factory', () => {
     const src = readFileSync(
       join(__dirname, '../migrations/1798276200570-FactoryOnEveryRecord.ts'),
       'utf8',
@@ -154,6 +192,15 @@ describe('FactoryStampSubscriber', () => {
     const block = /const TABLES[^{]*\{([^}]*)\}/.exec(src)![1];
     const tables = [...block.matchAll(/^\s*(\w+):/gm)].map((m) => m[1]);
     expect(tables).toHaveLength(23);
-    expect(Object.keys(FACTORY_STAMP_RULES).sort()).toEqual(tables.sort());
+    // made after FactoryOnEveryRecord, each with factory_id NOT NULL
+    const later = [
+      'bank_file_settings',
+      'bank_payment_choices',
+      'bank_payment_file_lines',
+      'bank_payment_files',
+    ];
+    expect(Object.keys(FACTORY_STAMP_RULES).sort()).toEqual(
+      [...tables, ...later].sort(),
+    );
   });
 });
