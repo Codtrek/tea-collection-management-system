@@ -8,7 +8,7 @@
 -- (the migration adds 8 permissions, so they aren't in that list).
 WITH t (sort_no, what, found, expected) AS (
   SELECT 1, 'bank file migration is there',
-         (SELECT count(*) FROM migrations WHERE name = 'BankPaymentFiles1798278883513'), 1::bigint
+         (SELECT count(*) FROM migrations WHERE name = 'BankPaymentFiles1798460898224'), 1::bigint
   UNION ALL
   SELECT 2, 'bank file tables',
          (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'

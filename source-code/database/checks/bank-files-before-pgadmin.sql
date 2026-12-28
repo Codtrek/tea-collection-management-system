@@ -10,7 +10,7 @@ WITH t (sort_no, what, found, expected) AS (
          (SELECT count(*) FROM migrations WHERE name = 'FactoryOnEveryRecord1798276200570'), 1::bigint
   UNION ALL
   SELECT 2, 'bank file migration is there',
-         (SELECT count(*) FROM migrations WHERE name = 'BankPaymentFiles1798278883513'), 0
+         (SELECT count(*) FROM migrations WHERE name = 'BankPaymentFiles1798460898224'), 0
   UNION ALL
   SELECT 3, 'bank file tables',
          (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'

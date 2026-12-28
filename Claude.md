@@ -1819,7 +1819,7 @@ Every factory-side record now stores its `factory_id`. Nothing reads it yet, so 
 - **Checks for pgAdmin** (read-only, counts only): `database/checks/factory-trace-pgadmin.sql` before the migration, `factory-ids-pgadmin.sql` after it.
 - **Tests:** `factory-stamp.subscriber.spec.ts` (its table list must match the migration's) and `test/cross-factory-stamp.e2e-spec.ts` (runs in the "Cross-factory isolation" CI job, rolled back).
 
-## Bank payment files (2026-12-26, `feat/bank-payment-file`, on top of F1, migration `BankPaymentFiles1798278883513`; `docs/specs/Bank-File-Addendum.md`)
+## Bank payment files (2026-12-26, `feat/bank-payment-file`, on top of F1 and plucking, migration `BankPaymentFiles1798460898224`; `docs/specs/Bank-File-Addendum.md`)
 
 An Excel or CSV file of final bank payments, for owners or staff and one month, from "Generate Bank Payment File" (Payment Settlements) and "Bank File" (Payroll).
 - **Creating a file marks nothing as paid.** Keep that sentence on every screen that makes or downloads one.

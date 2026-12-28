@@ -1,6 +1,6 @@
 # Bank payment files (Addendum)
 
-Status: built (`feat/bank-payment-file`, migration `BankPaymentFiles1798278883513`) · 2026-12-26
+Status: built (`feat/bank-payment-file`, migration `BankPaymentFiles1798460898224`) · 2026-12-26
 
 Covers requirements.tex, "bank payment file". It adds to `Settlement-Addendum.md` and `Payroll-Month-History-Addendum.md`; how settlements and payroll are calculated and processed doesn't change.
 

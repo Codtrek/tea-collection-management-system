@@ -1,6 +1,6 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
-/** The notification types as 1794400040000 (PortalInbox) left them. */
+/** The notification types as 1798311463673 (PluckingRecords) left them. */
 const BEFORE = [
   'delivery_confirmation',
   'otp',
@@ -30,6 +30,10 @@ const BEFORE = [
   'payroll_processed',
   'settlement_processed',
   'grade_correction_decided',
+  'plucking_report_submitted',
+  'plucking_report_returned',
+  'plucking_report_resubmitted',
+  'plucking_report_reviewed',
 ];
 
 /** Portal inbox: a Manager is asked to confirm a cancel, and the person who asked hears back. */
@@ -58,11 +62,16 @@ ALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN
  * - `bank_file_settings`: the first month each factory makes files for. It starts empty, and no
  *   file can be made until the Administrator sets it.
  *
+ * It runs after `PluckingRecords1798311463673`: the type CHECK is rewritten whole, so its list starts
+ * from the one plucking left, and down() puts that list back.
+ *
  * Down: drops the column, tables, permissions and inbox rows. It STOPS first if a file isn't cancelled:
  * those files are the only record of which payments may already be with the bank. The recorded
  * payslip methods are lost; after a new `up` those rows count as "not recorded" and stay out of files.
  */
-export class BankPaymentFiles1798278883513 implements MigrationInterface {
+export class BankPaymentFiles1798460898224 implements MigrationInterface {
+  name = 'BankPaymentFiles1798460898224';
+
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(
       `ALTER TABLE "payroll_runs" ADD "payout_method" character varying(4)`,
