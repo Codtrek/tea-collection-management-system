@@ -24,6 +24,9 @@ import { PayChangePage } from './features/employees/PayChangePage'
 import { PayrollListPage } from './features/employees/PayrollListPage'
 import { PayrollProcessingPage } from './features/employees/PayrollProcessingPage'
 import { PayslipPage } from './features/employees/PayslipPage'
+import { BankFilesPage } from './features/bank-files/BankFilesPage'
+import { CreateBankFilePage } from './features/bank-files/CreateBankFilePage'
+import { BankFileDetailPage } from './features/bank-files/BankFileDetailPage'
 import { PerformancePage } from './features/performance/PerformancePage'
 import { HowMeasuredPage } from './features/performance/HowMeasuredPage'
 import { CollectionListPage } from './features/collections/CollectionListPage'
@@ -137,6 +140,11 @@ export const router = createBrowserRouter([
       { path: 'employees/performance/how', element: <AccessGuard module={'performance'}><HowMeasuredPage /></AccessGuard> },
       { path: 'employees/:id', element: <AccessGuard module={'employees'}><EmployeeDetailPage /></AccessGuard> },
       { path: 'employees/:id/edit', element: <AccessGuard module={'employees'}><EmployeeEditPage /></AccessGuard> },
+
+      // Finance — bank payment files (Bank-File-Addendum); `new` before :id
+      { path: 'bank-files', element: <AccessGuard module={'bankFiles'}><BankFilesPage /></AccessGuard> },
+      { path: 'bank-files/new', element: <AccessGuard module={'bankFiles'} level="edit"><CreateBankFilePage /></AccessGuard> },
+      { path: 'bank-files/:id', element: <AccessGuard module={'bankFiles'}><BankFileDetailPage /></AccessGuard> },
 
       // Reports (RPT-01..04)
       { path: 'reports/collection', element: <AccessGuard module={'reports'}><CollectionReportPage /></AccessGuard> },

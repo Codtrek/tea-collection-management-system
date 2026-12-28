@@ -5,7 +5,9 @@
  * area (`SCOPE_ENFORCED`) with factory A's ids. Nothing of A's may come back, and nothing of A's
  * may change:
  * - a route that takes an id answers 400, 403 or 404, or an empty answer (the same as for an
- *   id that doesn't exist), never A's record;
+ *   id that doesn't exist), never A's record. In an area listed in `STRICT_404`, only 404 is
+ *   accepted, asked by a B user who may do the action and with a valid body, so nothing but
+ *   the factory check can refuse it;
  * - a list answers without any of A's names or ids;
  * - after the sweep, A's rows in the separated tables are byte-for-byte the same.
  *
@@ -52,7 +54,58 @@ const GUARDED_TABLES = [
   // the routes added by #182 and #159 (their areas aren't switched on yet; see the last block)
   'tea_collection_requests',
   'tea_collection_request_assignments',
+  // collections (F2)
+  'tea_collection_records',
+  'delivery_grade_lines',
+  'delivery_grade_revisions',
+  'grade_correction_requests',
+  'grading_notifications',
+  'settlement_adjustments',
+  'complaints',
+  'bank_payment_files',
+  'bank_payment_file_lines',
+  'bank_payment_choices',
+  'bank_file_settings',
 ];
+
+type Caller = 'factory' | 'officer' | 'manager' | 'agent';
+
+/**
+ * Areas where another factory's record must answer exactly 404 (#235), from F2 on. For each
+ * route: who asks (a B user with the permission for it) and a body that passes validation.
+ */
+const STRICT_404: Partial<
+  Record<string, Record<string, { as: Caller; body?: object }>>
+> = {
+  collections: {
+    'GET /collections/:id': { as: 'factory' },
+    'GET /collections/:id/grading-context': { as: 'factory' },
+    'GET /collections/:id/revisions': { as: 'factory' },
+    'GET /collections/:id/corrections': { as: 'factory' },
+    'PUT /collections/:id': {
+      as: 'officer',
+      body: { weightKg: 100, date: '2026-08-10' },
+    },
+    'PUT /collections/:id/grade-lines': {
+      as: 'officer',
+      body: { lines: [{ grade: 'Super', weightKg: 10 }], reason: 'sweep' },
+    },
+    'POST /collections/:id/finalize': { as: 'officer' },
+    'POST /collections/:id/corrections': {
+      as: 'officer',
+      body: { lines: [{ grade: 'Super', weightKg: 10 }], reason: 'sweep' },
+    },
+    'POST /collections/corrections/:requestId/approve': {
+      as: 'manager',
+      body: { note: 'sweep' },
+    },
+    'POST /collections/corrections/:requestId/reject': {
+      as: 'manager',
+      body: { note: 'sweep' },
+    },
+    'POST /collections/:id/notification/resend': { as: 'officer' },
+  },
+};
 
 /** Rows hashed with a filter: B's own inbox may change (read-all), A's rows may not. */
 const GUARDED_QUERIES: Record<string, string> = {
@@ -96,12 +149,27 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
   let app: INestApplication<App>;
   let db: Client;
   let factoryA: number;
-  let tokens: Record<'factory' | 'agent', string>;
+  let tokens: Record<Caller, string>;
   let markersA: string[];
   let before: Record<string, string>;
   /** A's open collection request and an unread inbox item of one of A's staff (see beforeAll). */
   let requestA: number;
   let notificationA: number;
+  /** One of A's approved estates (its number), for `POST /collections`. */
+  let estateA: number;
+  /** A's bank payment file, a payment in it, one left out, and their month (see beforeAll). */
+  let bankA: {
+    fileId: number;
+    leftOutId: number;
+    addedId: number;
+    addedSettlementId: string;
+    settlementId: string;
+    /** one of A's processed payslips */
+    payslipId: string;
+    month: string;
+  };
+  /** B's Manager, who by default may decide a cancel. */
+  let managerToken: string;
 
   const tableHashes = async (): Promise<Record<string, string>> => {
     const out: Record<string, string> = {};
@@ -163,6 +231,107 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       );
       notificationA = r.rows[0].id;
     }
+    // a pending grade correction on one of A's deliveries (the seed has none)
+    const c = await db.query<{ id: number }>(
+      `SELECT id FROM grade_correction_requests WHERE factory_id = $1 AND reason = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (!c.rows[0]) {
+      await db.query(
+        `INSERT INTO grade_correction_requests
+           (delivery_id, lines, reason, status, requested_by, factory_id)
+         SELECT r.id, '[{"grade":"Super","weightKg":1}]', $2, 'pending', 'sweep', $1
+           FROM tea_collection_records r
+          WHERE r.factory_id = $1 AND r.status = 'confirmed'
+            AND NOT EXISTS (SELECT 1 FROM grade_correction_requests g
+                             WHERE g.delivery_id = r.id AND g.status = 'pending')
+          ORDER BY r.id LIMIT 1`,
+        [factoryA, SWEEP_TAG],
+      );
+    }
+    estateA = (
+      await db.query<{ id: number }>(
+        `SELECT estate_id AS id FROM estate_factory_memberships
+          WHERE factory_id = $1 AND status = 'approved' ORDER BY estate_id LIMIT 1`,
+        [factoryA],
+      )
+    ).rows[0].id;
+    bankA = await ensureBankFileOfA();
+  };
+
+  /** Three of A's processed settlements of one month: in a bank file, left out, added by hand. */
+  const ensureBankFileOfA = async (): Promise<typeof bankA> => {
+    const s = await db.query<{ id: string; month: string }>(
+      `SELECT id, to_char(to_date(period, 'FMMonth YYYY'), 'YYYY-MM') AS month
+         FROM settlements
+        WHERE factory_id = $1 AND status = 'processed' AND period = (
+          SELECT period FROM settlements WHERE factory_id = $1 AND status = 'processed'
+           GROUP BY period HAVING count(*) > 2 ORDER BY period LIMIT 1)
+        ORDER BY id LIMIT 3`,
+      [factoryA],
+    );
+    const [inFile, leftOut, added] = s.rows;
+    const staffA = `(SELECT min(user_id) FROM factory_employees WHERE factory_id = $1)`;
+    await db.query(
+      `INSERT INTO bank_file_settings (factory_id, start_month, set_by_user_id, set_by)
+       VALUES ($1, $2, ${staffA}, $3) ON CONFLICT (factory_id) DO NOTHING`,
+      [factoryA, inFile.month, SWEEP_TAG],
+    );
+    const line = await db.query<{ file_id: number }>(
+      `SELECT file_id FROM bank_payment_file_lines
+        WHERE settlement_id = $1 AND file_status <> 'cancelled'`,
+      [inFile.id],
+    );
+    let fileId = line.rows[0]?.file_id;
+    if (!fileId) {
+      const f = await db.query<{ id: number }>(
+        `INSERT INTO bank_payment_files
+           (factory_id, payee_type, month, payment_count, total_amount, left_out,
+            created_by_user_id, created_by)
+         VALUES ($1, 'owners', $2, 1, 100, '[]', ${staffA}, $3) RETURNING id`,
+        [factoryA, inFile.month, SWEEP_TAG],
+      );
+      fileId = f.rows[0].id;
+      await db.query(
+        `INSERT INTO bank_payment_file_lines
+           (file_id, factory_id, settlement_id, position, payee_name, description, bank_name,
+            bank_branch, account_number, amount, reference)
+         SELECT $2, $1, s.id, 1, 'Sweep Payee', s.estate_name, 'Example Bank', 'Example Branch',
+                '000900090009', 100, s.id
+           FROM settlements s WHERE s.id = $3`,
+        [factoryA, fileId, inFile.id],
+      );
+    }
+    const choose = async (
+      id: string,
+      choice: 'left_out' | 'added',
+      reason: string | null,
+    ) =>
+      (
+        await db.query<{ id: number }>(
+          `INSERT INTO bank_payment_choices
+             (factory_id, settlement_id, choice, reason, note, made_by_user_id, made_by)
+           VALUES ($1, $2, $4, $5, $3, ${staffA}, $3)
+           ON CONFLICT (settlement_id) WHERE undone_at IS NULL
+             DO UPDATE SET note = EXCLUDED.note RETURNING id`,
+          [factoryA, id, SWEEP_TAG, choice, reason],
+        )
+      ).rows[0].id;
+    return {
+      fileId,
+      leftOutId: await choose(leftOut.id, 'left_out', 'on_hold'),
+      addedId: await choose(added.id, 'added', null),
+      addedSettlementId: added.id,
+      settlementId: leftOut.id,
+      payslipId: (
+        await db.query<{ id: string }>(
+          `SELECT id FROM payroll_runs
+            WHERE factory_id = $1 AND status = 'Processed' ORDER BY id LIMIT 1`,
+          [factoryA],
+        )
+      ).rows[0].id,
+      month: inFile.month,
+    };
   };
 
   beforeAll(async () => {
@@ -209,18 +378,30 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     jobs.getTimeouts().forEach((name) => jobs.deleteTimeout(name));
 
     const password = readDevPassword();
-    const portal = await request(app.getHttpServer())
-      .post('/auth/login')
-      .send({ phone: SECOND_FACTORY_USERS.admin.phone, password })
-      .expect(201);
-    const agent = await request(app.getHttpServer())
-      .post('/auth/agent/login')
-      .send({ phone: SECOND_FACTORY_USERS.agent.phone, password })
-      .expect(201);
+    const signIn = async (path: string, phone: string) =>
+      (
+        (
+          await request(app.getHttpServer())
+            .post(path)
+            .send({ phone, password })
+            .expect(201)
+        ).body as { accessToken: string }
+      ).accessToken;
     tokens = {
-      factory: (portal.body as { accessToken: string }).accessToken,
-      agent: (agent.body as { accessToken: string }).accessToken,
+      factory: await signIn('/auth/login', SECOND_FACTORY_USERS.admin.phone),
+      officer: await signIn('/auth/login', SECOND_FACTORY_USERS.officer.phone),
+      manager: await signIn('/auth/login', SECOND_FACTORY_USERS.manager.phone),
+      agent: await signIn(
+        '/auth/agent/login',
+        SECOND_FACTORY_USERS.agent.phone,
+      ),
     };
+
+    const manager = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ phone: SECOND_FACTORY_USERS.manager.phone, password })
+      .expect(201);
+    managerToken = (manager.body as { accessToken: string }).accessToken;
 
     await ensureRowsOfA();
     before = await tableHashes();
@@ -262,6 +443,18 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     return url;
   };
 
+  /** The strict-404 setup for this route, if its area has one. */
+  const strictFor = (r: RouteInfo) => {
+    const area = STRICT_404[r.decl!.area!];
+    if (!area) return undefined;
+    const rule = area[r.route];
+    // every route of the area that takes an id needs one; lists are checked by their content
+    if (!rule && paramsOf(r.path).length > 0) {
+      throw new Error(`STRICT_404 has no entry for ${r.route}`);
+    }
+    return rule;
+  };
+
   const call = (r: RouteInfo, url: string) => {
     const agent = request(app.getHttpServer());
     const m = r.method.toLowerCase() as
@@ -270,12 +463,11 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       | 'put'
       | 'patch'
       | 'delete';
+    const strict = strictFor(r);
+    const caller: Caller = strict?.as ?? (r.decl!.kind as 'factory' | 'agent');
     return agent[m](url)
-      .set(
-        'Authorization',
-        `Bearer ${tokens[r.decl!.kind as 'factory' | 'agent']}`,
-      )
-      .send(m === 'get' ? undefined : {});
+      .set('Authorization', `Bearer ${tokens[caller]}`)
+      .send(m === 'get' ? undefined : (strict?.body ?? {}));
   };
 
   /** 400/403/404, or a 2xx with nothing in it (what a missing id gets). */
@@ -299,11 +491,58 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       .map((r) => [r.route, r] as const),
   )("%s with factory A's id is refused", async (_name, r) => {
     const res = await call(r, await urlFor(r));
+    if (strictFor(r)) {
+      expect({ status: res.status, leaked: leaked(res.body) }).toEqual({
+        status: 404,
+        leaked: [],
+      });
+      return;
+    }
     expect({
       status: res.status,
       refused: refused(res.status, res.body),
       leaked: leaked(res.body),
     }).toMatchObject({ refused: true, leaked: [] });
+  });
+
+  it('STRICT_404 names only routes that exist', () => {
+    const routes = new Set(sweep.map((r) => r.route));
+    const named = Object.values(STRICT_404).flatMap((m) => Object.keys(m!));
+    expect(named.filter((n) => !routes.has(n))).toEqual([]);
+  });
+
+  describe('collections (F2)', () => {
+    it("POST /collections for factory A's estate answers 404 and creates nothing", async () => {
+      const res = await request(app.getHttpServer())
+        .post('/collections')
+        .set('Authorization', `Bearer ${tokens.officer}`)
+        .send({
+          estateId: estateA,
+          reportedWeight: 50,
+          date: '2026-08-10',
+          reason: 'cross-factory sweep',
+        });
+      expect({ status: res.status, leaked: leaked(res.body) }).toEqual({
+        status: 404,
+        leaked: [],
+      });
+    });
+
+    it("GET /collections lists only factory B's records", async () => {
+      const res = await request(app.getHttpServer())
+        .get('/collections')
+        .set('Authorization', `Bearer ${tokens.factory}`)
+        .expect(200);
+      const ofA = await db.query<{ id: string }>(
+        `SELECT id FROM tea_collection_records WHERE factory_id = $1`,
+        [factoryA],
+      );
+      const listed = new Set(
+        (res.body as Array<{ id: string }>).map((r) => r.id),
+      );
+      expect(ofA.rows.length).toBeGreaterThan(0);
+      expect(ofA.rows.filter((r) => listed.has(r.id))).toEqual([]);
+    });
   });
 
   it.each(
@@ -468,6 +707,122 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       expect(leaked(res.body)).toEqual([]);
       expect((res.body as { id?: unknown }).id).not.toBe(a.id);
       if (a.email) expect(JSON.stringify(res.body)).not.toContain(a.email);
+    });
+  });
+
+  /** Valid requests with factory A's ids, so nothing but the factory check can refuse them. */
+  describe("bank payment files: factory B can't reach factory A's", () => {
+    const send = (
+      method: 'get' | 'post',
+      url: string,
+      body?: object,
+      token = tokens.factory,
+    ) =>
+      request(app.getHttpServer())
+        [method](url)
+        .set('Authorization', `Bearer ${token}`)
+        .send(body);
+
+    it('GET /bank-files lists none of them', async () => {
+      const res = await send('get', '/bank-files').expect(200);
+      expect(idsIn(res.body)).not.toContain(bankA.fileId);
+    });
+
+    it('404s for the file, its download and every cancel step', async () => {
+      const file = `/bank-files/${bankA.fileId}`;
+      const reason = { reason: 'cross-factory sweep' };
+      const answers = [
+        await send('get', file),
+        await send('post', `${file}/download`, { format: 'csv' }),
+        await send('post', `${file}/download`, { format: 'xlsx' }),
+        await send('post', `${file}/cancel-request`, reason),
+        await send('get', file, undefined, managerToken),
+        await send('post', `${file}/cancel-confirm`, {}, managerToken),
+        await send('post', `${file}/cancel-refuse`, reason, managerToken),
+      ];
+      expect(answers.map((a) => a.status)).toEqual(answers.map(() => 404));
+      for (const a of answers) {
+        expect(a.text).not.toMatch(/Sweep Payee|000900090009|0009/);
+      }
+    });
+
+    it("404s for leaving out or putting back A's payment", async () => {
+      await send('post', '/bank-files/left-out', {
+        type: 'owners',
+        id: bankA.settlementId,
+        reason: 'on_hold',
+      }).expect(404);
+      await send(
+        'post',
+        `/bank-files/left-out/${bankA.leftOutId}/put-back`,
+      ).expect(404);
+    });
+
+    it("404s for adding A's payment by hand or undoing it", async () => {
+      await send('post', '/bank-files/added', {
+        type: 'owners',
+        id: bankA.addedSettlementId,
+        reason: 'Checked: not paid yet',
+      }).expect(404);
+      await send('post', `/bank-files/added/${bankA.addedId}/undo`).expect(404);
+    });
+
+    it("404s for leaving out or adding A's payslip", async () => {
+      await send('post', '/bank-files/left-out', {
+        type: 'staff',
+        id: bankA.payslipId,
+        reason: 'on_hold',
+      }).expect(404);
+      await send('post', '/bank-files/added', {
+        type: 'staff',
+        id: bankA.payslipId,
+        reason: 'Checked: not paid yet',
+      }).expect(404);
+    });
+
+    it("B sees only its own start month, and never A's payments", async () => {
+      const theirs = await db.query<{ start_month: string }>(
+        `SELECT start_month FROM bank_file_settings
+          WHERE factory_id = (SELECT id FROM factories WHERE name = $1)`,
+        [SECOND_FACTORY_NAME],
+      );
+      const settings = await send('get', '/bank-files/settings').expect(200);
+      expect((settings.body as { startMonth: string | null }).startMonth).toBe(
+        theirs.rows[0]?.start_month ?? null,
+      );
+
+      // with a start month of its own, B's preview of A's month is empty
+      await db.query(
+        `INSERT INTO bank_file_settings (factory_id, start_month, set_by_user_id, set_by)
+         SELECT f.id, '2019-01', min(fe.user_id), $2 FROM factories f
+           JOIN factory_employees fe ON fe.factory_id = f.id WHERE f.name = $1 GROUP BY f.id
+         ON CONFLICT (factory_id) DO UPDATE SET start_month = EXCLUDED.start_month`,
+        [SECOND_FACTORY_NAME, SWEEP_TAG],
+      );
+      try {
+        const res = await send(
+          'get',
+          `/bank-files/preview?type=owners&month=${bankA.month}`,
+        ).expect(200);
+        expect(res.body).toMatchObject({
+          blocked: null,
+          payments: [],
+          leftOut: [],
+          count: 0,
+        });
+        await send('post', '/bank-files', {
+          type: 'owners',
+          month: bankA.month,
+          expectedCount: 1,
+          expectedTotal: 100,
+        }).expect(409);
+      } finally {
+        await db.query(
+          `DELETE FROM bank_file_settings WHERE set_by = $1
+              AND factory_id = (SELECT id FROM factories WHERE name = $2)`,
+          [SWEEP_TAG, SECOND_FACTORY_NAME],
+        );
+      }
     });
   });
 
