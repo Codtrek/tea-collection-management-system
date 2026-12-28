@@ -8,6 +8,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
+import { actorFactoryId } from '../auth/session-check';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { CollectionRecordEntity } from './collection-record.entity';
 import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { DispatchNotifier } from '../dispatch/dispatch-notifier.service';
@@ -29,6 +31,8 @@ export interface Actor {
   role: AppRole;
   /** users.id — attributes a mismatch complaint / audit row to a person */
   sub?: number | null;
+  /** The signed-in user's factory, from the session (never the request): every read and write is limited to it. */
+  factoryId?: number;
 }
 
 /** Statuses where the agent is still "whoever the route resolves to" — not yet stamped. */
@@ -50,16 +54,22 @@ export class CollectionsService {
     private readonly notifier: DispatchNotifier,
     @InjectRepository(EstateEntity)
     private readonly estateRepo: Repository<EstateEntity>,
+    @InjectRepository(EstateMembershipEntity)
+    private readonly links: Repository<EstateMembershipEntity>,
   ) {}
 
-  async findAll(): Promise<PublicCollection[]> {
-    const records = await this.repo.find({ order: { collectionDate: 'DESC' } });
+  /** This factory's records only. */
+  async findAll(factoryId: number): Promise<PublicCollection[]> {
+    const records = await this.repo.find({
+      where: { factoryId },
+      order: { collectionDate: 'DESC' },
+    });
     const agents = await this.resolvedAgents(records);
     return records.map((r) => this.toPublic(r, agents));
   }
 
-  async findById(id: string): Promise<PublicCollection> {
-    const record = await this.findEntity(id);
+  async findById(id: string, factoryId: number): Promise<PublicCollection> {
+    const record = await this.findEntity(id, factoryId);
     return this.toPublic(record, await this.resolvedAgents([record]));
   }
 
@@ -101,7 +111,7 @@ export class CollectionsService {
     dto: UpdateCollectionDto,
     actor: Actor,
   ): Promise<PublicCollection> {
-    const record = await this.findEntity(id);
+    const record = await this.findEntity(id, actorFactoryId(actor));
 
     if (record.status === 'confirmed') {
       throw new ConflictException(
@@ -129,15 +139,22 @@ export class CollectionsService {
    * weight (§7.1): the agent confirms actual weight on mobile. The caller picks only the
    * estate; the route comes from the estate and today's agent from the route resolver
    * (a cover agent when one is active), who is then notified.
+   *
+   * Only for an estate this factory works with: an estate with no approved link to the caller's
+   * factory is answered as unknown (404). The route is the one this factory gave the estate.
    */
   async createException(
     dto: CreateExceptionDto,
     actor: Actor,
   ): Promise<PublicCollection> {
-    const estate = await this.estateRepo.findOne({
-      where: { id: dto.estateId },
+    const factoryId = actorFactoryId(actor);
+    const link = await this.links.findOne({
+      where: { estateId: dto.estateId, factoryId, status: 'approved' },
     });
-    if (!estate) {
+    const estate = link
+      ? await this.estateRepo.findOne({ where: { id: dto.estateId } })
+      : null;
+    if (!link || !estate) {
       throw new NotFoundException(`No estate ${dto.estateId}.`);
     }
     if (estate.status !== 'active') {
@@ -145,15 +162,20 @@ export class CollectionsService {
         `${estate.name} is inactive — exception entries are only for active estates.`,
       );
     }
-    if (estate.routeId === null) {
+    const routeId = link.routeId;
+    if (routeId === null) {
       throw new BadRequestException(
         `${estate.name} has no route assigned yet.`,
       );
     }
+    const routeName =
+      routeId === estate.routeId && estate.routeName
+        ? estate.routeName
+        : `Route ${routeId}`;
 
     const resolved = estate.selfDelivery
       ? null
-      : await this.resolver.getAgentForRoute(estate.routeId, dto.date);
+      : await this.resolver.getAgentForRoute(routeId, dto.date);
     const agentName = estate.selfDelivery
       ? 'Self-delivered'
       : resolved
@@ -166,8 +188,9 @@ export class CollectionsService {
       estateId: estate.id,
       estateRef: formatEstateId(estate.id),
       estateName: estate.name,
-      routeId: estate.routeId,
-      routeName: estate.routeName ?? `Route ${estate.routeId}`,
+      routeId,
+      routeName,
+      factoryId,
       weightKg: String(dto.reportedWeight),
       status: 'pending_agent_confirmation',
       collectionDate: dto.date,
@@ -212,8 +235,12 @@ export class CollectionsService {
     );
   }
 
-  private async findEntity(id: string): Promise<CollectionRecordEntity> {
-    const record = await this.repo.findOne({ where: { id } });
+  /** The record in this factory, or 404: another factory's record answers like a missing one. */
+  private async findEntity(
+    id: string,
+    factoryId: number,
+  ): Promise<CollectionRecordEntity> {
+    const record = await this.repo.findOne({ where: { id, factoryId } });
     if (!record) {
       throw new NotFoundException(`No collection record "${id}".`);
     }

@@ -1,6 +1,8 @@
+import { FindOperator } from 'typeorm';
+
 /**
  * In-memory stand-in for the slice of TypeORM's Repository the grading code uses:
- * equality `where`, create/save (auto numeric ids), `update(criteria, patch)` returning
+ * equality (and `In`) `where`, create/save (auto numeric ids), `update(criteria, patch)` returning
  * `affected` (the compare-and-swap the outbox claim relies on), and a `manager` whose
  * `transaction(fn)` hands the callback an EntityManager-like with `getRepository`.
  */
@@ -18,8 +20,10 @@ export class FakeRepo<T extends object> {
 
   private matches(row: T, where?: Partial<T>): boolean {
     if (!where) return true;
-    return (Object.entries(where) as [keyof T, unknown][]).every(
-      ([k, v]) => row[k] === v,
+    return (Object.entries(where) as [keyof T, unknown][]).every(([k, v]) =>
+      v instanceof FindOperator && v.type === 'in'
+        ? (v.value as unknown[]).includes(row[k])
+        : row[k] === v,
     );
   }
 

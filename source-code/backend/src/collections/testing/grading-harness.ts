@@ -25,16 +25,23 @@ export const T0 = new Date('2026-08-10T09:00:00.000Z');
 export const minutes = (d: Date, n: number) =>
   new Date(d.getTime() + n * 60_000);
 
-export const officer: Actor = { name: 'S. Fernando', role: 'Officer', sub: 7 };
+export const officer: Actor = {
+  name: 'S. Fernando',
+  role: 'Officer',
+  sub: 7,
+  factoryId: 1,
+};
 export const manager: Actor = {
   name: 'R. Jayasuriya',
   role: 'Manager',
   sub: 8,
+  factoryId: 1,
 };
 export const admin: Actor = {
   name: 'A. Bandara',
   role: 'Administrator',
   sub: 9,
+  factoryId: 1,
 };
 
 /** The default matrix from the migration: Officer grades, Manager approves, Admin only views. */
@@ -80,6 +87,7 @@ export function makeRecord(
     lastUpdatedBy: null,
     lastUpdatedOn: null,
     createdAt: new Date('2026-08-10T00:00:00.000Z'),
+    factoryId: 1,
     ...overrides,
   };
 }
@@ -127,6 +135,7 @@ export function makeSettlement(
     excludedReason: null,
     preparedBy: null,
     preparedAt: null,
+    factoryId: 1,
     ...overrides,
   };
 }

@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { actorFactoryId } from '../auth/session-check';
 import { toRequester } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { SettlementEntity } from '../estates/settlement.entity';
@@ -109,7 +110,7 @@ export class GradingService {
       'grade deliveries',
       'grading',
     );
-    const record = await this.findEntity(id);
+    const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     const lines = this.normaliseLines(dto.lines);
 
@@ -215,7 +216,7 @@ export class GradingService {
       'finalize grading',
       'grading',
     );
-    const record = await this.findEntity(id);
+    const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     if (gradingState(record, now) !== 'open') {
       throw new ConflictException(
@@ -261,7 +262,7 @@ export class GradingService {
       'request grading corrections',
       'grading',
     );
-    const record = await this.findEntity(id);
+    const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     const state = gradingState(record, now);
     if (state === null) {
@@ -289,6 +290,7 @@ export class GradingService {
     const saved = await this.requests.save(
       this.requests.create({
         deliveryId: id,
+        factoryId: record.factoryId ?? null,
         lines,
         reason: dto.reason,
         status: 'pending',
@@ -321,13 +323,14 @@ export class GradingService {
       'approve grading corrections',
       'gradingApproval',
     );
-    const request = await this.findRequest(requestId);
+    const factoryId = actorFactoryId(actor);
+    const request = await this.findRequest(requestId, factoryId);
     if (request.status !== 'pending') {
       throw new ConflictException(
         `This request was already ${request.status}.`,
       );
     }
-    const record = await this.findEntity(request.deliveryId);
+    const record = await this.findEntity(request.deliveryId, factoryId);
     const now = new Date();
     const state = gradingState(record, now);
     if (state !== 'locked' && state !== 'settled') {
@@ -349,7 +352,7 @@ export class GradingService {
     } | null = null;
     if (state === 'settled') {
       const settlement = await this.settlements.findOne({
-        where: { id: record.settlementId! },
+        where: { id: record.settlementId!, factoryId },
       });
       if (!settlement) {
         throw new ConflictException(
@@ -474,7 +477,7 @@ export class GradingService {
         'Say why the correction is being rejected.',
       );
     }
-    const request = await this.findRequest(requestId);
+    const request = await this.findRequest(requestId, actorFactoryId(actor));
     if (request.status !== 'pending') {
       throw new ConflictException(
         `This request was already ${request.status}.`,
@@ -513,18 +516,23 @@ export class GradingService {
 
   /* ── Reads ───────────────────────────────────────────────────── */
 
-  /** Correction requests waiting for a Manager: delivery id → request id (at most one each). */
-  async pendingCorrections(): Promise<Map<string, number>> {
-    const rows = await this.requests.find({ where: { status: 'pending' } });
+  /** This factory's correction requests waiting for a Manager: delivery id → request id (at most one each). */
+  async pendingCorrections(factoryId: number): Promise<Map<string, number>> {
+    const rows = await this.requests.find({
+      where: { status: 'pending', factoryId },
+    });
     return new Map(rows.map((r) => [r.deliveryId, r.id]));
   }
 
-  /** Deliveries with a pending correction — the Collections list's `?corrections=pending`. */
-  async pendingCorrectionDeliveryIds(): Promise<string[]> {
-    return [...(await this.pendingCorrections()).keys()];
+  /** This factory's deliveries with a pending correction (the dashboard queue). */
+  async pendingCorrectionDeliveryIds(factoryId: number): Promise<string[]> {
+    return [...(await this.pendingCorrections(factoryId)).keys()];
   }
 
-  /** Adds the detail-page extras to a PublicCollection. */
+  /**
+   * Adds the detail-page extras to a PublicCollection. Only for a record already loaded through
+   * the caller's factory (`CollectionsService.findById`).
+   */
   async decorate(pub: PublicCollection): Promise<PublicCollection> {
     const [revs, pending, status] = await Promise.all([
       this.revisions.find({ where: { deliveryId: pub.id } }),
@@ -541,8 +549,11 @@ export class GradingService {
     };
   }
 
-  async listRevisions(id: string): Promise<PublicRevision[]> {
-    await this.findEntity(id);
+  async listRevisions(
+    id: string,
+    factoryId: number,
+  ): Promise<PublicRevision[]> {
+    await this.findEntity(id, factoryId);
     const rows = await this.revisions.find({ where: { deliveryId: id } });
     return rows
       .sort((a, b) => a.revisionNo - b.revisionNo)
@@ -559,8 +570,11 @@ export class GradingService {
       }));
   }
 
-  async listCorrections(id: string): Promise<PublicCorrectionRequest[]> {
-    const record = await this.findEntity(id);
+  async listCorrections(
+    id: string,
+    factoryId: number,
+  ): Promise<PublicCorrectionRequest[]> {
+    const record = await this.findEntity(id, factoryId);
     const rows = await this.requests.find({ where: { deliveryId: id } });
     return Promise.all(
       rows
@@ -569,14 +583,19 @@ export class GradingService {
     );
   }
 
-  async context(id: string): Promise<GradingContext> {
-    const record = await this.findEntity(id);
+  async context(id: string, factoryId: number): Promise<GradingContext> {
+    const record = await this.findEntity(id, factoryId);
     const cfg = await this.settings.get();
     let usual: GradingContext['usual'] = null;
     if (record.estateId !== null) {
       const history = (
         await this.repo.find({
-          where: { estateId: record.estateId, status: 'confirmed' },
+          // this factory's history with the estate only
+          where: {
+            estateId: record.estateId,
+            status: 'confirmed',
+            factoryId,
+          },
         })
       )
         .filter((r) => r.id !== id && r.gradeLines.length > 0)
@@ -630,7 +649,8 @@ export class GradingService {
       let adjustmentRs = 0;
       if (record.settlementId) {
         const s = await this.settlements.findOne({
-          where: { id: record.settlementId },
+          // the record was loaded through the caller's factory, so it has one
+          where: { id: record.settlementId, factoryId: record.factoryId! },
         });
         if (s) {
           adjustmentRs = round2(
@@ -755,6 +775,7 @@ export class GradingService {
               type: 'weight_mismatch',
               raisedByUserId: actor.sub,
               collectionRecordId: record.id,
+              factoryId: record.factoryId ?? null,
               description: note,
               status: 'open',
             }),
@@ -776,14 +797,21 @@ export class GradingService {
     return this.repo.manager.transaction(fn);
   }
 
-  private async findEntity(id: string): Promise<CollectionRecordEntity> {
-    const record = await this.repo.findOne({ where: { id } });
+  /** The record in this factory, or 404: another factory's record answers like a missing one. */
+  private async findEntity(
+    id: string,
+    factoryId: number,
+  ): Promise<CollectionRecordEntity> {
+    const record = await this.repo.findOne({ where: { id, factoryId } });
     if (!record) throw new NotFoundException(`No collection record "${id}".`);
     return record;
   }
 
-  private async findRequest(id: number): Promise<GradeCorrectionRequestEntity> {
-    const r = await this.requests.findOne({ where: { id } });
+  private async findRequest(
+    id: number,
+    factoryId: number,
+  ): Promise<GradeCorrectionRequestEntity> {
+    const r = await this.requests.findOne({ where: { id, factoryId } });
     if (!r) throw new NotFoundException(`No correction request #${id}.`);
     return r;
   }

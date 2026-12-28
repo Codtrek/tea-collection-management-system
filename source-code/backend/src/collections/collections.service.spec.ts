@@ -7,6 +7,7 @@ import type { Repository } from 'typeorm';
 import type { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import type { DispatchNotifier } from '../dispatch/dispatch-notifier.service';
 import type { RouteResolverService } from '../dispatch/route-resolver.service';
+import type { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import type { EstateEntity } from '../estates/estate.entity';
 import { gradedTotalKg, weightSummary } from './collection-map';
 import type { CollectionRecordEntity } from './collection-record.entity';
@@ -48,6 +49,7 @@ function makeRecord(
     lastUpdatedBy: null,
     lastUpdatedOn: null,
     createdAt: new Date('2026-07-20T00:00:00.000Z'),
+    factoryId: 1,
     ...overrides,
   };
 }
@@ -94,14 +96,21 @@ class FakeRepository<T extends { id: string | number }> {
     this.store.set(record.id, record);
   }
 
-  find(): Promise<T[]> {
-    return Promise.resolve([...this.store.values()]);
+  private matches(row: T, where: Partial<T> = {}): boolean {
+    return (Object.entries(where) as [keyof T, unknown][]).every(
+      ([k, v]) => row[k] === v,
+    );
+  }
+
+  find(opts: { where?: Partial<T> } = {}): Promise<T[]> {
+    return Promise.resolve(
+      [...this.store.values()].filter((r) => this.matches(r, opts.where)),
+    );
   }
 
   findOne({ where }: { where: Partial<T> }): Promise<T | null> {
-    const [[key, value]] = Object.entries(where) as [keyof T, unknown][];
     return Promise.resolve(
-      [...this.store.values()].find((r) => r[key] === value) ?? null,
+      [...this.store.values()].find((r) => this.matches(r, where)) ?? null,
     );
   }
 
@@ -121,15 +130,37 @@ class FakeRepository<T extends { id: string | number }> {
 describe('CollectionsService', () => {
   let repo: FakeRepository<CollectionRecordEntity>;
   let estates: FakeRepository<EstateEntity>;
+  let links: FakeRepository<EstateMembershipEntity>;
   let resolver: { getAgentForRoute: jest.Mock };
   let notifier: { notifyAgent: jest.Mock };
   let service: CollectionsService;
 
-  const officer: Actor = { name: 'S. Fernando', role: 'Officer', sub: 7 };
+  const officer: Actor = {
+    name: 'S. Fernando',
+    role: 'Officer',
+    sub: 7,
+    factoryId: 1,
+  };
+  /** An officer of another factory. */
+  const otherOfficer: Actor = { ...officer, sub: 70, factoryId: 2 };
+  /** Factory 1 works with estate 1, on route 5. */
+  const link = (
+    overrides: Partial<EstateMembershipEntity> = {},
+  ): EstateMembershipEntity =>
+    ({
+      id: 1,
+      estateId: 1,
+      factoryId: 1,
+      status: 'approved',
+      routeId: 5,
+      ...overrides,
+    }) as EstateMembershipEntity;
 
   beforeEach(() => {
     repo = new FakeRepository<CollectionRecordEntity>();
     estates = new FakeRepository<EstateEntity>();
+    links = new FakeRepository<EstateMembershipEntity>();
+    links.seed(link());
     resolver = { getAgentForRoute: jest.fn().mockResolvedValue(null) };
     notifier = { notifyAgent: jest.fn().mockResolvedValue(undefined) };
     service = new CollectionsService(
@@ -148,6 +179,7 @@ describe('CollectionsService', () => {
       } as unknown as AgentDirectoryService,
       notifier as unknown as DispatchNotifier,
       estates as unknown as Repository<EstateEntity>,
+      links as unknown as Repository<EstateMembershipEntity>,
     );
   });
 
@@ -248,7 +280,8 @@ describe('CollectionsService', () => {
       await expect(service.createException(dto, officer)).rejects.toThrow(
         BadRequestException,
       );
-      estates.seed(makeEstate({ status: 'active', routeId: null }));
+      estates.seed(makeEstate({ status: 'active' }));
+      links.seed(link({ routeId: null }));
       await expect(service.createException(dto, officer)).rejects.toThrow(
         BadRequestException,
       );
@@ -279,7 +312,7 @@ describe('CollectionsService', () => {
           agentName: 'R. Senanayake',
         }),
       );
-      const all = await service.findAll();
+      const all = await service.findAll(1);
       expect(all.find((r) => r.id === 'P-1')?.agent).toBe('W. Gunaratne');
       expect(all.find((r) => r.id === 'C-1')?.agent).toBe('R. Senanayake');
     });
@@ -299,14 +332,14 @@ describe('CollectionsService', () => {
           agentName: 'Self-delivered',
         }),
       );
-      expect((await service.findById('S-1')).agent).toBe('Self-delivered');
+      expect((await service.findById('S-1', 1)).agent).toBe('Self-delivered');
     });
   });
 
   describe('grade lines — total = Σ lines (grading itself lives in grading.service.spec.ts)', () => {
     it('is Ungraded (estate weight shown) until lines exist', async () => {
       repo.seed(makeRecord({ status: 'collected', weightKg: '150.00' }));
-      const r = await service.findById('GV-2026-0001');
+      const r = await service.findById('GV-2026-0001', 1);
       expect(r.graded).toBe(false);
       expect(r.weightKg).toBe(150);
       expect(r.estateWeightKg).toBe(150);
@@ -342,7 +375,7 @@ describe('CollectionsService', () => {
         }),
       );
       repo.seed(makeRecord({ id: 'G', status: 'confirmed', lockedAt: null }));
-      const all = await service.findAll();
+      const all = await service.findAll(1);
       const state = (id: string) => all.find((r) => r.id === id)?.gradingState;
       expect(state('O')).toBe('open');
       expect(state('L')).toBe('locked');
@@ -354,7 +387,84 @@ describe('CollectionsService', () => {
 
   describe('not found', () => {
     it('rejects an unknown id', async () => {
-      await expect(service.findById('NOPE')).rejects.toThrow();
+      await expect(service.findById('NOPE', 1)).rejects.toThrow();
+    });
+  });
+
+  describe('another factory (F2)', () => {
+    beforeEach(() => {
+      repo.seed(makeRecord({ id: 'A-1', factoryId: 1 }));
+      repo.seed(makeRecord({ id: 'B-1', factoryId: 2 }));
+    });
+
+    it('lists only the caller’s factory', async () => {
+      expect((await service.findAll(1)).map((r) => r.id)).toEqual(['A-1']);
+      expect((await service.findAll(2)).map((r) => r.id)).toEqual(['B-1']);
+    });
+
+    it('answers another factory’s record with 404, like a missing one', async () => {
+      await expect(service.findById('A-1', 2)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('refuses to edit another factory’s record (404) and writes nothing', async () => {
+      await expect(
+        service.update(
+          'A-1',
+          { weightKg: 999, date: '2026-07-21' },
+          otherOfficer,
+        ),
+      ).rejects.toThrow(NotFoundException);
+      expect(repo.store.get('A-1')?.weightKg).toBe('150.00');
+    });
+
+    it('refuses an exception entry for an estate the factory has no approved link with (404)', async () => {
+      estates.seed(makeEstate());
+      const dto: CreateExceptionDto = {
+        estateId: 1,
+        reportedWeight: 175,
+        date: '2026-07-21',
+        reason: 'Phone-arranged pickup.',
+      };
+      await expect(service.createException(dto, otherOfficer)).rejects.toThrow(
+        NotFoundException,
+      );
+      links.seed(link({ id: 2, factoryId: 2, status: 'suspended' }));
+      await expect(service.createException(dto, otherOfficer)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(repo.store.size).toBe(2);
+      expect(notifier.notifyAgent).not.toHaveBeenCalled();
+    });
+
+    it('stamps a new exception entry with the caller’s factory and that factory’s route', async () => {
+      estates.seed(makeEstate({ routeId: 5 }));
+      links.seed(link({ id: 2, factoryId: 2, routeId: 9 }));
+      const result = await service.createException(
+        {
+          estateId: 1,
+          reportedWeight: 175,
+          date: '2026-07-21',
+          reason: 'Phone-arranged pickup.',
+        },
+        otherOfficer,
+      );
+      const saved = repo.store.get(result.id);
+      expect(saved?.factoryId).toBe(2);
+      expect(saved?.routeId).toBe(9);
+      expect(saved?.routeName).toBe('Route 9');
+      expect(resolver.getAgentForRoute).toHaveBeenCalledWith(9, '2026-07-21');
+    });
+
+    it('refuses a login with no factory (403)', async () => {
+      await expect(
+        service.update(
+          'A-1',
+          { weightKg: 1, date: '2026-07-21' },
+          { name: 'x', role: 'Officer', sub: 1 },
+        ),
+      ).rejects.toThrow("Your login isn't linked to a factory.");
     });
   });
 });

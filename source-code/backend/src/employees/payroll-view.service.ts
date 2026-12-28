@@ -76,7 +76,10 @@ export class PayrollViewService {
         isFinal: r.isFinal || undefined,
         role: e?.role ?? '',
         routes: routesByEmployee.get(r.employeeId) ?? [],
-        paymentMethod: e?.paymentMethod ?? 'bank',
+        paymentMethod:
+          r.status === 'Processed'
+            ? (r.payoutMethod ?? null)
+            : (e?.paymentMethod ?? 'bank'),
         deductionsTotal: advances + other,
         net: gross - advances - other,
         // a processed row is history — its problems no longer matter
