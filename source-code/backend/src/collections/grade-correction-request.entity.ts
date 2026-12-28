@@ -6,6 +6,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { User } from '../users/user.entity';
 import { CollectionRecordEntity } from './collection-record.entity';
 import type { PublicRevisionLine } from './collection-map';
@@ -20,6 +21,7 @@ import type { PublicRevisionLine } from './collection-map';
   unique: true,
   where: `"status" = 'pending'`,
 })
+@Index('idx_grade_correction_requests_factory', ['factoryId'])
 export class GradeCorrectionRequestEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -74,4 +76,12 @@ export class GradeCorrectionRequestEntity {
 
   @Column({ name: 'decision_note', type: 'text', nullable: true })
   decisionNote: string | null;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'grade_correction_requests_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

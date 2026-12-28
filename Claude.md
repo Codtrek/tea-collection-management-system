@@ -1015,7 +1015,7 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
 - **New column:** `estates.payment_method` (bank/cash), from migration `2026-11-01-settlement-period-view.sql`.
   - It is caught by the `.gitignore` "database" rule, so commit it with `git add -f`.
 - **Processing:** Process Settlement now takes the viewed period. There is still **no settlement generator**.
-- **Bank file:** "Generate Bank Payment File" is not shown until it is built.
+- **Bank file:** built later as its own feature (see "Bank payment files" at the end).
 - **Shared portal pieces:**
   - `lib/month.ts` (month helpers);
   - `components/patterns/MonthPicker` (also used by Payroll);
@@ -1495,8 +1495,7 @@ out of the admin portal; lands whenever mobile/self-service is built, Phase 3 or
 `employee_documents` wasn't built and the registration wizard's Documents step stays decorative;
 **"other" payroll deductions** — `deductions.other` is always `0`, there's no source feeding it yet
 (no equivalent of Estates' fertilizer-deduction linkage for employees); **bank payment file
-export** — no "Bank File" button is shown on `PayrollListPage` until it is built, same deferred-export
-pattern as Collections/Estates; and EMP-14 Performance stays on mock data (the same call EST-09
+export** — built 2026-12-26 (`docs/specs/Bank-File-Addendum.md`); and EMP-14 Performance stays on mock data (the same call EST-09
 made until the Estate Owner Lifetime History slice, 2026-08-05, wired it for real — EMP-14 hasn't
 had that pass yet).
 
@@ -1523,8 +1522,7 @@ never moves.)* **available-periods
 endpoint** — the portal's period filter is a hardcoded `REPORT_PERIODS` list (the five seeded
 months) rather than a "what periods have data" call, since each report already defaults sensibly
 to its own latest month when no period is given; **PDF/schedule/share** — `ReportActionsBar`
-shows only Export Excel and Print until they are built, same as the bank-file
-buttons; **receipt upload** — RPT-04 shows no receipt control, same deferred-storage
+shows only Export Excel and Print until they are built; **receipt upload** — RPT-04 shows no receipt control, same deferred-storage
 pattern as Collections' photos / Estates' documents; and **quarter-range periods** — the old
 fixture's "Q2 2026" period option was dropped rather than wired, since aggregating a quarter needs
 a range parameter the backend doesn't accept yet (single `YYYY-MM` only).
@@ -1765,12 +1763,13 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
   - `factory` and `agent` routes name an area: routes, memberships, estates-core, collections, files, dispatch, money, people, fertilizer, holidays, insight or settings.
   - The scope must match the guard: JwtAuthGuard is factory/self, AgentJwtGuard is agent/self, and the admin/platform guards are platform/self.
 - **`SCOPE_ENFORCED`** lists the areas whose routes refuse other factories' records. An area joins it in the PR that separates it; the sweep then covers it.
+  - On: routes, memberships, estates-core, and **collections** (F2, `feat/factory-scope-f2`). In collections, every read and write goes through the caller's factory: the list and pending corrections are filtered, a record or correction request of another factory is a 404 before anything is written (`findEntity`/`findRequest` take the factory), `POST /collections` needs an approved link between the estate and the caller's factory and uses that link's route, and new correction requests and mismatch complaints carry their delivery's factory. The owner-notification sweep sends each factory's due notices as its own batch (`SWEEP_BATCH_PER_FACTORY`). The dashboard's collection figures and grading queue use the caller's factory too; the rest of the dashboard follows in F6.
 - **Logging only:**
   - `FactoryScopeInterceptor` (global) keeps `{ route, kind, area, actorFactoryId }` in an AsyncLocalStorage context. It logs a route without `@Scope` and a factory/agent caller without a factory.
   - `FactoryLeakSubscriber` (TypeORM `afterLoad`) counts loaded rows whose `factoryId`/`factory_id` isn't the caller's. The interceptor logs the counts, at most once a minute per route.
   - Wrap reads that may legitimately see another factory (e.g. "is this estate approved elsewhere?") in `allowCrossFactory()`.
   - Log lines hold only the method, the route template (never the URL), the scope, entity class names and counts. "No @Scope" is logged once per route; the other two warnings at most once a minute per route.
-  - `FACTORY_SCOPE_LOG=off` switches all of it off. It is logging only: separation is enforced in the services, never by this switch.
+  - `FACTORY_SCOPE_LOG=off` switches the logging off. The request context stays, because new records get their factory from it (F1 below). Separation is enforced in the services, never by this switch.
 - **The factory always comes from the server** (`factoryOf()` → `actorFactoryId()`). The agent principal carries `factoryId` from the database; it never goes into a token.
   - `factory-input.spec.ts` fails if a DTO, `@Query`, `@Param`, header or path takes a factory.
   - The only exceptions are the two owner-app targets: `create-collection-request.dto.ts` and `membership.dto.ts`.
@@ -1787,6 +1786,7 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
 - **Cross-factory sweep:** `test/cross-factory.e2e-spec.ts`, run with `npm run test:e2e -- cross-factory` and an explicit local `DATABASE_URL`.
   - It signs in as B and calls every `SCOPE_ENFORCED` route with A's ids, which come from `test/cross-factory.fixtures.ts` (one lookup per kind of id).
   - It expects 400/403/404 or an empty answer, no A names or ids in lists, and A's rows unchanged.
+  - From F2 on, an area listed in `STRICT_404` must answer exactly **404** (#235). Each of its id routes names a B user who has the permission (B's Officer or Manager) and a valid body, so only the factory check can refuse it. `STRICT_404` has collections; each later area PR adds its own. The test also adds one pending grade correction for A, because the seeds have none.
   - Routes added after F0 whose area isn't switched on yet get explicit cases in the last block, so they are checked from day one. Today that's the agent collection-request routes (#182), the portal inbox (#159) and Profile's `PATCH`/`GET /auth/me` (#185: a body naming A's user changes only the caller's own email). The test adds one open collection request and one inbox item for A, tagged so a rerun reuses them, because the seeds have neither.
   - CI: `.github/workflows/cross-factory.yml`, job "Cross-factory isolation". PostgreSQL 18 runs on the runner itself, because `local-db-guard` refuses a container's address.
   - `test/jest-e2e.json` lets ts-jest load `@nestjs/schedule`, which is ESM only.
@@ -1800,3 +1800,48 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
 - **Unit tests:** `src/testing/tx-fakes.ts`: `attachSerialTx(entries)` runs transactions one at a time and rolls back registered fakes (`rows` array or Map, or `store` Map); `atTheSameMoment(...calls)` splits results into won/refused. Fakes must hand out copies (like a table) or a race is hidden: the estate-advance spec fake and the fertilizer harness's request repo (`CopyingFakeRepo`) do. Audit stubs: `record` swallows failures like the real one, `recordOrThrow` throws, so a failed-audit test is red on the old code. Limit: the serial fake can't show a race where the reads happen inside an unlocked transaction (settlement Process, payroll Generate vs Process); those were proven on a real DB.
 - **Real-DB proof:** two requests at the same moment against a backend on a throwaway DB. Before the fix, 5 of 5 runs double-succeeded for advance/reschedule decisions, repayments and fertilizer approval; payroll Process recorded two runs; settlement Process gave a 500. After: one wins and the other gets 409/400 every time; advance approval + payroll Generate 20 times gave no deadlock and no 500.
 - **Leftover check:** `database/checks/money-approval-leftovers.sql` (read-only, counts only): over-recovered advances, over-reserved fertilizer, decisions recorded twice, months with 2+ runs (for review).
+
+## Multi-factory separation, F1: every record has its factory (2026-12-26, `feat/factory-scope-f1`, migration `FactoryOnEveryRecord1798276200570`)
+
+Every factory-side record now stores its `factory_id`. Nothing reads it yet, so no screen changes.
+- **23 tables** (`fertilizer_requests` already had the column). It is nullable until a later migration makes it required, so the entities declare `factoryId?: number | null`.
+  - Empty on purpose: Poya and public holidays, role pay rates, and audit entries for platform or system actions.
+- **New records** are stamped by `FactoryStampSubscriber` (`common/factory-stamp.subscriber.ts`), whichever service creates them. Services don't set it themselves.
+  - It takes the factory from the parent row (route, agent, employee, request, delivery, estate…), else from the signed-in portal user or agent. Never from the request.
+  - It never refuses a record. One it can't place is saved empty and logged with the table name, at most once a minute.
+  - **A new factory-side table** needs the column and a rule in `FACTORY_STAMP_RULES`. (The bank payment file tables are the exception: their column is NOT NULL and their service sets it.)
+  - **Raw SQL inserts bypass it:** name `factory_id` in the statement. The seeds call `stampSeededRows()` (`demo/stamp-factory.ts`) at the end.
+- **The migration** fills old rows from their own links. Rows with no link go to the only factory that has data, with one log line and one audit entry per table (counts only).
+  - It stops before changing anything if any row's links disagree, or if rows can't be traced and the number of factories with data isn't exactly 1. The message has counts only.
+  - Locally it stops on a database where `seed:second-factory` ran before it. Recreate that database: `migration:run`, `seed`, then `seed:second-factory`.
+  - It locks the 23 tables while it runs, and gives up after waiting 20 seconds for a lock.
+- **`factories.status` defaults to `inactive`.** Any SQL that creates a factory for use must say `'active'`.
+- **Checks for pgAdmin** (read-only, counts only): `database/checks/factory-trace-pgadmin.sql` before the migration, `factory-ids-pgadmin.sql` after it.
+- **Tests:** `factory-stamp.subscriber.spec.ts` (its table list must match the migration's) and `test/cross-factory-stamp.e2e-spec.ts` (runs in the "Cross-factory isolation" CI job, rolled back).
+
+## Bank payment files (2026-12-26, `feat/bank-payment-file`, on top of F1 and plucking, migration `BankPaymentFiles1798460898224`; `docs/specs/Bank-File-Addendum.md`)
+
+An Excel or CSV file of final bank payments, for owners or staff and one month, from "Generate Bank Payment File" (Payment Settlements) and "Bank File" (Payroll).
+- **Creating a file marks nothing as paid.** Keep that sentence on every screen that makes or downloads one.
+- **Permissions:** `bankFiles` (Administrator Approve, Manager View) and `bankFilesCancel` (Manager Approve; a SEPARATED key, so the Administrator can't confirm). The person who asked for a cancel can never confirm it: checked in the service and by a CHECK.
+- **One payment, one file that isn't cancelled:** partial unique indexes on `bank_payment_file_lines`, with the status carried onto the lines by a composite foreign key. Never update `file_status` yourself.
+- **Lock order** as in `common/money-locks.ts`: people, then settlement or payroll rows.
+- **`payroll_runs.payout_method`** is written once, in `processPayroll`, from the locked employee. Never update it when an employee changes, and never fill in old rows: empty means nobody recorded it. Settlements work the same way.
+- **No recorded method = left out.** The Administrator can add one by hand with a reason (`bank_payment_choices`, `choice` 'added'; 'left_out' rows are in the same table). A payment recorded as cash can never be added.
+- **Account numbers:** full only inside a download. Never in an answer, audit entry, inbox item or log. Database errors go through `guarded()`, because PostgreSQL puts the whole row in them.
+- **Columns** are in `bank-file-layout.ts` only. `xlsx-writer.ts` is our own small writer, not a library.
+- **Factory:** the four tables' `factory_id` is NOT NULL and the service sets it. Scope area `bank-files`, enforced; the sweep covers it.
+- **`down()` refuses** while any file isn't cancelled.
+- **Tests:** the real-database spec `test/bank-files.e2e-spec.ts` and the browser spec `admin/e2e/bank-files.spec.ts` (with `bank-files.setup.sql`) run only on local throwaway databases, not in CI.
+- **Checks for pgAdmin** (read-only, counts only): `database/checks/bank-files-before-pgadmin.sql` and `bank-files-after-pgadmin.sql`.
+
+## Plucking records and completion reports (#219/#220, 2026-12-27, `feat/plucking-records`, migration `PluckingRecords1798311463673`)
+
+- **Backend only** (`src/plucking/`, `@Scope('owner')`, `/mobile/...`). The mobile screens still use their in-memory store; r-migara wires them to these routes. Don't change the app without asking.
+- **Who:** `PluckingAccessService.forEstate`: an owner reaches every estate they own; a manager only the estate in `tea_estate_managers.estate_id` (and `estates.manager_id`, when set, must be the same manager) while their profile is active. Anyone else's estate, record or report → 404; a manager with no estate → 403; factory staff → 403 (`requireEstateSession`). Only the manager submits and resubmits; only the owner returns and reviews.
+- **Workers:** a plucker is an `estate_employees` row (role `plucking_employee`) + a `plucking_employees` row; its id in the API is `plucking_employees.id`. A plucker may have no login, NIC or birth date; `estate_employees_identity_check` still requires all three for a manager. `contact_number` added.
+- **Records:** several weighings per worker per day; 0 < kg ≤ 200, 2 decimals; no future days. A day is open when it has no report and is within 7 days up to today (Asia/Colombo, `plucking-dates.ts`), or when its report is **returned** (any age); a submitted or reviewed report locks it. Edits and deletes need a reason. A delete keeps the row (`deleted_at`). Every create/edit/delete writes `plucking_record_revisions`.
+- **Reports:** one per estate per day (unique index). Total and count are the server's sum of the day's live records; submit and resubmit attach those records (`completion_report_id`). `submitted → reviewed`, or `submitted → returned (reason) → submitted`. Each step writes `plucking_report_events` and a notification to the other side (`plucking_report_submitted|returned|resubmitted|reviewed`, `reference_type 'estate'`). `GET /mobile/notifications` and `PATCH …/:id/read` now accept estate managers too.
+- **Races:** record changes and report steps take `pg_advisory_xact_lock(estate, hashtext('plucking:<date>'))` (`lockDay`), then re-read.
+- **Migration:** TypeORM doesn't see a changed CHECK body, so the status and notification type CHECKs are written by hand in the generated file. It backfills old records (estate from the worker, author from the manager) and stops, before changing anything, on an untraceable record, a weight out of range or two reports for one day. Down stops if data only the new schema allows exists, and deletes the four new notification types' rows.
+- **Tests:** unit tests with `src/plucking/testing/fake-db.ts` (copies rows like a table; `In`, `Between`, `IsNull`, `order`). Real-DB e2e: `test/cross-factory-plucking.e2e-spec.ts` (runs in the cross-factory CI job; tagged rows, rerunnable). `test/jest-e2e.json` now has `maxWorkers: 1`: the e2e files share one database, and the sweep hashes rows another file writes.

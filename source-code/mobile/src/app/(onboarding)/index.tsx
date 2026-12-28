@@ -1,5 +1,16 @@
 import { useRef, useState } from "react";
-import { FlatList, Image, Pressable, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  FlatList,
+  Image,
+  Platform,
+  Pressable,
+  StatusBar,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText, Screen } from "@/components/ui";
@@ -42,6 +53,10 @@ export default function OnboardingScreen() {
   const flatListRef = useRef<FlatList<(typeof slides)[number]>>(null);
   const contentWidth = Math.min(width, 393);
 
+  const updateIndex = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setCurrentIndex(Math.round(event.nativeEvent.contentOffset.x / contentWidth));
+  };
+
   const finishOnboarding = () => router.replace("/auth/login");
   const advance = () => {
     if (currentIndex === slides.length - 1) {
@@ -64,10 +79,10 @@ export default function OnboardingScreen() {
           showsHorizontalScrollIndicator={false}
           keyExtractor={(item) => item.id}
           getItemLayout={(_, index) => ({ length: contentWidth, offset: contentWidth * index, index })}
-          onMomentumScrollEnd={(event) => {
-            const nextIndex = Math.round(event.nativeEvent.contentOffset.x / contentWidth);
-            setCurrentIndex(nextIndex);
-          }}
+          onMomentumScrollEnd={updateIndex}
+          // react-native-web never fires onMomentumScrollEnd, so follow onScroll there.
+          onScroll={Platform.OS === "web" ? updateIndex : undefined}
+          scrollEventThrottle={16}
           style={styles.carousel}
           renderItem={({ item }) => {
             const Artwork = item.Artwork;

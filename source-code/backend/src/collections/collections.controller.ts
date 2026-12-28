@@ -32,8 +32,9 @@ import {
   ServiceChecked,
 } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: JwtPayload & { factoryId?: number } };
 
 @Scope('factory', 'collections')
 @Controller('collections')
@@ -46,13 +47,14 @@ export class CollectionsController {
     private readonly usersService: UsersService,
   ) {}
 
-  /** Every record; `pendingCorrectionId` marks the ones a Manager has a correction to decide on. */
+  /** This factory's records; `pendingCorrectionId` marks the ones a Manager has a correction to decide on. */
   @RequirePermission('collection')
   @Get()
-  async findAll(): Promise<PublicCollection[]> {
+  async findAll(@Req() req: AuthedRequest): Promise<PublicCollection[]> {
+    const factoryId = actorFactoryId(req.user);
     const [rows, pending] = await Promise.all([
-      this.collectionsService.findAll(),
-      this.grading.pendingCorrections(),
+      this.collectionsService.findAll(factoryId),
+      this.grading.pendingCorrections(factoryId),
     ]);
     return rows.map((r) =>
       pending.has(r.id) ? { ...r, pendingCorrectionId: pending.get(r.id) } : r,
@@ -61,27 +63,39 @@ export class CollectionsController {
 
   @RequirePermission('collection')
   @Get(':id')
-  async findOne(@Param('id') id: string): Promise<PublicCollection> {
-    return this.grading.decorate(await this.collectionsService.findById(id));
+  findOne(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicCollection> {
+    return this.detail(id, actorFactoryId(req.user));
   }
 
   /** Estate weight, tolerance, usual range — what the grading review step warns against. */
   @RequirePermission('collection')
   @Get(':id/grading-context')
-  gradingContext(@Param('id') id: string): Promise<GradingContext> {
-    return this.grading.context(id);
+  gradingContext(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<GradingContext> {
+    return this.grading.context(id, actorFactoryId(req.user));
   }
 
   @RequirePermission('collection')
   @Get(':id/revisions')
-  revisions(@Param('id') id: string): Promise<PublicRevision[]> {
-    return this.grading.listRevisions(id);
+  revisions(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicRevision[]> {
+    return this.grading.listRevisions(id, actorFactoryId(req.user));
   }
 
   @RequirePermission('collection')
   @Get(':id/corrections')
-  corrections(@Param('id') id: string): Promise<PublicCorrectionRequest[]> {
-    return this.grading.listCorrections(id);
+  corrections(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicCorrectionRequest[]> {
+    return this.grading.listCorrections(id, actorFactoryId(req.user));
   }
 
   @RequirePermissionLevel('edit', 'collection')
@@ -123,8 +137,9 @@ export class CollectionsController {
     @Body() dto: SetGradeLinesDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicCollection> {
-    await this.grading.setGradeLines(id, dto, await this.resolveActor(req));
-    return this.findOne(id);
+    const actor = await this.resolveActor(req);
+    await this.grading.setGradeLines(id, dto, actor);
+    return this.detail(id, actor.factoryId!);
   }
 
   /** End the OPEN window now (also releases the held owner notification). */
@@ -136,8 +151,9 @@ export class CollectionsController {
     @Param('id') id: string,
     @Req() req: AuthedRequest,
   ): Promise<PublicCollection> {
-    await this.grading.finalize(id, await this.resolveActor(req));
-    return this.findOne(id);
+    const actor = await this.resolveActor(req);
+    await this.grading.finalize(id, actor);
+    return this.detail(id, actor.factoryId!);
   }
 
   @ServiceChecked(
@@ -149,7 +165,11 @@ export class CollectionsController {
     @Body() dto: RequestCorrectionDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicCorrectionRequest> {
-    return this.grading.requestCorrection(id, dto, await this.resolveActor(req));
+    return this.grading.requestCorrection(
+      id,
+      dto,
+      await this.resolveActor(req),
+    );
   }
 
   @ServiceChecked(
@@ -161,8 +181,9 @@ export class CollectionsController {
     @Body() dto: DecideCorrectionDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicCollection> {
-    const id = await this.grading.approveCorrection(requestId, dto, await this.resolveActor(req));
-    return this.findOne(id);
+    const actor = await this.resolveActor(req);
+    const id = await this.grading.approveCorrection(requestId, dto, actor);
+    return this.detail(id, actor.factoryId!);
   }
 
   @ServiceChecked(
@@ -174,8 +195,9 @@ export class CollectionsController {
     @Body() dto: DecideCorrectionDto,
     @Req() req: AuthedRequest,
   ): Promise<PublicCollection> {
-    const id = await this.grading.rejectCorrection(requestId, dto, await this.resolveActor(req));
-    return this.findOne(id);
+    const actor = await this.resolveActor(req);
+    const id = await this.grading.rejectCorrection(requestId, dto, actor);
+    return this.detail(id, actor.factoryId!);
   }
 
   /** Officer resend of a failed owner notification. */
@@ -189,18 +211,32 @@ export class CollectionsController {
   ): Promise<PublicCollection> {
     const actor = await this.resolveActor(req);
     await this.grading.requireGradingEdit(actor);
-    await this.ownerNotifications.assertDelivery(id);
+    await this.ownerNotifications.assertDelivery(id, actor.factoryId!);
     await this.ownerNotifications.resend(id, actor);
-    return this.findOne(id);
+    return this.detail(id, actor.factoryId!);
   }
 
-  /** Resolves the JWT's `sub` to the acting user's display name + role for stamping. */
+  private async detail(
+    id: string,
+    factoryId: number,
+  ): Promise<PublicCollection> {
+    return this.grading.decorate(
+      await this.collectionsService.findById(id, factoryId),
+    );
+  }
+
+  /**
+   * Resolves the JWT's `sub` to the acting user's display name + role for stamping, with the
+   * factory from the session (403 when the login has none).
+   */
   private async resolveActor(req: AuthedRequest): Promise<Actor> {
+    const factoryId = actorFactoryId(req.user);
     const profile = await this.usersService.getProfile(Number(req.user.sub));
     return {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
       sub: Number(req.user.sub),
+      factoryId,
     };
   }
 }

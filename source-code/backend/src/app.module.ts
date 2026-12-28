@@ -11,6 +11,7 @@ import { IdentityThrottlerGuard } from './auth/identity-throttler.guard';
 import { APP_THROTTLERS } from './auth/throttlers';
 import { FactoryScopeInterceptor } from './auth/factory-scope.interceptor';
 import { FactoryLeakSubscriber } from './auth/factory-leak.subscriber';
+import { FactoryStampSubscriber } from './common/factory-stamp.subscriber';
 
 import { AuthModule } from './auth/auth.module';
 import { CollectionsModule } from './collections/collections.module';
@@ -20,9 +21,11 @@ import { EmployeesModule } from './employees/employees.module';
 import { HolidaysModule } from './holidays/holidays.module';
 import { PerformanceModule } from './performance/performance.module';
 import { EstatesModule } from './estates/estates.module';
+import { PluckingModule } from './plucking/plucking.module';
 import { FertilizerModule } from './fertilizer/fertilizer.module';
 import { ReportsModule } from './reports/reports.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { BankFilesModule } from './bank-files/bank-files.module';
 import { InboxModule } from './inbox/inbox.module';
 import { UsersModule } from './users/users.module';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
@@ -76,9 +79,11 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
     DispatchModule,
     RoutesModule,
     EstatesModule,
+    PluckingModule,
     EmployeesModule,
     HolidaysModule,
     PerformanceModule,
+    BankFilesModule,
     FertilizerModule,
     ReportsModule,
     DashboardModule,
@@ -99,6 +104,8 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
       useClass: FactoryScopeInterceptor,
     },
     FactoryLeakSubscriber,
+    // step 1: every new factory-side record gets its factory_id
+    FactoryStampSubscriber,
   ],
 })
 export class AppModule {}

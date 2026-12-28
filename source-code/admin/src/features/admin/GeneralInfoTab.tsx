@@ -19,9 +19,9 @@ import type { FactoryProfile } from './types'
 
 /*
   ADM-01 General Info (Administration-Addendum §2) — the factory's details and its bank account
-  (for the future bank payment file). Administrator only. The account number never comes back
-  from the server in full: the page shows its last 4 digits, and changing it means typing the
-  whole new number.
+  (not part of the bank payment files, which list only who is paid). Administrator only. The
+  account number never comes back from the server in full: the page shows its last 4 digits, and
+  changing it means typing the whole new number.
 */
 
 export interface ProfileDraft {
@@ -154,7 +154,7 @@ export function GeneralInfoTab({ draft, onDraft }: { draft: ProfileDraft | null;
             </span>
           </CardTitle>
         </CardHeader>
-        <p className="-mt-2 mb-4 text-sm text-text-muted">For the bank payment file, when it is built. Only the last 4 digits of the account number are ever shown.</p>
+        <p className="-mt-2 mb-4 text-sm text-text-muted">The factory’s own account. Bank payment files list only who is paid, so it isn’t in them. Only the last 4 digits of the account number are ever shown.</p>
         <div className="grid gap-4 sm:grid-cols-2">
           <Input label="Bank" {...field('bank')} />
           <Input label="Branch" {...field('branch')} />

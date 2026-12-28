@@ -8,8 +8,9 @@ import {
   PrimaryColumn,
   Unique,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { EmployeeEntity } from './employee.entity';
-import type { DbPayrollStatus } from './employee-map';
+import type { DbPayrollStatus, EmployeePaymentMethod } from './employee-map';
 
 /**
  * EMP-11..13 — one row per employee per period. `dayHours`..`nightOtRate`
@@ -21,9 +22,14 @@ import type { DbPayrollStatus } from './employee-map';
  */
 @Entity('payroll_runs')
 @Check('payroll_runs_status_check', `"status" IN ('Pending', 'Processed')`)
+@Check(
+  'payroll_runs_payout_method_check',
+  `((payout_method)::text = ANY ((ARRAY['bank'::character varying, 'cash'::character varying])::text[]))`,
+)
 @Unique('payroll_runs_employee_id_period_key', ['employeeId', 'period'])
 @Index('idx_payroll_runs_employee', ['employeeId'])
 @Index('idx_payroll_runs_status', ['status'])
+@Index('idx_payroll_runs_factory', ['factoryId'])
 export class PayrollRunEntity {
   /** Business key, e.g. 'PR-0001' — not a generated id. */
   @PrimaryColumn({ type: 'varchar', length: 20 })
@@ -149,6 +155,14 @@ export class PayrollRunEntity {
   @Column({ name: 'processed_on', type: 'timestamp', nullable: true })
   processedOn: Date | null;
 
+  /**
+   * How it was going to be paid when it was processed (Bank-File-Addendum). Changing how the
+   * employee is paid never changes it. Empty while Pending, and on rows processed before this was
+   * recorded: those stay empty, because nobody can know.
+   */
+  @Column({ name: 'payout_method', type: 'varchar', length: 4, nullable: true })
+  payoutMethod: EmployeePaymentMethod | null;
+
   /** left out of a run (bank-paid, no bank details) with the officer's required reason */
   @Column({ name: 'excluded_reason', type: 'text', nullable: true })
   excludedReason: string | null;
@@ -166,4 +180,12 @@ export class PayrollRunEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', nullable: true })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'payroll_runs_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

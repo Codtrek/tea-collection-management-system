@@ -1,4 +1,12 @@
-import { Check, Column, Entity, ForeignKey, PrimaryColumn } from 'typeorm';
+import {
+  Check,
+  Column,
+  Entity,
+  ForeignKey,
+  Index,
+  PrimaryColumn,
+} from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { CollectionAgentEntity } from './collection-agent.entity';
 
 export type DayStatus = 'AVAILABLE' | 'ABSENT';
@@ -7,6 +15,7 @@ export type DayStatus = 'AVAILABLE' | 'ABSENT';
 @Entity('agent_day_status')
 @Check('agent_day_status_source_check', `"source" IN ('self', 'officer')`)
 @Check('agent_day_status_status_check', `"status" IN ('AVAILABLE', 'ABSENT')`)
+@Index('idx_agent_day_status_factory', ['factoryId', 'day'])
 export class AgentDayStatusEntity {
   @PrimaryColumn({ name: 'agent_id', type: 'int' })
   @ForeignKey(() => CollectionAgentEntity, {
@@ -35,4 +44,12 @@ export class AgentDayStatusEntity {
 
   @Column({ name: 'shift_ended_at', type: 'timestamptz', nullable: true })
   shiftEndedAt: Date | null;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'agent_day_status_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

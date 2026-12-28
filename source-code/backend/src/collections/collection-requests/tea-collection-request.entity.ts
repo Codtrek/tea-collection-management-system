@@ -1,4 +1,3 @@
-
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -24,7 +23,6 @@ export type CollectionRequestStatus =
   | 'cancelled';
 
 @Entity('tea_collection_requests')
-
 // Indexes created by our migration
 @Index('idx_collection_requests_estate_created', {
   synchronize: false,
@@ -32,17 +30,12 @@ export type CollectionRequestStatus =
 @Index('idx_collection_requests_status_created', {
   synchronize: false,
 })
-@Index(
-  'idx_collection_requests_requested_by',
-  ['requestedByUserId'],
-)
+@Index('idx_collection_requests_requested_by', ['requestedByUserId'])
 @Index('idx_collection_requests_factory_created', ['factoryId', 'createdAt'])
-
 @Check(
   'chk_collection_requests_tea_weight_kg',
   `"tea_weight_kg" > 0 AND "tea_weight_kg" <> 'NaN'::numeric`,
 )
-
 // Request status constraint
 @Check(
   'chk_collection_requests_status',
@@ -54,16 +47,13 @@ export type CollectionRequestStatus =
     'cancelled'
   )`,
 )
-
 // Cancellation timestamp constraint
 @Check(
   'chk_collection_requests_cancelled_at',
   `("status" = 'cancelled') =
    ("cancelled_at" IS NOT NULL)`,
 )
-
 export class CollectionRequestEntity {
-
   @PrimaryGeneratedColumn('increment', {
     type: 'integer',
     name: 'id',
@@ -84,8 +74,7 @@ export class CollectionRequestEntity {
   @JoinColumn({
     name: 'estate_id',
     referencedColumnName: 'id',
-    foreignKeyConstraintName:
-      'fk_collection_requests_estate',
+    foreignKeyConstraintName: 'fk_collection_requests_estate',
   })
   estate!: EstateEntity;
 
@@ -115,12 +104,17 @@ export class CollectionRequestEntity {
   @JoinColumn({
     name: 'requested_by_user_id',
     referencedColumnName: 'id',
-    foreignKeyConstraintName:
-      'fk_collection_requests_requested_by',
+    foreignKeyConstraintName: 'fk_collection_requests_requested_by',
   })
   requestedBy!: User;
 
-  @Column({ name: 'tea_weight_kg', type: 'numeric', precision: 10, scale: 2, nullable: true })
+  @Column({
+    name: 'tea_weight_kg',
+    type: 'numeric',
+    precision: 10,
+    scale: 2,
+    nullable: true,
+  })
   teaWeightKg!: string | null;
 
   // Optional request notes

@@ -17,6 +17,8 @@ export const PORTAL_INBOX_TYPES = [
   'payroll_processed',
   'settlement_processed',
   'grade_correction_decided',
+  'bank_file_cancel_requested',
+  'bank_file_cancel_decided',
 ] as const;
 
 export type PortalInboxType = (typeof PORTAL_INBOX_TYPES)[number];
@@ -33,6 +35,7 @@ export const PORTAL_INBOX_REFS = [
   'payroll_period',
   'settlement_month',
   'delivery',
+  'bank_file',
 ] as const;
 
 export type PortalInboxRef = (typeof PORTAL_INBOX_REFS)[number];

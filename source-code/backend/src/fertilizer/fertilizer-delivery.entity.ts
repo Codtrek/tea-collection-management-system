@@ -7,6 +7,7 @@ import {
   PrimaryGeneratedColumn,
   Unique,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
@@ -37,6 +38,7 @@ import type {
 ])
 @Index('idx_fert_deliveries_agent', ['pickupAgentId'])
 @Index('idx_fert_deliveries_route_date', ['routeId', 'scheduledDate'])
+@Index('idx_fertilizer_deliveries_factory', ['factoryId'])
 export class FertilizerDeliveryEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -187,4 +189,12 @@ export class FertilizerDeliveryEntity {
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'NOW()' })
   createdAt: Date;
+
+  /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'fertilizer_deliveries_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

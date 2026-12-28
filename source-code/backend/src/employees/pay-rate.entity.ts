@@ -7,6 +7,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import { EmployeeEntity } from './employee.entity';
 import { PayAdjustmentEntity } from './pay-adjustment.entity';
 
@@ -40,6 +41,7 @@ import { PayAdjustmentEntity } from './pay-adjustment.entity';
   unique: true,
   where: `((scope)::text = 'role'::text)`,
 })
+@Index('idx_pay_rates_factory', ['factoryId'])
 export class PayRateEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -84,4 +86,12 @@ export class PayRateEntity {
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
+
+  /** The employee's factory. Empty on role rates, which every factory shares today. */
+  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @ForeignKey(() => Factory, {
+    name: 'pay_rates_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId?: number | null;
 }

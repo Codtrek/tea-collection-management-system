@@ -129,11 +129,12 @@ export async function seedSecondFactory(db: Client): Promise<number> {
         await one<{ id: number }>(
           db,
           `INSERT INTO employees
-             (user_id, name, nic, contact, role, department, hire_date, employment_type, status, has_login)
-           VALUES ($1, $2, $3, $4, $5, 'Logistics', '2026-01-01', 'Permanent', 'Active', TRUE)
-           ON CONFLICT (nic) DO UPDATE SET user_id = EXCLUDED.user_id, status = 'Active'
+             (user_id, name, nic, contact, role, factory_id, department, hire_date, employment_type, status, has_login)
+           VALUES ($1, $2, $3, $4, $5, $6, 'Logistics', '2026-01-01', 'Permanent', 'Active', TRUE)
+           ON CONFLICT (nic) DO UPDATE SET user_id = EXCLUDED.user_id, status = 'Active',
+             factory_id = EXCLUDED.factory_id
            RETURNING id`,
-          [userId, name, u.nic, u.phone, AGENT_JOB_ROLE],
+          [userId, name, u.nic, u.phone, AGENT_JOB_ROLE, factoryId],
         )
       ).id;
       await db.query(

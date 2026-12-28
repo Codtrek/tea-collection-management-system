@@ -275,9 +275,12 @@ export class DashboardService {
       canAct(perms, 'estatesNoBank') ||
       (showsSection(actor.role, 'month') &&
         (perms.estateOwners ?? 'none') !== 'none');
-    const collectionsP = needCollections
-      ? shared(() => this.collections.findAll())
-      : none;
+    // collections are limited to the caller's factory (F2); the rest of the dashboard follows in F6
+    const factoryId = actor.factoryId;
+    const collectionsP =
+      needCollections && factoryId !== undefined
+        ? shared(() => this.collections.findAll(factoryId))
+        : none;
     const requestsP = needRequests
       ? shared(() => this.fertilizerRequests())
       : none;
@@ -596,8 +599,8 @@ export class DashboardService {
         ? this.holidays.year(Number(today.slice(0, 4)), actor, now)
         : null,
       can('expiredStock') ? this.fertilizer.expiryAlerts(now) : null,
-      can('gradingCorrections')
-        ? this.grading.pendingCorrectionDeliveryIds()
+      can('gradingCorrections') && actor.factoryId !== undefined
+        ? this.grading.pendingCorrectionDeliveryIds(actor.factoryId)
         : null,
       can('estateRequests') &&
       actor.sub !== undefined &&

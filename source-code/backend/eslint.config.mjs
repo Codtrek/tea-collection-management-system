@@ -6,7 +6,8 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['eslint.config.mjs'],
+    // Migrations are never edited once applied (CLAUDE.md Git rules), so lint can't make them change.
+    ignores: ['eslint.config.mjs', 'src/migrations/**'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
