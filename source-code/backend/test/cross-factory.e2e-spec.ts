@@ -5,7 +5,9 @@
  * area (`SCOPE_ENFORCED`) with factory A's ids. Nothing of A's may come back, and nothing of A's
  * may change:
  * - a route that takes an id answers 400, 403 or 404, or an empty answer (the same as for an
- *   id that doesn't exist), never A's record;
+ *   id that doesn't exist), never A's record. In an area listed in `STRICT_404`, only 404 is
+ *   accepted, asked by a B user who may do the action and with a valid body, so nothing but
+ *   the factory check can refuse it;
  * - a list answers without any of A's names or ids;
  * - after the sweep, A's rows in the separated tables are byte-for-byte the same.
  *
@@ -52,7 +54,54 @@ const GUARDED_TABLES = [
   // the routes added by #182 and #159 (their areas aren't switched on yet; see the last block)
   'tea_collection_requests',
   'tea_collection_request_assignments',
+  // collections (F2)
+  'tea_collection_records',
+  'delivery_grade_lines',
+  'delivery_grade_revisions',
+  'grade_correction_requests',
+  'grading_notifications',
+  'settlement_adjustments',
+  'complaints',
 ];
+
+type Caller = 'factory' | 'officer' | 'manager' | 'agent';
+
+/**
+ * Areas where another factory's record must answer exactly 404 (#235), from F2 on. For each
+ * route: who asks (a B user with the permission for it) and a body that passes validation.
+ */
+const STRICT_404: Partial<
+  Record<string, Record<string, { as: Caller; body?: object }>>
+> = {
+  collections: {
+    'GET /collections/:id': { as: 'factory' },
+    'GET /collections/:id/grading-context': { as: 'factory' },
+    'GET /collections/:id/revisions': { as: 'factory' },
+    'GET /collections/:id/corrections': { as: 'factory' },
+    'PUT /collections/:id': {
+      as: 'officer',
+      body: { weightKg: 100, date: '2026-08-10' },
+    },
+    'PUT /collections/:id/grade-lines': {
+      as: 'officer',
+      body: { lines: [{ grade: 'Super', weightKg: 10 }], reason: 'sweep' },
+    },
+    'POST /collections/:id/finalize': { as: 'officer' },
+    'POST /collections/:id/corrections': {
+      as: 'officer',
+      body: { lines: [{ grade: 'Super', weightKg: 10 }], reason: 'sweep' },
+    },
+    'POST /collections/corrections/:requestId/approve': {
+      as: 'manager',
+      body: { note: 'sweep' },
+    },
+    'POST /collections/corrections/:requestId/reject': {
+      as: 'manager',
+      body: { note: 'sweep' },
+    },
+    'POST /collections/:id/notification/resend': { as: 'officer' },
+  },
+};
 
 /** Rows hashed with a filter: B's own inbox may change (read-all), A's rows may not. */
 const GUARDED_QUERIES: Record<string, string> = {
@@ -96,12 +145,14 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
   let app: INestApplication<App>;
   let db: Client;
   let factoryA: number;
-  let tokens: Record<'factory' | 'agent', string>;
+  let tokens: Record<Caller, string>;
   let markersA: string[];
   let before: Record<string, string>;
   /** A's open collection request and an unread inbox item of one of A's staff (see beforeAll). */
   let requestA: number;
   let notificationA: number;
+  /** One of A's approved estates (its number), for `POST /collections`. */
+  let estateA: number;
 
   const tableHashes = async (): Promise<Record<string, string>> => {
     const out: Record<string, string> = {};
@@ -163,6 +214,31 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       );
       notificationA = r.rows[0].id;
     }
+    // a pending grade correction on one of A's deliveries (the seed has none)
+    const c = await db.query<{ id: number }>(
+      `SELECT id FROM grade_correction_requests WHERE factory_id = $1 AND reason = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (!c.rows[0]) {
+      await db.query(
+        `INSERT INTO grade_correction_requests
+           (delivery_id, lines, reason, status, requested_by, factory_id)
+         SELECT r.id, '[{"grade":"Super","weightKg":1}]', $2, 'pending', 'sweep', $1
+           FROM tea_collection_records r
+          WHERE r.factory_id = $1 AND r.status = 'confirmed'
+            AND NOT EXISTS (SELECT 1 FROM grade_correction_requests g
+                             WHERE g.delivery_id = r.id AND g.status = 'pending')
+          ORDER BY r.id LIMIT 1`,
+        [factoryA, SWEEP_TAG],
+      );
+    }
+    estateA = (
+      await db.query<{ id: number }>(
+        `SELECT estate_id AS id FROM estate_factory_memberships
+          WHERE factory_id = $1 AND status = 'approved' ORDER BY estate_id LIMIT 1`,
+        [factoryA],
+      )
+    ).rows[0].id;
   };
 
   beforeAll(async () => {
@@ -209,17 +285,23 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     jobs.getTimeouts().forEach((name) => jobs.deleteTimeout(name));
 
     const password = readDevPassword();
-    const portal = await request(app.getHttpServer())
-      .post('/auth/login')
-      .send({ phone: SECOND_FACTORY_USERS.admin.phone, password })
-      .expect(201);
-    const agent = await request(app.getHttpServer())
-      .post('/auth/agent/login')
-      .send({ phone: SECOND_FACTORY_USERS.agent.phone, password })
-      .expect(201);
+    const signIn = async (path: string, phone: string) =>
+      (
+        (
+          await request(app.getHttpServer())
+            .post(path)
+            .send({ phone, password })
+            .expect(201)
+        ).body as { accessToken: string }
+      ).accessToken;
     tokens = {
-      factory: (portal.body as { accessToken: string }).accessToken,
-      agent: (agent.body as { accessToken: string }).accessToken,
+      factory: await signIn('/auth/login', SECOND_FACTORY_USERS.admin.phone),
+      officer: await signIn('/auth/login', SECOND_FACTORY_USERS.officer.phone),
+      manager: await signIn('/auth/login', SECOND_FACTORY_USERS.manager.phone),
+      agent: await signIn(
+        '/auth/agent/login',
+        SECOND_FACTORY_USERS.agent.phone,
+      ),
     };
 
     await ensureRowsOfA();
@@ -262,6 +344,18 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     return url;
   };
 
+  /** The strict-404 setup for this route, if its area has one. */
+  const strictFor = (r: RouteInfo) => {
+    const area = STRICT_404[r.decl!.area!];
+    if (!area) return undefined;
+    const rule = area[r.route];
+    // every route of the area that takes an id needs one; lists are checked by their content
+    if (!rule && paramsOf(r.path).length > 0) {
+      throw new Error(`STRICT_404 has no entry for ${r.route}`);
+    }
+    return rule;
+  };
+
   const call = (r: RouteInfo, url: string) => {
     const agent = request(app.getHttpServer());
     const m = r.method.toLowerCase() as
@@ -270,12 +364,11 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       | 'put'
       | 'patch'
       | 'delete';
+    const strict = strictFor(r);
+    const caller: Caller = strict?.as ?? (r.decl!.kind as 'factory' | 'agent');
     return agent[m](url)
-      .set(
-        'Authorization',
-        `Bearer ${tokens[r.decl!.kind as 'factory' | 'agent']}`,
-      )
-      .send(m === 'get' ? undefined : {});
+      .set('Authorization', `Bearer ${tokens[caller]}`)
+      .send(m === 'get' ? undefined : (strict?.body ?? {}));
   };
 
   /** 400/403/404, or a 2xx with nothing in it (what a missing id gets). */
@@ -299,11 +392,58 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       .map((r) => [r.route, r] as const),
   )("%s with factory A's id is refused", async (_name, r) => {
     const res = await call(r, await urlFor(r));
+    if (strictFor(r)) {
+      expect({ status: res.status, leaked: leaked(res.body) }).toEqual({
+        status: 404,
+        leaked: [],
+      });
+      return;
+    }
     expect({
       status: res.status,
       refused: refused(res.status, res.body),
       leaked: leaked(res.body),
     }).toMatchObject({ refused: true, leaked: [] });
+  });
+
+  it('STRICT_404 names only routes that exist', () => {
+    const routes = new Set(sweep.map((r) => r.route));
+    const named = Object.values(STRICT_404).flatMap((m) => Object.keys(m!));
+    expect(named.filter((n) => !routes.has(n))).toEqual([]);
+  });
+
+  describe('collections (F2)', () => {
+    it("POST /collections for factory A's estate answers 404 and creates nothing", async () => {
+      const res = await request(app.getHttpServer())
+        .post('/collections')
+        .set('Authorization', `Bearer ${tokens.officer}`)
+        .send({
+          estateId: estateA,
+          reportedWeight: 50,
+          date: '2026-08-10',
+          reason: 'cross-factory sweep',
+        });
+      expect({ status: res.status, leaked: leaked(res.body) }).toEqual({
+        status: 404,
+        leaked: [],
+      });
+    });
+
+    it("GET /collections lists only factory B's records", async () => {
+      const res = await request(app.getHttpServer())
+        .get('/collections')
+        .set('Authorization', `Bearer ${tokens.factory}`)
+        .expect(200);
+      const ofA = await db.query<{ id: string }>(
+        `SELECT id FROM tea_collection_records WHERE factory_id = $1`,
+        [factoryA],
+      );
+      const listed = new Set(
+        (res.body as Array<{ id: string }>).map((r) => r.id),
+      );
+      expect(ofA.rows.length).toBeGreaterThan(0);
+      expect(ofA.rows.filter((r) => listed.has(r.id))).toEqual([]);
+    });
   });
 
   it.each(
