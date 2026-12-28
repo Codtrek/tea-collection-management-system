@@ -168,7 +168,7 @@ export class EstateAdvanceViewService {
     estateId: string,
     factoryId: number,
   ): Promise<EstateAdvanceContext> {
-    const estate = await this.estates.findById(estateId); // 404s an unknown id
+    const estate = await this.estates.findById(estateId, factoryId); // 404s an unknown id
     const id = parseEstateId(estate.id);
     const [advances, recoveries, settlements, settings] = await Promise.all([
       this.advanceRepo.find({ where: { estateId: id, factoryId } }),

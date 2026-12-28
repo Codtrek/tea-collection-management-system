@@ -50,6 +50,7 @@ import type {
 import { EstateDocumentEntity } from './estate-document.entity';
 import { EstateMembershipEntity } from './estate-membership.entity';
 import { EstateEntity } from './estate.entity';
+import { visibleDocuments } from './estate-documents';
 import { EstateOwnerEntity } from './estate-owner.entity';
 import { SettlementEntity } from './settlement.entity';
 
@@ -576,7 +577,7 @@ export class EstateLifetimeService {
       this.collectionRepo.find({ where: { status: 'confirmed', factoryId } }),
       this.settlementRepo.find({ where: { status: 'processed', factoryId } }),
       this.chargeRepo.find({ where: { factoryId } }),
-      this.documentRepo.find({ where: { factoryId } }),
+      this.documentRepo.find(),
       this.paymentRepo.find({ where: { factoryId } }),
       this.advanceRepo.find({ where: { factoryId } }),
       this.recoveryRepo.find(),
@@ -671,7 +672,9 @@ export class EstateLifetimeService {
         lifetimeDeliveredKg: round1(deliveredKg),
         superPct: deliveredKg > 0 ? round1((superKg / deliveredKg) * 100) : 0,
         qualityTrend,
-        documentCount: documents.filter((d) => d.estateId === estate.id).length,
+        documentCount: visibleDocuments(documents, factoryId).filter(
+          (d) => d.estateId === estate.id,
+        ).length,
       };
     });
   }

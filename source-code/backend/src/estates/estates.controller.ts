@@ -403,7 +403,7 @@ export class EstatesController {
   @Get()
   async findAll(@Req() req: AuthedRequest): Promise<PublicEstate[]> {
     const linked = await this.linkedEstates(req);
-    const estates = await this.estatesService.findAll();
+    const estates = await this.estatesService.findAll(actorFactoryId(req.user));
     return estates.filter((e) => linked.has(parseEstateId(e.id)));
   }
 
@@ -434,7 +434,7 @@ export class EstatesController {
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
     await this.assertLinked(req, id);
-    return this.estatesService.findById(id);
+    return this.estatesService.findById(id, actorFactoryId(req.user));
   }
 
   @RequirePermissionLevel('edit', 'estateOwners')

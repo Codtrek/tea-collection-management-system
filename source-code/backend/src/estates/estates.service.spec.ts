@@ -529,11 +529,41 @@ describe('EstatesService', () => {
 
   describe('not found', () => {
     it('rejects an unknown estate id', async () => {
-      await expect(service.findById('EST-9999')).rejects.toThrow();
+      await expect(service.findById('EST-9999', 1)).rejects.toThrow();
     });
 
     it('rejects a malformed estate id', async () => {
-      await expect(service.findById('nope')).rejects.toThrow();
+      await expect(service.findById('nope', 1)).rejects.toThrow();
+    });
+  });
+
+  describe('estate documents (F6)', () => {
+    it('a factory sees its own documents and the owner’s own papers, never another factory’s', async () => {
+      estateRepo.seed(makeEstate());
+      const doc = (id: number, name: string, factoryId: number | null) => {
+        const row: EstateDocumentEntity = {
+          id,
+          estateId: 1,
+          name,
+          uploadedOn: '2026-01-01',
+          factoryId,
+        };
+        documentRepo.seed(row);
+      };
+      doc(1, 'Kept by factory 1', 1);
+      doc(2, 'Kept by factory 2', 2);
+      doc(3, 'Owner deed', null);
+      const names = async (factoryId: number) =>
+        (await service.findById('EST-0001', factoryId)).documents.map(
+          (d) => d.name,
+        );
+      expect(await names(1)).toEqual(['Kept by factory 1', 'Owner deed']);
+      expect(await names(2)).toEqual(['Kept by factory 2', 'Owner deed']);
+      const [listed] = await service.findAll(1);
+      expect(listed.documents.map((d) => d.name)).toEqual([
+        'Kept by factory 1',
+        'Owner deed',
+      ]);
     });
   });
 

@@ -37,6 +37,7 @@ import { EstateAdvanceSettingsService } from './estate-advance-settings.service'
 import { EstateAdvanceRecoveryEntity } from './estate-advance-recovery.entity';
 import { EstateAdvanceEntity } from './estate-advance.entity';
 import { EstateDocumentEntity } from './estate-document.entity';
+import { visibleDocuments } from './estate-documents';
 import {
   formatEstateId,
   parseEstateId,
@@ -118,14 +119,15 @@ export class EstatesService {
     private readonly memberships: EstateMembershipService,
   ) {}
 
-  async findAll(): Promise<PublicEstate[]> {
+  /** Every estate, with the documents the caller's factory may see (`visibleDocuments`). */
+  async findAll(factoryId: number): Promise<PublicEstate[]> {
     const estates = await this.estateRepo.find({ order: { name: 'ASC' } });
-    return this.toPublicMany(estates);
+    return this.toPublicMany(estates, factoryId);
   }
 
-  async findById(id: string): Promise<PublicEstate> {
+  async findById(id: string, factoryId: number): Promise<PublicEstate> {
     const estate = await this.findEntity(id);
-    return this.toPublicOne(estate);
+    return this.toPublicOne(estate, factoryId);
   }
 
   /**
@@ -199,7 +201,7 @@ export class EstatesService {
       recordHref: `/estates/${formatEstateId(saved.id)}`,
       details: `${dto.estateName} — ${dto.ownerName} · supplier ${supplierNo}${pinLabel(pin) ? ' · map location set' : ''}`,
     });
-    return this.toPublicOne(saved);
+    return this.toPublicOne(saved, actorFactoryId(actor));
   }
 
   /** EST-04 — same fields as EST-02. Route stays read-only regardless of what's sent (it changes on the Routes page). */
@@ -246,7 +248,7 @@ export class EstatesService {
       recordHref: `/estates/${formatEstateId(saved.id)}`,
       ...(pinDetail ? { details: pinDetail } : {}),
     });
-    return this.toPublicOne(saved);
+    return this.toPublicOne(saved, actorFactoryId(actor));
   }
 
   /**
@@ -275,7 +277,7 @@ export class EstatesService {
       recordHref: `/estates/${formatEstateId(saved.id)}`,
       ...(suspended ? { details: 'Supplier link suspended' } : {}),
     });
-    return this.toPublicOne(saved);
+    return this.toPublicOne(saved, actorFactoryId(actor));
   }
 
   /**
@@ -585,9 +587,15 @@ export class EstatesService {
     );
   }
 
-  private async toPublicMany(estates: EstateEntity[]): Promise<PublicEstate[]> {
+  private async toPublicMany(
+    estates: EstateEntity[],
+    factoryId: number,
+  ): Promise<PublicEstate[]> {
     const owners = await this.ownerRepo.find();
-    const documents = await this.documentRepo.find();
+    const documents = visibleDocuments(
+      await this.documentRepo.find(),
+      factoryId,
+    );
     return estates.map((e) =>
       this.toPublic(
         e,
@@ -597,9 +605,15 @@ export class EstatesService {
     );
   }
 
-  private async toPublicOne(estate: EstateEntity): Promise<PublicEstate> {
+  private async toPublicOne(
+    estate: EstateEntity,
+    factoryId: number,
+  ): Promise<PublicEstate> {
     const owners = await this.ownerRepo.find();
-    const documents = await this.documentRepo.find();
+    const documents = visibleDocuments(
+      await this.documentRepo.find({ where: { estateId: estate.id } }),
+      factoryId,
+    );
     return this.toPublic(
       estate,
       owners.find((o) => o.id === estate.ownerId),
