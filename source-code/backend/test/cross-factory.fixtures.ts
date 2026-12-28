@@ -8,8 +8,8 @@
  * Links follow the trace check (`check-factory-trace.sql`): routes, agents, an estate's approved
  * link, staff → factory_employees, fertilizer_requests.factory_id, parent rows.
  *
- * `shared` lookups are rows that are still system-wide (prices, rates, categories) until M2
- * (F8a) gives them a factory; until then A's id is everyone's id.
+ * `shared` lookups are rows every factory uses (none left: since M2, F8a, prices, rates and
+ * categories belong to one factory each).
  *
  * `factory-scope.coverage.spec.ts` fails if a factory or agent route has a param without a rule.
  */
@@ -113,16 +113,13 @@ export const LOOKUPS = {
     sql: `SELECT id FROM expense_entries WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   gradeRate: {
-    sql: `SELECT id FROM grade_rates ORDER BY id LIMIT 1`,
-    shared: true,
+    sql: `SELECT id FROM grade_rates WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   transportRate: {
-    sql: `SELECT id::text AS id FROM transport_rates ORDER BY id LIMIT 1`,
-    shared: true,
+    sql: `SELECT id::text AS id FROM transport_rates WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   fertilizerPrice: {
-    sql: `SELECT id::text AS id FROM fertilizer_item_prices ORDER BY id LIMIT 1`,
-    shared: true,
+    sql: `SELECT id::text AS id FROM fertilizer_item_prices WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   collectionRequest: {
     sql: `SELECT id::text AS id FROM tea_collection_requests WHERE factory_id = $1 ORDER BY id LIMIT 1`,
@@ -132,8 +129,7 @@ export const LOOKUPS = {
           WHERE factory_id = $1 AND user_id IN (${staff}) ORDER BY id LIMIT 1`,
   },
   expenseCategory: {
-    sql: `SELECT id::text AS id FROM expense_categories ORDER BY id LIMIT 1`,
-    shared: true,
+    sql: `SELECT id::text AS id FROM expense_categories WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
 } satisfies Record<string, Lookup>;
 

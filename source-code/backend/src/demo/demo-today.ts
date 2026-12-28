@@ -309,7 +309,8 @@ async function build(db: Db, now: Date): Promise<string[]> {
   )[0];
   const profile = (
     await all<{ value: { lat?: number | null; lng?: number | null } }>(
-      `SELECT value FROM system_settings WHERE key = 'factoryProfile'`,
+      `SELECT value FROM factory_settings WHERE key = 'factoryProfile' AND factory_id = $1`,
+      [factory.id],
     )
   )[0]?.value;
   const origin: LatLng =
@@ -573,7 +574,7 @@ async function build(db: Db, now: Date): Promise<string[]> {
   const { shiftStartTime } =
     (
       await all<{ value: { shiftStartTime?: string } }>(
-        `SELECT value FROM system_settings WHERE key = 'dispatch'`,
+        `SELECT value FROM factory_settings WHERE key = 'dispatch' AND factory_id = (SELECT min(id) FROM factories)`,
       )
     )[0]?.value ?? {};
   if (shiftStartTime && localTime(now) <= shiftStartTime)

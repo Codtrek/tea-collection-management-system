@@ -44,6 +44,12 @@ import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { GradeRateEntity } from './grade-rate.entity';
 import { RolePermissionEntity } from './role-permission.entity';
 import { SystemSettingEntity } from './system-setting.entity';
+import { FactorySettingEntity } from './factory-setting.entity';
+import {
+  isPlatformSettingKey,
+  readFactorySetting,
+  writeFactorySetting,
+} from './factory-settings';
 import { readPayrollSettings } from '../employees/payroll-settings.service';
 import { readEstateAdvanceSettings } from '../estates/estate-advance-settings.service';
 import {
@@ -78,6 +84,8 @@ export class AdminService {
     private readonly permissionRepo: Repository<RolePermissionEntity>,
     @InjectRepository(SystemSettingEntity)
     private readonly settingRepo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly factorySettingRepo: Repository<FactorySettingEntity>,
     private readonly audit: AuditService,
   ) {}
 
@@ -219,14 +227,15 @@ export class AdminService {
 
   async getFactoryProfile(actor: Actor): Promise<PublicFactoryProfile> {
     this.assertIsAdmin(actor);
-    return toPublicProfile(await this.readProfile());
+    return toPublicProfile(await this.readProfile(actorFactoryId(actor)));
   }
 
   async updateFactoryProfile(
     dto: UpdateFactoryProfileDto,
     actor: Actor,
   ): Promise<PublicFactoryProfile> {
-    const before = await this.readProfile();
+    const factoryId = actorFactoryId(actor);
+    const before = await this.readProfile(factoryId);
     const accountNumber =
       dto.accountNumber === undefined
         ? before.bank.accountNumber
@@ -274,13 +283,12 @@ export class AdminService {
       (k) => a[k] !== b[k],
     );
     if (changed.length === 0) return toPublicProfile(before);
-    await this.settingRepo.save(
-      this.settingRepo.create({
-        key: FACTORY_PROFILE_KEY,
-        value: after,
-        updatedBy: actor.name,
-        updatedAt: new Date(),
-      }),
+    await writeFactorySetting(
+      this.factorySettingRepo,
+      factoryId,
+      FACTORY_PROFILE_KEY,
+      after,
+      actor.name,
     );
     await this.audit.record(
       { name: actor.name, role: actor.role, sub: actor.sub },
@@ -297,11 +305,13 @@ export class AdminService {
     return toPublicProfile(after);
   }
 
-  private async readProfile(): Promise<FactoryProfile> {
-    const row = await this.settingRepo.findOne({
-      where: { key: FACTORY_PROFILE_KEY },
-    });
-    const v = (row?.value ?? {}) as Partial<FactoryProfile>;
+  private async readProfile(factoryId: number): Promise<FactoryProfile> {
+    const stored = await readFactorySetting(
+      this.factorySettingRepo,
+      factoryId,
+      FACTORY_PROFILE_KEY,
+    );
+    const v = (stored ?? {}) as Partial<FactoryProfile>;
     const s = (x: unknown) => (typeof x === 'string' ? x : '');
     return {
       name: s(v.name),
@@ -423,8 +433,8 @@ export class AdminService {
 
   // ── ADM-03 — system settings ────────────────────────────────────
 
-  async getSettings(): Promise<Record<string, unknown>> {
-    const rows = await this.settingRepo.find();
+  async getSettings(factoryId: number): Promise<Record<string, unknown>> {
+    const rows = await this.storedSettings(factoryId);
     // the factory profile (bank account) has its own masked, audited endpoint; retired keys
     // (the old dead controls) are no longer shown
     const out: Record<string, unknown> = Object.fromEntries(
@@ -465,8 +475,9 @@ export class AdminService {
         'Factory details are changed in Factory Setup → General Info.',
       );
     }
+    const factoryId = actorFactoryId(actor);
     const stored = new Map(
-      (await this.settingRepo.find()).map((r) => [r.key, r.value]),
+      (await this.storedSettings(factoryId)).map((r) => [r.key, r.value]),
     );
     const changes: { key: string; before: unknown; after: unknown }[] = [];
     for (const [key, patch] of Object.entries(dto.settings)) {
@@ -484,15 +495,20 @@ export class AdminService {
     const now = new Date();
     await this.settingRepo.manager.transaction(async (m) => {
       for (const c of changes) {
-        await m.save(
-          SystemSettingEntity,
-          this.settingRepo.create({
-            key: c.key,
-            value: c.after,
-            updatedBy: actor.name,
-            updatedAt: now,
-          }),
-        );
+        if (isPlatformSettingKey(c.key)) {
+          await m.save(
+            SystemSettingEntity,
+            this.settingRepo.create({
+              key: c.key,
+              value: c.after,
+              updatedBy: actor.name,
+              updatedAt: now,
+            }),
+          );
+        } else {
+          // F8a: a factory's own setting, never another factory's
+          await writeFactorySetting(m, factoryId, c.key, c.after, actor.name);
+        }
       }
     });
     if (changes.some((c) => c.key === SECURITY_SETTINGS_KEY)) {
@@ -516,7 +532,24 @@ export class AdminService {
       );
     }
 
-    return this.getSettings();
+    return this.getSettings(factoryId);
+  }
+
+  /**
+   * F8a: the platform keys from `system_settings`, every other key from this factory's own
+   * `factory_settings` rows. The old factory keys left in `system_settings` until M3 are never read.
+   */
+  private async storedSettings(
+    factoryId: number,
+  ): Promise<{ key: string; value: unknown }[]> {
+    const [platform, own] = await Promise.all([
+      this.settingRepo.find(),
+      this.factorySettingRepo.find({ where: { factoryId } }),
+    ]);
+    return [
+      ...platform.filter((r) => isPlatformSettingKey(r.key)),
+      ...own.filter((r) => !isPlatformSettingKey(r.key)),
+    ];
   }
 
   // ── helpers ─────────────────────────────────────────────────────

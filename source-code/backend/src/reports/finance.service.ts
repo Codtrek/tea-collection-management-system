@@ -151,7 +151,7 @@ export class FinanceService {
 
   /* ── RPT-03 ── */
 
-  /** One factory's money in and out (categories are shared by every factory for now). */
+  /** One factory's money in and out (with its own expense categories, F8a). */
   async expenseReport(
     q: ExpenseReportQuery,
     factoryId: number,

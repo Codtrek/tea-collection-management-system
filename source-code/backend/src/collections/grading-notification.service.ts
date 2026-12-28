@@ -310,7 +310,8 @@ export class GradingNotificationService {
         : null;
       if (!owner) return fail('This estate has no owner account to notify.');
 
-      const tolerance = (await this.settings.get()).mismatchTolerancePct / 100;
+      const tolerance =
+        (await this.settings.get(record.factoryId)).mismatchTolerancePct / 100;
       const message = this.render(row, record, tolerance);
       await this.notifier.deliverToUser(owner.userId, {
         type:

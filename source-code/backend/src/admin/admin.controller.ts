@@ -228,7 +228,7 @@ export class AdminController {
       'see system settings',
       'administration',
     );
-    return this.adminService.getSettings();
+    return this.adminService.getSettings(actorFactoryId(req.user));
   }
 
   @ServiceChecked(

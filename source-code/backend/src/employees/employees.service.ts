@@ -413,7 +413,7 @@ export class EmployeesService {
       payroll.find({ where: { employeeId, status: 'Processed' } }),
       advancesRepo.find({ where: { employeeId } }),
       recoveriesRepo.find(),
-      this.payrollSettings.get(),
+      this.payrollSettings.get(employee.factoryId),
     ]);
     // the latest processed month that paid something (a row left out of a run never counts)
     const last = runs
@@ -461,6 +461,7 @@ export class EmployeesService {
     });
     if (!limit.ok) throw advanceLimitError(limit);
     const plan = await this.resolvePlan(
+      factoryId,
       dto.amount,
       dto.repayment === 'installments'
         ? { installment: dto.installmentAmount, months: dto.months }
@@ -581,6 +582,7 @@ export class EmployeesService {
           input.startMonth !== undefined;
         if (changing) {
           const plan = await this.resolvePlan(
+            factoryId,
             amount,
             { installment: input.installmentAmount, months: input.months },
             input.startMonth ??
@@ -649,11 +651,12 @@ export class EmployeesService {
    * month). Installment ≤ advance; months ≤ the configured maximum.
    */
   private async resolvePlan(
+    factoryId: number,
     amount: number,
     typed: { installment?: number; months?: number },
     startMonth?: string,
   ): Promise<{ installment: number; months: number; startPeriod: string }> {
-    const { maxInstallmentMonths } = await this.payrollSettings.get();
+    const { maxInstallmentMonths } = await this.payrollSettings.get(factoryId);
     const installment =
       typed.installment ??
       (typed.months ? installmentForMonths(amount, typed.months) : amount);
@@ -738,7 +741,8 @@ export class EmployeesService {
       const existingRuns = await payrollTx.find({ where: { factoryId } });
       const recoveryTx = m.getRepository(AdvanceRecoveryEntity);
       const recoveries = await recoveryTx.find();
-      const { advanceDeductionCapPct } = await this.payrollSettings.get();
+      const { advanceDeductionCapPct } =
+        await this.payrollSettings.get(factoryId);
       const payVersions = await this.payRates.versions(factoryId);
       // never priced at Rs. 0 or at another factory's rate (M2)
       if (!payVersions.some((v) => v.scope === 'role')) {

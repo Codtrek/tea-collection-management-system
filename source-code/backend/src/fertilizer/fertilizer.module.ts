@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { AuditModule } from '../audit/audit.module';
 import { AgentDayStatusEntity } from '../dispatch/agent-day-status.entity';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
@@ -57,7 +57,7 @@ import { StockMovementEntity } from './stock-movement.entity';
       RouteEntity,
       AgentDayStatusEntity,
       DevicePushTokenEntity,
-      SystemSettingEntity,
+      FactorySettingEntity,
       CollectionAgentEntity,
       RouteAssignmentEntity,
       EstateMembershipEntity,

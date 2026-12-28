@@ -775,8 +775,8 @@ export class SettlementGeneratorService {
 
   /**
    * What one factory's run is worked out from: its own deliveries, settlements, fertilizer
-   * charges and estate advances, and the corrections on its own deliveries. Estates, owners,
-   * rates and settings are read whole (shared, or only named through the factory's rows).
+   * charges and estate advances, the corrections on its own deliveries, and its own rates and
+   * settings (M2). Estates and owners are read whole (only named through the factory's rows).
    */
   private async facts(
     month: string,
@@ -816,7 +816,7 @@ export class SettlementGeneratorService {
       repo(this.batchRepo).find(),
       repo(this.advanceRepo).find({ where: { factoryId } }),
       repo(this.recoveryRepo).find(),
-      this.advanceSettings.get(),
+      this.advanceSettings.get(factoryId),
       this.transport.versions(factoryId),
     ]);
     const rates = rateRows

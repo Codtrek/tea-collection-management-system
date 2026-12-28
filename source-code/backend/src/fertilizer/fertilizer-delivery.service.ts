@@ -451,7 +451,9 @@ export class FertilizerDeliveryService implements OnModuleInit {
       );
     }
     const failed = request.status === 'Failed';
-    const { maxDeliveryAttempts } = await this.settings.get();
+    const { maxDeliveryAttempts } = await this.settings.get(
+      request.factoryId ?? actor.factoryId,
+    );
     const today = localDate(now);
     const route = await this.routeFor(request);
     const reason = failed

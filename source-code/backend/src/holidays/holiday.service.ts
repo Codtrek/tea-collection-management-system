@@ -8,7 +8,11 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import {
+  readFactorySetting,
+  writeFactorySetting,
+} from '../admin/factory-settings';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
@@ -172,8 +176,8 @@ export class HolidayService {
     private readonly requests: Repository<HolidayRequestEntity>,
     @InjectRepository(PayrollRunEntity)
     private readonly payroll: Repository<PayrollRunEntity>,
-    @InjectRepository(SystemSettingEntity)
-    private readonly settings: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly settings: Repository<FactorySettingEntity>,
   ) {}
 
   // ── reads ───────────────────────────────────────────────────────────────
@@ -187,8 +191,9 @@ export class HolidayService {
   ): Promise<CalendarFacts> {
     const [rows, typeRows, weekly, rest] = await Promise.all([
       this.holidays.find(),
-      this.types.find(),
-      this.weekly.find(),
+      // the factory's own holiday types and weekly rules (M2)
+      this.types.find({ where: { factoryId } }),
+      this.weekly.find({ where: { factoryId } }),
       this.restDays.find(),
     ]);
     const types = this.typeMap(typeRows);
@@ -226,22 +231,34 @@ export class HolidayService {
     };
   }
 
-  /** The calendar's first weekday (0 = Sunday, 1 = Monday) — `system_settings.holidays.weekStartsOn`. */
-  async weekStartsOn(): Promise<0 | 1> {
-    const row = await this.settings.findOne({ where: { key: 'holidays' } });
-    const v = (row?.value as { weekStartsOn?: unknown } | undefined)
-      ?.weekStartsOn;
+  /** The calendar's first weekday (0 = Sunday, 1 = Monday) — the factory's own `holidays.weekStartsOn`. */
+  async weekStartsOn(factoryId: number): Promise<0 | 1> {
+    const stored = await readFactorySetting(
+      this.settings,
+      factoryId,
+      'holidays',
+    );
+    const v = (stored as { weekStartsOn?: unknown } | undefined)?.weekStartsOn;
     return v === 0 ? 0 : 1;
   }
 
   async setWeekStartsOn(day: 0 | 1, actor: HolidayActor): Promise<void> {
+    const asObject = (v: unknown): Record<string, unknown> =>
+      v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
     await this.gate(actor, 'types');
-    const row =
-      (await this.settings.findOne({ where: { key: 'holidays' } })) ??
-      this.settings.create({ key: 'holidays', value: {} });
-    row.value = { ...(row.value as object), weekStartsOn: day };
-    Object.assign(row, { updatedBy: actor.name, updatedAt: new Date() });
-    await this.settings.save(row);
+    const factoryId = actorFactoryId(actor);
+    const stored = await readFactorySetting(
+      this.settings,
+      factoryId,
+      'holidays',
+    );
+    await writeFactorySetting(
+      this.settings,
+      factoryId,
+      'holidays',
+      { ...asObject(stored), weekStartsOn: day },
+      actor.name,
+    );
     await this.audit.record(actor, {
       action: 'Changed the calendar week start',
       module: 'Holidays',
@@ -261,7 +278,7 @@ export class HolidayService {
     const [rows, typeRows, pending, levels, employees, locks, marked, routes] =
       await Promise.all([
         this.holidays.find(),
-        this.types.find(),
+        this.types.find({ where: { factoryId } }),
         this.requests.find({ where: { status: 'pending', factoryId } }),
         this.levels(actor),
         this.employees.find({ where: { factoryId } }),
@@ -334,14 +351,14 @@ export class HolidayService {
       weekStartsOn,
     ] = await Promise.all([
       this.holidays.find(),
-      this.types.find(),
-      this.weekly.find(),
+      this.types.find({ where: { factoryId } }),
+      this.weekly.find({ where: { factoryId } }),
       this.restDays.find(),
       this.employees.find({ where: { factoryId } }),
       this.requests.find({ where: { status: 'pending', factoryId } }),
       this.levels(actor),
       this.payrollLocks(factoryId),
-      this.weekStartsOn(),
+      this.weekStartsOn(factoryId),
     ]);
     const rows = allRows.filter((h) => visibleTo(h, factoryId));
     const ownEmployees = new Set(employees.map((e) => e.id));
@@ -478,7 +495,13 @@ export class HolidayService {
       record: `${saved.name} · ${saved.date}`,
       recordHref: '/holidays',
     });
-    return this.toPublic(saved, this.typeMap(await this.types.find()), true);
+    return this.toPublic(
+      saved,
+      this.typeMap(
+        await this.types.find({ where: { factoryId: actorFactoryId(actor) } }),
+      ),
+      true,
+    );
   }
 
   async update(
@@ -513,7 +536,13 @@ export class HolidayService {
       recordHref: '/holidays',
       details: `was ${before}`,
     });
-    return this.toPublic(saved, this.typeMap(await this.types.find()), true);
+    return this.toPublic(
+      saved,
+      this.typeMap(
+        await this.types.find({ where: { factoryId: actorFactoryId(actor) } }),
+      ),
+      true,
+    );
   }
 
   /** Cancel one Poya / public holiday (a declared closure is cancelled as a group). */
@@ -558,9 +587,11 @@ export class HolidayService {
     actor: HolidayActor,
   ): Promise<void> {
     await this.gate(actor, 'types');
+    const factoryId = actorFactoryId(actor);
+    // the factory's own type row (M2); another factory's is never changed
     const row =
-      (await this.types.findOne({ where: { type } })) ??
-      this.types.create({ type, label: DEFAULT_TYPES[type].label });
+      (await this.types.findOne({ where: { type, factoryId } })) ??
+      this.types.create({ factoryId, type, label: DEFAULT_TYPES[type].label });
     const before = `paid ${row.paid ?? '—'}, work ${row.workAllowed ?? '—'}`;
     Object.assign(row, {
       paid: dto.paid,
@@ -1034,6 +1065,8 @@ export class HolidayService {
     const half = dto.halfDayWeekday ?? null;
     await this.weekly.save(
       this.weekly.create({
+        // the deciding Administrator's factory, the same as the request's (404 otherwise)
+        factoryId: actorFactoryId(actor),
         category: dto.category,
         weekdays: [...new Set(dto.weekdays)].sort(),
         halfDayWeekday: half,

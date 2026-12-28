@@ -4,7 +4,7 @@ import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { UsersModule } from '../users/users.module';
 import { DispatchModule } from '../dispatch/dispatch.module';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
@@ -45,7 +45,7 @@ import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collec
       GradingNotificationEntity,
       SettlementEntity,
       EstateOwnerEntity,
-      SystemSettingEntity,
+      FactorySettingEntity,
       CollectionRequestEntity,
       EstateMembershipEntity,
       CollectionRequestAssignmentEntity,

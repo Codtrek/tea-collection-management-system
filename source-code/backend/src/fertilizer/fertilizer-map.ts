@@ -359,7 +359,7 @@ export interface PublicRequestDetail extends PublicRequest {
   charges: PublicCharge[];
   payments: PublicPayment[];
   notices: PublicNotice[];
-  /** "Attempt n of N" — N from system_settings.fertilizer.maxDeliveryAttempts */
+  /** "Attempt n of N" — N from the factory's fertilizer setting maxDeliveryAttempts */
   maxAttempts: number;
   /** Officer-approval threshold from settings, so the UI can say when a Manager is needed */
   managerApprovalAboveKg: number;
@@ -442,7 +442,7 @@ export interface PublicItemPosition {
   status: CoverageStatus;
   /** "Short X kg": how much more is needed (Pending − Available); 0 otherwise */
   shortKg: number;
-  /** the window behind "Expiring soon" (system_settings.fertilizer.expiringSoonDays) */
+  /** the window behind "Expiring soon" (the factory's fertilizer setting expiringSoonDays) */
   expiringSoonDays: number;
 }
 

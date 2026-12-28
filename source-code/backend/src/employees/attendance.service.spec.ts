@@ -4,7 +4,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
-import type { SystemSettingEntity } from '../admin/system-setting.entity';
+import type { FactorySettingEntity } from '../admin/factory-setting.entity';
 import type { AuditService } from '../audit/audit.service';
 import type { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import type { DispatchService } from '../dispatch/dispatch.service';
@@ -113,12 +113,13 @@ function setup(payroll: Partial<PayrollRunEntity>[] = []) {
     fake(
       payroll.map((p) => ({ factoryId: 1, ...p })) as PayrollRunEntity[],
     ) as unknown as Repository<PayrollRunEntity>,
-    fake<SystemSettingEntity>([
+    fake<FactorySettingEntity>([
       {
+        factoryId: 1,
         key: 'attendance',
         value: { editWindowDays: 3 },
-      } as SystemSettingEntity,
-    ]) as unknown as Repository<SystemSettingEntity>,
+      } as FactorySettingEntity,
+    ]) as unknown as Repository<FactorySettingEntity>,
     { facts: () => Promise.resolve(facts) } as unknown as HolidayService,
     { syncFromAttendance: sync } as unknown as DispatchService,
     {

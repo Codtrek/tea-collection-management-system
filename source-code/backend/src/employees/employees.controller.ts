@@ -249,8 +249,8 @@ export class EmployeesController {
   @RequirePermission('advances')
   @Scope('factory', 'money')
   @Get('advances/settings')
-  advanceSettings(): Promise<PayrollSettings> {
-    return this.payrollSettings.get();
+  advanceSettings(@Req() req: AuthedRequest): Promise<PayrollSettings> {
+    return this.payrollSettings.get(actorFactoryId(req.user));
   }
 
   @RequirePermission('advances')

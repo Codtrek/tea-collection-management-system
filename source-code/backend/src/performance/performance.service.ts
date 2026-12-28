@@ -315,7 +315,8 @@ export class PerformanceService {
   async definitions(actor: Actor) {
     await this.requireView(actor);
     return {
-      tolerancePct: (await this.collectionSettings.get()).mismatchTolerancePct,
+      tolerancePct: (await this.collectionSettings.get(actorFactoryId(actor)))
+        .mismatchTolerancePct,
       minimums: {
         workingDays: MIN_WORKING_DAYS,
         routeDays: MIN_ROUTE_DAYS,
@@ -595,7 +596,7 @@ export class PerformanceService {
       this.deliveries.find({ where: { factoryId } }),
       this.attendance.find({ where: { factoryId } }),
       this.routes.find({ where: { factoryId } }),
-      this.collectionSettings.get(),
+      this.collectionSettings.get(factoryId),
     ]);
     return {
       facts,

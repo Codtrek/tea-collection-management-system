@@ -9,6 +9,7 @@ import { AdminService, type Actor } from './admin.service';
 import type { GradeRateEntity } from './grade-rate.entity';
 import type { RolePermissionEntity } from './role-permission.entity';
 import type { SystemSettingEntity } from './system-setting.entity';
+import { FactorySettingEntity } from './factory-setting.entity';
 
 /** Flexible in-memory Repository stand-in, keyed by a caller-supplied function. */
 class FakeRepository<T extends object> {
@@ -19,13 +20,16 @@ class FakeRepository<T extends object> {
   /** Raw statements (the advisory locks) run through the transaction's manager. */
   readonly queries: unknown[][] = [];
 
+  /** Other entities' fakes the transaction's `getRepository(entity)` hands out. */
+  readonly linked = new Map<unknown, FakeRepository<object>>();
+
   /** `manager.transaction(fn)` hands fn an EntityManager-like whose repository is this one. */
   readonly manager = {
     transaction: <R>(
       fn: (m: {
         save: (_e: unknown, row: T) => Promise<T>;
         query: (sql: string, params?: unknown[]) => Promise<unknown[]>;
-        getRepository: () => FakeRepository<T>;
+        getRepository: (e?: unknown) => FakeRepository<T>;
       }) => Promise<R>,
     ): Promise<R> =>
       fn({
@@ -34,7 +38,8 @@ class FakeRepository<T extends object> {
           this.queries.push([sql, ...params]);
           return Promise.resolve([]);
         },
-        getRepository: () => this,
+        getRepository: (e?: unknown) =>
+          (this.linked.get(e) as FakeRepository<T> | undefined) ?? this,
       }),
   };
 
@@ -104,12 +109,17 @@ function build() {
     (r) => `${r.role}:${r.module}`,
   );
   const settingRepo = new FakeRepository<SystemSettingEntity>((r) => r.key);
+  const factorySettingRepo = new FakeRepository<FactorySettingEntity>(
+    (r) => `${r.factoryId}:${r.key}`,
+  );
+  settingRepo.linked.set(FactorySettingEntity, factorySettingRepo);
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
 
   const service = new AdminService(
     gradeRepo as unknown as Repository<GradeRateEntity>,
     permRepo as unknown as Repository<RolePermissionEntity>,
     settingRepo as unknown as Repository<SystemSettingEntity>,
+    factorySettingRepo as unknown as Repository<FactorySettingEntity>,
     audit as unknown as AuditService,
   );
 
@@ -118,6 +128,7 @@ function build() {
     gradeRepo,
     permRepo,
     settingRepo,
+    factorySettingRepo,
     audit,
   };
 }
@@ -291,7 +302,7 @@ describe('AdminService — factory profile (Administration-Addendum §2)', () =>
   };
 
   it('stores the account number but only ever returns its last 4 digits; audit is masked too', async () => {
-    const { service, audit, settingRepo } = build();
+    const { service, audit, factorySettingRepo } = build();
     const saved = await service.updateFactoryProfile(profile, admin);
     expect(saved.bank).toEqual({
       bank: 'BOC',
@@ -304,7 +315,11 @@ describe('AdminService — factory profile (Administration-Addendum §2)', () =>
     ).not.toContain('0071');
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain('00712345');
     expect(
-      (await settingRepo.findOne({ where: { key: 'factoryProfile' } }))?.value,
+      (
+        await factorySettingRepo.findOne({
+          where: { factoryId: 1, key: 'factoryProfile' },
+        })
+      )?.value,
     ).toMatchObject({ bank: { accountNumber: '007123456789' } });
   });
 
@@ -326,7 +341,7 @@ describe('AdminService — factory profile (Administration-Addendum §2)', () =>
   it('is kept out of the generic settings map, and can’t be written through it', async () => {
     const { service } = build();
     await service.updateFactoryProfile(profile, admin);
-    expect(await service.getSettings()).not.toHaveProperty('factoryProfile');
+    expect(await service.getSettings(1)).not.toHaveProperty('factoryProfile');
     await expect(
       service.updateSettings({ settings: { factoryProfile: {} } }, admin),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -550,11 +565,12 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
 
 describe('AdminService — system settings (ADM-03, validated per key)', () => {
   it('merges a patch into what is stored and reads it back as a map', async () => {
-    const { service, settingRepo } = build();
-    settingRepo.seed({
+    const { service, factorySettingRepo } = build();
+    factorySettingRepo.seed({
+      factoryId: 1,
       key: 'payroll',
       value: { advanceDeductionCapPct: 40, standardHoursPerDay: 8 },
-    } as SystemSettingEntity);
+    } as FactorySettingEntity);
     const saved = await service.updateSettings(
       {
         settings: {
@@ -571,16 +587,17 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       advanceMaxAmount: 50000,
       advanceMaxPctOfGross: 50,
     });
-    expect(await service.getSettings()).toEqual(saved);
+    expect(await service.getSettings(1)).toEqual(saved);
   });
 
   it('reads the advance limits back as the server applies them (placeholders where unset), other fields as stored', async () => {
-    const { service, settingRepo } = build();
-    settingRepo.seed({
+    const { service, factorySettingRepo } = build();
+    factorySettingRepo.seed({
+      factoryId: 1,
       key: 'estateAdvances',
       value: { deductionCapPct: 40, maxAmount: 'lots' },
-    } as SystemSettingEntity);
-    const got = await service.getSettings();
+    } as FactorySettingEntity);
+    const got = await service.getSettings(1);
     expect(got.estateAdvances).toEqual({
       deductionCapPct: 40,
       maxAmount: 100000,
@@ -603,7 +620,7 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
 
   it('always returns the full security settings, defaults where nothing is stored', async () => {
     const { service } = build();
-    expect((await service.getSettings()).security).toEqual({
+    expect((await service.getSettings(1)).security).toEqual({
       portalIdleMinutes: 60,
       agentSessionDays: 30,
       tempPasswordHours: 72,
@@ -611,11 +628,12 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
   });
 
   it('one audit row per CHANGED key, with before → after; an unchanged key is neither written nor audited', async () => {
-    const { service, settingRepo, audit } = build();
-    settingRepo.seed({
+    const { service, factorySettingRepo, audit } = build();
+    factorySettingRepo.seed({
+      factoryId: 1,
       key: 'expenses',
       value: { editWindowDays: 7 },
-    } as SystemSettingEntity);
+    } as FactorySettingEntity);
     await service.updateSettings(
       {
         settings: {
@@ -641,7 +659,7 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
   });
 
   it('refuses out-of-range security values, unknown and retired keys — and writes nothing', async () => {
-    const { service, settingRepo } = build();
+    const { service, settingRepo, factorySettingRepo } = build();
     const bad = [
       { security: { portalIdleMinutes: 4 } },
       { security: { portalIdleMinutes: 241 } },
@@ -668,14 +686,52 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     }
     expect(settingRepo.store.size).toBe(0);
+    expect(factorySettingRepo.store.size).toBe(0);
+  });
+
+  it("F8a: reads and writes only the factory's own rows; the old shared factory keys are never read", async () => {
+    const { service, settingRepo, factorySettingRepo } = build();
+    // the old copy left in system_settings until M3, and another factory's own row
+    settingRepo.seed({
+      key: 'expenses',
+      value: { editWindowDays: 30 },
+    } as SystemSettingEntity);
+    factorySettingRepo.seed({
+      factoryId: 2,
+      key: 'expenses',
+      value: { editWindowDays: 14 },
+    } as FactorySettingEntity);
+    expect(await service.getSettings(1)).not.toHaveProperty('expenses');
+    await service.updateSettings(
+      { settings: { expenses: { editWindowDays: 3 } } },
+      admin,
+    );
+    expect(
+      (
+        await factorySettingRepo.findOne({
+          where: { factoryId: 1, key: 'expenses' },
+        })
+      )?.value,
+    ).toEqual({ editWindowDays: 3 });
+    expect(
+      (
+        await factorySettingRepo.findOne({
+          where: { factoryId: 2, key: 'expenses' },
+        })
+      )?.value,
+    ).toEqual({ editWindowDays: 14 });
+    expect(
+      (await settingRepo.findOne({ where: { key: 'expenses' } }))?.value,
+    ).toEqual({ editWindowDays: 30 });
   });
 
   it('a field the page sends back unchanged is accepted even if this screen does not edit it', async () => {
-    const { service, settingRepo } = build();
-    settingRepo.seed({
+    const { service, factorySettingRepo } = build();
+    factorySettingRepo.seed({
+      factoryId: 1,
       key: 'payroll',
       value: { someLegacyField: 'x', standardHoursPerDay: 8 },
-    } as SystemSettingEntity);
+    } as FactorySettingEntity);
     await expect(
       service.updateSettings(
         {
@@ -712,7 +768,7 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       key: 'defaultChannel',
       value: 'in-app',
     } as SystemSettingEntity);
-    const got = await service.getSettings();
+    const got = await service.getSettings(1);
     expect(got).not.toHaveProperty('sessionTimeout');
     expect(got).not.toHaveProperty('passwordPolicy');
     expect(got).not.toHaveProperty('notifications');

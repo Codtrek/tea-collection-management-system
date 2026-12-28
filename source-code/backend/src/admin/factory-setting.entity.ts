@@ -3,7 +3,7 @@ import { Factory } from '../users/factory.entity';
 
 /**
  * A factory's own settings (M2, migration `FactorySettings`): one row per factory and key. This is
- * the only place a factory-level setting is read from (`factory-settings.service.ts`). The
+ * the only place a factory-level setting is read from (`admin/factory-settings.ts`). The
  * platform-wide keys (`security`, the password and session rules) stay in `system_settings`.
  */
 @Entity('factory_settings')

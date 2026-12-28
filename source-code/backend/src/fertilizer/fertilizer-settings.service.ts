@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 
 export interface FertilizerSettings {
   /** an approval above this many kg also needs a Factory Manager */
@@ -18,17 +19,17 @@ export const DEFAULT_FERTILIZER_SETTINGS: FertilizerSettings = {
   expiringSoonDays: 30,
 };
 
-/** Reads `system_settings.fertilizer`, falling back per field — same pattern as CollectionSettingsService. */
+/** Reads the factory's own `fertilizer` setting (`factory_settings`, M2), falling back per field — same pattern as CollectionSettingsService. */
 @Injectable()
 export class FertilizerSettingsService {
   constructor(
-    @InjectRepository(SystemSettingEntity)
-    private readonly repo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly repo: Repository<FactorySettingEntity>,
   ) {}
 
-  async get(): Promise<FertilizerSettings> {
-    const row = await this.repo.findOne({ where: { key: 'fertilizer' } });
-    const v = (row?.value ?? {}) as Partial<
+  async get(factoryId: number | null | undefined): Promise<FertilizerSettings> {
+    const stored = await readFactorySetting(this.repo, factoryId, 'fertilizer');
+    const v = (stored ?? {}) as Partial<
       Record<keyof FertilizerSettings, unknown>
     >;
     const d = DEFAULT_FERTILIZER_SETTINGS;

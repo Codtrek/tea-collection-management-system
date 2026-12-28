@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 
 export interface CollectionSettings {
   /** minutes after grading during which the grading officer may still edit directly */
@@ -20,17 +21,17 @@ export const DEFAULT_COLLECTION_SETTINGS: CollectionSettings = {
   usualRangeHigh: 2,
 };
 
-/** Reads `system_settings.collection`, falling back per field — same pattern as DispatchSettingsService. */
+/** Reads the factory's own `collection` setting (`factory_settings`, M2), falling back per field — same pattern as DispatchSettingsService. */
 @Injectable()
 export class CollectionSettingsService {
   constructor(
-    @InjectRepository(SystemSettingEntity)
-    private readonly repo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly repo: Repository<FactorySettingEntity>,
   ) {}
 
-  async get(): Promise<CollectionSettings> {
-    const row = await this.repo.findOne({ where: { key: 'collection' } });
-    const v = (row?.value ?? {}) as Partial<
+  async get(factoryId: number | null | undefined): Promise<CollectionSettings> {
+    const stored = await readFactorySetting(this.repo, factoryId, 'collection');
+    const v = (stored ?? {}) as Partial<
       Record<keyof CollectionSettings, unknown>
     >;
     const d = DEFAULT_COLLECTION_SETTINGS;

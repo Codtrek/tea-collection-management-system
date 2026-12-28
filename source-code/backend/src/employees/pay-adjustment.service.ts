@@ -467,7 +467,7 @@ export class PayAdjustmentService {
       this.employees.find({ where: { factoryId } }),
       this.payRates.versions(factoryId),
       this.payroll.find({ where: { status: 'Processed', factoryId } }),
-      this.settings.get(),
+      this.settings.get(factoryId),
     ]);
     const active = people.filter((e) => e.status === 'Active');
     let chosen: EmployeeEntity[];

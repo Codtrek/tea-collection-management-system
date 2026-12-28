@@ -295,7 +295,9 @@ export class FertilizerRequestService {
         `No price is set for ${request.item}. An Administrator must set one before it can be approved.`,
       );
     }
-    const { managerApprovalAboveKg } = await this.settings.get();
+    const { managerApprovalAboveKg } = await this.settings.get(
+      request.factoryId ?? actor.factoryId,
+    );
 
     // Locks in the fixed order (common/money-locks): the request row, then (in allocate) the
     // item's batches. The status is checked again on the locked row, so two people deciding at

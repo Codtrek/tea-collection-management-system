@@ -71,7 +71,7 @@ export class CollectionReportService {
       this.load(period.previous, factoryId),
       this.load(period.lastYear, factoryId),
       this.linkedEstates(factoryId),
-      this.settings.get(),
+      this.settings.get(factoryId),
       this.monthsWithData(factoryId),
       this.pickers(factoryId),
     ]);

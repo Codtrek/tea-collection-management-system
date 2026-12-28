@@ -150,7 +150,7 @@ export class FertilizerPositionService {
       this.batches.find({ where: { factoryId } }),
       this.requests.find({ where: { factoryId } }),
       this.allocations.find({ where: { state: 'active' } }),
-      this.settings.get(),
+      this.settings.get(factoryId),
     ]);
     const ownBatchIds = new Set(batches.map((b) => b.id));
     const active = allActive.filter((a) => ownBatchIds.has(a.batchId));

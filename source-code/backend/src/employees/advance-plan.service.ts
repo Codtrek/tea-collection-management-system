@@ -93,7 +93,7 @@ export class AdvancePlanService {
         'A reschedule is already waiting for approval.',
       );
     }
-    const { maxInstallmentMonths } = await this.payrollSettings.get();
+    const { maxInstallmentMonths } = await this.payrollSettings.get(factoryId);
     const error = rescheduleError(
       remaining,
       dto.installmentAmount,

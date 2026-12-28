@@ -7,7 +7,7 @@ import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
 import { RouteAssignmentEntity } from '../dispatch/route-assignment.entity';
 import { RouteResolverService } from '../dispatch/route-resolver.service';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { User } from '../users/user.entity';
 import { AdvanceRecoveryEntity } from '../employees/advance-recovery.entity';
@@ -124,7 +124,7 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
         } as never,
         {} as never,
         repo(AdvanceRecoveryEntity),
-        new PayrollSettingsService(repo(SystemSettingEntity)),
+        new PayrollSettingsService(repo(FactorySettingEntity)),
         new PayRatesService(
           repo(PayRateEntity),
           repo(EmployeeEntity),

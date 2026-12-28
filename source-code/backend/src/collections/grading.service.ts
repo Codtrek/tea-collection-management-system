@@ -138,7 +138,7 @@ export class GradingService {
       );
     }
 
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(actorFactoryId(actor));
     const before = weightSummary(record).gradeLines;
 
     await this.tx(async (m) => {
@@ -338,7 +338,7 @@ export class GradingService {
         'This delivery can no longer be corrected through a request.',
       );
     }
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(factoryId);
     const oldLines = weightSummary(record).gradeLines;
     const newLines = request.lines;
 
@@ -585,7 +585,7 @@ export class GradingService {
 
   async context(id: string, factoryId: number): Promise<GradingContext> {
     const record = await this.findEntity(id, factoryId);
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(factoryId);
     let usual: GradingContext['usual'] = null;
     if (record.estateId !== null) {
       const history = (
