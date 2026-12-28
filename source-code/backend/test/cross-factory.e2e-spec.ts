@@ -88,22 +88,29 @@ const GUARDED_TABLES = [
   'fertilizer_notifications',
   'holidays',
   'holiday_requests',
+  // F8a: the platform-wide keys stay here; no factory's change may touch them
+  'system_settings',
 ];
 
 /**
- * Routes of a switched-on area the sweep doesn't call, with the reason. Public holidays and
- * holiday types are shared by every factory: they aren't a factory's records.
+ * Routes of a switched-on area the sweep doesn't call, with the reason. Public holidays are
+ * shared by every factory: they aren't a factory's records.
  */
-const SHARED_CALENDAR =
-  'public holidays and holiday types are shared by every factory';
+const SHARED_CALENDAR = 'public holidays are shared by every factory';
 const NOT_SWEPT: Record<string, string> = {
   'GET /holidays/import/google': `${SHARED_CALENDAR} (and it reads the public feed)`,
   'GET /holidays/import/resync': SHARED_CALENDAR,
-  'PATCH /holidays/types/:type': SHARED_CALENDAR,
 };
 
-/** Routes whose param is not a record (a date): checked like a list, for what they show. */
-const PARAM_NOT_A_RECORD = new Set(['GET /holidays/day/:date']);
+/**
+ * Routes whose param is not a record (a date, or a holiday type's name, which every factory has
+ * its own row for since F8a): checked like a list, for what they show. B changing its own
+ * holiday type is tested below, with A's rows hashed.
+ */
+const PARAM_NOT_A_RECORD = new Set([
+  'GET /holidays/day/:date',
+  'PATCH /holidays/types/:type',
+]);
 
 type Caller = 'factory' | 'officer' | 'manager' | 'agent';
 
@@ -392,6 +399,25 @@ const STRICT_404: Partial<
     },
     'POST /notifications/:id/read': { as: 'factory' },
   },
+  // F8a: each factory's own rates and categories; B's Administrator may change B's
+  settings: {
+    'POST /admin/grade-rates/:id/cancel': {
+      as: 'factory',
+      body: { reason: 'sweep' },
+    },
+    'POST /admin/transport-rates/:id/cancel': {
+      as: 'factory',
+      body: { reason: 'sweep' },
+    },
+    'POST /fertilizer/prices/:id/cancel': {
+      as: 'factory',
+      body: { reason: 'sweep' },
+    },
+    'PATCH /reports/expense-categories/:id': {
+      as: 'factory',
+      body: { name: 'Sweep category' },
+    },
+  },
 };
 
 /** Rows hashed with a filter: B's own inbox may change (read-all), A's rows may not. */
@@ -424,6 +450,23 @@ const GUARDED_QUERIES: Record<string, string> = {
   // insight (F6): B's own expense entries and audit rows may be written; A's may not change
   ...Object.fromEntries(
     ['expense_entries', 'audit_logs'].map((t) => [
+      `${t} (all but factory B's)`,
+      `SELECT n FROM ${t} n
+         WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
+    ]),
+  ),
+  // settings (F8a): each factory's own copy; B may change B's, A's may not change
+  ...Object.fromEntries(
+    [
+      'grade_rates',
+      'transport_rates',
+      'fertilizer_item_prices',
+      'expense_categories',
+      'holiday_types',
+      'weekly_holiday_rules',
+      'role_permissions',
+      'factory_settings',
+    ].map((t) => [
       `${t} (all but factory B's)`,
       `SELECT n FROM ${t} n
          WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
@@ -691,6 +734,37 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         [factoryA, SWEEP_TAG],
       );
     }
+    // F8a: a transport version of A's to aim at (a fresh database has none: cancelled, never
+    // applied, so it prices nothing)
+    await db.query(
+      `INSERT INTO transport_rates
+         (factory_id, effective_date, basis, rate, reason, set_by,
+          cancelled_at, cancelled_by, cancel_reason, never_applied)
+       SELECT $1, DATE '2099-01-01', 'per_kg', 1, $2, 'sweep', now(), 'sweep', $2, true
+        WHERE NOT EXISTS (SELECT 1 FROM transport_rates WHERE factory_id = $1)`,
+      [factoryA, SWEEP_TAG],
+    );
+    // F8a: B's own leaf price and role pay rate, so B's runs below aren't refused for lack of
+    // them (a new factory starts with none). Never A's rates.
+    await db.query(
+      `INSERT INTO grade_rates (id, factory_id, super_rate, normal_rate, effective_date, set_by, reason)
+       SELECT 'GR-2000-' || lpad((coalesce(max(substring(g.id from '-([0-9]+)$')::int), 0) + 1)::text, 4, '0'),
+              f.id, 170, 90, DATE '2000-01-01', 'sweep', $2
+         FROM grade_rates g, factories f
+        WHERE f.name = $1
+          AND NOT EXISTS (SELECT 1 FROM grade_rates x WHERE x.factory_id = f.id)
+        GROUP BY f.id`,
+      [SECOND_FACTORY_NAME, SWEEP_TAG],
+    );
+    await db.query(
+      `INSERT INTO pay_rates (factory_id, scope, role, effective_date, day_rate, day_ot_rate,
+                              night_rate, night_ot_rate, reason, set_by, source)
+       SELECT f.id, 'role', 'Tea Collecting Agent', DATE '2000-01-01', 1500, 200, 1500, 200, $2, 'sweep', 'migration'
+         FROM factories f
+        WHERE f.name = $1
+          AND NOT EXISTS (SELECT 1 FROM pay_rates p WHERE p.factory_id = f.id AND p.scope = 'role')`,
+      [SECOND_FACTORY_NAME, SWEEP_TAG],
+    );
   };
 
   beforeAll(async () => {
@@ -1597,6 +1671,86 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         '/reports/leaf-purchases?from=2000-01-01&to=2099-12-31',
       ).expect(200);
       expect(leaked(leaf.body)).toEqual([]);
+    });
+  });
+
+  describe('rates, settings and permissions per factory (F8a)', () => {
+    const idsOfA = async (table: string) =>
+      (
+        await db.query<{ id: string }>(
+          `SELECT id::text AS id FROM ${table} WHERE factory_id = $1 ORDER BY id`,
+          [factoryA],
+        )
+      ).rows.map((r) => r.id);
+    const asB = (method: 'get' | 'put' | 'patch' | 'post', url: string) =>
+      request(app.getHttpServer())
+        [method](url)
+        .set('Authorization', `Bearer ${tokens.factory}`);
+    const ofB = async <T extends object>(sql: string) =>
+      (await db.query<T>(sql, [SECOND_FACTORY_NAME])).rows;
+
+    it.each([
+      ['/admin/grade-rates', 'grade_rates'],
+      ['/admin/transport-rates', 'transport_rates'],
+      ['/fertilizer/prices', 'fertilizer_item_prices'],
+      ['/reports/expense-categories', 'expense_categories'],
+    ])("GET %s lists none of factory A's rows", async (url, table) => {
+      const ofA = await idsOfA(table);
+      expect(ofA.length).toBeGreaterThan(0);
+      const res = await asB('get', url).expect(200);
+      const listed = new Set(idsIn(res.body).map(String));
+      expect(ofA.filter((id) => listed.has(id))).toEqual([]);
+    });
+
+    it("B's Administrator changes B's permissions, holiday type, weekly rule and settings; A's stay as they were", async () => {
+      // the permission matrix: B's own cells only
+      const before = await asB('get', '/admin/permissions').expect(200);
+      const matrix = before.body as Record<string, Record<string, string>>;
+      const level = matrix.Officer.estateOwners === 'view' ? 'edit' : 'view';
+      await asB('put', '/admin/permissions')
+        .send({
+          entries: [{ role: 'Officer', module: 'estateOwners', level }],
+          reason: 'cross-factory sweep',
+        })
+        .expect(200);
+      expect(
+        await ofB<{ level: string }>(
+          `SELECT level FROM role_permissions
+            WHERE factory_id = (SELECT id FROM factories WHERE name = $1)
+              AND role = 'Officer' AND module = 'estateOwners'`,
+        ),
+      ).toEqual([{ level }]);
+
+      // B's holiday type, weekly holiday, week start and a factory setting
+      await asB('patch', '/holidays/types/closure')
+        .send({ paid: true, workAllowed: false })
+        .expect((r) => expect(r.status).toBeLessThan(300));
+      expect(
+        await ofB<{ paid: boolean }>(
+          `SELECT paid FROM holiday_types
+            WHERE factory_id = (SELECT id FROM factories WHERE name = $1) AND type = 'closure'`,
+        ),
+      ).toEqual([{ paid: true }]);
+      await asB('post', '/holidays/weekly')
+        .send({
+          category: 'factory',
+          weekdays: [0, 6],
+          effectiveFrom: '2099-01-04',
+        })
+        .expect((r) => expect([201, 409]).toContain(r.status));
+      await asB('patch', '/holidays/settings')
+        .send({ weekStartsOn: 1 })
+        .expect((r) => expect(r.status).toBeLessThan(300));
+      await asB('put', '/admin/settings')
+        .send({ settings: { expenses: { editWindowDays: 5 } } })
+        .expect(200);
+      expect(
+        await ofB<{ v: unknown }>(
+          `SELECT value->'editWindowDays' AS v FROM factory_settings
+            WHERE factory_id = (SELECT id FROM factories WHERE name = $1) AND key = 'expenses'`,
+        ),
+      ).toEqual([{ v: 5 }]);
+      // A's copies are checked by the hashes in the last test
     });
   });
 

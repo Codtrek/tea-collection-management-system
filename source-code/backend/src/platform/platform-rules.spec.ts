@@ -185,3 +185,80 @@ describe('identity rules', () => {
     ]);
   });
 });
+
+describe('add-factory --rates (F8a): real figures or nothing, never 0', () => {
+  const base = [
+    'add-factory',
+    '--name',
+    'Kandy Hills Tea Factory',
+    '--area',
+    'Kandy',
+    '--phone',
+    '0812223344',
+    '--email',
+    'office@kandyhills.lk',
+    '--admin-name',
+    'K. Silva',
+    '--admin-phone',
+    '0771112223',
+    '--admin-nic',
+    '199012345678',
+  ];
+  const withRates = (json: string) => parseCommand([...base, '--rates', json]);
+
+  it('without --rates the command carries no rates (they start as "not set")', () => {
+    expect(parseCommand(base)).not.toHaveProperty('rates');
+  });
+
+  it('reads the known kinds', () => {
+    expect(
+      withRates('{"leafPrice":{"superRate":190,"normalRate":98}}'),
+    ).toMatchObject({
+      rates: { leafPrice: { superRate: 190, normalRate: 98 } },
+    });
+  });
+
+  it.each([
+    ['not JSON', '{leaf', /must be JSON/],
+    ['not an object', '[1]', /must be a JSON object/],
+    ['an unknown kind', '{"bonus":{}}', /has no "bonus"/],
+    [
+      'a leaf price of 0',
+      '{"leafPrice":{"superRate":0,"normalRate":98}}',
+      /above 0/,
+    ],
+    [
+      'a negative transport rate',
+      '{"transport":{"basis":"per_kg","rate":-1}}',
+      /above 0/,
+    ],
+    [
+      'an unknown basis',
+      '{"transport":{"basis":"per_trip","rate":5}}',
+      /basis/,
+    ],
+    [
+      'a bag without its size',
+      '{"itemPrices":[{"item":"Urea","unit":"bag","pricePerUnit":5000}]}',
+      /bag size/,
+    ],
+    [
+      'an item priced twice',
+      '{"itemPrices":[{"item":"Urea","unit":"kg","pricePerUnit":100},{"item":"urea","unit":"kg","pricePerUnit":90}]}',
+      /priced twice/,
+    ],
+    [
+      'an unknown job title',
+      '{"rolePay":[{"role":"Pilot","dayRate":1,"dayOtRate":0,"nightRate":0,"nightOtRate":0}]}',
+      /isn't a job title/,
+    ],
+    [
+      'a day rate of 0',
+      '{"rolePay":[{"role":"Machine Operator","dayRate":0,"dayOtRate":0,"nightRate":0,"nightOtRate":0}]}',
+      /above 0/,
+    ],
+  ])('refuses %s', (_what, json, message) => {
+    expect(() => withRates(json)).toThrow(PlatformUsageError);
+    expect(() => withRates(json)).toThrow(message);
+  });
+});

@@ -298,25 +298,30 @@ describe('EmployeesService', () => {
       // pay history: each employee's own rates as an override from 2000 — the same pay these
       // tests always used; pay-resolution.spec covers role rates and dates. One role rate too, so
       // the factory's role pay rates are set (payroll refuses without them); every employee here
-      // has an override, so it prices nobody.
+      // has an override, so it prices nobody. Only factory 1 has role rates: factory 2 never set
+      // its own (F8a), and no rate of factory 1's is ever used for it.
       {
-        versions: async () => [
-          {
-            id: 9000,
-            scope: 'role',
-            role: 'Unused Role',
-            employeeId: null,
-            effectiveDate: '2000-01-01',
-            dayRate: 1,
-            dayOtRate: 1,
-            nightRate: 1,
-            nightOtRate: 1,
-            reason: 'test',
-            setBy: 'test',
-            source: 'migration',
-            adjustmentId: null,
-          },
-          ...(await employeeRepo.find()).map((e) => ({
+        versions: async (factoryId: number) => [
+          ...(factoryId === 1
+            ? [
+                {
+                  id: 9000,
+                  scope: 'role',
+                  role: 'Unused Role',
+                  employeeId: null,
+                  effectiveDate: '2000-01-01',
+                  dayRate: 1,
+                  dayOtRate: 1,
+                  nightRate: 1,
+                  nightOtRate: 1,
+                  reason: 'test',
+                  setBy: 'test',
+                  source: 'migration',
+                  adjustmentId: null,
+                },
+              ]
+            : []),
+          ...(await employeeRepo.find({ where: { factoryId } })).map((e) => ({
             id: e.id,
             scope: 'employee',
             role: null,
@@ -1503,10 +1508,10 @@ describe('EmployeesService', () => {
     it("payroll is per factory: another factory's Generate and Process never touch these rows", async () => {
       employeeRepo.seed(makeEmployee());
       payrollRepo.seed(makePayroll({ id: 'PR-A', employeeId: 1 }));
-      // factory 2 has no employees here: its month is empty, and factory 1's row is untouched
-      expect(
-        await service.generatePayroll({ period: 'July 2026' }, officerB),
-      ).toEqual([]);
+      // factory 2 never set its role pay rates (F8a): refused, and factory 1's row is untouched
+      await expect(
+        service.generatePayroll({ period: 'July 2026' }, officerB),
+      ).rejects.toThrow('Set the role pay rates first');
       await expect(
         service.processPayroll({ period: 'July 2026' }, officerB),
       ).rejects.toThrow(ConflictException);
@@ -1582,6 +1587,40 @@ describe('EmployeesService', () => {
       attendanceRepo.seed(makeAttendance({ factoryId: 1 }));
       expect(await service.listAttendance(2)).toEqual([]);
       expect(await service.listAttendance(1)).toHaveLength(1);
+    });
+  });
+
+  describe('each factory its own role pay rates (F8a)', () => {
+    it('a factory that never set its role pay rates is refused with the message; no payroll row is written', async () => {
+      employeeRepo.seed(
+        makeEmployee({
+          id: 2,
+          factoryId: 2,
+          name: 'B. Worker',
+          nic: '199812345678',
+          contact: '0718888888',
+        }),
+      );
+      attendanceRepo.seed(
+        makeAttendance({
+          id: 7,
+          employeeId: 2,
+          factoryId: 2,
+          date: '2026-07-01',
+        }),
+      );
+      await expect(
+        service.generatePayroll(
+          { period: 'July 2026' },
+          { ...officer, factoryId: 2 },
+        ),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Set the role pay rates first (Employees → Pay rates).',
+        ),
+      );
+      expect(await payrollRepo.find()).toEqual([]);
+      expect(auditRecord).not.toHaveBeenCalled();
     });
   });
 });

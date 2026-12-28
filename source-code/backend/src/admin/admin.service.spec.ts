@@ -2,9 +2,11 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
+import { GRADE_RATE_ID_LOCK } from '../common/money-locks';
 import { AdminService, type Actor } from './admin.service';
 import type { GradeRateEntity } from './grade-rate.entity';
 import type { RolePermissionEntity } from './role-permission.entity';
@@ -105,8 +107,9 @@ const officer: Actor = {
 
 function build() {
   const gradeRepo = new FakeRepository<GradeRateEntity>((r) => r.id);
+  // the real key (M2): each factory its own matrix
   const permRepo = new FakeRepository<RolePermissionEntity>(
-    (r) => `${r.role}:${r.module}`,
+    (r) => `${r.factoryId}:${r.role}:${r.module}`,
   );
   const settingRepo = new FakeRepository<SystemSettingEntity>((r) => r.key);
   const factorySettingRepo = new FakeRepository<FactorySettingEntity>(
@@ -188,6 +191,37 @@ describe('AdminService — grade rates (ADM-01)', () => {
     expect(inApril.find((r) => r.current)?.effectiveDate).toBe('2026-04-01');
     expect(inApril.some((r) => r.scheduled)).toBe(false);
     expect(audit.record).toHaveBeenCalledTimes(2);
+  });
+
+  it('each factory its own versions, one GR- numbering under the lock (F8a)', async () => {
+    const { service, gradeRepo } = build();
+    const adminB: Actor = { ...admin, factoryId: 2 };
+    await service.createGradeRate(rate(180, 92, '2026-04-01'), admin, MARCH);
+    // the same date is free at factory 2: its versions are its own
+    const b = await service.createGradeRate(
+      rate(170, 90, '2026-04-01'),
+      adminB,
+      MARCH,
+    );
+    expect(b.id).toBe('GR-2026-0002');
+    expect(gradeRepo.queries).toEqual([
+      ['SELECT pg_advisory_xact_lock($1)', GRADE_RATE_ID_LOCK],
+      ['SELECT pg_advisory_xact_lock($1)', GRADE_RATE_ID_LOCK],
+    ]);
+    expect((await service.listGradeRates(1, MARCH)).map((r) => r.id)).toEqual([
+      'GR-2026-0001',
+    ]);
+    expect((await service.listGradeRates(2, MARCH)).map((r) => r.id)).toEqual([
+      'GR-2026-0002',
+    ]);
+    // factory 2 can't cancel factory 1's version: 404, like a missing one
+    await expect(
+      service.cancelGradeRate('GR-2026-0001', 'Wrong figure', adminB, MARCH),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(
+      (await gradeRepo.findOne({ where: { id: 'GR-2026-0001' } }))
+        ?.cancelledAt ?? null,
+    ).toBeNull();
   });
 });
 
@@ -399,6 +433,27 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
     level: string,
   ): RolePermissionEntity => ({ role, module, level, factoryId: 1 });
 
+  it("each factory its own matrix: factory 2's change never reaches factory 1's (F8a)", async () => {
+    const { service, permRepo, audit } = build();
+    permRepo.seed(cell('Officer', 'dispatch', 'view'));
+    permRepo.seed({ ...cell('Officer', 'dispatch', 'view'), factoryId: 2 });
+    const adminB: Actor = { ...admin, factoryId: 2 };
+
+    const b = await service.updatePermissions(
+      { entries: [{ role: 'Officer', module: 'dispatch', level: 'edit' }] },
+      adminB,
+    );
+    expect(b.Officer.dispatch).toBe('edit');
+    expect((await service.getPermissionMatrix(1)).Officer.dispatch).toBe(
+      'view',
+    );
+    expect((await permRepo.find()).map((r) => [r.factoryId, r.level])).toEqual([
+      [1, 'view'],
+      [2, 'edit'],
+    ]);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+  });
+
   it('round-trips rows into the nested matrix', async () => {
     const { service, permRepo } = build();
     permRepo.seed(cell('Officer', 'reports', 'edit'));
@@ -461,7 +516,7 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
         admin,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(permRepo.store.get('Officer:expenses')?.level).toBe('edit');
+    expect(permRepo.store.get('1:Officer:expenses')?.level).toBe('edit');
     // with a reason it goes through and the reason is audited
     await service.updatePermissions(
       {
@@ -470,7 +525,7 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
       },
       admin,
     );
-    expect(permRepo.store.get('Manager:dispatch')?.level).toBe('edit');
+    expect(permRepo.store.get('1:Manager:dispatch')?.level).toBe('edit');
     const [, entry] = audit.record.mock.calls[0] as [
       unknown,
       Record<string, unknown>,

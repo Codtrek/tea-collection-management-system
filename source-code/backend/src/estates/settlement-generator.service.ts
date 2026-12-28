@@ -870,10 +870,6 @@ export class SettlementGeneratorService {
   }
 
   /**
-   * A factory whose leaf price (or, to prepare, transport charge) was never set gets a clear
-   * refusal: nothing is ever priced at Rs. 0 or at another factory's rate.
-   */
-  /**
    * A factory that never set its leaf price can't run settlements (no 0 price, never another
    * factory's). A month without a transport rate is blocked per estate as before
    * ("Transport: not configured").

@@ -65,13 +65,25 @@ describe('JwtAuthGuard permission check', () => {
   }
 
   /** The matrix as stored; `find` is called on every request (no cache). */
-  const matrix: Array<{ role: string; module: string; level: string }> = [];
+  const matrix: Array<{
+    role: string;
+    module: string;
+    level: string;
+    /** each factory its own matrix (F8a); rows without one here are factory 1's */
+    factoryId?: number;
+  }> = [];
   const find = jest.fn(
-    ({ where }: { where: { role: string; module: { _value: string[] } } }) =>
+    ({
+      where,
+    }: {
+      where: { factoryId: number; role: string; module: { _value: string[] } };
+    }) =>
       Promise.resolve(
         matrix.filter(
           (r) =>
-            r.role === where.role && where.module._value.includes(r.module),
+            (r.factoryId ?? 1) === where.factoryId &&
+            r.role === where.role &&
+            where.module._value.includes(r.module),
         ),
       ),
   );
@@ -80,13 +92,17 @@ describe('JwtAuthGuard permission check', () => {
   } as unknown as DataSource;
   const guard = new JwtAuthGuard(new Reflector(), dataSource);
 
-  const ctx = (handler: keyof Ctl, role = 'Officer') =>
+  const ctx = (
+    handler: keyof Ctl,
+    role = 'Officer',
+    factoryId: number | null = 1,
+  ) =>
     ({
       // eslint-disable-next-line @typescript-eslint/unbound-method -- read as a metadata key, never called
       getHandler: () => Ctl.prototype[handler],
       getClass: () => Ctl,
       switchToHttp: () => ({
-        getRequest: () => ({ user: { sub: '1', role, factoryId: 1 } }),
+        getRequest: () => ({ user: { sub: '1', role, factoryId } }),
       }),
     }) as unknown as ExecutionContext;
 
@@ -127,6 +143,39 @@ describe('JwtAuthGuard permission check', () => {
       /can't view Payroll/,
     );
     expect(find).toHaveBeenCalledTimes(2);
+  });
+
+  it("each factory's own matrix: another factory's row never grants or refuses here (F8a)", async () => {
+    matrix.push(
+      { role: 'Officer', module: 'payroll', level: 'view', factoryId: 1 },
+      { role: 'Officer', module: 'payroll', level: 'none', factoryId: 2 },
+    );
+    await expect(guard.canActivate(ctx('payroll', 'Officer', 1))).resolves.toBe(
+      true,
+    );
+    await expect(
+      guard.canActivate(ctx('payroll', 'Officer', 2)),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    // factory 2 opens it; factory 1 closes it: each sees only its own change
+    matrix[1].level = 'view';
+    matrix[0].level = 'none';
+    await expect(guard.canActivate(ctx('payroll', 'Officer', 2))).resolves.toBe(
+      true,
+    );
+    await expect(
+      guard.canActivate(ctx('payroll', 'Officer', 1)),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('someone without a factory gets no module permission (F8a)', async () => {
+    matrix.push({ role: 'Officer', module: 'payroll', level: 'approve' });
+    await expect(
+      guard.canActivate(ctx('payroll', 'Officer', null)),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    // PortalOnly routes still work
+    await expect(guard.canActivate(ctx('me', 'Officer', null))).resolves.toBe(
+      true,
+    );
   });
 
   it('PortalOnly and unlabelled routes skip the matrix', async () => {
