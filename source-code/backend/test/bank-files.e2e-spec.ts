@@ -22,7 +22,10 @@ import type {
 } from '../src/bank-files/bank-file-map';
 import { keyToLabel } from '../src/reports/reports-map';
 import { readDevPassword } from '../src/demo/dev-password';
-import { SECOND_FACTORY_USERS } from '../src/demo/seed-second-factory';
+import {
+  SECOND_FACTORY_NAME,
+  SECOND_FACTORY_USERS,
+} from '../src/demo/seed-second-factory';
 import {
   assertLocalDatabaseUrl,
   assertLocalServer,
@@ -349,6 +352,121 @@ describe('bank payment files (real database)', () => {
       .slice(1)
       .map((r) => Math.round(Number(r.split(',')[4]) * 100));
     expect(amounts.reduce((a, b) => a + b, 0)).toBe(19600020);
+  });
+
+  it("a file holds only its own factory's payments, even in the same month", async () => {
+    const month = newMonth();
+    const b = (
+      await db.query<{ factory: number; estate: number; employee: number }>(
+        `SELECT f.id AS factory,
+                (SELECT m.estate_id FROM estate_factory_memberships m
+                  WHERE m.factory_id = f.id AND m.status = 'approved'
+                  ORDER BY m.estate_id LIMIT 1) AS estate,
+                (SELECT e.id FROM employees e WHERE e.factory_id = f.id
+                  ORDER BY e.id LIMIT 1) AS employee
+           FROM factories f WHERE f.name = $1`,
+        [SECOND_FACTORY_NAME],
+      )
+    ).rows[0];
+    expect(b).toMatchObject({
+      estate: expect.any(Number) as number,
+      employee: expect.any(Number) as number,
+    });
+    for (const [table, id] of [
+      ['estates', b.estate],
+      ['employees', b.employee],
+    ] as const) {
+      await db.query(
+        `UPDATE ${table} SET payment_method = 'bank', bank_name = 'Example Bank',
+                bank_branch = 'Example Branch', bank_account = $2 WHERE id = $1`,
+        [id, ACCOUNTS[0]],
+      );
+    }
+    // the same month in both factories: A's rows, then B's
+    const mine = {
+      owners: await settlement(estates[0], month, '1000.00'),
+      staff: await payroll(employees[0], month),
+    };
+    const theirs = {
+      owners: `BFT-${++seq}`,
+      staff: `BFP-${++seq}`,
+    };
+    await db.query(
+      `INSERT INTO settlements (id, estate_id, estate_name, period, super_rate, normal_rate,
+                                gross_amount, transport_cost, status, payout_method, factory_id)
+       SELECT $1, e.id, e.name, $3, 0, 0, 900, 100, 'processed', 'bank', $4
+         FROM estates e WHERE e.id = $2`,
+      [theirs.owners, b.estate, keyToLabel(month), b.factory],
+    );
+    await db.query(
+      `INSERT INTO payroll_runs (id, employee_id, employee_name, period, gross,
+                                 deductions_advances, status, payout_method, factory_id)
+       SELECT $1, e.id, e.name, $3, 40000, 0, 'Processed', 'bank', $4
+         FROM employees e WHERE e.id = $2`,
+      [theirs.staff, b.employee, keyToLabel(month), b.factory],
+    );
+    await call('adminB', 'put', '/bank-files/settings', {
+      startMonth: '2030-01',
+    }).expect(200);
+
+    try {
+      for (const type of ['owners', 'staff'] as const) {
+        const ids = async (as: string) =>
+          (
+            (
+              await call(
+                as,
+                'get',
+                `/bank-files/preview?type=${type}&month=${month}`,
+              ).expect(200)
+            ).body as PublicBankFilePreview
+          ).payments.map((p) => p.id);
+        expect(await ids('admin')).toEqual([mine[type]]);
+        expect(await ids('adminB')).toEqual([theirs[type]]);
+
+        const p = await call(
+          'adminB',
+          'get',
+          `/bank-files/preview?type=${type}&month=${month}`,
+        );
+        const body = p.body as PublicBankFilePreview;
+        const file = (
+          await call('adminB', 'post', '/bank-files', {
+            type,
+            month,
+            expectedCount: body.count,
+            expectedTotal: body.total,
+          }).expect(201)
+        ).body as PublicBankFile;
+        const lines = await db.query<{
+          factory_id: number;
+          payment: string;
+          payment_factory: number;
+        }>(
+          `SELECT l.factory_id, coalesce(l.settlement_id, l.payroll_run_id) AS payment,
+                  coalesce(s.factory_id, r.factory_id) AS payment_factory
+             FROM bank_payment_file_lines l
+             LEFT JOIN settlements s ON s.id = l.settlement_id
+             LEFT JOIN payroll_runs r ON r.id = l.payroll_run_id
+            WHERE l.file_id = $1`,
+          [file.id],
+        );
+        expect(lines.rows).toEqual([
+          {
+            factory_id: b.factory,
+            payment: theirs[type],
+            payment_factory: b.factory,
+          },
+        ]);
+        // A's file of the same month has only A's payment
+        const fileA = await created(month, type);
+        expect(fileA.count).toBe(1);
+      }
+    } finally {
+      await db.query(`DELETE FROM bank_file_settings WHERE factory_id = $1`, [
+        b.factory,
+      ]);
+    }
   });
 
   it('keeps its own copy: later changes to the payee do not alter the file', async () => {

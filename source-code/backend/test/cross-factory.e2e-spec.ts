@@ -164,6 +164,8 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     addedId: number;
     addedSettlementId: string;
     settlementId: string;
+    /** one of A's processed payslips */
+    payslipId: string;
     month: string;
   };
   /** B's Manager, who by default may decide a cancel. */
@@ -321,6 +323,13 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       addedId: await choose(added.id, 'added', null),
       addedSettlementId: added.id,
       settlementId: leftOut.id,
+      payslipId: (
+        await db.query<{ id: string }>(
+          `SELECT id FROM payroll_runs
+            WHERE factory_id = $1 AND status = 'Processed' ORDER BY id LIMIT 1`,
+          [factoryA],
+        )
+      ).rows[0].id,
       month: inFile.month,
     };
   };
@@ -756,6 +765,19 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         reason: 'Checked: not paid yet',
       }).expect(404);
       await send('post', `/bank-files/added/${bankA.addedId}/undo`).expect(404);
+    });
+
+    it("404s for leaving out or adding A's payslip", async () => {
+      await send('post', '/bank-files/left-out', {
+        type: 'staff',
+        id: bankA.payslipId,
+        reason: 'on_hold',
+      }).expect(404);
+      await send('post', '/bank-files/added', {
+        type: 'staff',
+        id: bankA.payslipId,
+        reason: 'Checked: not paid yet',
+      }).expect(404);
     });
 
     it("B sees only its own start month, and never A's payments", async () => {
