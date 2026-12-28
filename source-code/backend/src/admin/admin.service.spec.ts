@@ -404,7 +404,7 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
     permRepo.seed(cell('Officer', 'reports', 'edit'));
     permRepo.seed(cell('Manager', 'reports', 'view'));
 
-    const matrix = await service.getPermissionMatrix();
+    const matrix = await service.getPermissionMatrix(1);
     expect(matrix.Officer.reports).toBe('edit');
     expect(matrix.Manager.reports).toBe('view');
   });

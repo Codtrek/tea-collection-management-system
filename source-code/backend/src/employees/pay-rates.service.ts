@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import type { AppRole } from '../auth/role-map';
-import { DispatchAccessService } from '../dispatch/dispatch-access.service';
+import {
+  DispatchAccessService,
+  type PermissionHolder,
+} from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { EmployeeEntity } from './employee.entity';
 import { formatEmployeeId } from './employee-map';
@@ -83,8 +85,8 @@ export class PayRatesService {
     return (await this.rates.find({ where: { factoryId } })).map(toPayVersion);
   }
 
-  async assertCanView(role: AppRole): Promise<void> {
-    await this.access.require(role, 'view', 'view pay rates', 'payRates');
+  async assertCanView(who: PermissionHolder): Promise<void> {
+    await this.access.require(who, 'view', 'view pay rates', 'payRates');
   }
 
   /** The Pay Rates tab: every role with its rate in force today, the next change and its people. */

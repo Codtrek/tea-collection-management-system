@@ -6,7 +6,10 @@ import { actorFactoryId } from '../auth/session-check';
 import type { PublicCollection } from '../collections/collection-map';
 import { CollectionsService } from '../collections/collections.service';
 import { GradingService } from '../collections/grading.service';
-import { DispatchAccessService } from '../dispatch/dispatch-access.service';
+import {
+  DispatchAccessService,
+  type PermissionHolder,
+} from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { DispatchService } from '../dispatch/dispatch.service';
 import { AdvanceViewService } from '../employees/advance-view.service';
@@ -235,9 +238,9 @@ export class DashboardService {
     private readonly memberships: EstateMembershipService,
   ) {}
 
-  async perms(role: string): Promise<Perms> {
+  async perms(who: PermissionHolder): Promise<Perms> {
     const levels = await Promise.all(
-      MODULE_KEYS.map((m) => this.access.levelFor(role, m)),
+      MODULE_KEYS.map((m) => this.access.levelFor(who, m)),
     );
     return Object.fromEntries(MODULE_KEYS.map((m, i) => [m, levels[i]]));
   }
@@ -246,7 +249,7 @@ export class DashboardService {
     actor: DashboardActor,
     now: Date = new Date(),
   ): Promise<DashboardSummary> {
-    const perms = await this.perms(actor.role);
+    const perms = await this.perms(actor);
     const today = localDate(now);
     const month = today.slice(0, 7);
     const lastMonth = previousMonth(month);

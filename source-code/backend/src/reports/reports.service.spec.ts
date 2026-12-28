@@ -54,15 +54,15 @@ const ORDER: PermissionLevel[] = ['none', 'view', 'edit', 'approve'];
 const levelOf = (role: string, module: string): PermissionLevel =>
   LEVELS[role]?.[module] ?? 'none';
 const access = {
-  levelFor: (role: string, module: string) =>
-    Promise.resolve(levelOf(role, module)),
+  levelFor: (who: { role: string }, module: string) =>
+    Promise.resolve(levelOf(who.role, module)),
   require: (
-    role: string,
+    who: { role: string },
     needed: PermissionLevel,
     what: string,
     module: string,
   ) =>
-    ORDER.indexOf(levelOf(role, module)) < ORDER.indexOf(needed)
+    ORDER.indexOf(levelOf(who.role, module)) < ORDER.indexOf(needed)
       ? Promise.reject(new ForbiddenException(`Your role may not ${what}.`))
       : Promise.resolve(),
 };

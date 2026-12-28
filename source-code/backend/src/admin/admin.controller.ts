@@ -194,12 +194,12 @@ export class AdminController {
   @Get('permissions')
   async getPermissions(@Req() req: AuthedRequest): Promise<PermissionMatrix> {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'see the permission matrix',
       'administration',
     );
-    return this.adminService.getPermissionMatrix();
+    return this.adminService.getPermissionMatrix(actorFactoryId(req.user));
   }
 
   @ServiceChecked(
@@ -223,7 +223,7 @@ export class AdminController {
     @Req() req: AuthedRequest,
   ): Promise<Record<string, unknown>> {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'see system settings',
       'administration',
@@ -248,7 +248,7 @@ export class AdminController {
   @Get('users')
   async listUsers(@Req() req: AuthedRequest): Promise<PublicSystemUser[]> {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'see system users',
       'administration',

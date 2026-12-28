@@ -197,8 +197,10 @@ export function buildGradingHarness() {
     staff.seed({ user_id: id, factory_id: 1 } as FactoryEmployee);
   }
 
-  for (const [role, module, level] of PERMS)
-    perms.seed({ role, module, level, factoryId: 1 });
+  // each factory has its own matrix (M2); factory 2's is the same, so only its data differs
+  for (const factoryId of [1, 2])
+    for (const [role, module, level] of PERMS)
+      perms.seed({ role, module, level, factoryId });
   estates.seed({
     id: 1,
     ownerId: 10,

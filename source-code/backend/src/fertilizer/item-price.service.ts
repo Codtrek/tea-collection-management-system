@@ -143,12 +143,7 @@ export class ItemPriceService {
     actor: FlowActor,
     now: Date = new Date(),
   ): Promise<PublicPrice[]> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'set item prices',
-      'itemPrices',
-    );
+    await this.access.require(actor, 'edit', 'set item prices', 'itemPrices');
     const item = input.item.trim();
     if (!item) throw new BadRequestException('Name the item.');
     if (input.unit === 'bag' && !(Number(input.bagSizeKg) > 0)) {
@@ -215,12 +210,7 @@ export class ItemPriceService {
     actor: FlowActor,
     now: Date = new Date(),
   ): Promise<PublicPrice[]> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'set item prices',
-      'itemPrices',
-    );
+    await this.access.require(actor, 'edit', 'set item prices', 'itemPrices');
     const factoryId = actorFactoryId(actor);
     // another factory's version is 404, the same as a missing one
     const row = await this.prices.findOne({ where: { id, factoryId } });

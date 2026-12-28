@@ -997,8 +997,8 @@ export class HolidayService {
 
   private async levels(actor: HolidayActor): Promise<HolidayLevels> {
     const [calendar, statutory] = await Promise.all([
-      this.access.levelFor(actor.role, 'holidayCalendar'),
-      this.access.levelFor(actor.role, 'holidayStatutory'),
+      this.access.levelFor(actor, 'holidayCalendar'),
+      this.access.levelFor(actor, 'holidayStatutory'),
     ]);
     return { calendar, statutory };
   }

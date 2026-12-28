@@ -114,7 +114,7 @@ export class EmployeesService {
   /** An employee's pay history (Administration-Addendum §6) — `payRates: view`. */
   async payHistory(id: string, actor: Actor): Promise<PublicEmployeePay> {
     const factoryId = actorFactoryId(actor);
-    await this.payRates.assertCanView(actor.role);
+    await this.payRates.assertCanView(actor);
     return this.payRates.forEmployee(await this.findEntity(id, factoryId));
   }
 

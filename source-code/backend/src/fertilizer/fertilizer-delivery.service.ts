@@ -110,7 +110,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'dispatch fertilizer',
       'fertilizer',
@@ -175,7 +175,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'move a commitment to live stock',
       'fertilizer',
@@ -235,7 +235,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'change a delivery date',
       'fertilizer',
@@ -307,7 +307,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'record a fertilizer handover',
       'fertilizer',
@@ -410,7 +410,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'check returned fertilizer in',
       'fertilizer',
@@ -542,7 +542,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'retry a fertilizer delivery',
       'fertilizer',
@@ -614,7 +614,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'release undelivered fertilizer',
       'fertilizer',

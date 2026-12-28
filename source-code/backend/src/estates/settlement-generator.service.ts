@@ -187,7 +187,7 @@ export class SettlementGeneratorService {
         // `SET-` numbers are shared by every factory: one prepare at a time picks new ones
         await lockSettlementIds(em);
         const f = await this.facts(month, factoryId, now, em);
-        this.refuseWithoutRates(f, true);
+        this.refuseWithoutRates(f);
         const run = this.buildRun(f);
         const repo = em.getRepository(SettlementEntity);
         // every factory's ids, so a new number never repeats another factory's
@@ -873,15 +873,15 @@ export class SettlementGeneratorService {
    * A factory whose leaf price (or, to prepare, transport charge) was never set gets a clear
    * refusal: nothing is ever priced at Rs. 0 or at another factory's rate.
    */
-  private refuseWithoutRates(f: Facts, preparing = false): void {
+  /**
+   * A factory that never set its leaf price can't run settlements (no 0 price, never another
+   * factory's). A month without a transport rate is blocked per estate as before
+   * ("Transport: not configured").
+   */
+  private refuseWithoutRates(f: Facts): void {
     if (f.rates.length === 0) {
       throw new BadRequestException(
         'Set the leaf price first (Factory Setup → Grade rates).',
-      );
-    }
-    if (preparing && f.transportVersions.every((v) => v.cancelledAt)) {
-      throw new BadRequestException(
-        'Set the transport rate first (Factory Setup → Transport).',
       );
     }
   }

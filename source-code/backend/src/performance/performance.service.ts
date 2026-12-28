@@ -166,12 +166,7 @@ export class PerformanceService {
   ) {}
 
   async requireView(actor: Actor): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'view',
-      'see performance',
-      'performance',
-    );
+    await this.access.require(actor, 'view', 'see performance', 'performance');
   }
 
   /**
@@ -513,7 +508,7 @@ export class PerformanceService {
     now: Date = new Date(),
   ): Promise<PublicNote> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'add performance notes',
       'performance',

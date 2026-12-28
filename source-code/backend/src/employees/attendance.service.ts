@@ -338,7 +338,7 @@ export class AttendanceService {
     now: Date = new Date(),
   ): Promise<void> {
     const today = localDate(now);
-    const level = await this.access.levelFor(actor.role, 'attendance');
+    const level = await this.access.levelFor(actor, 'attendance');
     const windowDays = await this.editWindowDays(actorFactoryId(actor));
     const why = editWindowError(dto.date, today, windowDays, level, dto.reason);
     if (why) {

@@ -122,12 +122,7 @@ export class PayAdjustmentService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicPreview> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'prepare pay changes',
-      'payRates',
-    );
+    await this.access.require(actor, 'edit', 'prepare pay changes', 'payRates');
     return (await this.compute(dto, actorFactoryId(actor), now)).view;
   }
 
@@ -136,12 +131,7 @@ export class PayAdjustmentService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicPayAdjustment> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'prepare pay changes',
-      'payRates',
-    );
+    await this.access.require(actor, 'edit', 'prepare pay changes', 'payRates');
     const reason = dto.reason?.trim() ?? '';
     if (reason.length < 3) {
       throw new BadRequestException('Say why pay is changing.');
@@ -204,12 +194,7 @@ export class PayAdjustmentService {
 
   /** The caller's factory's pay changes only. */
   async list(actor: Actor): Promise<PublicPayAdjustment[]> {
-    await this.access.require(
-      actor.role,
-      'view',
-      'view pay changes',
-      'payRates',
-    );
+    await this.access.require(actor, 'view', 'view pay changes', 'payRates');
     const rows = await this.adjustments.find({
       where: { factoryId: actorFactoryId(actor) },
       relations: { lines: true },
@@ -226,7 +211,7 @@ export class PayAdjustmentService {
     now: Date = new Date(),
   ): Promise<PublicPayAdjustment> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'approve pay changes',
       'payRates',
@@ -556,7 +541,7 @@ export class PayAdjustmentService {
     a: PayAdjustmentEntity,
     actor: Actor,
   ): Promise<PublicPayAdjustment> {
-    const level = await this.access.levelFor(actor.role, 'payRates');
+    const level = await this.access.levelFor(actor, 'payRates');
     const blockedReason =
       a.status !== 'pending'
         ? null

@@ -89,12 +89,7 @@ export class GradingService {
   ) {}
 
   async requireGradingEdit(actor: Actor): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'resend notifications',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'resend notifications', 'grading');
   }
 
   /* ── Grade / edit while OPEN ─────────────────────────────────── */
@@ -104,12 +99,7 @@ export class GradingService {
     dto: SetGradeLinesDto,
     actor: Actor,
   ): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'grade deliveries',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'grade deliveries', 'grading');
     const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     const lines = this.normaliseLines(dto.lines);
@@ -210,12 +200,7 @@ export class GradingService {
 
   /** Close the window early; the held owner notification is released at the same moment. */
   async finalize(id: string, actor: Actor): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'finalize grading',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'finalize grading', 'grading');
     const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     if (gradingState(record, now) !== 'open') {
@@ -257,7 +242,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<PublicCorrectionRequest> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'request grading corrections',
       'grading',
@@ -318,7 +303,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<string> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'approve grading corrections',
       'gradingApproval',
@@ -467,7 +452,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<string> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'reject grading corrections',
       'gradingApproval',

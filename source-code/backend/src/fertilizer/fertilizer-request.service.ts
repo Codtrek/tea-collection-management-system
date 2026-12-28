@@ -106,7 +106,7 @@ export class FertilizerRequestService {
   ): Promise<{ orderRef: string; requests: PublicRequestDetail[] }> {
     if (origin === 'web') {
       await this.access.require(
-        actor.role,
+        actor,
         'edit',
         'log a fertilizer request',
         'fertilizer',
@@ -231,7 +231,7 @@ export class FertilizerRequestService {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'decide a fertilizer request',
       'fertilizerApproval',
@@ -379,7 +379,7 @@ export class FertilizerRequestService {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'give the manager approval for fertilizer',
       'fertilizerManagerApproval',
@@ -481,7 +481,7 @@ export class FertilizerRequestService {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'cancel a fertilizer request',
       'fertilizer',
@@ -526,7 +526,7 @@ export class FertilizerRequestService {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'change the payment method',
       'fertilizer',
@@ -584,7 +584,7 @@ export class FertilizerRequestService {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'record a fertilizer payment',
       'fertilizer',

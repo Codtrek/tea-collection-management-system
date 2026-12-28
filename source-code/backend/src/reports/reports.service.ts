@@ -106,7 +106,7 @@ export class ReportsService {
     actor: Actor,
   ): Promise<PublicExpenseCategory[]> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'manage expense categories',
       'administration',
@@ -144,7 +144,7 @@ export class ReportsService {
     actor: Actor,
   ): Promise<PublicExpenseCategory[]> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'manage expense categories',
       'administration',
@@ -203,12 +203,7 @@ export class ReportsService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicExpenseEntry> {
-    await this.access.require(
-      actor.role,
-      'view',
-      'view daily expenses',
-      'expenses',
-    );
+    await this.access.require(actor, 'view', 'view daily expenses', 'expenses');
     return this.toPublic(
       await this.findEntry(id, actorFactoryId(actor)),
       actor,
@@ -222,7 +217,7 @@ export class ReportsService {
     now: Date = new Date(),
   ): Promise<PublicExpenseEntry> {
     const why = createError(
-      await this.access.levelFor(actor.role, 'expenses'),
+      await this.access.levelFor(actor, 'expenses'),
       dto.date,
       localDate(now),
     );
@@ -362,7 +357,7 @@ export class ReportsService {
     now: Date,
   ): Promise<EditContext> {
     const [level, windowDays] = await Promise.all([
-      this.access.levelFor(actor.role, 'expenses'),
+      this.access.levelFor(actor, 'expenses'),
       this.editWindowDays(actorFactoryId(actor)),
     ]);
     return {

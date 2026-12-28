@@ -974,9 +974,14 @@ export class AuthService {
     }
     // no token for staff whose factory is missing or not open (Multi-Factory step 2)
     assertFactoryOpen(profile.factoryRef ?? null);
-    // Server-driven permissions: the role's map from `role_permissions`. Empty
-    // if unseeded — the portal falls back to its DEFAULT_PERMISSIONS constant.
-    const permRows = await this.permissionRepo.find({ where: { role } });
+    // Server-driven permissions: the role's map from the factory's own
+    // `role_permissions` rows (M2). Empty if unseeded — the portal falls back to
+    // its DEFAULT_PERMISSIONS constant.
+    const factoryId = profile.factoryRef?.id;
+    const permRows =
+      factoryId == null
+        ? []
+        : await this.permissionRepo.find({ where: { factoryId, role } });
     return {
       id: String(id),
       name: profile.name,

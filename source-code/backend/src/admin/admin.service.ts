@@ -332,8 +332,9 @@ export class AdminService {
 
   // ── ADM-02 — permission matrix ──────────────────────────────────
 
-  async getPermissionMatrix(): Promise<PermissionMatrix> {
-    const rows = await this.permissionRepo.find();
+  /** The factory's own matrix (M2); another factory's cells are never shown. */
+  async getPermissionMatrix(factoryId: number): Promise<PermissionMatrix> {
+    const rows = await this.permissionRepo.find({ where: { factoryId } });
     return rowsToMatrix(rows);
   }
 
@@ -348,6 +349,7 @@ export class AdminService {
     actor: Actor,
   ): Promise<PermissionMatrix> {
     this.assertIsAdmin(actor);
+    const factoryId = actorFactoryId(actor);
 
     for (const entry of dto.entries) {
       const lock = cellLock(entry.role, entry.module);
@@ -363,7 +365,8 @@ export class AdminService {
       }
     }
 
-    const current = await this.permissionRepo.find();
+    // only this factory's cells are read and written (M2)
+    const current = await this.permissionRepo.find({ where: { factoryId } });
     const levelOf = (role: string, module: string): PermissionLevel =>
       (current.find((r) => r.role === role && r.module === module)?.level as
         | PermissionLevel
@@ -394,13 +397,14 @@ export class AdminService {
         'A reason is required when a change touches an approval level or a finance key.',
       );
     }
-    if (changes.length === 0) return this.getPermissionMatrix();
+    if (changes.length === 0) return this.getPermissionMatrix(factoryId);
 
     await this.permissionRepo.manager.transaction(async (m) => {
       for (const c of changes) {
         await m.save(
           RolePermissionEntity,
           this.permissionRepo.create({
+            factoryId,
             role: c.role,
             module: c.module,
             level: c.to,
@@ -428,7 +432,7 @@ export class AdminService {
       );
     }
 
-    return this.getPermissionMatrix();
+    return this.getPermissionMatrix(factoryId);
   }
 
   // ── ADM-03 — system settings ────────────────────────────────────

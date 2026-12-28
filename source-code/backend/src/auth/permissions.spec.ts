@@ -86,7 +86,7 @@ describe('JwtAuthGuard permission check', () => {
       getHandler: () => Ctl.prototype[handler],
       getClass: () => Ctl,
       switchToHttp: () => ({
-        getRequest: () => ({ user: { sub: '1', role } }),
+        getRequest: () => ({ user: { sub: '1', role, factoryId: 1 } }),
       }),
     }) as unknown as ExecutionContext;
 

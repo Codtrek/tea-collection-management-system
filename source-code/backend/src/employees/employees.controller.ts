@@ -439,7 +439,7 @@ export class EmployeesController {
   @Get('pay-rates')
   async payRateRoles(@Req() req: AuthedRequest): Promise<PublicRolePay[]> {
     const actor = await this.resolveActor(req);
-    await this.payRates.assertCanView(actor.role);
+    await this.payRates.assertCanView(actor);
     return this.payRates.roles(actorFactoryId(actor));
   }
 
@@ -596,14 +596,9 @@ export class EmployeesController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
+    await this.access.require(req.user, 'view', 'view employees', 'employees');
     await this.access.require(
-      req.user.role,
-      'view',
-      'view employees',
-      'employees',
-    );
-    await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'view collections',
       'collection',
@@ -637,14 +632,9 @@ export class EmployeesController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
+    await this.access.require(req.user, 'view', 'view employees', 'employees');
     await this.access.require(
-      req.user.role,
-      'view',
-      'view employees',
-      'employees',
-    );
-    await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'view fertilizer',
       'fertilizer',

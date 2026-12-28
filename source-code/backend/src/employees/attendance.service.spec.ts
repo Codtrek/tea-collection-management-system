@@ -127,7 +127,8 @@ function setup(payroll: Partial<PayrollRunEntity>[] = []) {
       routes: () => Promise.resolve([]),
     } as unknown as EmployeeRoutesService,
     {
-      levelFor: (role: string) => Promise.resolve(levels[role] ?? 'view'),
+      levelFor: (who: { role: string }) =>
+        Promise.resolve(levels[who.role] ?? 'view'),
     } as unknown as DispatchAccessService,
     audit as unknown as AuditService,
   );

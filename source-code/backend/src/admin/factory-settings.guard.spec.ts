@@ -19,7 +19,7 @@ const ALLOWED = new Set([
   'admin/admin.service.ts',
   'auth/security-settings.ts',
   'dispatch/agent-provisioning.service.ts',
-  // TEMP (F8a commit 3 only): the seed moves to the provisioning step in the next commit
+  // writes only the platform keys there (isPlatformSettingKey); factory keys go to factory_settings
   'seed.ts',
 ]);
 
@@ -59,7 +59,7 @@ describe('factory settings guard (F8a)', () => {
 
   it('the allowed files name no factory key when they read system_settings', () => {
     const keyReads = files
-      // TEMP (F8a commit 3 only): seed.ts, see ALLOWED
+      // seed.ts lists every seeded key in one constant and branches on isPlatformSettingKey
       .filter((f) => ALLOWED.has(f.name) && f.name !== 'seed.ts')
       .flatMap((f) =>
         [...f.text.matchAll(/key:\s*'([A-Za-z]+)'/g)].map((m) => ({

@@ -47,7 +47,15 @@ export interface FAudit {
   reason: string | null;
 }
 
+/** A row the factory set-up step (factory-defaults.ts) wrote: its table and its values. */
+export interface FProvisioned {
+  table: string;
+  params: unknown[];
+}
+
 interface Tables {
+  /** every set-up row, in order (permissions, categories, …, and any given rates) */
+  provisioned: FProvisioned[];
   factories: FFactory[];
   users: FUser[];
   profiles: FProfile[];
@@ -57,6 +65,7 @@ interface Tables {
 }
 
 const clone = (t: Tables): Tables => ({
+  provisioned: t.provisioned.map((r) => ({ ...r, params: [...r.params] })),
   factories: t.factories.map((r) => ({ ...r })),
   users: t.users.map((r) => ({ ...r })),
   profiles: t.profiles.map((r) => ({ ...r })),
@@ -82,6 +91,7 @@ export class FakePlatformDb implements Queryable {
 
   constructor(seed: Partial<Tables> = {}) {
     this.t = clone({
+      provisioned: [],
       factories: [],
       users: [],
       profiles: [],
@@ -319,6 +329,19 @@ export class FakePlatformDb implements Queryable {
         o.nic = null;
       }
       return out([]);
+    }
+    // factory-defaults.ts: each insert counts what it wrote
+    const set = /^WITH w AS \(INSERT INTO (\w+) /.exec(s);
+    if (set) {
+      t.provisioned.push({ table: set[1], params: [...params] });
+      return out([{ n: '1' }]);
+    }
+    if (s.startsWith('SELECT pg_advisory_xact_lock')) return out([]);
+    if (s.startsWith('SELECT coalesce(max(substring(id from')) {
+      const seqs = t.provisioned
+        .filter((r) => r.table === 'grade_rates')
+        .map((r) => Number(/-(\d+)$/.exec(String(r.params[0]))?.[1] ?? 0));
+      return out([{ seq: Math.max(0, ...seqs) + 1 }]);
     }
     throw new Error(`FakePlatformDb: unexpected SQL ${s}`);
   }

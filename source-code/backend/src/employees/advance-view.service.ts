@@ -85,8 +85,14 @@ export class AdvanceViewService {
 
   /** Only someone who may approve sees the approval check (System Settings Part 2 PR 2). */
   private async canApprove(viewer: Actor): Promise<boolean> {
+    // the viewer's factory's own matrix (M2); no factory, no approval check
+    if (viewer.factoryId == null) return false;
     const row = await this.permissions.findOne({
-      where: { role: viewer.role, module: 'advances' },
+      where: {
+        factoryId: viewer.factoryId,
+        role: viewer.role,
+        module: 'advances',
+      },
     });
     return levelAtLeast(row?.level, 'approve');
   }
