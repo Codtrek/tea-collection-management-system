@@ -112,6 +112,7 @@ describe('a reduced permission blocks the very next request (no cache)', () => {
     const perms = new FakeRepo<RolePermissionEntity>(null);
     const officerDispatch: RolePermissionEntity = {
       role: 'Officer',
+      factoryId: 1,
       module: 'dispatch',
       level: 'edit',
     };

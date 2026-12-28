@@ -285,7 +285,11 @@ export class FertilizerRequestService {
     const reason = partial
       ? requireText(input.reason, 'A reason for the partial approval')
       : input.reason?.trim() || null;
-    const price = await this.currentPrice(request.item, localDate(now));
+    const price = await this.currentPrice(
+      request.item,
+      localDate(now),
+      request.factoryId ?? actor.factoryId,
+    );
     if (!price) {
       throw new ConflictException(
         `No price is set for ${request.item}. An Administrator must set one before it can be approved.`,
@@ -652,12 +656,20 @@ export class FertilizerRequestService {
 
   /* ── Prices: set in ItemPriceService (Item Prices tab); read here at approval ── */
 
-  /** The price version in force on `date` (latest effective date ≤ date), or null. */
+  /**
+   * The factory's price version in force on `date` (latest effective date ≤ date), or null. Never
+   * another factory's price: with no factory there is no price.
+   */
   async currentPrice(
     item: string,
     date: string,
+    factoryId: number | null | undefined,
   ): Promise<FertilizerItemPriceEntity | null> {
-    return pickPrice(await this.prices.find({ where: { item } }), date);
+    if (factoryId === null || factoryId === undefined) return null;
+    return pickPrice(
+      await this.prices.find({ where: { item, factoryId } }),
+      date,
+    );
   }
 
   /* ── internals ──────────────────────────────────────────────────── */

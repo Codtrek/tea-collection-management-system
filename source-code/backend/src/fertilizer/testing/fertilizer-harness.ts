@@ -176,7 +176,7 @@ export function buildFertilizerHarness(
     } as EstateMembershipEntity,
   );
   MATRIX.forEach(([role, module, level]) =>
-    perms.seed({ role, module, level }),
+    perms.seed({ role, module, level, factoryId: 1 }),
   );
 
   d.estates.seed(
@@ -215,6 +215,7 @@ export function buildFertilizerHarness(
     cancelledAt: null,
     cancelledBy: null,
     cancelReason: null,
+    factoryId: 1,
   } as FertilizerItemPriceEntity);
 
   const cast = <T>(r: unknown) => r as Repository<T & object>;

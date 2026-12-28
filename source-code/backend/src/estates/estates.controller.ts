@@ -300,8 +300,9 @@ export class EstatesController {
   @Get('settlements/transport-status')
   transportStatus(
     @Query('period') period: string | undefined,
+    @Req() req: AuthedRequest,
   ): Promise<TransportStatus> {
-    return this.transport.forPeriod(period ?? '');
+    return this.transport.forPeriod(period ?? '', actorFactoryId(req.user));
   }
 
   /**

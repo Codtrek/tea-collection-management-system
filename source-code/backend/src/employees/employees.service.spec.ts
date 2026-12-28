@@ -296,10 +296,27 @@ describe('EmployeesService', () => {
         get: () => Promise.resolve({ ...DEFAULT_PAYROLL_SETTINGS }),
       } as unknown as PayrollSettingsService,
       // pay history: each employee's own rates as an override from 2000 — the same pay these
-      // tests always used; pay-resolution.spec covers role rates and dates
+      // tests always used; pay-resolution.spec covers role rates and dates. One role rate too, so
+      // the factory's role pay rates are set (payroll refuses without them); every employee here
+      // has an override, so it prices nobody.
       {
-        versions: async () =>
-          (await employeeRepo.find()).map((e) => ({
+        versions: async () => [
+          {
+            id: 9000,
+            scope: 'role',
+            role: 'Unused Role',
+            employeeId: null,
+            effectiveDate: '2000-01-01',
+            dayRate: 1,
+            dayOtRate: 1,
+            nightRate: 1,
+            nightOtRate: 1,
+            reason: 'test',
+            setBy: 'test',
+            source: 'migration',
+            adjustmentId: null,
+          },
+          ...(await employeeRepo.find()).map((e) => ({
             id: e.id,
             scope: 'employee',
             role: null,
@@ -314,6 +331,7 @@ describe('EmployeesService', () => {
             source: 'migration',
             adjustmentId: null,
           })),
+        ],
         recordRegistration: recordRegistration,
       } as unknown as PayRatesService,
     );

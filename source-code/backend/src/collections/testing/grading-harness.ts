@@ -198,7 +198,7 @@ export function buildGradingHarness() {
   }
 
   for (const [role, module, level] of PERMS)
-    perms.seed({ role, module, level });
+    perms.seed({ role, module, level, factoryId: 1 });
   estates.seed({
     id: 1,
     ownerId: 10,

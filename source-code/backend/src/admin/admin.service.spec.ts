@@ -16,11 +16,26 @@ class FakeRepository<T extends object> {
 
   constructor(private readonly keyOf: (row: T) => unknown) {}
 
-  /** `manager.transaction(fn)` hands fn an EntityManager-like whose save writes here. */
+  /** Raw statements (the advisory locks) run through the transaction's manager. */
+  readonly queries: unknown[][] = [];
+
+  /** `manager.transaction(fn)` hands fn an EntityManager-like whose repository is this one. */
   readonly manager = {
     transaction: <R>(
-      fn: (m: { save: (_e: unknown, row: T) => Promise<T> }) => Promise<R>,
-    ): Promise<R> => fn({ save: (_e, row) => this.save(row) }),
+      fn: (m: {
+        save: (_e: unknown, row: T) => Promise<T>;
+        query: (sql: string, params?: unknown[]) => Promise<unknown[]>;
+        getRepository: () => FakeRepository<T>;
+      }) => Promise<R>,
+    ): Promise<R> =>
+      fn({
+        save: (_e, row) => this.save(row),
+        query: (sql, params = []) => {
+          this.queries.push([sql, ...params]);
+          return Promise.resolve([]);
+        },
+        getRepository: () => this,
+      }),
   };
 
   seed(row: T): void {
@@ -33,8 +48,8 @@ class FakeRepository<T extends object> {
   }): Promise<T[]> {
     let rows = [...this.store.values()];
     if (opts?.where) {
-      const [k, v] = Object.entries(opts.where)[0] as [keyof T, unknown];
-      rows = rows.filter((r) => r[k] === v);
+      const where = Object.entries(opts.where) as [keyof T, unknown][];
+      rows = rows.filter((r) => where.every(([k, v]) => r[k] === v));
     }
     if (opts?.order) {
       const [field, dir] = Object.entries(opts.order)[0];
@@ -48,9 +63,11 @@ class FakeRepository<T extends object> {
   }
 
   findOne(opts: { where: Partial<T> }): Promise<T | null> {
-    const [k, v] = Object.entries(opts.where)[0] as [keyof T, unknown];
+    const where = Object.entries(opts.where) as [keyof T, unknown][];
     return Promise.resolve(
-      [...this.store.values()].find((r) => r[k] === v) ?? null,
+      [...this.store.values()].find((r) =>
+        where.every(([k, v]) => r[k] === v),
+      ) ?? null,
     );
   }
 
@@ -68,8 +85,18 @@ class FakeRepository<T extends object> {
   }
 }
 
-const admin: Actor = { name: 'A. Bandara', role: 'Administrator', sub: 1 };
-const officer: Actor = { name: 'S. Fernando', role: 'Officer', sub: 2 };
+const admin: Actor = {
+  name: 'A. Bandara',
+  role: 'Administrator',
+  sub: 1,
+  factoryId: 1,
+};
+const officer: Actor = {
+  name: 'S. Fernando',
+  role: 'Officer',
+  sub: 2,
+  factoryId: 1,
+};
 
 function build() {
   const gradeRepo = new FakeRepository<GradeRateEntity>((r) => r.id);
@@ -138,12 +165,13 @@ describe('AdminService — grade rates (ADM-01)', () => {
       scheduled: true,
     });
 
-    const inMarch = await service.listGradeRates(MARCH);
+    const inMarch = await service.listGradeRates(1, MARCH);
     expect(
       inMarch.filter((r) => r.current).map((r) => r.effectiveDate),
     ).toEqual(['2026-03-15']);
 
     const inApril = await service.listGradeRates(
+      1,
       new Date('2026-04-02T04:00:00Z'),
     );
     expect(inApril.find((r) => r.current)?.effectiveDate).toBe('2026-04-01');
@@ -209,6 +237,7 @@ describe('AdminService — grade rates: reason, identical, cancel (Administratio
     );
     // in April the cancelled version never took over: March's rates are still current
     const april = await service.listGradeRates(
+      1,
       new Date('2026-04-02T04:00:00Z'),
     );
     expect(april.find((r) => r.current)?.effectiveDate).toBe('2026-03-15');
@@ -353,7 +382,7 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
     role: string,
     module: string,
     level: string,
-  ): RolePermissionEntity => ({ role, module, level });
+  ): RolePermissionEntity => ({ role, module, level, factoryId: 1 });
 
   it('round-trips rows into the nested matrix', async () => {
     const { service, permRepo } = build();

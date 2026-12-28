@@ -705,7 +705,7 @@ describe('7–8. price snapshot and amount owed', () => {
       NOW,
     );
     expect(
-      (await h.requestService.currentPrice('Urea Fertilizer', TODAY))
+      (await h.requestService.currentPrice('Urea Fertilizer', TODAY, 1))
         ?.ratePerKg,
     ).toBe('120');
 
@@ -788,7 +788,8 @@ describe('7–8. price snapshot and amount owed', () => {
     await h.itemPrices.cancel(v.id, 'Supplier withdrew', admin, NOW);
     // the cancelled version never takes over: approval on D1 still snapshots Rs 90/kg
     expect(
-      (await h.requestService.currentPrice('Urea Fertilizer', D1))?.ratePerKg,
+      (await h.requestService.currentPrice('Urea Fertilizer', D1, 1))
+        ?.ratePerKg,
     ).toBe('90.00');
     expect(h.audit.write).toHaveBeenLastCalledWith(
       expect.anything(),
@@ -803,6 +804,7 @@ describe('7–8. price snapshot and amount owed', () => {
       {
         id: 901,
         batchId: b.id,
+        factoryId: 1,
         type: 'Incoming',
         quantityKg: '100',
         movementDate: TODAY,
@@ -811,6 +813,7 @@ describe('7–8. price snapshot and amount owed', () => {
       {
         id: 902,
         batchId: b.id,
+        factoryId: 1,
         type: 'Incoming',
         quantityKg: '300',
         movementDate: TODAY,
@@ -819,13 +822,14 @@ describe('7–8. price snapshot and amount owed', () => {
       {
         id: 903,
         batchId: b.id,
+        factoryId: 1,
         type: 'Incoming',
         quantityKg: '50',
         movementDate: TODAY,
         unitCost: null,
       } as never,
     );
-    const costs = await h.itemPrices.purchaseCosts(NOW);
+    const costs = await h.itemPrices.purchaseCosts(1, NOW);
     expect(costs.find((c) => c.item === 'Urea Fertilizer')).toMatchObject({
       avgCostPerKg: 95,
       stockIns: 2,

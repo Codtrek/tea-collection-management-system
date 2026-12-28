@@ -166,8 +166,10 @@ function build() {
       (write(...args) as Promise<void>).catch(() => undefined),
     recordOrThrow: write,
   };
+  // each factory's own versions (M2); factory 2 has its own copy of the same charge
   const transport = {
-    versions: () => Promise.resolve(versions),
+    versions: (factoryId: number) =>
+      Promise.resolve(factoryId === 1 ? versions : [TEST_TRANSPORT]),
     statusFrom: (v: TransportVersion[], m: string) => transportStatus(v, m),
   };
   const asRepo = <T extends object>(x: FakeRepo<T>) =>
@@ -201,6 +203,7 @@ function build() {
       superRate: '180',
       normalRate: '92',
       cancelledAt: null,
+      factoryId: 1,
     } as GradeRateEntity,
     {
       id: 'GR-3',
@@ -208,6 +211,7 @@ function build() {
       superRate: '185',
       normalRate: '95',
       cancelledAt: null,
+      factoryId: 1,
     } as GradeRateEntity,
   );
   r.estates.seed(
@@ -422,6 +426,7 @@ describe('SettlementGeneratorService — process', () => {
       superRate: '300',
       normalRate: '150',
       cancelledAt: null,
+      factoryId: 1,
     } as GradeRateEntity);
     await service.prepare(officer, '2026-07', NOW);
     expect(JSON.stringify(ht.calculation)).toBe(frozen);
@@ -430,7 +435,8 @@ describe('SettlementGeneratorService — process', () => {
 
   it('no transport version for the month blocks every estate that pays transport', async () => {
     const { service, r, setVersions } = build();
-    setVersions([]);
+    // the factory's only charge starts in August, so July isn't covered
+    setVersions([{ ...TEST_TRANSPORT, effectiveDate: '2026-08-01' }]);
     const run = await service.prepare(officer, '2026-07', NOW);
     expect(run.transport.configured).toBe(false);
     expect(
@@ -680,6 +686,15 @@ describe('SettlementGeneratorService — ungraded, excluded and OPEN deliveries 
 describe('SettlementGeneratorService — separated by factory (F4)', () => {
   it("another factory's run and prepare see none of these deliveries, drafts or advances", async () => {
     const { service, r } = build();
+    // factory 2's own leaf price (M2): never factory 1's
+    r.rates.seed({
+      id: 'GR-20',
+      effectiveDate: '2026-04-01',
+      superRate: '170',
+      normalRate: '90',
+      cancelledAt: null,
+      factoryId: 2,
+    } as GradeRateEntity);
     const run = await service.run('2026-07', 2, NOW);
     expect(run.rows).toEqual([]);
     expect(run.legacy).toEqual([]);

@@ -342,7 +342,7 @@ export class FertilizerController {
       'view item prices',
       'itemPrices',
     );
-    return this.itemPrices.list();
+    return this.itemPrices.list(actorFactoryId(actor));
   }
 
   /** What recent stock-ins cost per kg — for the selling-below-cost warning. */
@@ -357,7 +357,7 @@ export class FertilizerController {
       'view item prices',
       'itemPrices',
     );
-    return this.itemPrices.purchaseCosts();
+    return this.itemPrices.purchaseCosts(actorFactoryId(actor));
   }
 
   @ServiceChecked(

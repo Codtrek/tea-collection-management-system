@@ -375,13 +375,15 @@ export class PayAdjustmentService {
     actor: Actor,
     rates: Repository<PayRateEntity>,
   ): Promise<void> {
-    const versions = await this.payRates.versions();
+    const versions = await this.payRates.versions(adj.factoryId);
     const base = {
       effectiveDate: adj.effectiveDate,
       reason: adj.reason,
       setBy: actor.name,
       source: 'adjustment' as const,
       adjustmentId: adj.id,
+      // a role-wide change sets that role's rate at this factory only (M2)
+      factoryId: adj.factoryId,
     };
     const rows: Partial<PayRateEntity>[] = [];
     const roleWide = adj.scope !== 'employees';
@@ -463,7 +465,7 @@ export class PayAdjustmentService {
     const today = localDate(now);
     const [people, versions, runs, settings] = await Promise.all([
       this.employees.find({ where: { factoryId } }),
-      this.payRates.versions(),
+      this.payRates.versions(factoryId),
       this.payroll.find({ where: { status: 'Processed', factoryId } }),
       this.settings.get(),
     ]);

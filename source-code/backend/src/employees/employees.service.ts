@@ -739,7 +739,13 @@ export class EmployeesService {
       const recoveryTx = m.getRepository(AdvanceRecoveryEntity);
       const recoveries = await recoveryTx.find();
       const { advanceDeductionCapPct } = await this.payrollSettings.get();
-      const payVersions = await this.payRates.versions();
+      const payVersions = await this.payRates.versions(factoryId);
+      // never priced at Rs. 0 or at another factory's rate (M2)
+      if (!payVersions.some((v) => v.scope === 'role')) {
+        throw new BadRequestException(
+          'Set the role pay rates first (Employees → Pay rates).',
+        );
+      }
 
       const results: PayrollRunEntity[] = [];
       const periodKey = labelToKey(dto.period);

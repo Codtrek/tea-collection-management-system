@@ -446,7 +446,7 @@ describe('DashboardService.summary', () => {
     expect(calls).toContain(
       'settlements({"month":"all","status":"Pending","limit":0})',
     );
-    expect(calls).toContain('transport(["July 2026"])');
+    expect(calls).toContain('transport(["July 2026",7])');
     // the queue's own read path: reconcile, then list, both for the caller's factory only
     expect(calls).toContain('reconcile([null,7])');
     expect(calls.indexOf('reconcile([null,7])')).toBeLessThan(

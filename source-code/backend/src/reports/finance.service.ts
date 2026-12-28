@@ -89,15 +89,15 @@ export class FinanceService {
 
   /* ── Leaf (shared with RPT-02) ── */
 
-  async rateVersions(): Promise<RateVersion[]> {
-    // a cancelled scheduled version never applies (Administration-Addendum §3)
-    return (await this.rates.find({ where: { cancelledAt: IsNull() } })).map(
-      (r) => ({
-        effectiveDate: r.effectiveDate,
-        superRate: Number(r.superRate),
-        normalRate: Number(r.normalRate),
-      }),
-    );
+  /** The factory's own leaf prices (M2); a cancelled scheduled version never applies. */
+  async rateVersions(factoryId: number): Promise<RateVersion[]> {
+    return (
+      await this.rates.find({ where: { cancelledAt: IsNull(), factoryId } })
+    ).map((r) => ({
+      effectiveDate: r.effectiveDate,
+      superRate: Number(r.superRate),
+      normalRate: Number(r.normalRate),
+    }));
   }
 
   /** One factory's settlements. */
@@ -125,7 +125,7 @@ export class FinanceService {
   ): Promise<{ date: string; valueRs: number | null }[]> {
     const [rows, rates] = await Promise.all([
       this.collection.load(range, factoryId),
-      this.rateVersions(),
+      this.rateVersions(factoryId),
     ]);
     return valueDeliveries(
       rows.map((r) => toFact(r)),
@@ -141,7 +141,7 @@ export class FinanceService {
   ): Promise<Map<string, number>> {
     const [rows, rates] = await Promise.all([
       this.collection.load(range, factoryId),
-      this.rateVersions(),
+      this.rateVersions(factoryId),
     ]);
     return leafValueByMonth(
       rows.map((r) => toFact(r)),
@@ -233,8 +233,9 @@ export class FinanceService {
       this.estateRecoveries.find(),
       this.estateAdvances.find({ where: { factoryId } }),
       this.salaryAdvances.find({ where: { status: 'Approved', factoryId } }),
-      this.expenseCategories.find(),
-      this.payRates.find(),
+      this.expenseCategories.find({ where: { factoryId } }),
+      // the factory's employees' own rates and its role rates (M2)
+      this.payRates.find({ where: { factoryId } }),
     ]);
     const categoryName = new Map(expenseCategories.map((c) => [c.id, c.name]));
     const ownAdvance = new Set(estateAdvances.map((a) => a.id));

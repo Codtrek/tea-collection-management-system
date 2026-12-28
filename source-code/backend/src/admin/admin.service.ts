@@ -7,6 +7,9 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { allowCrossFactory } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
+import { lockGradeRateIds } from '../common/money-locks';
 import { AuditService } from '../audit/audit.service';
 import { localDate } from '../dispatch/dispatch-map';
 import type { AppRole } from '../auth/role-map';
@@ -84,8 +87,13 @@ export class AdminService {
    * Versions newest first. "Current" is the live version in force TODAY (Colombo calendar); a
    * later one is "scheduled"; a cancelled one is kept and shown as such (Administration-Addendum §3).
    */
-  async listGradeRates(now: Date = new Date()): Promise<PublicGradeRate[]> {
+  async listGradeRates(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicGradeRate[]> {
+    // the caller's factory's versions only (M2): each factory sets its own leaf price
     const rows = await this.gradeRateRepo.find({
+      where: { factoryId },
       order: { effectiveDate: 'DESC' },
     });
     const today = localDate(now);
@@ -116,7 +124,8 @@ export class AdminService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicGradeRate> {
-    const rows = await this.gradeRateRepo.find();
+    const factoryId = actorFactoryId(actor);
+    const rows = await this.gradeRateRepo.find({ where: { factoryId } });
     const before = versionBefore(rows, dto.effectiveDate);
     refuse(
       newVersionError(
@@ -131,19 +140,31 @@ export class AdminService {
       ),
     );
     const year = new Date(dto.effectiveDate).getFullYear();
-    const seq = rows.length + 1;
-    const entity = this.gradeRateRepo.create({
-      id: formatGradeRateId(year, seq),
-      superRate: String(dto.superRate),
-      normalRate: String(dto.normalRate),
-      effectiveDate: dto.effectiveDate,
-      setBy: actor.name,
-      reason: dto.reason.trim(),
-      cancelledAt: null,
-      cancelledBy: null,
-      cancelReason: null,
+    const entity = await this.gradeRateRepo.manager.transaction(async (m) => {
+      // one GR- numbering for every factory: under the lock, the highest number in use + 1
+      await lockGradeRateIds(m);
+      const repo = m.getRepository(GradeRateEntity);
+      const ids = await allowCrossFactory(() =>
+        repo.find({ select: { id: true } }),
+      );
+      const seq =
+        Math.max(0, ...ids.map((r) => Number(/-(\d+)$/.exec(r.id)?.[1] ?? 0))) +
+        1;
+      return repo.save(
+        repo.create({
+          id: formatGradeRateId(year, seq),
+          superRate: String(dto.superRate),
+          normalRate: String(dto.normalRate),
+          effectiveDate: dto.effectiveDate,
+          setBy: actor.name,
+          reason: dto.reason.trim(),
+          cancelledAt: null,
+          cancelledBy: null,
+          cancelReason: null,
+          factoryId,
+        }),
+      );
     });
-    await this.gradeRateRepo.save(entity);
 
     const was = before
       ? `Super Rs. ${Number(before.superRate)} → ${dto.superRate}/kg · Normal Rs. ${Number(before.normalRate)} → ${dto.normalRate}/kg`
@@ -159,7 +180,7 @@ export class AdminService {
       },
     );
 
-    const list = await this.listGradeRates(now);
+    const list = await this.listGradeRates(factoryId, now);
     return list.find((r) => r.id === entity.id)!;
   }
 
@@ -170,7 +191,9 @@ export class AdminService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicGradeRate[]> {
-    const row = await this.gradeRateRepo.findOne({ where: { id } });
+    const factoryId = actorFactoryId(actor);
+    // another factory's version is 404, the same as a missing one
+    const row = await this.gradeRateRepo.findOne({ where: { id, factoryId } });
     if (!row)
       throw new NotFoundException(`Grade-rate version ${id} not found.`);
     const why = cancelError(row, localDate(now), reason);
@@ -189,7 +212,7 @@ export class AdminService {
         details: `Super Rs. ${Number(row.superRate)}/kg · Normal Rs. ${Number(row.normalRate)}/kg — ${reason.trim()}`,
       },
     );
-    return this.listGradeRates(now);
+    return this.listGradeRates(factoryId, now);
   }
 
   // ── ADM-01 — factory profile (Administration-Addendum §2) ─────────

@@ -79,10 +79,8 @@ export const FACTORY_STAMP_RULES: Readonly<Record<string, StampRule>> = {
   salary_advances: { links: [parent('employeeId', 'employees')] },
   employee_attendance: { links: [parent('employeeId', 'employees')] },
   payroll_runs: { links: [parent('employeeId', 'employees')] },
-  pay_rates: {
-    links: [parent('employeeId', 'employees')],
-    shared: (r) => r.scope === 'role',
-  },
+  // a role rate belongs to the factory that set it (M2); the services also set it themselves
+  pay_rates: { links: [parent('employeeId', 'employees')] },
   pay_adjustments: { links: [staff('requestedByUserId')] },
   expense_entries: { links: [staff('createdByUserId')] },
   complaints: {

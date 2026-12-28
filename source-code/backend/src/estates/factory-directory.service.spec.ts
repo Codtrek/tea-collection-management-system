@@ -9,6 +9,7 @@ const rate = (
   effectiveDate: string,
   superRate: string,
   cancelledAt: Date | null = null,
+  factoryId = 1,
 ) =>
   ({
     id,
@@ -18,6 +19,7 @@ const rate = (
     setBy: 'A. Bandara',
     reason: null,
     cancelledAt,
+    factoryId,
   }) as unknown as GradeRateEntity;
 
 describe('FactoryDirectoryService (Multi-Factory-Addendum §3)', () => {
@@ -78,6 +80,8 @@ describe('FactoryDirectoryService (Multi-Factory-Addendum §3)', () => {
     });
     // listed, but the app disables its request button
     expect(list[0].acceptingNewSuppliers).toBe(false);
+    // its leaf price was never set: no rate, never Tea King's (M2)
+    expect(list[0].rates).toBeNull();
   });
 
   it('no rate in force yet: rates is null', async () => {

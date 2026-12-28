@@ -31,7 +31,13 @@ export interface InboxPerson {
 export function inboxWorld(
   opts: {
     people?: InboxPerson[];
-    grants?: Array<{ role: string; module: string; level: string }>;
+    /** permission cells; factory 1's unless `factoryId` says otherwise (M2: per factory) */
+    grants?: Array<{
+      role: string;
+      module: string;
+      level: string;
+      factoryId?: number;
+    }>;
   } = {},
 ) {
   const notifications = new FakeRepo<NotificationEntity>();
@@ -52,7 +58,7 @@ export function inboxWorld(
     }
   }
   for (const g of opts.grants ?? []) {
-    void grants.save(g);
+    void grants.save({ ...g, factoryId: g.factoryId ?? 1 });
   }
   const entries: Array<[unknown, object]> = [
     [NotificationEntity, notifications],

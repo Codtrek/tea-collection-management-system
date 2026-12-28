@@ -457,7 +457,7 @@ export class EstatesService {
     );
     const lines = transportLines(
       settlements.map((s) => this.transportFacts(s, adjustmentOf(s))),
-      await this.transport.versions(),
+      await this.transport.versions(factoryId),
       await this.deliveryCounter(deliveries),
       (s) =>
         s.status === 'pending' &&

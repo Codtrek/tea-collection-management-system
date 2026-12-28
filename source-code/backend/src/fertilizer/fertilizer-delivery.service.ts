@@ -1128,6 +1128,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
       const price = await this.requestService.currentPrice(
         request.item,
         localDate(now),
+        request.factoryId ?? actor.factoryId,
       );
       if (!price) {
         throw new ConflictException(

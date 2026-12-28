@@ -60,6 +60,7 @@ import {
   RequirePermissionLevel,
   ServiceChecked,
 } from '../auth/permissions';
+import { actorFactoryId } from '../auth/session-check';
 import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
@@ -80,8 +81,8 @@ export class AdminController {
   // ── ADM-01 grade rates ──
   @RequirePermission('administration')
   @Get('grade-rates')
-  listGradeRates(): Promise<PublicGradeRate[]> {
-    return this.adminService.listGradeRates();
+  listGradeRates(@Req() req: AuthedRequest): Promise<PublicGradeRate[]> {
+    return this.adminService.listGradeRates(actorFactoryId(req.user));
   }
 
   @RequirePermissionLevel('edit', 'administration')
@@ -111,17 +112,21 @@ export class AdminController {
   // ── ADM-01 transport: a fixed monthly charge per estate (Administration-Addendum §4) ──
   @RequirePermission('administration')
   @Get('transport-rates')
-  listTransportRates(): Promise<TransportRatesView> {
-    return this.transportRates.list();
+  listTransportRates(@Req() req: AuthedRequest): Promise<TransportRatesView> {
+    return this.transportRates.list(actorFactoryId(req.user));
   }
 
   /** "Last month this would have charged N estates, total Rs Y" — before publishing. */
   @RequirePermission('administration')
   @Get('transport-rates/preview')
   previewTransportCharge(
+    @Req() req: AuthedRequest,
     @Query('amount') amount?: string,
   ): Promise<TransportPreview> {
-    return this.transportRates.preview(Number(amount));
+    return this.transportRates.preview(
+      Number(amount),
+      actorFactoryId(req.user),
+    );
   }
 
   @RequirePermissionLevel('edit', 'administration')

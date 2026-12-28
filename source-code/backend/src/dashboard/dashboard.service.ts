@@ -407,7 +407,7 @@ export class DashboardService {
     );
     const periods = [...new Set(pending.rows.map((r) => r.period))];
     const statuses = await Promise.all(
-      periods.map((p) => this.transport.forPeriod(p)),
+      periods.map((p) => this.transport.forPeriod(p, factoryId)),
     );
     return {
       pending: pending.total,
