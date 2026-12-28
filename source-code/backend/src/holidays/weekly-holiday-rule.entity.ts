@@ -3,12 +3,16 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  ForeignKey,
+  Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 import type { EmployeeCategory } from './working-days';
 
 /** The weekly holiday for a category, from `effectiveFrom` on — a change adds a row, past weeks keep theirs. */
 @Entity('weekly_holiday_rules')
+@Index('idx_weekly_holiday_rules_factory', ['factoryId'])
 @Check(
   'weekly_holiday_rules_category_check',
   `((category)::text = ANY ((ARRAY['factory'::character varying, 'office'::character varying])::text[]))`,
@@ -40,4 +44,12 @@ export class WeeklyHolidayRuleEntity {
   /** Nullable in the DB, but always filled by its `DEFAULT now()`. */
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz', nullable: true })
   createdAt: Date;
+
+  /** The factory these weekly days off belong to (M2). */
+  @Column({ name: 'factory_id', type: 'int' })
+  @ForeignKey(() => Factory, {
+    name: 'weekly_holiday_rules_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId: number;
 }

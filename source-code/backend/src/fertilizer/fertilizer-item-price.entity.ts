@@ -3,9 +3,11 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  ForeignKey,
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 
 /**
  * Item Prices (Administration-Addendum §5) — the ONE selling-price source for fertilizer and
@@ -27,10 +29,14 @@ import {
   'fertilizer_item_prices_unit_check',
   `((unit)::text = ANY ((ARRAY['kg'::character varying, 'bag'::character varying])::text[]))`,
 )
-@Index('fertilizer_item_prices_live_key', ['item', 'effectiveDate'], {
-  unique: true,
-  where: `(cancelled_at IS NULL)`,
-})
+@Index(
+  'fertilizer_item_prices_live_key',
+  ['factoryId', 'item', 'effectiveDate'],
+  {
+    unique: true,
+    where: `(cancelled_at IS NULL)`,
+  },
+)
 export class FertilizerItemPriceEntity {
   @PrimaryGeneratedColumn()
   id: number;
@@ -83,4 +89,12 @@ export class FertilizerItemPriceEntity {
 
   @Column({ name: 'cancel_reason', type: 'text', nullable: true })
   cancelReason: string | null;
+
+  /** The factory this belongs to (M2). Each factory keeps its own effective-dated history. */
+  @Column({ name: 'factory_id', type: 'int' })
+  @ForeignKey(() => Factory, {
+    name: 'fertilizer_item_prices_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId: number;
 }
