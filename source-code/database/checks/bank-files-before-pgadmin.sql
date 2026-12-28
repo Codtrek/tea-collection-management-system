@@ -9,6 +9,14 @@ WITH t (sort_no, what, found, expected) AS (
   SELECT 1, 'F1 migration (FactoryOnEveryRecord) is there',
          (SELECT count(*) FROM migrations WHERE name = 'FactoryOnEveryRecord1798276200570'), 1::bigint
   UNION ALL
+  SELECT 1, 'plucking migration (PluckingRecords) is there, with its 4 inbox types',
+         (SELECT count(*) FROM migrations WHERE name = 'PluckingRecords1798311463673'
+             AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'notifications_type_check'
+                           AND pg_get_constraintdef(oid) LIKE '%plucking_report_submitted%'
+                           AND pg_get_constraintdef(oid) LIKE '%plucking_report_returned%'
+                           AND pg_get_constraintdef(oid) LIKE '%plucking_report_resubmitted%'
+                           AND pg_get_constraintdef(oid) LIKE '%plucking_report_reviewed%')), 1
+  UNION ALL
   SELECT 2, 'bank file migration is there',
          (SELECT count(*) FROM migrations WHERE name = 'BankPaymentFiles1798460898224'), 0
   UNION ALL

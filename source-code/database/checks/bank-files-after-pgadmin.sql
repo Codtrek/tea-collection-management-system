@@ -2,6 +2,8 @@
 -- One read-only SELECT, counts only: paste it into pgAdmin's Query Tool and press F5.
 -- It names no person and shows no amounts or account numbers.
 --
+-- It needs PluckingRecords1798311463673 applied first.
+--
 -- Every "result" should say ok right after the migration. Once people use bank payment files,
 -- the "rows in" and "filled in" lines are no longer 0; the others must still say ok.
 -- The "must stay the same" rows are for comparing with the grid taken before the migration
@@ -57,15 +59,38 @@ WITH t (sort_no, what, found, expected) AS (
   UNION ALL
   SELECT 18, 'payroll rows the migration filled in (it must fill none)',
          (SELECT count(*) FROM payroll_runs p WHERE to_jsonb(p) ->> 'payout_method' IS NOT NULL), 0
+  UNION ALL
+  SELECT 19, 'plucking inbox types still allowed',
+         (SELECT count(*) FROM pg_constraint WHERE conname = 'notifications_type_check' AND convalidated
+             AND pg_get_constraintdef(oid) LIKE '%plucking_report_submitted%'
+             AND pg_get_constraintdef(oid) LIKE '%plucking_report_returned%'
+             AND pg_get_constraintdef(oid) LIKE '%plucking_report_resubmitted%'
+             AND pg_get_constraintdef(oid) LIKE '%plucking_report_reviewed%'), 1
+  UNION ALL
+  SELECT 20, 'file lines whose factory is not their file''s',
+         (SELECT count(*) FROM bank_payment_file_lines l JOIN bank_payment_files f ON f.id = l.file_id
+           WHERE l.factory_id <> f.factory_id), 0
+  UNION ALL
+  SELECT 23, 'file lines whose factory is not their payment''s',
+         (SELECT count(*) FROM bank_payment_file_lines l
+            LEFT JOIN settlements s ON s.id = l.settlement_id
+            LEFT JOIN payroll_runs r ON r.id = l.payroll_run_id
+           WHERE l.factory_id IS DISTINCT FROM coalesce(s.factory_id, r.factory_id)), 0
+  UNION ALL
+  SELECT 24, 'left-out or added rows whose factory is not their payment''s',
+         (SELECT count(*) FROM bank_payment_choices c
+            LEFT JOIN settlements s ON s.id = c.settlement_id
+            LEFT JOIN payroll_runs r ON r.id = c.payroll_run_id
+           WHERE c.factory_id IS DISTINCT FROM coalesce(s.factory_id, r.factory_id)), 0
   UNION ALL SELECT 11, 'must stay the same: settlements', (SELECT count(*) FROM settlements), NULL
   UNION ALL SELECT 12, 'must stay the same: payroll rows', (SELECT count(*) FROM payroll_runs), NULL
   UNION ALL SELECT 14, 'must stay the same: notifications', (SELECT count(*) FROM notifications), NULL
   UNION ALL SELECT 15, 'must stay the same: audit entries', (SELECT count(*) FROM audit_logs), NULL
   UNION ALL
-  SELECT 21, 'for information: processed payroll rows with no recorded method',
+  SELECT 31, 'for information: processed payroll rows with no recorded method',
          (SELECT count(*) FROM payroll_runs p WHERE status = 'Processed' AND to_jsonb(p) ->> 'payout_method' IS NULL), NULL
   UNION ALL
-  SELECT 22, 'for information: processed settlements with no recorded method',
+  SELECT 32, 'for information: processed settlements with no recorded method',
          (SELECT count(*) FROM settlements WHERE status = 'processed' AND payout_method IS NULL), NULL
 )
 SELECT what, found, expected,
