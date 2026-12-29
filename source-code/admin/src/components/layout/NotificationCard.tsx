@@ -1,4 +1,4 @@
-import { CalendarDays, ClipboardCheck, Coins, ReceiptText, type LucideIcon } from 'lucide-react'
+import { CalendarDays, ClipboardCheck, Coins, Landmark, ReceiptText, type LucideIcon } from 'lucide-react'
 import type { InboxItem } from '@/services/inbox'
 import { formatDateTime, formatRelative } from '@/lib/format'
 import { cn } from '@/lib/cn'
@@ -13,6 +13,8 @@ const iconFor: Record<string, LucideIcon> = {
   holiday_changed: CalendarDays,
   payroll_processed: ReceiptText,
   settlement_processed: ReceiptText,
+  bank_file_cancel_requested: Landmark,
+  bank_file_cancel_decided: Landmark,
   grade_correction_decided: ClipboardCheck,
 }
 

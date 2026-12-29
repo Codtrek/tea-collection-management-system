@@ -21,16 +21,6 @@ const tabs: BottomTabItem[] = [
     icon: "people-outline",
   },
   {
-    key: "requests",
-    label: "Requests",
-    icon: "document-text-outline",
-  },
-  {
-    key: "insights",
-    label: "Insights",
-    icon: "analytics-outline",
-  },
-  {
     key: "profile",
     label: "Profile",
     icon: "person-outline",
