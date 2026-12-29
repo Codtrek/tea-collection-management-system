@@ -23,7 +23,12 @@ import { PayrollViewService } from '../employees/payroll-view.service';
 import { SalaryAdvanceEntity } from '../employees/salary-advance.entity';
 import { assertLocalDatabaseUrl } from '../local-db-guard';
 import { DEMO_SPARE_AGENT } from './demo-plan';
-import { reset, seed } from './seed-demo';
+import {
+  DEMO_NO_BANK_ESTATE,
+  DEMO_NO_BANK_STAFF,
+  reset,
+  seed,
+} from './seed-demo';
 import { BUNDLED_HOLIDAYS, importHolidays } from './seed-holidays';
 
 /*
@@ -156,6 +161,38 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
         [DEMO_SPARE_AGENT.phone],
       )) as { user: number; hash: string; employee: number | null }[];
 
+    const bankFacts = async () =>
+      (await qr.query(
+        `SELECT id, name, bank_name, bank_branch, bank_account FROM employees ORDER BY id`,
+      )) as { id: number; name: string; bank_account: string | null }[];
+
+    it('gives demo estates and staff fake bank details, leaving one of each, and reset puts the staff back', async () => {
+      const before = await bankFacts();
+      await seed(db);
+      const during = await bankFacts();
+      const changed = during.filter(
+        (e, i) => before[i] && e.bank_account !== before[i].bank_account,
+      );
+      expect(changed.length).toBeGreaterThan(0);
+      expect(
+        changed.every((e) => /^0{6}\d{6}$/.test(e.bank_account ?? '')),
+      ).toBe(true);
+      expect(changed.map((e) => e.name)).not.toContain(DEMO_NO_BANK_STAFF);
+      const estates = (await qr.query(
+        `SELECT name, bank_account FROM estates WHERE name LIKE '%(demo)' AND route_id IS NOT NULL`,
+      )) as { name: string; bank_account: string | null }[];
+      expect(estates.filter((e) => !e.bank_account).map((e) => e.name)).toEqual(
+        [DEMO_NO_BANK_ESTATE],
+      );
+      const [{ n: rates }] = (await qr.query(
+        `SELECT count(*)::int AS n FROM transport_rates WHERE basis = 'fixed_month' AND cancelled_at IS NULL AND effective_date = '2026-08-01'`,
+      )) as { n: number }[];
+      expect(rates).toBe(1);
+
+      await reset(db);
+      expect(await bankFacts()).toEqual(before);
+    });
+
     it('clears his Pending payroll row; everyone else’s month is unchanged', async () => {
       const before = await counts(qr);
       await seed(db);
@@ -182,9 +219,15 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
         (r) => r.employeeName !== DEMO_SPARE_AGENT.name,
       );
       // the same rows and money for everyone else; only their route chips lose the demo routes
-      // that reset removed (N. Perera and D. Silva drive Route 6 / 7 (demo))
+      // that reset removed (N. Perera and D. Silva drive Route 6 / 7 (demo)), and the agents'
+      // live "no bank details" flag is back, because reset put their (empty) bank details back
+      // — checked on its own in the test above
       const withoutRoutes = (rows: typeof others) =>
-        rows.map((r) => ({ ...r, routes: undefined }));
+        rows.map((r) => ({
+          ...r,
+          routes: undefined,
+          problems: { ...r.problems, noBank: undefined },
+        }));
       expect(withoutRoutes(monthAfter.rows)).toEqual(withoutRoutes(others));
       expect(monthAfter.summary.employees).toBe(
         monthBefore.summary.employees - 1,
