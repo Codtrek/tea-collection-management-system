@@ -1,16 +1,16 @@
 import { useEffect } from "react";
 import { useRouter } from "expo-router";
-import { StyleSheet, Image } from "react-native";
+import { ActivityIndicator, StyleSheet } from "react-native";
 
 import Screen from "@/components/ui/Screen";
 import { hasSavedOwnerSession } from "@/utils/ownerSession";
-import BrandLogo from "@/assets/brand/logo&wordmark/png/FullLogoGreen.png";
 import {
   CollectorAuthNotice,
   useCollectorAuth,
 } from "@/context/CollectorAuthContext";
+import { colors } from "@/theme";
 
-export default function SplashScreen() {
+export default function Index() {
   const router = useRouter();
   const { status, loggedOut, restoreSession, activateEstateRole } = useCollectorAuth();
 
@@ -55,15 +55,17 @@ export default function SplashScreen() {
     );
   }
 
+  // On launch the native splash (held in _layout.tsx) covers this.
   return (
-    <Screen>
-      <Image source={BrandLogo} style={styles.logo} resizeMode="contain" />
+    <Screen style={styles.loading}>
+      <ActivityIndicator color={colors.primary} />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  logo: {
-    width: 150,
-  }
+  loading: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

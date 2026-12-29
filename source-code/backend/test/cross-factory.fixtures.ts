@@ -128,6 +128,17 @@ export const LOOKUPS = {
     sql: `SELECT id::text AS id FROM notifications
           WHERE factory_id = $1 AND user_id IN (${staff}) ORDER BY id LIMIT 1`,
   },
+  bankFile: {
+    sql: `SELECT id::text AS id FROM bank_payment_files WHERE factory_id = $1 ORDER BY id LIMIT 1`,
+  },
+  bankLeftOut: {
+    sql: `SELECT id::text AS id FROM bank_payment_choices
+          WHERE factory_id = $1 AND choice = 'left_out' AND undone_at IS NULL ORDER BY id LIMIT 1`,
+  },
+  bankAdded: {
+    sql: `SELECT id::text AS id FROM bank_payment_choices
+          WHERE factory_id = $1 AND choice = 'added' AND undone_at IS NULL ORDER BY id LIMIT 1`,
+  },
   expenseCategory: {
     sql: `SELECT id::text AS id FROM expense_categories WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
@@ -252,6 +263,17 @@ export const PARAM_RULES: ParamRule[] = [
   },
   { path: /^\/reports\/expenses\/:id$/, param: 'id', lookup: 'expense' },
   { path: /^\/notifications\/:id\/read$/, param: 'id', lookup: 'notification' },
+  {
+    path: /^\/bank-files\/left-out\/:leftOutId/,
+    param: 'leftOutId',
+    lookup: 'bankLeftOut',
+  },
+  {
+    path: /^\/bank-files\/added\/:addedId/,
+    param: 'addedId',
+    lookup: 'bankAdded',
+  },
+  { path: /^\/bank-files\/:id/, param: 'id', lookup: 'bankFile' },
 ];
 
 /** The rule for one param of one route template, or undefined. */

@@ -5,9 +5,9 @@ import { typography, colors, spacing } from '@/theme'
 
 
 
-export default function AppCard({ children }: { children: React.ReactNode }) {
+export default function AppCard({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
     return (
-        <View style={[styles.cardContainer]}>
+        <View style={[styles.cardContainer, style]}>
             {children}
         </View>
     )
