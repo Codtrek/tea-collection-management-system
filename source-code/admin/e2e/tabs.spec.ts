@@ -16,7 +16,9 @@ const TABBED_PAGES = [
   { name: 'permissions', path: '/admin/users?tab=permissions' },
   { name: 'collection-report', path: '/reports/collection' },
   { name: 'leaf-purchase-report', path: '/reports/leaf-purchases' },
-  { name: 'expense-report', path: '/reports/expenses' },
+  // the tab row shows only for a month with expenses; the seed's entries are dated July 2026, so the
+  // month is fixed here (the page's default, last month, depends on today's date)
+  { name: 'expense-report', path: '/reports/expenses?month=2026-07' },
   { name: 'performance', path: '/employees/performance' },
   { name: 'attendance', path: '/employees/attendance' },
   { name: 'holidays', path: '/holidays' },
