@@ -24,6 +24,7 @@ import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
 import { actorFactoryId } from '../auth/session-check';
 import { AgentProvisioningService } from '../dispatch/agent-provisioning.service';
+import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
 import { lockPeople } from '../common/money-locks';
 import { toHolders, toRequester } from '../inbox/portal-inbox';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
@@ -419,7 +420,9 @@ export class EmployeesService {
     dto: RequestAdvanceDto,
     actor: Actor,
   ): Promise<PublicAdvance> {
-    const employee = await this.findEntity(dto.employeeId);
+    const factoryId = actorFactoryId(actor);
+    // another factory's employee is 404, the same as a missing one
+    const employee = await this.findEntity(dto.employeeId, factoryId);
     // Active only, one open advance, the cap — refused with the numbers, nothing written
     const limit = await this.salaryLimitVerdict(employee.id, {
       amountRs: dto.amount,
@@ -435,6 +438,7 @@ export class EmployeesService {
 
     const advance = this.advanceRepo.create({
       id: this.businessId('EMP-ADV'),
+      factoryId,
       employeeId: employee.id,
       employeeName: employee.name,
       amount: String(dto.amount),
@@ -480,8 +484,10 @@ export class EmployeesService {
         'A reason is required to reject an advance.',
       );
     }
+    const factoryId = actorFactoryId(actor);
     // Which employee (it never changes), so the person can be locked first (common/money-locks).
-    const peek = await this.advanceRepo.findOne({ where: { id } });
+    // Only the caller's factory's advances: another factory's is 404 and nothing of it is locked.
+    const peek = await this.advanceRepo.findOne({ where: { id, factoryId } });
     if (!peek) {
       throw new NotFoundException(`No advance request "${id}".`);
     }
@@ -490,16 +496,17 @@ export class EmployeesService {
     // decides (still Pending, not your own, the limit with today's numbers) is checked inside
     // the locks, so two people deciding at once can't both win, and two advances for one
     // employee approved at once can't both pass the limit. The decision, the requester's inbox
-    // item and the audit row commit together, or none does.
+    // item and the audit row commit together, or none does. The factory check and the advance's
+    // row lock are one statement inside the transaction.
     const saved = await this.advanceRepo.manager.transaction(async (m) => {
       await lockPeople(m, { employeeIds: [peek.employeeId] });
-      const advance = await m.getRepository(SalaryAdvanceEntity).findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!advance) {
-        throw new NotFoundException(`No advance request "${id}".`);
-      }
+      const advance = await loadOwnedForUpdate(
+        m,
+        SalaryAdvanceEntity,
+        id,
+        factoryId,
+        `No advance request "${id}".`,
+      );
       if (advance.status !== 'Pending') {
         throw new ConflictException(
           `Advance "${id}" has already been decided.`,
@@ -629,11 +636,12 @@ export class EmployeesService {
   }
 
   async listPayroll(
+    factoryId: number,
     period?: string,
     status?: string,
   ): Promise<PublicPayrollRow[]> {
     // newest month first by the REAL month — the label sorts "September" before "July"
-    const all = (await this.payrollRepo.find()).sort(
+    const all = (await this.payrollRepo.find({ where: { factoryId } })).sort(
       (a, b) =>
         labelToKey(b.period).localeCompare(labelToKey(a.period)) ||
         a.employeeName.localeCompare(b.employeeName),
@@ -644,7 +652,7 @@ export class EmployeesService {
       return true;
     });
     const ctx = {
-      advances: await this.advanceRepo.find(),
+      advances: await this.advanceRepo.find({ where: { factoryId } }),
       recoveries: await this.recoveryRepo.find(),
     };
     return filtered.map((r) => this.toPublicPayroll(r, ctx));
@@ -671,23 +679,31 @@ export class EmployeesService {
       this.inPeriod(e.deactivatedOn, dto.period);
     const inScope = (e: EmployeeEntity) =>
       e.status === 'Active' || leftThisMonth(e);
+    // only the caller's factory's employees, advances and payroll rows
+    const factoryId = actorFactoryId(actor);
     // who to lock: every employee the month could include (common/money-locks)
-    const employeeIds = (await this.employeeRepo.find()).map((e) => e.id);
+    const employeeIds = (
+      await this.employeeRepo.find({ where: { factoryId } })
+    ).map((e) => e.id);
     // One transaction, locks in the fixed order: the employees (id order), then the period's
     // payroll rows. Generate and Process for the same period then run one after the other, never
     // interleaved, and a row Processed meanwhile is never regenerated. The audit row is the last
-    // write and a failure cancels the run.
+    // write and a failure cancels the run. Everything is read with the factory again inside it.
     return this.payrollRepo.manager.transaction(async (m) => {
       await lockPeople(m, { employeeIds });
       const payrollTx = m.getRepository(PayrollRunEntity);
       await payrollTx.find({
-        where: { period: dto.period },
+        where: { period: dto.period, factoryId },
         lock: { mode: 'pessimistic_write' },
       });
-      const employees = await m.getRepository(EmployeeEntity).find();
+      const employees = await m
+        .getRepository(EmployeeEntity)
+        .find({ where: { factoryId } });
       const attendance = await this.attendanceRepo.find();
-      const advances = await m.getRepository(SalaryAdvanceEntity).find();
-      const existingRuns = await payrollTx.find();
+      const advances = await m
+        .getRepository(SalaryAdvanceEntity)
+        .find({ where: { factoryId } });
+      const existingRuns = await payrollTx.find({ where: { factoryId } });
       const recoveryTx = m.getRepository(AdvanceRecoveryEntity);
       const recoveries = await recoveryTx.find();
       const { advanceDeductionCapPct } = await this.payrollSettings.get();
@@ -787,6 +803,7 @@ export class EmployeesService {
         } else {
           const created = payrollTx.create({
             id: this.businessId('PR'),
+            factoryId,
             employeeId: employee.id,
             employeeName: employee.name,
             period: dto.period,
@@ -851,8 +868,10 @@ export class EmployeesService {
   ): Promise<PublicPayrollRow[]> {
     const isPending = (r: PayrollRunEntity) =>
       r.status === 'Pending' && (!dto.period || r.period === dto.period);
+    // only the caller's factory's payroll rows
+    const factoryId = actorFactoryId(actor);
     // whose rows these are, so the employees can be locked first (common/money-locks)
-    const employeeIds = (await this.payrollRepo.find())
+    const employeeIds = (await this.payrollRepo.find({ where: { factoryId } }))
       .filter(isPending)
       .map((r) => r.employeeId);
     // One transaction, locks in the fixed order: the employees (id order), then their Pending
@@ -868,13 +887,16 @@ export class EmployeesService {
         await payroll.find({
           where: {
             status: 'Pending',
+            factoryId,
             ...(dto.period ? { period: dto.period } : {}),
           },
           lock: { mode: 'pessimistic_write' },
         })
       ).filter(isPending);
       const employees = new Map(
-        (await m.getRepository(EmployeeEntity).find()).map((e) => [e.id, e]),
+        (
+          await m.getRepository(EmployeeEntity).find({ where: { factoryId } })
+        ).map((e) => [e.id, e]),
       );
       const blocked = pending.filter((r) =>
         hasNoBankDetails(employees.get(r.employeeId)),
@@ -915,7 +937,7 @@ export class EmployeesService {
 
       const now = new Date();
       const processed: PayrollRunEntity[] = [];
-      const allAdvances = await advancesTx.find();
+      const allAdvances = await advancesTx.find({ where: { factoryId } });
       const allRecoveries = await recoveriesTx.find();
 
       for (const row of blocked) {
@@ -1016,11 +1038,17 @@ export class EmployeesService {
     });
   }
 
-  private async findEntity(formattedId: string): Promise<EmployeeEntity> {
+  /** With `factoryId`: only that factory's employee; another factory's is 404 like a missing one. */
+  private async findEntity(
+    formattedId: string,
+    factoryId?: number,
+  ): Promise<EmployeeEntity> {
     const id = parseEmployeeId(formattedId);
     const employee = Number.isNaN(id)
       ? null
-      : await this.employeeRepo.findOne({ where: { id } });
+      : await this.employeeRepo.findOne({
+          where: factoryId === undefined ? { id } : { id, factoryId },
+        });
     if (!employee) {
       throw new NotFoundException(`No employee "${formattedId}".`);
     }

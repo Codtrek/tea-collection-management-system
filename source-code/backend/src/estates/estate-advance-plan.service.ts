@@ -15,6 +15,7 @@ import {
   rescheduleError,
 } from '../advances/installments';
 import { AuditService } from '../audit/audit.service';
+import { actorFactoryId } from '../auth/session-check';
 import { lockPeople } from '../common/money-locks';
 import { toRequester } from '../inbox/portal-inbox';
 import { keyToLabel } from '../reports/reports-map';
@@ -77,7 +78,7 @@ export class EstateAdvancePlanService {
     dto: RescheduleAdvanceDto,
     actor: Actor,
   ): Promise<PublicEstateReschedule> {
-    const { advance, recoveries } = await this.open(id);
+    const { advance, recoveries } = await this.open(id, actorFactoryId(actor));
     const pending = (
       await this.rescheduleRepo.find({ where: { advanceId: id } })
     ).find((r) => r.advanceId === id && r.status === 'Pending');
@@ -132,10 +133,12 @@ export class EstateAdvancePlanService {
         'A reason is required to reject a reschedule.',
       );
     }
-    const estateId = await this.estateOf(id);
+    const factoryId = actorFactoryId(actor);
+    const estateId = await this.estateOf(id, factoryId);
     // One transaction, locks in the fixed order (common/money-locks): the estate, then the
     // reschedule, then the advance. Every check is made again on the locked rows; the audit row
-    // is the last write and a failure cancels the decision.
+    // is the last write and a failure cancels the decision. The advance is read with the
+    // caller's factory under its lock: another factory's advance is 404, before any write.
     return this.rescheduleRepo.manager.transaction(async (m) => {
       await lockPeople(m, { estateIds: [estateId] });
       const r = (
@@ -145,7 +148,7 @@ export class EstateAdvancePlanService {
         })
       ).find((x) => x.id === rescheduleId && x.advanceId === id);
       if (!r) throw new NotFoundException(`No reschedule ${rescheduleId}.`);
-      const { advance, recoveries } = await this.open(id, m);
+      const { advance, recoveries } = await this.open(id, factoryId, m);
       if (r.status !== 'Pending') {
         throw new ConflictException(
           'This reschedule has already been decided.',
@@ -212,12 +215,14 @@ export class EstateAdvancePlanService {
     dto: EstateRepaymentDto,
     actor: Actor,
   ): Promise<{ remaining: number }> {
-    const estateId = await this.estateOf(id);
+    const factoryId = actorFactoryId(actor);
+    const estateId = await this.estateOf(id, factoryId);
     // Locked (the estate, then the advance) and recomputed from the recoveries read inside the
-    // lock, so two repayments at the same moment can't together repay more than is owed.
+    // lock, so two repayments at the same moment can't together repay more than is owed. The
+    // locked read carries the caller's factory: another factory's advance is 404.
     return this.advanceRepo.manager.transaction(async (m) => {
       await lockPeople(m, { estateIds: [estateId] });
-      const { advance, recoveries } = await this.open(id, m);
+      const { advance, recoveries } = await this.open(id, factoryId, m);
       const payable = earlyRepayable(advance, recoveries);
       if (dto.amount > payable) {
         throw new BadRequestException(
@@ -263,17 +268,23 @@ export class EstateAdvancePlanService {
     });
   }
 
-  /** Whose advance this is (it never changes), so the estate can be locked first. */
-  private async estateOf(id: string): Promise<number> {
-    const advance = await this.advanceRepo.findOne({ where: { id } });
+  /**
+   * Whose advance this is (it never changes), so the estate can be locked first. Only the
+   * caller's factory's advances: another factory's is 404 and nothing of it is locked.
+   */
+  private async estateOf(id: string, factoryId: number): Promise<number> {
+    const advance = await this.advanceRepo.findOne({
+      where: { id, factoryId },
+    });
     if (!advance) throw new NotFoundException(`No estate advance "${id}".`);
     return advance.estateId;
   }
 
-  /** The advance, which must still be owed, and its recoveries. With `m`: read inside that
-   *  transaction, the advance row locked (FOR UPDATE). */
+  /** The caller's factory's advance, which must still be owed, and its recoveries. With `m`:
+   *  read inside that transaction, the factory check and the row lock in one statement. */
   private async open(
     id: string,
+    factoryId: number,
     m?: EntityManager,
   ): Promise<{
     advance: EstateAdvanceEntity;
@@ -286,7 +297,7 @@ export class EstateAdvancePlanService {
       ? m.getRepository(EstateAdvanceRecoveryEntity)
       : this.recoveryRepo;
     const advance = await advances.findOne({
-      where: { id },
+      where: { id, factoryId },
       ...(m ? { lock: { mode: 'pessimistic_write' as const } } : {}),
     });
     if (!advance) throw new NotFoundException(`No estate advance "${id}".`);

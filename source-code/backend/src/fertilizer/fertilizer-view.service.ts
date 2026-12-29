@@ -204,6 +204,18 @@ export class FertilizerViewService {
   }
 
   /** Look a request up by 'FR-2026-0001', a bare id, or a number. 404 when missing. */
+  /** The request, only if it is this factory's: another factory's is 404, like a missing one. */
+  async findOwned(
+    formattedOrId: string,
+    factoryId: number,
+  ): Promise<FertilizerRequestEntity> {
+    const request = await this.find(formattedOrId);
+    if (request.factoryId !== factoryId) {
+      throw new NotFoundException(`No fertilizer request "${formattedOrId}".`);
+    }
+    return request;
+  }
+
   async find(formattedOrId: string | number): Promise<FertilizerRequestEntity> {
     const id =
       typeof formattedOrId === 'number'

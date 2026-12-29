@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { RolePermissionEntity } from '../admin/role-permission.entity';
 import type { AdvanceLimitVerdict } from '../advances/advance-limits';
@@ -28,6 +29,7 @@ describe('AdvanceViewService.detail — limitCheck by the viewer’s level', () 
   const entity = (status: string) =>
     ({
       id: 'EMP-ADV-0300',
+      factoryId: 1,
       employeeId: 2,
       amount: '45000.00',
       status,
@@ -48,7 +50,15 @@ describe('AdvanceViewService.detail — limitCheck by the viewer’s level', () 
     const salaryLimitVerdict = jest.fn().mockResolvedValue(refusal);
     const service = new AdvanceViewService(
       {
-        find: () => Promise.resolve([entity(status)]),
+        // honours the factory in `where`, like the table
+        find: (o?: { where?: { factoryId?: number } }) =>
+          Promise.resolve(
+            [entity(status)].filter(
+              (e) =>
+                o?.where?.factoryId === undefined ||
+                e.factoryId === o.where.factoryId,
+            ),
+          ),
       } as unknown as Repository<SalaryAdvanceEntity>,
       {
         find: () => Promise.resolve([]),
@@ -85,7 +95,18 @@ describe('AdvanceViewService.detail — limitCheck by the viewer’s level', () 
     );
     return { service, salaryLimitVerdict };
   };
-  const as = (role: string): Actor => ({ name: role, role, sub: 1 }) as Actor;
+  const as = (role: string, factoryId = 1): Actor =>
+    ({ name: role, role, sub: 1, factoryId }) as Actor;
+
+  it("another factory's advance is 404, the same as a missing one (F4)", async () => {
+    const { service, salaryLimitVerdict } = build();
+    await expect(
+      service.detail('EMP-ADV-0300', as('Officer', 2)),
+    ).rejects.toThrow(
+      new NotFoundException('No advance request "EMP-ADV-0300".'),
+    );
+    expect(salaryLimitVerdict).not.toHaveBeenCalled();
+  });
 
   it('an approver (Officer, Administrator) gets the refusal, checked without the request itself', async () => {
     const { service, salaryLimitVerdict } = build();

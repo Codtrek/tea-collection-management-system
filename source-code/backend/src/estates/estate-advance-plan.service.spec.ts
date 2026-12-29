@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
 import { inboxWorld } from '../inbox/testing/inbox-fakes';
@@ -52,13 +56,27 @@ function fake<T extends { id: string | number }>(seed: T[] = []) {
   };
 }
 
-const officer: Actor = { name: 'S. Fernando', role: 'Officer', sub: 11 };
-const other: Actor = { name: 'A. Bandara', role: 'Officer', sub: 12 };
+const officer: Actor = {
+  name: 'S. Fernando',
+  role: 'Officer',
+  sub: 11,
+  factoryId: 1,
+};
+const other: Actor = {
+  name: 'A. Bandara',
+  role: 'Officer',
+  sub: 12,
+  factoryId: 1,
+};
+/** the same permissions, in another factory */
+const officerB: Actor = { ...officer, sub: 21, factoryId: 2 };
+const otherB: Actor = { ...other, sub: 22, factoryId: 2 };
 
 function setup() {
   const advances = fake<EstateAdvanceEntity>([
     {
       id: 'EADV-1',
+      factoryId: 1,
       estateId: 1,
       estateName: 'Green Valley Estate',
       amount: '50000',
@@ -223,6 +241,7 @@ describe('EstateAdvancePlanService — at the same moment, and a failed audit wr
     name: 'M. Jayasuriya',
     role: 'Administrator',
     sub: 13,
+    factoryId: 1,
   };
   const ask = (service: EstateAdvancePlanService) =>
     service.requestReschedule(
@@ -326,5 +345,69 @@ describe('EstateAdvancePlanService — at the same moment, and a failed audit wr
     ).rejects.toThrow('audit table unavailable');
     expect(recoveries.rows.size).toBe(1);
     expect(advances.rows.get('EADV-1')!.status).toBe('recovering');
+  });
+});
+
+describe('EstateAdvancePlanService — separated by factory (F4)', () => {
+  it("another factory's advance is 404 for a reschedule request, and nothing is written", async () => {
+    const { service, reschedules, audit } = setup();
+    await expect(
+      service.requestReschedule(
+        'EADV-1',
+        { installmentAmount: 8000, startMonth: '2027-02', note: 'x' },
+        officerB,
+      ),
+    ).rejects.toThrow(new NotFoundException('No estate advance "EADV-1".'));
+    expect(reschedules.rows.size).toBe(0);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it("another factory's Approver gets 404 deciding a reschedule: still Pending, the plan unchanged", async () => {
+    const { service, advances, reschedules, audit, world } = setup();
+    const r = await service.requestReschedule(
+      'EADV-1',
+      { installmentAmount: 8000, startMonth: '2027-02', note: 'Poor season' },
+      officer,
+    );
+    audit.record.mockClear();
+    await expect(
+      service.decideReschedule('EADV-1', r.id, { decision: 'approve' }, otherB),
+    ).rejects.toThrow(new NotFoundException('No estate advance "EADV-1".'));
+    expect(reschedules.rows.get(r.id)!.status).toBe('Pending');
+    expect(advances.rows.get('EADV-1')!.installmentAmount).toBe('10000');
+    expect(audit.record).not.toHaveBeenCalled();
+    expect(world.notifications.rows).toEqual([]);
+  });
+
+  it("another factory's repayment is 404: no recovery row, the balance unchanged", async () => {
+    const { service, recoveries, audit } = setup();
+    await expect(
+      service.recordRepayment(
+        'EADV-1',
+        {
+          kind: 'cash',
+          amount: 1000,
+          paidOn: '2026-12-20',
+          reference: 'R-1',
+        },
+        officerB,
+      ),
+    ).rejects.toThrow(new NotFoundException('No estate advance "EADV-1".'));
+    expect(recoveries.rows.size).toBe(1);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('the factory check is the locked read inside the transaction (one SELECT … FOR UPDATE)', async () => {
+    const { service, advances } = setup();
+    const findOne = jest.spyOn(advances, 'findOne');
+    await service.recordRepayment(
+      'EADV-1',
+      { kind: 'cash', amount: 1000, paidOn: '2026-12-20', reference: 'R-2' },
+      officer,
+    );
+    expect(findOne).toHaveBeenCalledWith({
+      where: { id: 'EADV-1', factoryId: 1 },
+      lock: { mode: 'pessimistic_write' },
+    });
   });
 });

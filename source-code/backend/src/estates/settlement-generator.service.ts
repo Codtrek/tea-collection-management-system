@@ -10,7 +10,8 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
 import type { TransportStatus } from '../admin/transport-rules';
 import { round2 } from '../advances/installments';
 import { AuditService } from '../audit/audit.service';
-import { lockPeople } from '../common/money-locks';
+import { actorFactoryId } from '../auth/session-check';
+import { lockPeople, lockSettlementIds } from '../common/money-locks';
 import { toHolders } from '../inbox/portal-inbox';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
@@ -160,8 +161,13 @@ export class SettlementGeneratorService {
 
   // ── read ───────────────────────────────────────────────────────────────────────────────────
 
-  async run(month: string, now = new Date()): Promise<SettlementRun> {
-    const f = await this.facts(this.checkMonth(month), now);
+  /** The month's run for one factory: its deliveries, drafts, charges and advances only. */
+  async run(
+    month: string,
+    factoryId: number,
+    now = new Date(),
+  ): Promise<SettlementRun> {
+    const f = await this.facts(this.checkMonth(month), factoryId, now);
     return this.buildRun(f);
   }
 
@@ -174,11 +180,16 @@ export class SettlementGeneratorService {
     now = new Date(),
   ): Promise<SettlementRun> {
     this.checkMonth(month);
+    const factoryId = actorFactoryId(actor);
     const summary = await this.settlementRepo.manager.transaction(
       async (em) => {
-        const f = await this.facts(month, now, em);
+        // `SET-` numbers are shared by every factory: one prepare at a time picks new ones
+        await lockSettlementIds(em);
+        const f = await this.facts(month, factoryId, now, em);
         const run = this.buildRun(f);
         const repo = em.getRepository(SettlementEntity);
+        // every factory's ids, so a new number never repeats another factory's
+        const taken = (await repo.find()).map((s) => s.id);
         let created = 0;
         let updated = 0;
         const keep = new Set<string>();
@@ -189,7 +200,8 @@ export class SettlementGeneratorService {
           const entity =
             existing ??
             repo.create({
-              id: this.nextId(f.settlements, month),
+              id: this.nextId(taken, month),
+              factoryId,
               status: 'pending',
               processedBy: null,
               processedOn: null,
@@ -198,7 +210,10 @@ export class SettlementGeneratorService {
           this.writeDraft(entity, row.calc, actor, now);
           this.writeRoute(entity, row);
           const saved = await repo.save(entity);
-          if (!existing) f.settlements.push(saved);
+          if (!existing) {
+            f.settlements.push(saved);
+            taken.push(saved.id);
+          }
           keep.add(saved.id);
           if (existing) updated += 1;
           else created += 1;
@@ -221,7 +236,7 @@ export class SettlementGeneratorService {
       recordHref: `/estates/settlements?month=${month}`,
       details: `${summary.created} new draft(s), ${summary.updated} recalculated${summary.removed ? `, ${summary.removed} removed (nothing payable any more)` : ''}`,
     });
-    return this.run(month, now);
+    return this.run(month, factoryId, now);
   }
 
   // ── exclude ────────────────────────────────────────────────────────────────────────────────
@@ -243,8 +258,10 @@ export class SettlementGeneratorService {
         'Give a reason (at least 5 characters) for excluding the delivery.',
       );
     }
+    const factoryId = actorFactoryId(actor);
+    // another factory's delivery is 404, the same as a missing one, before anything is written
     const delivery = await this.deliveryRepo.findOne({
-      where: { id: deliveryId },
+      where: { id: deliveryId, factoryId },
     });
     if (!delivery) throw new NotFoundException(`No delivery "${deliveryId}".`);
     if (delivery.settlementId) {
@@ -275,7 +292,7 @@ export class SettlementGeneratorService {
       recordHref: `/collections/${deliveryId}`,
       details: `${keyToLabel(month)} — ${why}. Rolls to the next month.`,
     });
-    return this.run(month);
+    return this.run(month, factoryId);
   }
 
   // ── process ────────────────────────────────────────────────────────────────────────────────
@@ -292,15 +309,27 @@ export class SettlementGeneratorService {
   ): Promise<{ processed: string[]; totals: RunTotals }> {
     this.checkMonth(month);
     const period = keyToLabel(month);
+    const factoryId = actorFactoryId(actor);
     // Which estates have a draft this month, so they can be locked first (common/money-locks).
+    // Only the caller's factory's drafts: another factory's estates are never locked or paid.
     const estateIds = (
-      await this.settlementRepo.find({ where: { period, status: 'pending' } })
+      await this.settlementRepo.find({
+        where: { period, status: 'pending', factoryId },
+      })
     )
       .filter((s) => s.period === period && s.status === 'pending')
       .map((s) => s.estateId);
     try {
       return await this.settlementRepo.manager.transaction((em) =>
-        this.processLocked(em, actor, month, estateIds, expectedNet, now),
+        this.processLocked(
+          em,
+          actor,
+          month,
+          factoryId,
+          estateIds,
+          expectedNet,
+          now,
+        ),
       );
     } catch (err) {
       // the backstop: a recovery or exclusion written twice means another run got there first
@@ -317,12 +346,14 @@ export class SettlementGeneratorService {
    * `process()` inside its transaction. Locks in the fixed order: the month's estates, then its
    * draft settlement rows (FOR UPDATE), and only then reads the figures, so a second run waits
    * for the first and then finds nothing left to process. The audit row is the last write and a
-   * failure cancels the run.
+   * failure cancels the run. The drafts are locked and read with the caller's factory, so only
+   * its own settlements can be processed.
    */
   private async processLocked(
     em: EntityManager,
     actor: Actor,
     month: string,
+    factoryId: number,
     estateIds: number[],
     expectedNet: number | undefined,
     now: Date,
@@ -330,10 +361,10 @@ export class SettlementGeneratorService {
     const period = keyToLabel(month);
     await lockPeople(em, { estateIds });
     await em.getRepository(SettlementEntity).find({
-      where: { period, status: 'pending' },
+      where: { period, status: 'pending', factoryId },
       lock: { mode: 'pessimistic_write' },
     });
-    const f = await this.facts(month, now, em);
+    const f = await this.facts(month, factoryId, now, em);
     const run = this.buildRun(f);
     const ready = run.rows.filter((r) => r.ready && r.settlementId);
     if (ready.length === 0) {
@@ -543,12 +574,12 @@ export class SettlementGeneratorService {
     s.routeName = row.routeId === null ? null : row.route || null;
   }
 
-  /** 'SET-2026-07-005' — the next free number in the month. */
-  private nextId(settlements: SettlementEntity[], month: string): string {
+  /** 'SET-2026-07-005' — the next free number in the month, over every factory's ids. */
+  private nextId(taken: string[], month: string): string {
     const prefix = `SET-${month}-`;
-    const max = settlements
-      .filter((s) => s.id.startsWith(prefix))
-      .map((s) => Number(s.id.slice(prefix.length)) || 0)
+    const max = taken
+      .filter((id) => id.startsWith(prefix))
+      .map((id) => Number(id.slice(prefix.length)) || 0)
       .reduce((a, b) => Math.max(a, b), 0);
     return `${prefix}${String(max + 1).padStart(3, '0')}`;
   }
@@ -740,8 +771,14 @@ export class SettlementGeneratorService {
     });
   }
 
+  /**
+   * What one factory's run is worked out from: its own deliveries, settlements, fertilizer
+   * charges and estate advances, and the corrections on its own deliveries. Estates, owners,
+   * rates and settings are read whole (shared, or only named through the factory's rows).
+   */
   private async facts(
     month: string,
+    factoryId: number,
     now: Date,
     em?: EntityManager,
   ): Promise<Facts> {
@@ -766,16 +803,16 @@ export class SettlementGeneratorService {
     ] = await Promise.all([
       repo(this.estateRepo).find(),
       repo(this.ownerRepo).find(),
-      repo(this.settlementRepo).find(),
-      repo(this.deliveryRepo).find(),
+      repo(this.settlementRepo).find({ where: { factoryId } }),
+      repo(this.deliveryRepo).find({ where: { factoryId } }),
       repo(this.exclusionRepo).find(),
       repo(this.rateRepo).find(),
       repo(this.adjustmentRepo).find(),
-      repo(this.chargeRepo).find(),
+      repo(this.chargeRepo).find({ where: { factoryId } }),
       repo(this.requestRepo).find(),
       repo(this.movementRepo).find(),
       repo(this.batchRepo).find(),
-      repo(this.advanceRepo).find(),
+      repo(this.advanceRepo).find({ where: { factoryId } }),
       repo(this.recoveryRepo).find(),
       this.advanceSettings.get(),
       this.transport.versions(),
@@ -788,6 +825,8 @@ export class SettlementGeneratorService {
         superRate: Number(r.superRate),
         normalRate: Number(r.normalRate),
       }));
+    // a correction belongs to the factory of the delivery it corrects
+    const ownDeliveries = new Set(deliveries.map((d) => d.id));
     const requestById = new Map(requests.map((r) => [r.id, r]));
     const movementById = new Map(movements.map((m) => [m.id, m]));
     const batchById = new Map(batches.map((b) => [b.id, b]));
@@ -806,7 +845,7 @@ export class SettlementGeneratorService {
           .map((r) => r.effectiveDate.slice(0, 7))
           .sort()
           .at(0) ?? month,
-      adjustments,
+      adjustments: adjustments.filter((a) => ownDeliveries.has(a.deliveryId)),
       charges,
       itemOf: (c) => {
         const req =

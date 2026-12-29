@@ -95,6 +95,7 @@ import {
   ServiceChecked,
 } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -195,6 +196,7 @@ export class EmployeesController {
   @Scope('factory', 'money')
   @Get('advances')
   listAdvances(
+    @Req() req: AuthedRequest,
     @Query('tab') tab?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
@@ -213,22 +215,25 @@ export class EmployeesController {
       v !== undefined && v !== '' && !Number.isNaN(Number(v))
         ? Number(v)
         : undefined;
-    return this.advanceView.list({
-      tab: (ADVANCE_TABS.includes(tab ?? '') ? tab : 'all') as AdvanceTab,
-      from: isDate(from) ? from : undefined,
-      to: isDate(to) ? to : undefined,
-      search,
-      role: role || undefined,
-      routeId: num(routeId),
-      min: num(min),
-      max: num(max),
-      sort: ADVANCE_SORTS.includes(sort ?? '')
-        ? (sort as AdvanceSort)
-        : undefined,
-      dir: dir === 'asc' || dir === 'desc' ? dir : undefined,
-      page: num(page),
-      limit: num(limit),
-    });
+    return this.advanceView.list(
+      {
+        tab: (ADVANCE_TABS.includes(tab ?? '') ? tab : 'all') as AdvanceTab,
+        from: isDate(from) ? from : undefined,
+        to: isDate(to) ? to : undefined,
+        search,
+        role: role || undefined,
+        routeId: num(routeId),
+        min: num(min),
+        max: num(max),
+        sort: ADVANCE_SORTS.includes(sort ?? '')
+          ? (sort as AdvanceSort)
+          : undefined,
+        dir: dir === 'asc' || dir === 'desc' ? dir : undefined,
+        page: num(page),
+        limit: num(limit),
+      },
+      actorFactoryId(req.user),
+    );
   }
 
   /** The repayment rules the request form validates against (the server checks again). */
@@ -330,10 +335,15 @@ export class EmployeesController {
   @Scope('factory', 'money')
   @Get('payroll')
   listPayroll(
+    @Req() req: AuthedRequest,
     @Query('period') period?: string,
     @Query('status') status?: string,
   ): Promise<PublicPayrollRow[]> {
-    return this.employeesService.listPayroll(period, status);
+    return this.employeesService.listPayroll(
+      actorFactoryId(req.user),
+      period,
+      status,
+    );
   }
 
   /**
@@ -344,6 +354,7 @@ export class EmployeesController {
   @Scope('factory', 'money')
   @Get('payroll/month')
   payrollMonth(
+    @Req() req: AuthedRequest,
     @Query('month') month?: string,
     @Query('search') search?: string,
     @Query('role') role?: string,
@@ -360,29 +371,32 @@ export class EmployeesController {
       v !== undefined && v !== '' && !Number.isNaN(Number(v))
         ? Number(v)
         : undefined;
-    return this.payrollView.month({
-      month:
-        month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)
-          ? month
-          : localDate(new Date()).slice(0, 7),
-      search,
-      role: role || undefined,
-      routeId: num(routeId),
-      status:
-        status === 'Pending' || status === 'Processed' ? status : undefined,
-      issues: (issues ?? '')
-        .split(',')
-        .filter((i): i is PayrollIssue =>
-          PAYROLL_ISSUES.includes(i as PayrollIssue),
-        ),
-      method: method === 'bank' || method === 'cash' ? method : undefined,
-      sort: PAYROLL_SORTS.includes(sort ?? '')
-        ? (sort as PayrollSort)
-        : undefined,
-      dir: dir === 'asc' || dir === 'desc' ? dir : undefined,
-      page: num(page),
-      limit: num(limit),
-    });
+    return this.payrollView.month(
+      {
+        month:
+          month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)
+            ? month
+            : localDate(new Date()).slice(0, 7),
+        search,
+        role: role || undefined,
+        routeId: num(routeId),
+        status:
+          status === 'Pending' || status === 'Processed' ? status : undefined,
+        issues: (issues ?? '')
+          .split(',')
+          .filter((i): i is PayrollIssue =>
+            PAYROLL_ISSUES.includes(i as PayrollIssue),
+          ),
+        method: method === 'bank' || method === 'cash' ? method : undefined,
+        sort: PAYROLL_SORTS.includes(sort ?? '')
+          ? (sort as PayrollSort)
+          : undefined,
+        dir: dir === 'asc' || dir === 'desc' ? dir : undefined,
+        page: num(page),
+        limit: num(limit),
+      },
+      actorFactoryId(req.user),
+    );
   }
 
   @RequirePermissionLevel('edit', 'payroll')
