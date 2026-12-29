@@ -32,6 +32,8 @@ describe('permission catalog', () => {
     expect(allowedLevels('Administrator', 'expenses')).toEqual(['none', 'view'])
     // estate join requests: the Officer or Manager decides, the Administrator audits
     expect(allowedLevels('Administrator', 'estateMemberships')).toEqual(['none', 'view'])
+    // cancelling a bank payment file: someone other than the Administrator confirms
+    expect(allowedLevels('Administrator', 'bankFilesCancel')).toEqual(['none', 'view'])
     expect(cellLock('Manager', 'collection')).toBeNull()
     expect(allowedLevels('Officer', 'collection')).toEqual(['none', 'view', 'edit', 'approve'])
   })

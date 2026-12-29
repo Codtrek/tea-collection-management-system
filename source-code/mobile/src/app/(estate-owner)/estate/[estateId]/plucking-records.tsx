@@ -1,11 +1,13 @@
 import { useCallback, useState } from "react";
-import { Keyboard, Modal, Pressable, StyleSheet, View } from "react-native";
+import { Keyboard, Pressable, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import { format } from "date-fns";
 
 import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-owner/EstatePage";
 import { parsePluckingWeight } from "@/components/estate-owner/PluckingWeightDialog";
-import { AppInput, AppText, Avatar } from "@/components/ui";
+import { AppButton, AppCard, AppInput, AppText, Avatar, ButtonGroup, StatCard } from "@/components/ui";
+import ConfirmationWarning from "@/components/ui/demo-teacollector-confirmationWarning";
 import { colors } from "@/theme";
 import { useEstateStore } from "@/store/estateStore";
 import { getOwnedEstates, type OwnedEstate } from "@/app/services/api/estate-owner.api";
@@ -35,11 +37,14 @@ export default function PluckingRecords() {
   const estate = localEstate ?? backendEstate;
   const records = useEstateStore((state) => state.pluckingByEstate[estateId]);
   const updateWeight = useEstateStore((state) => state.updatePluckingWeight);
+  const deleteRecord = useEstateStore((state) => state.deletePluckingRecord);
+  const [deletingId, setDeletingId] = useState<number>();
   const [editingId, setEditingId] = useState<number>();
   const [draftWeight, setDraftWeight] = useState("");
   const [error, setError] = useState("");
   const [pendingWeight, setPendingWeight] = useState<number | null>(null);
   const editing = records?.find((record) => record.id === editingId);
+  const deleting = records?.find((record) => record.id === deletingId);
   const total = records?.reduce((sum, record) => sum + record.weightKg, 0) ?? 0;
 
   function reviewChange() {
@@ -49,90 +54,119 @@ export default function PluckingRecords() {
       return;
     }
     Keyboard.dismiss();
+    if (weight === editing?.weightKg) {
+      setEditingId(undefined);
+      return;
+    }
     setPendingWeight(weight);
   }
 
   return (
     <EstatePage title="Plucking records">
       {estateLoading && !estate ? <AppText>Loading estate...</AppText> : estate ? <>
-        <View style={[ui.row, styles.summary]}>
-          <View style={ui.grow}>
-            <AppText variant="bodySmall" style={ui.muted}>{estate.name}</AppText>
-            <AppText variant="heading" style={ui.bold}>{total.toLocaleString()} kg</AppText>
-            <AppText variant="caption" style={ui.muted}>{records?.length ?? 0} {(records?.length ?? 0) === 1 ? "record" : "records"}</AppText>
+        <StatCard style={styles.summary} title="Total plucked" value1={`${total.toLocaleString()} kg`}>
+          <View style={[ui.row, styles.summaryFooter]}>
+            <EstateIcon name="leaf-outline" size={18} />
+            <AppText variant="bodySmall" style={[ui.muted, ui.grow]}>{estate.name}</AppText>
+            <AppText variant="bodySmall" style={ui.bold}>{records?.length ?? 0} {records?.length === 1 ? "record" : "records"}</AppText>
           </View>
-          <EstateIcon name="leaf-outline" size={34} />
-        </View>
+        </StatCard>
 
-        {records?.length ? records.map((record) => (
-          <View key={record.id} style={[ui.card, editingId === record.id && styles.expanded]}>
-            <View style={ui.row}>
-              <Avatar name={record.workerName} size={40} />
-              <View style={ui.grow}>
-                <AppText variant="bodySmall" style={ui.bold}>{record.workerName}</AppText>
-                <AppText variant="caption" style={ui.muted}>{format(record.recordedAt, "d MMM yyyy, h:mm a")}</AppText>
-              </View>
-              <AppText variant="bodySmall" style={ui.bold}>{record.weightKg.toLocaleString()} kg</AppText>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${record.workerName}'s weight`}
-                accessibilityState={{ expanded: editingId === record.id }} style={styles.editButton}
-                onPress={() => {
-                  Keyboard.dismiss();
-                  setEditingId(editingId === record.id ? undefined : record.id);
-                  setDraftWeight(String(record.weightKg));
-                  setError("");
-                }}>
-                <EstateIcon name={editingId === record.id ? "chevron-up-outline" : "pencil-outline"} size={18} />
-              </Pressable>
+        {records?.length ? (
+          <View style={ui.section}>
+            <View>
+              <AppText variant="subHeading" style={ui.bold}>Records</AppText>
+              <AppText variant="caption" style={ui.muted}>Tap a record to edit its weight.</AppText>
             </View>
-            {editingId === record.id && (
-              <View style={styles.editor}>
-                <AppInput label="Weight (kg)" accessibilityLabel="Weight in kilograms" keyboardType="decimal-pad"
-                  value={draftWeight} error={error || undefined} onChangeText={(value) => {
-                    setDraftWeight(value);
-                    setError("");
-                  }} />
-                <View style={ui.row}>
-                  <Pressable accessibilityRole="button" style={[ui.action, ui.outline, ui.grow]} onPress={() => {
-                    Keyboard.dismiss();
-                    setEditingId(undefined);
-                  }}>
-                    <AppText variant="bodySmall" style={ui.bold}>Cancel</AppText>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" style={[ui.action, ui.grow]} onPress={reviewChange}>
-                    <AppText variant="bodySmall" style={ui.white}>Save</AppText>
-                  </Pressable>
-                </View>
-              </View>
-            )}
+            <AppCard style={styles.records}>
+              {records.map((record, index) => {
+                const isEditing = editingId === record.id;
+                return (
+                  <View key={record.id} style={[styles.record, index > 0 && styles.divider]}>
+                    <View style={ui.row}>
+                      <Pressable accessibilityRole="button" accessibilityHint="Opens the weight for editing"
+                        accessibilityLabel={`${record.workerName}, ${record.weightKg.toLocaleString()} kilograms`}
+                        accessibilityState={{ expanded: isEditing }}
+                        style={({ pressed }) => [ui.row, ui.grow, styles.recordButton, pressed && styles.pressed]}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setEditingId(isEditing ? undefined : record.id);
+                          setDraftWeight(String(record.weightKg));
+                          setError("");
+                        }}>
+                        <Avatar name={record.workerName} size={40} />
+                        <View style={ui.grow}>
+                          <AppText variant="bodySmall" style={ui.bold}>{record.workerName}</AppText>
+                          <AppText variant="caption" style={ui.muted}>{format(record.recordedAt, "d MMM yyyy, h:mm a")}</AppText>
+                        </View>
+                        <AppText variant="bodySmall" style={styles.weight}>{record.weightKg.toLocaleString()} kg</AppText>
+                      </Pressable>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${record.workerName}'s record`}
+                        style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setDeletingId(record.id);
+                        }}>
+                        <Ionicons name="trash-outline" size={18} color={colors.text.secondary} />
+                      </Pressable>
+                    </View>
+                    {isEditing && (
+                      <View style={styles.editor}>
+                        <AppInput label="Weight (kg)" accessibilityLabel="Weight in kilograms" keyboardType="decimal-pad"
+                          compact containerStyle={styles.input} value={draftWeight} error={error || undefined}
+                          onChangeText={(value) => {
+                            setDraftWeight(value);
+                            setError("");
+                          }} />
+                        <ButtonGroup>
+                          <AppButton title="Cancel" variant="secondary" width="half" style={styles.cancelButton} onPress={() => {
+                            Keyboard.dismiss();
+                            setEditingId(undefined);
+                          }} />
+                          <AppButton title="Save" width="half" style={styles.saveButton} labelStyle={ui.white} onPress={reviewChange} />
+                        </ButtonGroup>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+            </AppCard>
           </View>
-        )) : (
-          <View style={ui.card}>
-            <AppText variant="bodySmall" style={ui.muted}>No plucking records have been added yet.</AppText>
+        ) : (
+          <View style={styles.empty}>
+            <EstateIcon name="leaf-outline" size={32} />
+            <AppText variant="bodySmall" style={ui.bold}>No plucking records yet</AppText>
+            <AppText variant="caption" style={[ui.muted, styles.centered]}>Records appear here once you add a worker’s plucked weight.</AppText>
           </View>
         )}
+
         {editing && pendingWeight !== null && (
-          <Modal visible transparent animationType="fade" onRequestClose={() => setPendingWeight(null)}>
-            <View style={styles.backdrop}>
-              <View accessibilityViewIsModal style={[ui.card, styles.confirmation]}>
-                <AppText variant="subHeading" style={ui.bold}>Are you sure you want to change this weight?</AppText>
-                <AppText variant="bodySmall" style={ui.muted}>
-                  {editing.workerName} · {editing.weightKg.toLocaleString()} kg to {pendingWeight.toLocaleString()} kg
-                </AppText>
-                <View style={ui.row}>
-                  <Pressable accessibilityRole="button" style={[ui.action, ui.outline, ui.grow]} onPress={() => setPendingWeight(null)}>
-                    <AppText variant="bodySmall" style={ui.bold}>Cancel</AppText>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" style={[ui.action, ui.grow]} onPress={() => {
-                    updateWeight(estateId, editing.id, pendingWeight);
-                    setPendingWeight(null);
-                    setEditingId(undefined);
-                  }}>
-                    <AppText variant="bodySmall" style={ui.white}>OK</AppText>
-                  </Pressable>
-                </View>
-              </View>
-            </View>
-          </Modal>
+          <ConfirmationWarning
+            visible
+            title="Change this weight?"
+            message={`${editing.workerName}'s record will change from ${editing.weightKg.toLocaleString()} kg to ${pendingWeight.toLocaleString()} kg.`}
+            confirmLabel="Save"
+            onCancel={() => setPendingWeight(null)}
+            onConfirm={() => {
+              updateWeight(estateId, editing.id, pendingWeight);
+              setPendingWeight(null);
+              setEditingId(undefined);
+            }}
+          />
+        )}
+        {deleting && (
+          <ConfirmationWarning
+            visible
+            title="Delete this record?"
+            message={`${deleting.workerName}'s record of ${deleting.weightKg.toLocaleString()} kg will be removed. This can't be undone.`}
+            confirmLabel="Delete"
+            onCancel={() => setDeletingId(undefined)}
+            onConfirm={() => {
+              deleteRecord(estateId, deleting.id);
+              setDeletingId(undefined);
+              if (editingId === deleting.id) setEditingId(undefined);
+            }}
+          />
         )}
       </> : <AppText accessibilityRole="alert">{loadError || "Estate not found."}</AppText>}
     </EstatePage>
@@ -140,10 +174,19 @@ export default function PluckingRecords() {
 }
 
 const styles = StyleSheet.create({
-  summary: { backgroundColor: colors.brandSurface, borderRadius: 10, padding: 16 },
-  expanded: { borderColor: colors.brandBorder },
-  editButton: { width: 44, height: 44, borderRadius: 8, backgroundColor: colors.brandSurface, alignItems: "center", justifyContent: "center" },
-  editor: { marginTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border.light, paddingTop: 12, gap: 12 },
-  backdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", alignItems: "center", padding: 20 },
-  confirmation: { width: "100%", maxWidth: 420, padding: 20, gap: 14 },
+  summary: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.primary },
+  records: {marginVertical: 0, paddingVertical: 4 },
+  summaryFooter: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderColor: colors.border.light },
+  record: { paddingVertical: 12 },
+  recordButton: { minHeight: 44, borderRadius: 9 },
+  divider: { borderTopWidth: 1, borderColor: colors.border.light },
+  weight: { color: colors.brandDark, fontWeight: "700" },
+  deleteButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.backgroundGray, alignItems: "center", justifyContent: "center" },
+  pressed: { opacity: 0.6 },
+  editor: { marginTop: 12, padding: 12, gap: 12, borderRadius: 9, borderWidth: 1, borderColor: colors.brandBorder, backgroundColor: colors.brandSurface },
+  input: { marginBottom: 0 },
+  cancelButton: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.brandDark },
+  saveButton: { backgroundColor: colors.brandDark },
+  empty: { alignItems: "center", gap: 10, padding: 20, borderRadius: 20, borderWidth: 1, borderColor: colors.brandBorder, backgroundColor: colors.brandSurface },
+  centered: { textAlign: "center" },
 });
