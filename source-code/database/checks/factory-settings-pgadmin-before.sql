@@ -1,4 +1,4 @@
--- F8a, migration FactorySettings1798442474266: run BEFORE it, in pgAdmin's Query Tool.
+-- F8a, migration FactorySettings1798523973230: run BEFORE it, in pgAdmin's Query Tool.
 -- Read-only: one SELECT, counts and md5 fingerprints only (no names, no prices).
 -- Every "md5 …" row must be equal in factory-settings-pgadmin-before.sql and -after.sql: the
 -- md5 text is the same in both files (and in the migration); only the WHERE differs, because

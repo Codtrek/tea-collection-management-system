@@ -1860,7 +1860,7 @@ Every factory-side record now stores its `factory_id`. Nothing reads it yet, so 
 - **Checks for pgAdmin** (read-only, counts only): `database/checks/factory-trace-pgadmin.sql` before the migration, `factory-ids-pgadmin.sql` after it.
 - **Tests:** `factory-stamp.subscriber.spec.ts` (its table list must match the migration's) and `test/cross-factory-stamp.e2e-spec.ts` (runs in the "Cross-factory isolation" CI job, rolled back).
 
-## Multi-factory separation, F8a: each factory its own rates, settings and permissions (2026-12-28, `feat/factory-scope-f8a`, migration `FactorySettings1798442474266`)
+## Multi-factory separation, F8a: each factory its own rates, settings and permissions (2026-12-28, `feat/factory-scope-f8a`, migration `FactorySettings1798523973230`)
 
 - **Per factory now** (`factory_id`, NOT NULL): grade rates, transport rates, fertilizer item prices, role pay rates, expense categories, holiday types (key: factory + type), weekly holiday rules and the permission matrix (key: factory + role + module). Their unique keys are per factory. `pay_rates.factory_id` stays nullable until M3; role rows have it.
 - **Settings:** the new table `factory_settings` (factory + key) holds every factory-level setting, `factoryProfile` included. `system_settings` holds only the platform keys (`PLATFORM_SETTING_KEYS` in `admin/factory-settings.ts`: security, passwordPolicy, sessionTimeout, notifications, defaultChannel).
@@ -1875,6 +1875,7 @@ Every factory-side record now stores its `factory_id`. Nothing reads it yet, so 
   - An inactive factory's staff can't sign in, so `--rates` is how its first rates are set before it opens.
 - **Raw SQL that needs a rate, price, category or permission** must filter by `factory_id`. `GR-` ids still use one numbering for every factory, drawn under `GRADE_RATE_ID_LOCK` (`lockGradeRateIds`).
 - **The migration (M2):**
+  - It runs after the bank payment file's migration (`BankPaymentFiles1798460898224`), so it finds the 8 `bankFiles`/`bankFilesCancel` rows like any other home-factory permission and copies them to every factory. A new factory needs no `bank_file_settings` row: with no start month, no file can be made until its Administrator sets one.
   - The home factory (the lowest factory id that has data) keeps every original row and id. It logs `M2: home factory #<id>`, and why when several factories have data.
   - Every other registered factory, inactive ones too, gets a copy of the full history, cancelled rows included, listed in `m2_setting_copies`. Its settlements, fertilizer requests and expense entries are moved to its own copies. Each factory gets its own `factory_settings` rows.
   - It stops before writing if a check fails (counts only). It compares md5 fingerprints of the home factory's rows, its records' links, and every stored settlement and payroll amount before and after, and undoes everything if one differs.

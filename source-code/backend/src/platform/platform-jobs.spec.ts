@@ -115,7 +115,7 @@ describe('addFactory — every new factory starts with its own defaults (F8a)', 
     const r = await addFactory(db, add(), 'HASH');
 
     expect(tally(db)).toEqual({
-      role_permissions: 72, // 3 roles × 24 modules, the portal's matrix
+      role_permissions: 78, // 3 roles × 26 modules, the portal's matrix
       expense_categories: 9,
       holiday_types: 4,
       weekly_holiday_rules: 2,
@@ -126,7 +126,7 @@ describe('addFactory — every new factory starts with its own defaults (F8a)', 
     );
     expect(db.t.provisioned.some((x) => MONEY.includes(x.table))).toBe(false);
     expect(r.provisioned).toEqual({
-      permissions: 72,
+      permissions: 78,
       expenseCategories: 9,
       holidayTypes: 4,
       weeklyRules: 2,

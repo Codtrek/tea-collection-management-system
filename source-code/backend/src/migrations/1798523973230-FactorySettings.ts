@@ -250,8 +250,8 @@ const FACTORY_COLUMNS = `
  * after the copy. Messages hold counts only.
  * `database/checks/factory-settings-pgadmin-before.sql` / `-after.sql` show the same checks.
  */
-export class FactorySettings1798442474266 implements MigrationInterface {
-  name = 'FactorySettings1798442474266';
+export class FactorySettings1798523973230 implements MigrationInterface {
+  name = 'FactorySettings1798523973230';
 
   async up(queryRunner: QueryRunner): Promise<void> {
     const q: Q = (sql, params) => queryRunner.query(sql, params);
