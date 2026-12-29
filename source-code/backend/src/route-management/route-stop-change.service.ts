@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -122,6 +123,8 @@ type Lists = Map<number, number[]>;
 @Injectable()
 export class RouteStopChangeService {
   private readonly db: EntityManager;
+
+  private readonly logger = new Logger(RouteStopChangeService.name);
 
   constructor(
     @InjectRepository(RoutePendingStopChangeEntity)
@@ -453,56 +456,84 @@ export class RouteStopChangeService {
    * Apply every stored change that is due (minute cron, and before a routes read or write).
    * Each group is checked again first: if an estate it moves has since changed route, or
    * fertilizer for it is now with an agent, the group is cancelled and the audit log says why.
+   * A routes request passes its factory and applies only that factory's changes. The cron
+   * passes none and applies every factory's, one group at a time: a group that fails is logged
+   * with its factory and the others still run.
    */
-  async applyDue(now: Date = new Date()): Promise<number> {
+  async applyDue(now: Date = new Date(), factoryId?: number): Promise<number> {
     const today = localDate(now);
     const repo = this.db.getRepository(RoutePendingStopChangeEntity);
-    const due = (await repo.find({ where: { status: 'pending' } })).filter(
-      (r) => r.effectiveDate <= today,
-    );
+    const due = (
+      await repo.find({
+        where:
+          factoryId === undefined
+            ? { status: 'pending' }
+            : { status: 'pending', factoryId },
+      })
+    ).filter((r) => r.effectiveDate <= today);
     const groups = [...new Set(due.map((r) => r.changeGroup))];
     let applied = 0;
     for (const group of groups) {
       const rows = due.filter((r) => r.changeGroup === group);
-      const first = rows[0];
-      const routes = await this.routesById(this.db, first.factoryId);
-      const lists: Lists = new Map(
-        rows.map((r) => [r.routeId, r.estateIds.map(Number)]),
-      );
-      const problem = await this.staleReason(
-        this.db,
-        first.factoryId,
-        lists,
-        routes,
-      );
-      const recordOf = (r: RoutePendingStopChangeEntity) => ({
-        record: label(routes.get(r.routeId)!),
-        recordHref: `/routes/${r.routeId}`,
-      });
-      if (problem) {
-        await this.closeGroup(group, 'cancelled', problem, now);
-        for (const r of rows) {
-          await this.audit.record(SYSTEM_ACTOR, {
-            action: 'Cancelled scheduled route stop change',
-            module: 'Routes',
-            ...recordOf(r),
-            details: problem,
-          });
-        }
+      if (factoryId !== undefined) {
+        applied += await this.applyGroup(group, rows, today, now);
         continue;
       }
-      await this.applyLists(lists, {
-        factoryId: first.factoryId,
-        effective: today,
-        reason: first.reason,
-        actor: SYSTEM_ACTOR,
-        routes,
-        scheduledBy: `${first.createdByName} on ${localDate(first.createdAt)}`,
-      });
-      await this.closeGroup(group, 'applied', null, now);
-      applied++;
+      try {
+        applied += await this.applyGroup(group, rows, today, now);
+      } catch (err) {
+        this.logger.warn(
+          `Route stop change for factory #${rows[0].factoryId} failed: ${(err as Error).message}`,
+        );
+      }
     }
     return applied;
+  }
+
+  /** One due group: cancelled if it is stale (0), else applied (1). */
+  private async applyGroup(
+    group: string,
+    rows: RoutePendingStopChangeEntity[],
+    today: string,
+    now: Date,
+  ): Promise<number> {
+    const first = rows[0];
+    const routes = await this.routesById(this.db, first.factoryId);
+    const lists: Lists = new Map(
+      rows.map((r) => [r.routeId, r.estateIds.map(Number)]),
+    );
+    const problem = await this.staleReason(
+      this.db,
+      first.factoryId,
+      lists,
+      routes,
+    );
+    const recordOf = (r: RoutePendingStopChangeEntity) => ({
+      record: label(routes.get(r.routeId)!),
+      recordHref: `/routes/${r.routeId}`,
+    });
+    if (problem) {
+      await this.closeGroup(group, 'cancelled', problem, now);
+      for (const r of rows) {
+        await this.audit.record(SYSTEM_ACTOR, {
+          action: 'Cancelled scheduled route stop change',
+          module: 'Routes',
+          ...recordOf(r),
+          details: problem,
+        });
+      }
+      return 0;
+    }
+    await this.applyLists(lists, {
+      factoryId: first.factoryId,
+      effective: today,
+      reason: first.reason,
+      actor: SYSTEM_ACTOR,
+      routes,
+      scheduledBy: `${first.createdByName} on ${localDate(first.createdAt)}`,
+    });
+    await this.closeGroup(group, 'applied', null, now);
+    return 1;
   }
 
   /* ── internals ─────────────────────────────────────────────────── */

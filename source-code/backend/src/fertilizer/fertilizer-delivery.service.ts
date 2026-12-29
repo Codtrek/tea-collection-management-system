@@ -133,7 +133,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     }
     await this.requests.manager.transaction(async (em) => {
       await this.commitForDispatch(em, request, actor, now);
-      const attempt = await this.newAttempt(em, request, route.id, date, now);
+      const attempt = await this.newAttempt(em, request, route, date, now);
       await moveTo(em, request, 'Ready for dispatch', actor, now, {
         action: 'Ready for dispatch',
         note: `On ${this.label(route)}'s stop on ${date} (attempt ${attempt.attemptNo})`,
@@ -481,13 +481,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
         }
         return;
       }
-      const nextAttempt = await this.newAttempt(
-        em,
-        request,
-        route.id,
-        next,
-        now,
-      );
+      const nextAttempt = await this.newAttempt(em, request, route, next, now);
       await moveTo(em, request, 'Rescheduled', SYSTEM, now, {
         action: 'Rescheduled',
         note: `Next delivery on ${next} (attempt ${nextAttempt.attemptNo})`,
@@ -564,7 +558,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     await this.requests.manager.transaction(async (em) => {
       await this.commitForDispatch(em, request, actor, now);
       request.cycleFailures = 0;
-      const attempt = await this.newAttempt(em, request, route.id, date, now);
+      const attempt = await this.newAttempt(em, request, route, date, now);
       await moveTo(em, request, 'Rescheduled', actor, now, {
         action: 'Retry',
         note: `New delivery on ${date} (attempt ${attempt.attemptNo})`,
@@ -716,7 +710,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicAgentTask> {
     const agent = await this.agents.me(userId);
-    const attempt = await this.ownAttempt(agent.agentId, deliveryId);
+    const attempt = await this.ownAttempt(agent, deliveryId);
     const request = await this.view.find(attempt.requestId);
     if (attempt.pickupSyncKey === input.syncKey)
       return this.task(attempt, request, false);
@@ -775,7 +769,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicAgentTask> {
     const agent = await this.agents.me(userId);
-    const attempt = await this.ownAttempt(agent.agentId, deliveryId);
+    const attempt = await this.ownAttempt(agent, deliveryId);
     const request = await this.view.find(attempt.requestId);
     if (attempt.outcomeSyncKey === input.syncKey)
       return this.task(attempt, request, false);
@@ -890,7 +884,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicAgentTask> {
     const agent = await this.agents.me(userId);
-    const attempt = await this.ownAttempt(agent.agentId, deliveryId);
+    const attempt = await this.ownAttempt(agent, deliveryId);
     const request = await this.view.find(attempt.requestId);
     if (attempt.outcomeSyncKey === input.syncKey)
       return this.task(attempt, request, false);
@@ -1062,13 +1056,18 @@ export class FertilizerDeliveryService implements OnModuleInit {
     };
   }
 
-  /** Only the agent the fertilizer was handed to may act on it. 404 otherwise (no leaking others' tasks). */
+  /**
+   * Only the agent the fertilizer was handed to may act on it. 404 otherwise (no leaking others'
+   * tasks); another factory's delivery is 404 before any state check.
+   */
   private async ownAttempt(
-    agentId: number,
+    agent: { agentId: number; factoryId: number },
     deliveryId: number,
   ): Promise<FertilizerDeliveryEntity> {
-    const d = await this.deliveries.findOne({ where: { id: deliveryId } });
-    if (!d || (d.pickupAgentId !== null && d.pickupAgentId !== agentId)) {
+    const d = await this.deliveries.findOne({
+      where: { id: deliveryId, factoryId: agent.factoryId },
+    });
+    if (!d || (d.pickupAgentId !== null && d.pickupAgentId !== agent.agentId)) {
       throw new NotFoundException(
         `No fertilizer delivery ${deliveryId} for you.`,
       );
@@ -1117,7 +1116,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
   private async newAttempt(
     em: EntityManager,
     request: FertilizerRequestEntity,
-    routeId: number,
+    route: RouteEntity,
     date: string,
     now: Date,
   ): Promise<FertilizerDeliveryEntity> {
@@ -1126,9 +1125,11 @@ export class FertilizerDeliveryService implements OnModuleInit {
     return repo.save(
       repo.create({
         requestId: request.id,
+        // the request's factory (as the stamp subscriber reads it), else the route's
+        factoryId: request.factoryId ?? route.factoryId,
         attemptNo: prior.reduce((m, d) => Math.max(m, d.attemptNo), 0) + 1,
         estateId: request.estateId,
-        routeId,
+        routeId: route.id,
         scheduledDate: date,
         pickupAgentId: null,
         handoverQtyKg: null,

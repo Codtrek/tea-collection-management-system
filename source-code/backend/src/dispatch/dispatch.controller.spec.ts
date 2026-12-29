@@ -39,6 +39,7 @@ function controllerFor(levels: { dispatch: Level; routes: Level }) {
     markAbsent: ok,
     markAvailable: ok,
     createCoverRequest: ok,
+    requireRoute: ok,
   } as unknown as DispatchService;
   const schedule = {
     setWeekdays: ok,
@@ -55,7 +56,7 @@ function controllerFor(levels: { dispatch: Level; routes: Level }) {
     users,
     schedule,
   );
-  const req = { user: { role: 'Tester', sub: 1 } } as never;
+  const req = { user: { role: 'Tester', sub: 1, factoryId: 1 } } as never;
   return {
     weekdays: () => controller.setWeekdays(1, { weekdays: [1, 4] }, req),
     permanent: () =>
