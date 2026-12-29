@@ -4,6 +4,7 @@ import type { Repository } from 'typeorm';
 import type { AuditService } from '../../audit/audit.service';
 import type { CollectionRecordEntity } from '../../collections/collection-record.entity';
 import type { EstateEntity } from '../../estates/estate.entity';
+import type { EstateMembershipEntity } from '../../estates/estate-membership.entity';
 import type { RouteEntity } from '../../estates/route.entity';
 import type { EmployeeEntity } from '../../employees/employee.entity';
 import { AGENT_JOB_ROLE } from '../../employees/employee-roles';
@@ -51,6 +52,8 @@ export const officer = {
   name: 'S. Fernando',
   role: 'Officer' as const,
   sub: 100,
+  // the officer's factory (the dispatch controller sets it from the session)
+  factoryId: 1,
 };
 
 /**
@@ -75,6 +78,8 @@ export function buildHarness() {
   const weekdayRows = new FakeRepository<RouteScheduleWeekdayEntity>(null);
   const overrideRows = new FakeRepository<RouteScheduleOverrideEntity>();
   const attendanceRows = new FakeRepository<EmployeeAttendanceEntity>();
+  // estate ↔ factory links (`estate_factory_memberships`): who may look up an estate's agent
+  const estateLinks = new FakeRepository<EstateMembershipEntity>();
 
   [1, 2, 3, 4].forEach((id) =>
     routes.seed(routeRow({ id, factoryId: 1, name: `Route ${id}` })),
@@ -221,6 +226,7 @@ export function buildHarness() {
     schedule,
     attendanceLink,
     assigner,
+    cast<EstateMembershipEntity>(estateLinks),
   );
   const self = new AgentSelfService(
     cast<RouteAssignmentEntity>(assignments),
@@ -254,6 +260,7 @@ export function buildHarness() {
     pings,
     routes,
     estates,
+    estateLinks,
     records,
     fertDeliveries,
     fertRequests,
@@ -315,6 +322,8 @@ export function buildHarness() {
     ) {
       const row = {
         routeId,
+        // an assignment is its route's factory's (the (route_id, factory_id) FK)
+        factoryId: routes.rows.find((r) => r.id === routeId)?.factoryId ?? 1,
         agentId,
         type,
         status,

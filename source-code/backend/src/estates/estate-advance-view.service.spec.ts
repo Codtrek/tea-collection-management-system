@@ -43,6 +43,7 @@ const advance = (
   startPeriod: string,
 ): EstateAdvanceEntity => ({
   id,
+  factoryId: 1,
   estateId,
   estateName: `Estate ${estateId}`,
   amount,
@@ -88,6 +89,7 @@ const settlement = (
 ) =>
   ({
     id,
+    factoryId: 1,
     estateId,
     period,
     status,
@@ -194,7 +196,7 @@ describe('EstateAdvanceViewService', () => {
   );
 
   it('a recovered advance: its one period, linked to the settlement that took it', async () => {
-    const d = await service.detail('EADV-2026-0022');
+    const d = await service.detail('EADV-2026-0022', 1);
     expect(d.advance.recovery).toBe('Deducted');
     expect(d.advance.nextPeriod).toBeNull();
     expect(d.schedule).toEqual([
@@ -211,7 +213,7 @@ describe('EstateAdvanceViewService', () => {
   });
 
   it('a short period carries forward; later periods link to their settlement when one exists', async () => {
-    const d = await service.detail('EADV-2026-0031');
+    const d = await service.detail('EADV-2026-0031', 1);
     expect(d.advance.recovery).toBe('Recovering');
     expect(d.advance.carriedForward).toBe(15000);
     expect(d.advance.estateInactive).toBe(true);
@@ -244,6 +246,14 @@ describe('EstateAdvanceViewService', () => {
   });
 
   it('404s an unknown reference', async () => {
-    await expect(service.detail('EADV-X')).rejects.toThrow(NotFoundException);
+    await expect(service.detail('EADV-X', 1)).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+
+  it("another factory's advance is 404, the same as a missing one (F4)", async () => {
+    await expect(service.detail('EADV-2026-0022', 2)).rejects.toThrow(
+      new NotFoundException('No estate advance "EADV-2026-0022".'),
+    );
   });
 });

@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import { GradeRateEntity } from '../admin/grade-rate.entity';
 import type { TransportVersion } from '../admin/transport-rules';
@@ -8,6 +8,7 @@ import { CollectionRecordEntity } from '../collections/collection-record.entity'
 import type { DeliveryGradeLineEntity } from '../collections/delivery-grade-line.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
 import { FakeRepo } from '../collections/testing/fake-repo';
+import { SETTLEMENT_ID_LOCK } from '../common/money-locks';
 import { SerialTxManager } from '../testing/tx-fakes';
 import { inboxWorld } from '../inbox/testing/inbox-fakes';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
@@ -34,8 +35,19 @@ import {
 } from './settlement-view';
 import type { TransportStatusService } from './transport-status.service';
 
-const officer = { name: 'S. Fernando', role: 'Officer' as const };
-const manager = { name: 'R. Jayasuriya', role: 'Manager' as const };
+const officer = {
+  name: 'S. Fernando',
+  role: 'Officer' as const,
+  factoryId: 1,
+};
+const manager = {
+  name: 'R. Jayasuriya',
+  role: 'Manager' as const,
+  factoryId: 1,
+};
+/** the same roles, in another factory */
+const officerB = { ...officer, factoryId: 2 };
+const managerB = { ...manager, factoryId: 2 };
 
 /** After July's grading windows have closed. */
 const NOW = new Date('2026-08-05T04:00:00Z');
@@ -68,6 +80,7 @@ function delivery(
 ): CollectionRecordEntity {
   return {
     id,
+    factoryId: 1,
     estateId,
     collectionDate: date,
     status: 'confirmed',
@@ -222,6 +235,7 @@ function build() {
   );
   r.advances.seed({
     id: 'EADV-GV',
+    factoryId: 1,
     estateId: 1,
     estateName: 'Green Valley Estate',
     amount: '50000',
@@ -233,6 +247,7 @@ function build() {
   } as EstateAdvanceEntity);
   r.charges.seed(
     {
+      factoryId: 1,
       estateId: 1,
       totalCharge: '8100',
       quantityKg: '90',
@@ -244,6 +259,7 @@ function build() {
       stockMovementId: null,
     } as FertilizerChargeEntity,
     {
+      factoryId: 1,
       estateId: 3,
       totalCharge: '10800',
       quantityKg: '120',
@@ -258,6 +274,7 @@ function build() {
   // the seeded July snapshot: legacy, never touched
   r.settlements.seed({
     id: 'SET-2026-07-001',
+    factoryId: 1,
     estateId: 1,
     estateName: 'Green Valley Estate',
     period: 'July 2026',
@@ -274,6 +291,7 @@ function build() {
     r,
     world,
     audit,
+    em,
     setVersions: (v: TransportVersion[]) => (versions = v),
   };
 }
@@ -344,7 +362,7 @@ describe('SettlementGeneratorService — process', () => {
       '2026-07',
       'Scale fault at intake',
     );
-    const run = await service.run('2026-07', NOW);
+    const run = await service.run('2026-07', 1, NOW);
     const done = await service.process(officer, '2026-07', run.totals.net, NOW);
 
     expect(done.processed.sort()).toEqual([
@@ -429,7 +447,7 @@ describe('SettlementGeneratorService — process', () => {
   it('a processed run reaches the other estateOwners: edit holders in the factory, in the same transaction', async () => {
     const { service, world } = build();
     await service.prepare(officer, '2026-07', NOW);
-    const run = await service.run('2026-07', NOW);
+    const run = await service.run('2026-07', 1, NOW);
     await service.process(
       { ...officer, sub: 41, factoryId: 1 },
       '2026-07',
@@ -540,7 +558,7 @@ describe('SettlementGeneratorService — the route a settlement belongs to (Rout
       '2026-07',
       'Scale fault at intake',
     );
-    const run = await service.run('2026-07', NOW);
+    const run = await service.run('2026-07', 1, NOW);
     await service.process(officer, '2026-07', run.totals.net, NOW);
     const snapshot = (x: SettlementEntity) =>
       JSON.stringify({ ...x, calculation: x.calculation });
@@ -656,5 +674,69 @@ describe('SettlementGeneratorService — ungraded, excluded and OPEN deliveries 
         auto: true,
       }),
     ]);
+  });
+});
+
+describe('SettlementGeneratorService — separated by factory (F4)', () => {
+  it("another factory's run and prepare see none of these deliveries, drafts or advances", async () => {
+    const { service, r } = build();
+    const run = await service.run('2026-07', 2, NOW);
+    expect(run.rows).toEqual([]);
+    expect(run.legacy).toEqual([]);
+    const prepared = await service.prepare(officerB, '2026-07', NOW);
+    expect(prepared.rows).toEqual([]);
+    expect(r.settlements.rows.map((s) => s.id)).toEqual(['SET-2026-07-001']);
+  });
+
+  it("another factory's Manager gets 404 excluding a delivery, and nothing is written", async () => {
+    const { service, r, audit } = build();
+    await expect(
+      service.exclude(managerB, 'GV-0718', '2026-07', 'Scale fault at intake'),
+    ).rejects.toThrow(new NotFoundException('No delivery "GV-0718".'));
+    expect(r.exclusions.rows).toEqual([]);
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it("another factory's Process never processes, locks or pays these drafts", async () => {
+    const { service, r } = build();
+    await service.prepare(officer, '2026-07', NOW);
+    const before = r.settlements.rows.map((s) => [s.id, s.status]);
+    await expect(
+      service.process(officerB, '2026-07', undefined, NOW),
+    ).rejects.toThrow(
+      new ConflictException(
+        'No settlements are prepared for July 2026. Prepare them first.',
+      ),
+    );
+    expect(r.settlements.rows.map((s) => [s.id, s.status])).toEqual(before);
+    expect(r.recoveries.rows).toEqual([]);
+    expect(r.deliveries.rows.every((d) => d.settlementId === null)).toBe(true);
+  });
+
+  it('prepare takes the settlement-id lock first; a new number never repeats another factory’s', async () => {
+    const { service, r, em } = build();
+    // factory 2 already used SET-2026-07-009 this month
+    r.settlements.seed({
+      id: 'SET-2026-07-009',
+      factoryId: 2,
+      estateId: 9,
+      estateName: 'Elsewhere Estate',
+      period: 'July 2026',
+      status: 'pending',
+      calculation: null,
+    } as SettlementEntity);
+    const run = await service.prepare(officer, '2026-07', NOW);
+    expect(em.queries[0]).toEqual({
+      sql: 'SELECT pg_advisory_xact_lock($1)',
+      params: [SETTLEMENT_ID_LOCK],
+    });
+    expect(run.rows.map((x) => x.settlementId)).toEqual([
+      'SET-2026-07-010',
+      'SET-2026-07-011',
+      'SET-2026-07-012',
+      'SET-2026-07-013',
+    ]);
+    // and factory 1's list never shows factory 2's row
+    expect(run.rows.map((x) => x.estateName)).not.toContain('Elsewhere Estate');
   });
 });

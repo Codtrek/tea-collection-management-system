@@ -58,7 +58,7 @@ describe('dispatch board: the date’s stops', () => {
     h.fertDeliveries.seed(delivery({}));
     h.record({ routeId: 1, agentId: 1, kg: 80, status: 'collected' });
 
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     const route = board.routes.find((r) => r.routeId === 1)!;
     expect(
       route.stops.map((s) => [s.name, s.status, s.fertilizer.length]),
@@ -84,7 +84,7 @@ describe('dispatch board: the date’s stops', () => {
     } as unknown as FertilizerRequestEntity);
     h.fertDeliveries.seed(delivery({ cancelledAt: NOW }));
     h.record({ routeId: 1, kg: 80, status: 'approved', date: '2026-10-08' });
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     expect(board.routes.find((r) => r.routeId === 1)!.stops).toEqual([]);
     expect(board.agents.find((a) => a.agentId === 1)).toMatchObject({
       stopsDone: 0,
@@ -97,7 +97,7 @@ describe('dispatch board: the date’s stops', () => {
     h.cover(1, 2, 'ACTIVE');
     h.record({ routeId: 1, kg: 60, status: 'approved' });
     h.record({ routeId: 2, kg: 90, status: 'collected' });
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     expect(board.agents.find((a) => a.agentId === 2)).toMatchObject({
       stopsDone: 1,
       stopsTotal: 2,
@@ -120,7 +120,7 @@ describe('dispatch board: positions are only from the selected date', () => {
   it('a fix from yesterday gives no position today ("No location today")', async () => {
     const h = scenario();
     h.pings.seed(ping(1, minutesAfter(NOW, -24 * 60)));
-    const a = (await h.dispatch.board(NOW)).agents.find(
+    const a = (await h.dispatch.board(1, NOW)).agents.find(
       (x) => x.agentId === 1,
     )!;
     expect(a).toMatchObject({
@@ -136,7 +136,7 @@ describe('dispatch board: positions are only from the selected date', () => {
       ping(1, minutesAfter(NOW, -40)),
       ping(1, minutesAfter(NOW, -3)),
     );
-    const a = (await h.dispatch.board(NOW)).agents.find(
+    const a = (await h.dispatch.board(1, NOW)).agents.find(
       (x) => x.agentId === 1,
     )!;
     expect(a).toMatchObject({
@@ -150,7 +150,7 @@ describe('dispatch board: positions are only from the selected date', () => {
     const h = scenario();
     const yesterdayEvening = minutesAfter(NOW, -14 * 60);
     h.pings.seed(ping(1, yesterdayEvening), ping(1, minutesAfter(NOW, -5)));
-    const a = (await h.dispatch.board(NOW, '2026-10-08')).agents.find(
+    const a = (await h.dispatch.board(1, NOW, '2026-10-08')).agents.find(
       (x) => x.agentId === 1,
     )!;
     expect(a.lastSeen).toBe(yesterdayEvening.toISOString());
@@ -164,7 +164,7 @@ describe('dispatch board: where the map centres when it has nothing to show', ()
       lat: 6.97,
       lng: 80.78,
     });
-    expect((await h.dispatch.board(NOW)).mapCentre).toEqual({
+    expect((await h.dispatch.board(1, NOW)).mapCentre).toEqual({
       lat: 6.97,
       lng: 80.78,
       source: 'factory',
@@ -175,12 +175,12 @@ describe('dispatch board: where the map centres when it has nothing to show', ()
     const h = scenario();
     for (const e of h.estates.rows)
       (e as unknown as { status: string }).status = 'active';
-    expect((await h.dispatch.board(NOW)).mapCentre).toEqual({
+    expect((await h.dispatch.board(1, NOW)).mapCentre).toEqual({
       lat: 6.925,
       lng: 80.745,
       source: 'estates',
     });
     h.estates.rows.length = 0;
-    expect((await h.dispatch.board(NOW)).mapCentre).toBeNull();
+    expect((await h.dispatch.board(1, NOW)).mapCentre).toBeNull();
   });
 });

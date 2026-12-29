@@ -23,7 +23,7 @@ describe('absence → cover flow', () => {
     const h = scenario();
 
     await h.dispatch.markAbsent(1, 'Fever', officer, NOW);
-    const ranked = await h.dispatch.candidates(1, NOW);
+    const ranked = await h.dispatch.candidates(1, 1, NOW);
     // the system ranks, it does not assign: agent 5 runs no route today, then neighbour 2
     expect(ranked.slice(0, 2).map((c) => c.agentId)).toEqual([5, 2]);
     expect((await h.resolver.getAgentForRoute(1, TODAY))?.agentId).toBe(1);
@@ -81,7 +81,7 @@ describe('absence → cover flow', () => {
     expect(h.assignments.rows.find((a) => a.id === req.id)?.status).toBe(
       'DECLINED',
     );
-    const next = await h.dispatch.candidates(1, minutesAfter(NOW, 3));
+    const next = await h.dispatch.candidates(1, 1, minutesAfter(NOW, 3));
     expect(next.slice(0, 2).map((c) => c.agentId)).toEqual([5, 4]);
     expect(next.at(-1)).toMatchObject({ agentId: 2, previouslyAsked: true });
     expect((await h.resolver.getAgentForRoute(1, TODAY))?.agentId).toBe(1);
@@ -111,7 +111,9 @@ describe('absence → cover flow', () => {
       h.self.respondToCover(h.uid(2), req.id, 'accept', later),
     ).rejects.toThrow(/expired/i);
     expect(
-      (await h.dispatch.candidates(1, later)).slice(0, 2).map((c) => c.agentId),
+      (await h.dispatch.candidates(1, 1, later))
+        .slice(0, 2)
+        .map((c) => c.agentId),
     ).toEqual([5, 4]);
   });
 
@@ -307,7 +309,7 @@ describe('route reassignment', () => {
       h.dispatch.reassign(2, { agentId: 3, scope: 'permanent' }, officer, NOW),
     ).resolves.toMatchObject({ agentId: 3, type: 'PERMANENT' });
     // today (Friday) agent 3 runs only Route 3; Route 2 isn't scheduled
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     expect(board.agents.find((a) => a.agentId === 3)).toMatchObject({
       routeId: 3,
       ownRoutes: [
@@ -348,7 +350,7 @@ describe('dispatch board', () => {
     h.record({ routeId: 1, kg: 60, status: 'approved' });
     h.record({ routeId: 2, kg: 90, status: 'approved' });
 
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     const a1 = board.agents.find((a) => a.agentId === 1)!;
     const a2 = board.agents.find((a) => a.agentId === 2)!;
 
@@ -376,7 +378,7 @@ describe('dispatch board', () => {
       recordedAt: minutesAfter(NOW, -12).toISOString(),
       source: 'ping',
     });
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     expect(board.agents.find((a) => a.agentId === 2)).toMatchObject({
       freshness: 'recent',
       ageMin: 12,
@@ -393,7 +395,7 @@ describe('dispatch board', () => {
     const h = scenario();
     h.shift(2, minutesAfter(NOW, -30)); // started
     h.absent(3); // absent — not "missed"
-    const board = await h.dispatch.board(NOW); // 09:30 > 06:00
+    const board = await h.dispatch.board(1, NOW); // 09:30 > 06:00
     expect(board.missedCheckins.map((m) => m.agentId).sort()).toEqual([1, 4]);
     expect(board.agents.find((a) => a.agentId === 1)?.absent).toBe(false);
   });
@@ -413,7 +415,7 @@ describe('dispatch board', () => {
     }); // yesterday
     h.cover(4, 5, 'ACTIVE'); // an active cover is not an "outstanding request"
 
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
 
     expect(board.routes.find((r) => r.routeId === 2)).toMatchObject({
       stopsDone: 1,
@@ -430,7 +432,7 @@ describe('dispatch board', () => {
   it('raises no alert before the cutoff', async () => {
     const h = scenario();
     const early = new Date('2026-10-08T22:00:00Z'); // 03:30 Colombo
-    expect(await h.dispatch.missedCheckins(early)).toEqual([]);
+    expect(await h.dispatch.missedCheckins(1, early)).toEqual([]);
   });
 });
 
@@ -438,7 +440,7 @@ describe('estate-first exception entry helper', () => {
   const seedEstate = (
     h: ReturnType<typeof scenario>,
     o: Record<string, unknown> = {},
-  ) =>
+  ) => {
     h.estates.seed({
       id: 7,
       name: 'Hilltop Estate',
@@ -447,11 +449,18 @@ describe('estate-first exception entry helper', () => {
       selfDelivery: false,
       ...o,
     } as never);
+    // factory 1 works with the estate (an approved link)
+    h.estateLinks.seed({
+      estateId: 7,
+      factoryId: 1,
+      status: 'approved',
+    } as never);
+  };
 
   it('returns the estate’s route and the agent handling it today', async () => {
     const h = scenario();
     seedEstate(h);
-    expect(await h.dispatch.routeAgentForEstate(7, TODAY)).toMatchObject({
+    expect(await h.dispatch.routeAgentForEstate(7, TODAY, 1)).toMatchObject({
       routeId: 2,
       routeName: 'Route 2',
       agent: { agentId: 2, name: 'W. Gunaratne', covering: false },
@@ -462,29 +471,34 @@ describe('estate-first exception entry helper', () => {
     const h = scenario();
     seedEstate(h);
     h.cover(2, 5, 'ACTIVE');
-    expect((await h.dispatch.routeAgentForEstate(7, TODAY)).agent).toEqual({
+    expect((await h.dispatch.routeAgentForEstate(7, TODAY, 1)).agent).toEqual({
       agentId: 5,
       name: 'D. Silva',
       covering: true,
     });
     // tomorrow the cover is gone
     expect(
-      (await h.dispatch.routeAgentForEstate(7, '2026-10-10')).agent?.covering,
+      (await h.dispatch.routeAgentForEstate(7, '2026-10-10', 1)).agent
+        ?.covering,
     ).toBe(false);
   });
 
   it('has no agent for a self-delivering estate or a route nobody covers', async () => {
     const h = scenario();
     seedEstate(h, { selfDelivery: true });
-    expect((await h.dispatch.routeAgentForEstate(7, TODAY)).agent).toBeNull();
+    expect(
+      (await h.dispatch.routeAgentForEstate(7, TODAY, 1)).agent,
+    ).toBeNull();
     const h2 = buildHarness();
     seedEstate(h2);
-    expect((await h2.dispatch.routeAgentForEstate(7, TODAY)).agent).toBeNull();
+    expect(
+      (await h2.dispatch.routeAgentForEstate(7, TODAY, 1)).agent,
+    ).toBeNull();
   });
 
   it('404s for an unknown estate', async () => {
     const h = scenario();
-    await expect(h.dispatch.routeAgentForEstate(99, TODAY)).rejects.toThrow(
+    await expect(h.dispatch.routeAgentForEstate(99, TODAY, 1)).rejects.toThrow(
       NotFoundException,
     );
   });
@@ -494,7 +508,7 @@ describe('agents come from employees (registration → dispatch board)', () => {
   it('a newly registered agent appears on the board: Not started, Unassigned (no route)', async () => {
     const h = scenario();
     h.registerAgent(6, 'P. Fernando');
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     const agent = board.agents.find((a) => a.name === 'P. Fernando')!;
     expect(agent).toMatchObject({
       employeeId: 'EMP-0006',
@@ -510,7 +524,7 @@ describe('agents come from employees (registration → dispatch board)', () => {
     const h = scenario();
     h.setEmployee(2, { status: 'Inactive' });
     h.setEmployee(3, { status: 'Suspended' });
-    const ids = (await h.dispatch.board(NOW)).agents.map((a) => a.agentId);
+    const ids = (await h.dispatch.board(1, NOW)).agents.map((a) => a.agentId);
     expect(ids).toEqual([1, 4, 5]);
   });
 
@@ -534,7 +548,7 @@ describe('agents come from employees (registration → dispatch board)', () => {
       type: 'PERMANENT',
       status: 'ACTIVE',
     });
-    const board = await h.dispatch.board(NOW);
+    const board = await h.dispatch.board(1, NOW);
     expect(board.agents.find((x) => x.agentId === 6)).toMatchObject({
       routeId: 2,
       routeName: 'Route 2',
@@ -545,7 +559,7 @@ describe('agents come from employees (registration → dispatch board)', () => {
     const h = scenario();
     h.setEmployee(2, { status: 'Inactive' });
     expect(
-      (await h.dispatch.candidates(1, NOW)).map((c) => c.agentId),
+      (await h.dispatch.candidates(1, 1, NOW)).map((c) => c.agentId),
     ).not.toContain(2);
     await expect(
       h.dispatch.reassign(3, { agentId: 2, scope: 'today' }, officer, NOW),

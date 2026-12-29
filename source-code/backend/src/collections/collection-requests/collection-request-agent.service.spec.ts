@@ -764,6 +764,28 @@ describe('CollectionRequestAgentService', () => {
     expect(h.assignmentSave).not.toHaveBeenCalled();
   });
 
+  it('allows another eligible collector to accept a request rejected by someone else', async () => {
+    const otherAgent = { ...agent, agentId: 9, userId: 90 };
+    const h = makeHarness({
+      agent: otherAgent,
+      assignmentRows: [
+        { requestId: 101, agentId: agent.agentId, status: 'rejected' },
+      ],
+    });
+
+    await expect(h.service.accept(90, 101, NOW)).resolves.toMatchObject({
+      requestStatus: 'accepted',
+      assignmentStatus: 'accepted',
+    });
+    expect(h.assignmentFindOne).toHaveBeenNthCalledWith(1, {
+      where: {
+        requestId: 101,
+        agentId: otherAgent.agentId,
+        status: 'rejected',
+      },
+    });
+  });
+
   it('refuses a request that another collector has already accepted', async () => {
     const h = makeHarness();
     h.assignmentFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce({

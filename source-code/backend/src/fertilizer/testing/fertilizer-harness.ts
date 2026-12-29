@@ -60,15 +60,46 @@ class CopyingFakeRepo<T extends { id?: number }> extends FakeRepo<T> {
   }
 }
 
+/**
+ * Stands in for FactoryStampSubscriber: a new request gets its route's factory. Every route in
+ * the harness is factory 1's.
+ */
+class StampingRequestRepo extends CopyingFakeRepo<FertilizerRequestEntity> {
+  save<E extends FertilizerRequestEntity | FertilizerRequestEntity[]>(
+    entity: E,
+  ): Promise<E> {
+    const rows: FertilizerRequestEntity[] = Array.isArray(entity)
+      ? entity
+      : [entity];
+    for (const r of rows) r.factoryId ??= 1;
+    return super.save(entity);
+  }
+}
+
 /** Friday 2026-10-09, 09:30 Sri Lanka — same clock as the dispatch harness. */
 export const NOW = new Date('2026-10-09T04:00:00.000Z');
 export const TODAY = '2026-10-09';
 /** A Sri Lanka 09:30 on `date`. */
 export const at = (date: string) => new Date(`${date}T04:00:00.000Z`);
 
-export const officer = { name: 'S. Fernando', role: 'Officer', sub: 100 };
-export const manager = { name: 'R. Jayasuriya', role: 'Manager', sub: 101 };
-export const admin = { name: 'A. Bandara', role: 'Administrator', sub: 102 };
+export const officer = {
+  name: 'S. Fernando',
+  role: 'Officer',
+  sub: 100,
+  factoryId: 1,
+};
+export const manager = {
+  name: 'R. Jayasuriya',
+  role: 'Manager',
+  sub: 101,
+  factoryId: 1,
+};
+export const admin = {
+  name: 'A. Bandara',
+  role: 'Administrator',
+  sub: 102,
+  factoryId: 1,
+};
 
 /** The seeded data-driven defaults (Fertilizer-Delivery-Addendum §4). */
 const MATRIX: [string, string, string][] = [
@@ -107,7 +138,7 @@ export function buildFertilizerHarness(
   };
   // Requests are read as copies, like rows from a real table: two requests deciding the same row
   // each hold their own copy, so only a re-read under the row lock can see the other's decision.
-  const requests = new CopyingFakeRepo<FertilizerRequestEntity>();
+  const requests = new StampingRequestRepo();
   manager_.register(FertilizerRequestEntity, requests);
   const deliveries = repo<FertilizerDeliveryEntity>(FertilizerDeliveryEntity);
   const allocations = repo<FertilizerAllocationEntity>(

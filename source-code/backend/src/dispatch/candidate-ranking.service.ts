@@ -73,6 +73,9 @@ export class CandidateRankingService implements ProximityProvider {
       const s = schedules.get(rid);
       return s ? isScheduledOn(s, date) : false;
     };
+    // only the route's own factory's agents can cover it
+    const factoryId = routeRows.find((r) => r.id === routeId)?.factoryId;
+    const factoryAgents = agents.filter((a) => a.factoryId === factoryId);
 
     const neighbourIds = await this.neighbours(routeId);
     const dayByAgent = new Map(dayRows.map((d) => [d.agentId, d]));
@@ -118,7 +121,7 @@ export class CandidateRankingService implements ProximityProvider {
     const coverExpectedKg = await this.load.expectedRouteKg(routeId, date);
     const out: PublicCandidate[] = [];
 
-    for (const agent of agents) {
+    for (const agent of factoryAgents) {
       const day = dayByAgent.get(agent.agentId);
       if (!agent.isAvailable) continue;
       if (day?.status === 'ABSENT') continue;

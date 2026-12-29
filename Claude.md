@@ -1764,6 +1764,24 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
   - The scope must match the guard: JwtAuthGuard is factory/self, AgentJwtGuard is agent/self, and the admin/platform guards are platform/self.
 - **`SCOPE_ENFORCED`** lists the areas whose routes refuse other factories' records. An area joins it in the PR that separates it; the sweep then covers it.
   - On: routes, memberships, estates-core, and **collections** (F2, `feat/factory-scope-f2`). In collections, every read and write goes through the caller's factory: the list and pending corrections are filtered, a record or correction request of another factory is a 404 before anything is written (`findEntity`/`findRequest` take the factory), `POST /collections` needs an approved link between the estate and the caller's factory and uses that link's route, and new correction requests and mismatch complaints carry their delivery's factory. The owner-notification sweep sends each factory's due notices as its own batch (`SWEEP_BATCH_PER_FACTORY`). The dashboard's collection figures and grading queue use the caller's factory too; the rest of the dashboard follows in F6.
+  - And **dispatch** (F3, `feat/factory-scope-f3`, on top of F2):
+    - **Portal** (`/dispatch/*`): the controller passes `actorFactoryId(req.user)`, and `DispatchActor.factoryId` carries it into writes; a portal write without it is a 403.
+      - Board, missed check-ins and the board's map centre use only the caller's routes, agents and assignments.
+      - Another factory's route is a 404 everywhere (`DispatchService.requireRoute` = `loadOwned`). The controller checks it before calling `RouteScheduleService`, whose signatures didn't change (holidays and routes call it too). An override must also belong to its route.
+      - An agent of another factory is a 404 (`requireAgent`), and so is an estate without an approved or suspended link (`estate_factory_memberships`).
+      - Cover candidates come only from the route's own factory.
+    - **Agent app** (`/dispatch/me/*`): another factory's cover, fertilizer delivery or collection request is a 404 **before** any state check, so its status isn't revealed. `respondToCover` finds by id and factory; `ownAttempt` takes the agent; `lockRequest` takes the agent's factory. For the agent's own factory, #234's answers are unchanged.
+      - `myStops` lists only the agent's factory's routes.
+      - New fertilizer delivery rows carry their factory (the request's, else the route's).
+    - **Jobs:** the cover sweep (`expireStalePerFactory`) and the stop-change job (`applyDue` with no factory) run one factory or change group at a time and log a failure with its factory. A request expires or applies only its own factory's rows (`expireStale(now, factoryId)`, `applyDue(now, factoryId)`). The ping purge stays global (age only).
+    - Dispatch settings and the factory location stay platform-wide until F8a.
+  - And **money** (F4, `feat/factory-scope-f4`, on top of F3): salary and estate advances, reschedules and repayments, payroll, pay changes, settlements, and the fertilizer sign-off, payment method and payments.
+    - Every check of a money decision is **inside its #183 transaction**: the row is read with `where: { id, factoryId }` and `FOR UPDATE` in one statement (`loadOwnedForUpdate`, or the services' own locked reads). Another factory's advance, reschedule, pay change, payroll row, settlement or fertilizer request is a 404 there, before any write, inbox item or audit row. The unlocked read that finds whose row it is (to lock the person first) also carries the factory, so another factory's employee or estate is never locked.
+    - Lists, payroll month, settlement run, unsettled and detail read only the caller's factory's rows; their route filter lists only its routes.
+    - Payroll Generate and Process take only the factory's employees and its payroll rows; new rows carry the factory.
+    - Settlement Prepare, Process and the run use only the factory's deliveries, drafts, fertilizer charges and estate advances, and the corrections on its own deliveries. `SET-` numbers are shared by every factory: Prepare takes `lockSettlementIds` (a transaction advisory lock) first and numbers over every factory's ids.
+    - A new estate advance needs an approved or suspended link between the estate and the caller's factory (404 otherwise). A salary advance needs the caller's factory's employee. A pay change only ever includes the factory's own employees (another factory's id is left out, like an unknown one).
+    - A fertilizer payment locks the request with the factory and works out what is owed from the charges and payments read under that lock, so two payments at once can't pay more than is owed.
 - **Logging only:**
   - `FactoryScopeInterceptor` (global) keeps `{ route, kind, area, actorFactoryId }` in an AsyncLocalStorage context. It logs a route without `@Scope` and a factory/agent caller without a factory.
   - `FactoryLeakSubscriber` (TypeORM `afterLoad`) counts loaded rows whose `factoryId`/`factory_id` isn't the caller's. The interceptor logs the counts, at most once a minute per route.
@@ -1786,8 +1804,14 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
 - **Cross-factory sweep:** `test/cross-factory.e2e-spec.ts`, run with `npm run test:e2e -- cross-factory` and an explicit local `DATABASE_URL`.
   - It signs in as B and calls every `SCOPE_ENFORCED` route with A's ids, which come from `test/cross-factory.fixtures.ts` (one lookup per kind of id).
   - It expects 400/403/404 or an empty answer, no A names or ids in lists, and A's rows unchanged.
-  - From F2 on, an area listed in `STRICT_404` must answer exactly **404** (#235). Each of its id routes names a B user who has the permission (B's Officer or Manager) and a valid body, so only the factory check can refuse it. `STRICT_404` has collections; each later area PR adds its own. The test also adds one pending grade correction for A, because the seeds have none.
-  - Routes added after F0 whose area isn't switched on yet get explicit cases in the last block, so they are checked from day one. Today that's the agent collection-request routes (#182), the portal inbox (#159) and Profile's `PATCH`/`GET /auth/me` (#185: a body naming A's user changes only the caller's own email). The test adds one open collection request and one inbox item for A, tagged so a rerun reuses them, because the seeds have neither.
+  - From F2 on, an area listed in `STRICT_404` must answer exactly **404** (#235). Each of its id routes names a B user who has the permission (B's Officer or Manager) and a valid body, so only the factory check can refuse it. `STRICT_404` has collections, dispatch and money; each later area PR adds its own. The test also adds one pending grade correction for A, because the seeds have none.
+  - Dispatch (F3) has its own block for what the id sweep can't reach:
+    - ids in a body (`POST /dispatch/cover-requests`, reassign of B's route to A's agent);
+    - A's override through B's route;
+    - the board's and the agent's lists.
+    - The test adds a declined cover and a schedule override for A (tagged), because the seeds have neither.
+  - Money (F4) has its own block too: ids in a body (an estate advance to A's estate, a salary advance for A's employee, a pay change naming A's employees) and B's payroll Generate/Process and settlement Prepare/Process. The test adds a pending salary and estate reschedule and a pending pay change for A (tagged). Money tables B may write to are hashed without B's rows.
+  - Routes added after F0 whose area isn't switched on yet get explicit cases in the last block, so they are checked from day one. Today that's the portal inbox (#159) and Profile's `PATCH`/`GET /auth/me` (#185: a body naming A's user changes only the caller's own email). The agent collection-request routes (#182) moved into the sweep with dispatch. The test adds one open collection request and one inbox item for A, tagged so a rerun reuses them, because the seeds have neither.
   - CI: `.github/workflows/cross-factory.yml`, job "Cross-factory isolation". PostgreSQL 18 runs on the runner itself, because `local-db-guard` refuses a container's address.
   - `test/jest-e2e.json` lets ts-jest load `@nestjs/schedule`, which is ESM only.
 

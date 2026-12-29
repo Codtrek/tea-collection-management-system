@@ -288,9 +288,10 @@ export class DashboardService {
       (showsSection(actor.role, 'month') && has('intake')) || has('charts')
         ? shared(() => this.collectionReport.report({ thisMonth: true }, now))
         : none;
-    const settlementsP = needSettlements
-      ? shared(() => this.settlementState())
-      : none;
+    const settlementsP =
+      needSettlements && factoryId !== undefined
+        ? shared(() => this.settlementState(factoryId))
+        : none;
 
     const [todayView, monthView, charts, actions, activity] = await Promise.all(
       [
@@ -305,6 +306,7 @@ export class DashboardService {
                   now,
                   await collectionsP,
                   await requestsP,
+                  factoryId,
                 ),
               null,
             )
@@ -321,6 +323,7 @@ export class DashboardService {
                   now,
                   await reportP,
                   await settlementsP,
+                  factoryId,
                 ),
               null,
             )
@@ -385,12 +388,15 @@ export class DashboardService {
    * Every pending settlement (the list's own rows), how many have no bank details, and whether any
    * pending month has no transport version — the settlement page refuses those.
    */
-  private async settlementState(): Promise<SettlementState> {
-    const pending = await this.settlements.list({
-      month: ALL_PERIODS,
-      status: 'Pending',
-      limit: 0,
-    });
+  private async settlementState(factoryId: number): Promise<SettlementState> {
+    const pending = await this.settlements.list(
+      {
+        month: ALL_PERIODS,
+        status: 'Pending',
+        limit: 0,
+      },
+      factoryId,
+    );
     const periods = [...new Set(pending.rows.map((r) => r.period))];
     const statuses = await Promise.all(
       periods.map((p) => this.transport.forPeriod(p)),
@@ -409,6 +415,7 @@ export class DashboardService {
     now: Date,
     collections: PublicCollection[] | null,
     requests: PublicRequest[] | null,
+    factoryId: number | undefined,
   ): Promise<NonNullable<DashboardSummary['todayView']>> {
     const lastWeek = addDays(today, -7);
     const view: NonNullable<DashboardSummary['todayView']> = {};
@@ -420,7 +427,10 @@ export class DashboardService {
       leafOrGrading
         ? this.collectionReport.report({ from: lastWeek, to: lastWeek }, now)
         : null,
-      showsFigure(perms, 'agents') ? this.dispatch.board(now, today) : null,
+      // the agents figure counts the caller's factory's board only
+      showsFigure(perms, 'agents') && factoryId !== undefined
+        ? this.dispatch.board(factoryId, now, today)
+        : null,
     ]);
     if (todayReport && lastWeekReport) {
       const kg = todayReport.cards.factoryKg.value;
@@ -467,6 +477,7 @@ export class DashboardService {
     now: Date,
     report: CollectionReport | null,
     settlementState: SettlementState | null,
+    factoryId: number | undefined,
   ): Promise<NonNullable<DashboardSummary['monthView']>> {
     const view: NonNullable<DashboardSummary['monthView']> = {
       label: report?.period.label ?? `${monthName(month)} so far`,
@@ -478,11 +489,11 @@ export class DashboardService {
       showsFigure(perms, 'expenses')
         ? this.finance.expenseReport({ thisMonth: true }, now)
         : null,
-      showsFigure(perms, 'payroll')
-        ? this.payroll.month({ month, limit: 1 }, now)
+      showsFigure(perms, 'payroll') && factoryId !== undefined
+        ? this.payroll.month({ month, limit: 1 }, factoryId, now)
         : null,
-      showsFigure(perms, 'payroll')
-        ? this.payroll.month({ month: lastMonth, limit: 1 }, now)
+      showsFigure(perms, 'payroll') && factoryId !== undefined
+        ? this.payroll.month({ month: lastMonth, limit: 1 }, factoryId, now)
         : null,
     ]);
     if (report && showsFigure(perms, 'intake')) {
@@ -564,6 +575,7 @@ export class DashboardService {
     const can = (k: Parameters<typeof canAct>[1]) => canAct(perms, k);
     const out: ActionCandidate[] = [];
     const lastMonthName = monthName(lastMonth);
+    const factoryId = actor.factoryId;
 
     const [
       payrollLast,
@@ -576,25 +588,32 @@ export class DashboardService {
       corrections,
       estateRequests,
     ] = await Promise.all([
-      can('payrollDue')
-        ? this.payroll.month({ month: lastMonth, limit: 1 }, now)
+      can('payrollDue') && factoryId !== undefined
+        ? this.payroll.month({ month: lastMonth, limit: 1 }, factoryId, now)
         : null,
-      can('payrollDue')
+      can('payrollDue') && factoryId !== undefined
         ? this.payroll.month(
             { month: lastMonth, status: 'Pending', limit: 1 },
+            factoryId,
             now,
           )
         : null,
-      can('employeesNoBank')
+      can('employeesNoBank') && factoryId !== undefined
         ? this.payroll.month(
             { month: lastMonth, issues: ['noBank'], limit: 1 },
+            factoryId,
             now,
           )
         : null,
-      can('salaryAdvances')
-        ? this.advances.list({ tab: 'decide', sort: 'date', dir: 'asc' })
+      can('salaryAdvances') && factoryId !== undefined
+        ? this.advances.list(
+            { tab: 'decide', sort: 'date', dir: 'asc' },
+            factoryId,
+          )
         : null,
-      can('payChanges') ? this.payChanges.list(actor) : null,
+      can('payChanges') && factoryId !== undefined
+        ? this.payChanges.list(actor)
+        : null,
       can('holidayRequests')
         ? this.holidays.year(Number(today.slice(0, 4)), actor, now)
         : null,

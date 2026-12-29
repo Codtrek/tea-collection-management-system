@@ -290,7 +290,11 @@ export class CollectionRequestAgentService {
     const agent = await this.agents.me(userId);
     const assignment = await this.requests.manager.transaction(
       async (manager) => {
-        const request = await this.lockRequest(manager, requestId);
+        const request = await this.lockRequest(
+          manager,
+          requestId,
+          agent.factoryId,
+        );
         this.assertOpen(request);
         await this.assertResponsibleAgent(request, agent, now);
         await this.assertNoPriorRejectionOrActiveAssignment(
@@ -358,7 +362,11 @@ export class CollectionRequestAgentService {
     const agent = await this.agents.me(userId);
     const assignment = await this.requests.manager.transaction(
       async (manager) => {
-        const request = await this.lockRequest(manager, requestId);
+        const request = await this.lockRequest(
+          manager,
+          requestId,
+          agent.factoryId,
+        );
         const assignmentRepository = manager.getRepository(
           CollectionRequestAssignmentEntity,
         );
@@ -366,10 +374,7 @@ export class CollectionRequestAgentService {
           CollectionRequestEntity,
         );
 
-        if (
-          request.factoryId !== agent.factoryId ||
-          request.estate.status !== 'active'
-        ) {
+        if (request.estate.status !== 'active') {
           throw new NotFoundException('Collection request not found.');
         }
 
@@ -481,11 +486,12 @@ export class CollectionRequestAgentService {
 
     const agent = await this.agents.me(userId);
     const result = await this.requests.manager.transaction(async (manager) => {
-      const request = await this.lockRequest(manager, requestId);
-      if (
-        request.factoryId !== agent.factoryId ||
-        request.estate.status !== 'active'
-      ) {
+      const request = await this.lockRequest(
+        manager,
+        requestId,
+        agent.factoryId,
+      );
+      if (request.estate.status !== 'active') {
         throw new NotFoundException('Collection request not found.');
       }
 
@@ -559,9 +565,14 @@ export class CollectionRequestAgentService {
     };
   }
 
+  /**
+   * The request, locked, **in the agent's factory**. Another factory's request is 404 here,
+   * before any state check, so its status (open, accepted, …) is never revealed.
+   */
   private async lockRequest(
     manager: EntityManager,
     requestId: number,
+    factoryId: number,
   ): Promise<CollectionRequestEntity> {
     const request = await manager
       .getRepository(CollectionRequestEntity)
@@ -570,7 +581,7 @@ export class CollectionRequestAgentService {
         relations: { estate: true },
         lock: { mode: 'pessimistic_write' },
       });
-    if (!request || request.factoryId === null) {
+    if (!request || request.factoryId !== factoryId) {
       throw new NotFoundException('Collection request not found.');
     }
     return request;

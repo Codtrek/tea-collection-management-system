@@ -8,9 +8,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, Repository } from 'typeorm';
+import { Between, In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
+import { actorFactoryId } from '../auth/session-check';
+import { loadOwned } from '../common/factory-scope.helpers';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { AgentDayStatusEntity } from './agent-day-status.entity';
@@ -59,6 +62,12 @@ export interface DispatchActor {
   name: string;
   role: AppRole;
   sub?: number | null;
+  /**
+   * The portal caller's factory (`actorFactoryId`), set by the dispatch controller. Every route
+   * and agent a portal write touches must be in it, else 404; a portal write without it is
+   * refused (403).
+   */
+  factoryId?: number;
 }
 
 export function toPublicAssignment(a: RouteAssignmentEntity): PublicAssignment {
@@ -99,6 +108,8 @@ export class DispatchService {
     private readonly schedule: RouteScheduleService,
     private readonly attendanceLink: AgentAttendanceLink,
     private readonly assigner: RouteAssignmentService,
+    @InjectRepository(EstateMembershipEntity)
+    private readonly memberships: Repository<EstateMembershipEntity>,
   ) {}
 
   /* ── Board ─────────────────────────────────────────────────────── */
@@ -109,18 +120,20 @@ export class DispatchService {
    * only mean something for today.
    */
   async board(
+    factoryId: number,
     now: Date = new Date(),
     date: string = localDate(now),
   ): Promise<PublicBoard> {
     const isToday = date === localDate(now);
-    await this.resolver.expireStale(now);
+    await this.resolver.expireStale(now, factoryId);
 
+    // the caller's factory only: its agents, routes, assignments and their day rows
     const [agents, routeRows, dayRows, allAssignments, schedules] =
       await Promise.all([
-        this.directory.all(),
-        this.routes.find(),
+        this.factoryAgents(factoryId),
+        this.routes.find({ where: { factoryId } }),
         this.dayStatus.find({ where: { day: date } }),
-        this.assignments.find(),
+        this.assignments.find({ where: { factoryId } }),
         this.schedule.allSchedules(),
       ]);
     const active = allAssignments.filter((a) => a.status === 'ACTIVE');
@@ -130,7 +143,10 @@ export class DispatchService {
     const scheduleOf = (routeId: number) =>
       schedules.get(routeId) ?? { weekdays: [], overrides: [] };
     const runs = (routeId: number) => isScheduledOn(scheduleOf(routeId), date);
-    const dayByAgent = new Map(dayRows.map((d) => [d.agentId, d]));
+    const agentIds = new Set(agents.map((a) => a.agentId));
+    const dayByAgent = new Map(
+      dayRows.filter((d) => agentIds.has(d.agentId)).map((d) => [d.agentId, d]),
+    );
     const resolved = await this.scheduledResolution(
       routeRows.map((r) => r.id),
       date,
@@ -285,9 +301,9 @@ export class DispatchService {
       agents: boardAgents,
       routes: boardRoutes,
       coverRequests,
-      mapCentre: await this.mapCentre(),
+      mapCentre: await this.mapCentre(routeRows.map((r) => r.id)),
       missedCheckins: isToday
-        ? await this.missedCheckins(now, {
+        ? await this.missedCheckins(factoryId, now, {
             agents,
             dayByAgent,
             resolved,
@@ -312,6 +328,7 @@ export class DispatchService {
 
   /** Alert (never automatic absence): agents due on a SCHEDULED route who haven't started a shift by the cutoff. */
   async missedCheckins(
+    factoryId: number,
     now: Date = new Date(),
     pre?: {
       agents: AgentInfo[];
@@ -329,13 +346,14 @@ export class DispatchService {
     let resolved = pre?.resolved;
     let routeName = pre?.routeName;
     if (!agents || !dayByAgent || !resolved || !routeName) {
-      const routeRows = await this.routes.find();
-      agents = await this.directory.all();
+      const routeRows = await this.routes.find({ where: { factoryId } });
+      const factoryAgents = await this.factoryAgents(factoryId);
+      const agentIds = new Set(factoryAgents.map((a) => a.agentId));
+      agents = factoryAgents;
       dayByAgent = new Map(
-        (await this.dayStatus.find({ where: { day: date } })).map((d) => [
-          d.agentId,
-          d,
-        ]),
+        (await this.dayStatus.find({ where: { day: date } }))
+          .filter((d) => agentIds.has(d.agentId))
+          .map((d) => [d.agentId, d]),
       );
       const scheduled = await this.schedule.scheduledRoutesOn(date);
       resolved = await this.scheduledResolution(
@@ -366,13 +384,18 @@ export class DispatchService {
     return out;
   }
 
-  /** Latest fix: cache first (Redis / in-process), else the newest ping in Postgres. */
-  /** The factory's coordinates if Factory Setup has them, else the middle of the active estates. */
-  private async mapCentre(): Promise<PublicBoard['mapCentre']> {
+  /**
+   * The factory's coordinates if Factory Setup has them, else the middle of the active estates
+   * on the factory's routes.
+   */
+  private async mapCentre(
+    routeIds: number[],
+  ): Promise<PublicBoard['mapCentre']> {
     const factory = await this.settings.factoryLocation();
     if (factory) return { ...factory, source: 'factory' };
+    if (routeIds.length === 0) return null;
     const centre = centreOf(
-      (await this.estates.find())
+      (await this.estates.find({ where: { routeId: In(routeIds) } }))
         .filter(
           (e) => e.status === 'active' && e.lat !== null && e.lng !== null,
         )
@@ -432,7 +455,7 @@ export class DispatchService {
     actor: DispatchActor,
     now: Date = new Date(),
   ): Promise<{ agentId: number; date: string; status: 'ABSENT' }> {
-    const agent = await this.requireAgent(agentId);
+    const agent = await this.requireAgent(agentId, actorFactoryId(actor));
     const date = localDate(now);
     await this.upsertDay(agentId, date, {
       status: 'ABSENT',
@@ -469,7 +492,7 @@ export class DispatchService {
     actor: DispatchActor,
     now: Date = new Date(),
   ): Promise<{ agentId: number; date: string; status: 'AVAILABLE' }> {
-    const agent = await this.requireAgent(agentId);
+    const agent = await this.requireAgent(agentId, actorFactoryId(actor));
     const date = localDate(now);
     await this.upsertDay(agentId, date, {
       status: 'AVAILABLE',
@@ -588,10 +611,11 @@ export class DispatchService {
 
   async candidates(
     routeId: number,
+    factoryId: number,
     now: Date = new Date(),
   ): Promise<PublicCandidate[]> {
-    const route = await this.requireRoute(routeId);
-    await this.resolver.expireStale(now);
+    const route = await this.requireRoute(routeId, factoryId);
+    await this.resolver.expireStale(now, factoryId);
     await this.assertScheduledToday(route, localDate(now));
     return this.ranking.rank(routeId, localDate(now));
   }
@@ -602,8 +626,9 @@ export class DispatchService {
     actor: DispatchActor,
     now: Date = new Date(),
   ): Promise<PublicAssignment> {
-    const route = await this.requireRoute(input.routeId);
-    const target = await this.requireAgent(input.agentId);
+    const factoryId = actorFactoryId(actor);
+    const route = await this.requireRoute(input.routeId, factoryId);
+    const target = await this.requireAgent(input.agentId, factoryId);
     return toPublicAssignment(
       await this.assigner.requestCover(route, target, input, actor, now),
     );
@@ -625,8 +650,9 @@ export class DispatchService {
     actor: DispatchActor,
     now: Date = new Date(),
   ): Promise<PublicAssignment> {
-    const route = await this.requireRoute(routeId);
-    const target = await this.requireAgent(input.agentId);
+    const factoryId = actorFactoryId(actor);
+    const route = await this.requireRoute(routeId, factoryId);
+    const target = await this.requireAgent(input.agentId, factoryId);
     const saved =
       input.scope === 'today'
         ? await this.assigner.coverToday(route, target, actor, now)
@@ -640,8 +666,20 @@ export class DispatchService {
     return toPublicAssignment(saved);
   }
 
-  /** Who handles a route on a date — powers COL-02's "Today's agent: <name> (covering)". */
+  /**
+   * Who handles a route on a date — powers COL-02's "Today's agent: <name> (covering)". A route
+   * of another factory (or none) is 404.
+   */
   async agentForRoute(
+    routeId: number,
+    date: string,
+    factoryId: number,
+  ): Promise<{ agentId: number; name: string; covering: boolean } | null> {
+    await this.requireRoute(routeId, factoryId);
+    return this.agentOn(routeId, date);
+  }
+
+  private async agentOn(
     routeId: number,
     date: string,
   ): Promise<{ agentId: number; name: string; covering: boolean } | null> {
@@ -658,6 +696,7 @@ export class DispatchService {
   async routeAgentForEstate(
     estateId: number,
     date: string,
+    factoryId: number,
   ): Promise<{
     estateId: number;
     estateName: string;
@@ -671,7 +710,17 @@ export class DispatchService {
     nextAgent: { agentId: number; name: string; covering: boolean } | null;
     agent: { agentId: number; name: string; covering: boolean } | null;
   }> {
-    const estate = await this.estates.findOne({ where: { id: estateId } });
+    // an estate this factory doesn't work with (no approved or suspended link) is unknown
+    const link = await this.memberships.findOne({
+      where: {
+        estateId,
+        factoryId,
+        status: In(['approved', 'suspended']),
+      },
+    });
+    const estate = link
+      ? await this.estates.findOne({ where: { id: estateId } })
+      : null;
     if (!estate) throw new NotFoundException(`No estate ${estateId}.`);
     const base = {
       estateId: estate.id,
@@ -695,7 +744,7 @@ export class DispatchService {
         scheduled: true,
         nextScheduledDate: null,
         nextAgent: null,
-        agent: await this.agentForRoute(estate.routeId, date),
+        agent: await this.agentOn(estate.routeId, date),
       };
     }
     const next = await this.schedule.nextCollectionDay(estate.routeId, date);
@@ -703,7 +752,7 @@ export class DispatchService {
       ...base,
       scheduled: false,
       nextScheduledDate: next,
-      nextAgent: next ? await this.agentForRoute(estate.routeId, next) : null,
+      nextAgent: next ? await this.agentOn(estate.routeId, next) : null,
       agent: null,
     };
   }
@@ -722,16 +771,27 @@ export class DispatchService {
     );
   }
 
-  private async requireRoute(routeId: number): Promise<RouteEntity> {
-    const route = await this.routes.findOne({ where: { id: routeId } });
-    if (!route) throw new NotFoundException(`No route ${routeId}.`);
-    return route;
+  /** The route **in this factory**, or 404 (another factory's route answers like a missing one). */
+  async requireRoute(routeId: number, factoryId: number): Promise<RouteEntity> {
+    return loadOwned(this.routes, routeId, factoryId, `No route ${routeId}.`);
   }
 
-  private async requireAgent(agentId: number): Promise<AgentInfo> {
+  /** The agent **in this factory**, or 404 (another factory's agent answers like a missing one). */
+  private async requireAgent(
+    agentId: number,
+    factoryId: number,
+  ): Promise<AgentInfo> {
     const agent = await this.directory.byId(agentId);
-    if (!agent) throw new NotFoundException(`No collection agent ${agentId}.`);
+    if (!agent || agent.factoryId !== factoryId) {
+      throw new NotFoundException(`No collection agent ${agentId}.`);
+    }
     return agent;
+  }
+
+  private async factoryAgents(factoryId: number): Promise<AgentInfo[]> {
+    return (await this.directory.all()).filter(
+      (a) => a.factoryId === factoryId,
+    );
   }
 
   async upsertDay(

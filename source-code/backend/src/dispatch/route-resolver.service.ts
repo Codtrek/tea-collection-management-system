@@ -62,10 +62,19 @@ export class RouteResolverService {
   /**
    * PENDING covers past `expiresAt` become EXPIRED. Called wherever pending covers are
    * listed or acted on, plus by the per-minute sweep — never needed for resolution
-   * itself, since PENDING rows don't resolve.
+   * itself, since PENDING rows don't resolve. With `factoryId`, only that factory's covers
+   * (a request never touches another factory's rows).
    */
-  async expireStale(now: Date = new Date()): Promise<RouteAssignmentEntity[]> {
-    const pending = await this.repo.find({ where: { status: 'PENDING' } });
+  async expireStale(
+    now: Date = new Date(),
+    factoryId?: number,
+  ): Promise<RouteAssignmentEntity[]> {
+    const pending = await this.repo.find({
+      where:
+        factoryId === undefined
+          ? { status: 'PENDING' }
+          : { status: 'PENDING', factoryId },
+    });
     const stale = pending.filter((p) => p.expiresAt && p.expiresAt < now);
     for (const p of stale) {
       p.status = 'EXPIRED';
@@ -73,6 +82,35 @@ export class RouteResolverService {
       await this.repo.save(p);
     }
     return stale;
+  }
+
+  /**
+   * The per-minute sweep: each factory's stale covers as their own batch, so an error in one
+   * factory's rows is logged with its id and doesn't hold back another's.
+   */
+  async expireStalePerFactory(
+    now: Date = new Date(),
+    warn: (message: string) => void = () => undefined,
+  ): Promise<number> {
+    const pending = await this.repo.find({ where: { status: 'PENDING' } });
+    const factories = [
+      ...new Set(
+        pending
+          .filter((p) => p.expiresAt && p.expiresAt < now)
+          .map((p) => p.factoryId),
+      ),
+    ].sort((a, b) => a - b);
+    let expired = 0;
+    for (const factoryId of factories) {
+      try {
+        expired += (await this.expireStale(now, factoryId)).length;
+      } catch (err) {
+        warn(
+          `Cover sweep failed for factory #${factoryId}: ${(err as Error).message}`,
+        );
+      }
+    }
+    return expired;
   }
 }
 
