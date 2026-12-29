@@ -1,4 +1,8 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { AGENT_JOB_ROLE } from './employee-roles';
 import { inboxWorld } from '../inbox/testing/inbox-fakes';
 import { attachSerialTx, atTheSameMoment } from '../testing/tx-fakes';
@@ -41,10 +45,13 @@ class FakeRepository<T extends { id: string | number }> {
     );
   }
 
+  /** Every field of `where` must match (the factory check included). */
   findOne({ where }: { where: Partial<T> }): Promise<T | null> {
-    const [key, value] = Object.entries(where)[0] as [keyof T, unknown];
+    const entries = Object.entries(where) as [keyof T, unknown][];
     return Promise.resolve(
-      [...this.store.values()].find((r) => r[key] === value) ?? null,
+      [...this.store.values()].find((r) =>
+        entries.every(([k, v]) => r[k] === v),
+      ) ?? null,
     );
   }
 
@@ -77,6 +84,7 @@ class FakeRepository<T extends { id: string | number }> {
 function makeEmployee(overrides: Partial<EmployeeEntity> = {}): EmployeeEntity {
   return {
     id: 1,
+    factoryId: 1,
     userId: null,
     name: 'N. Silva',
     nic: '199523456789',
@@ -137,6 +145,7 @@ function makeAdvance(
 ): SalaryAdvanceEntity {
   return {
     id: 'EMP-ADV-0001',
+    factoryId: 1,
     employeeId: 1,
     employeeName: 'N. Silva',
     amount: '8000.00',
@@ -165,6 +174,7 @@ function makePayroll(
 ): PayrollRunEntity {
   return {
     id: 'PR-0001',
+    factoryId: 1,
     employeeId: 1,
     employeeName: 'N. Silva',
     period: 'July 2026',
@@ -1454,6 +1464,61 @@ describe('EmployeesService', () => {
       expect(v).toMatchObject({ ok: true, limitRs: 10000 });
       const [a] = await advanceRepo.find();
       expect([a.status, a.amount]).toEqual(['Approved', '45000.00']);
+    });
+  });
+
+  describe('separated by factory (F4)', () => {
+    const officerB: Actor = { ...officer, factoryId: 2 };
+
+    it("another factory's employee is 404 for a new advance, and nothing is saved", async () => {
+      employeeRepo.seed(makeEmployee());
+      await expect(
+        service.requestAdvance(
+          {
+            employeeId: 'EMP-0001',
+            amount: 20000,
+            reason: 'School fees',
+            repayment: 'full',
+          } as never,
+          officerB,
+        ),
+      ).rejects.toThrow(new NotFoundException('No employee "EMP-0001".'));
+      expect(await advanceRepo.find()).toEqual([]);
+      expect(auditRecord).not.toHaveBeenCalled();
+    });
+
+    it("another factory's Approver gets 404 deciding an advance: still Pending, nothing audited", async () => {
+      employeeRepo.seed(makeEmployee());
+      advanceRepo.seed(makeAdvance());
+      for (const decision of ['approve', 'reject'] as const) {
+        await expect(
+          service.decideAdvance(
+            'EMP-ADV-0001',
+            { decision, reason: 'not ours' },
+            officerB,
+          ),
+        ).rejects.toThrow(
+          new NotFoundException('No advance request "EMP-ADV-0001".'),
+        );
+      }
+      expect((await advanceRepo.find())[0].status).toBe('Pending');
+      expect(auditRecord).not.toHaveBeenCalled();
+    });
+
+    it("payroll is per factory: another factory's Generate and Process never touch these rows", async () => {
+      employeeRepo.seed(makeEmployee());
+      payrollRepo.seed(makePayroll({ id: 'PR-A', employeeId: 1 }));
+      // factory 2 has no employees here: its month is empty, and factory 1's row is untouched
+      expect(
+        await service.generatePayroll({ period: 'July 2026' }, officerB),
+      ).toEqual([]);
+      await expect(
+        service.processPayroll({ period: 'July 2026' }, officerB),
+      ).rejects.toThrow(ConflictException);
+      const [row] = await payrollRepo.find();
+      expect(row).toMatchObject({ id: 'PR-A', status: 'Pending' });
+      expect(await service.listPayroll(2)).toEqual([]);
+      expect((await service.listPayroll(1)).map((r) => r.id)).toEqual(['PR-A']);
     });
   });
 });

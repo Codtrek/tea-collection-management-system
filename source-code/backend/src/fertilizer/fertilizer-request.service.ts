@@ -7,6 +7,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager } from 'typeorm';
 import { Repository } from 'typeorm';
+import { actorFactoryId } from '../auth/session-check';
+import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
 import { type AuditRecordInput, AuditService } from '../audit/audit.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
@@ -351,7 +353,9 @@ export class FertilizerRequestService {
       'give the manager approval for fertilizer',
       'fertilizerManagerApproval',
     );
-    const request = await this.view.find(formattedId);
+    // another factory's request is 404; the locked re-read below carries the factory again
+    const factoryId = actorFactoryId(actor);
+    const request = await this.view.findOwned(formattedId, factoryId);
     if (request.status !== 'Awaiting manager approval') {
       throw new ConflictException(NOT_WAITING(request.status));
     }
@@ -367,6 +371,7 @@ export class FertilizerRequestService {
           request,
           'Awaiting manager approval',
           NOT_WAITING,
+          factoryId,
         );
         const released = await this.ledger.release(em, request.id, now);
         request.decisionReason = reason;
@@ -398,6 +403,7 @@ export class FertilizerRequestService {
         request,
         'Awaiting manager approval',
         NOT_WAITING,
+        factoryId,
       );
       request.managerDecidedBy = actor.name;
       request.managerDecidedOn = now;
@@ -491,15 +497,29 @@ export class FertilizerRequestService {
       'change the payment method',
       'fertilizer',
     );
-    const request = await this.view.find(formattedId);
-    if (PAYMENT_METHOD_LOCKED.includes(request.status)) {
-      throw new ConflictException(
-        `The payment method can't change once a request is "${request.status}".`,
+    const factoryId = actorFactoryId(actor);
+    const request = await this.view.findOwned(formattedId, factoryId);
+    const lockedOut = (status: FertilizerRequestEntity['status']) =>
+      new ConflictException(
+        `The payment method can't change once a request is "${status}".`,
       );
+    if (PAYMENT_METHOD_LOCKED.includes(request.status)) {
+      throw lockedOut(request.status);
     }
     if (request.paymentMethod === method) return this.view.detail(request.id);
     const before = request.paymentMethod;
     await this.requests.manager.transaction(async (em) => {
+      // the factory check and the row lock in one statement; the status again on the locked row
+      const locked = await loadOwnedForUpdate(
+        em,
+        FertilizerRequestEntity,
+        request.id,
+        factoryId,
+        'This fertilizer request no longer exists.',
+      );
+      if (PAYMENT_METHOD_LOCKED.includes(locked.status)) {
+        throw lockedOut(locked.status);
+      }
       request.paymentMethod = method;
       request.updatedAt = now;
       await em.getRepository(FertilizerRequestEntity).save(request);
@@ -535,7 +555,8 @@ export class FertilizerRequestService {
       'record a fertilizer payment',
       'fertilizer',
     );
-    const request = await this.view.find(formattedId);
+    const factoryId = actorFactoryId(actor);
+    const request = await this.view.findOwned(formattedId, factoryId);
     const reference = input.reference?.trim() || null;
     if (input.method === 'bank' && !reference) {
       throw new BadRequestException(
@@ -545,22 +566,39 @@ export class FertilizerRequestService {
     if (input.paidOn > localDate(now)) {
       throw new BadRequestException('The payment date can’t be in the future.');
     }
-    const [charges, payments] = await Promise.all([
-      this.charges.find({ where: { fertilizerRequestId: request.id } }),
-      this.payments.find({ where: { requestId: request.id } }),
-    ]);
-    const { outstandingRs } = fertilizerOutstanding(charges, payments);
     const amount = round2(input.amount);
-    if (outstandingRs <= 0) {
-      throw new ConflictException('Nothing is outstanding on this request.');
-    }
-    if (amount > outstandingRs) {
-      throw new ConflictException(`Only Rs. ${outstandingRs} is outstanding.`);
-    }
+    // The request row is locked with the caller's factory (404 for another factory's), then the
+    // outstanding amount is worked out from the charges and payments read under that lock, so
+    // two payments at the same moment can't together pay more than is owed.
     await this.requests.manager.transaction(async (em) => {
+      await loadOwnedForUpdate(
+        em,
+        FertilizerRequestEntity,
+        request.id,
+        factoryId,
+        'This fertilizer request no longer exists.',
+      );
+      const [charges, payments] = await Promise.all([
+        em
+          .getRepository(FertilizerChargeEntity)
+          .find({ where: { fertilizerRequestId: request.id } }),
+        em
+          .getRepository(FertilizerPaymentEntity)
+          .find({ where: { requestId: request.id } }),
+      ]);
+      const { outstandingRs } = fertilizerOutstanding(charges, payments);
+      if (outstandingRs <= 0) {
+        throw new ConflictException('Nothing is outstanding on this request.');
+      }
+      if (amount > outstandingRs) {
+        throw new ConflictException(
+          `Only Rs. ${outstandingRs} is outstanding.`,
+        );
+      }
       const repo = em.getRepository(FertilizerPaymentEntity);
       await repo.save(
         repo.create({
+          factoryId,
           requestId: request.id,
           estateId: request.estateId,
           amount: String(amount),
@@ -667,9 +705,14 @@ export class FertilizerRequestService {
     request: FertilizerRequestEntity,
     expected: FertilizerRequestEntity['status'],
     refusal: (status: string) => string,
+    /** with it: the factory check is part of the locked read (another factory's row is 404) */
+    factoryId?: number,
   ): Promise<void> {
     const locked = await em.getRepository(FertilizerRequestEntity).findOne({
-      where: { id: request.id },
+      where:
+        factoryId === undefined
+          ? { id: request.id }
+          : { id: request.id, factoryId },
       lock: { mode: 'pessimistic_write' },
     });
     if (!locked) {

@@ -45,7 +45,11 @@ const DEV_PASSWORD = /^const DEV_PASSWORD = '(.*)';$/m.exec(
 const now = new Date();
 const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 const period = now.toLocaleString('en-US', { month: 'long', year: 'numeric' });
-const actor = { name: 'Demo reset check', role: 'admin' } as never;
+const actor = {
+  name: 'Demo reset check',
+  role: 'admin',
+  factoryId: 1, // the seeded factory
+} as never;
 
 async function counts(qr: QueryRunner): Promise<Record<string, number>> {
   const tables = (await qr.query(
@@ -113,7 +117,11 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
         repo(EmployeeAttendanceEntity),
         repo(SalaryAdvanceEntity),
         repo(PayrollRunEntity),
-        { record: () => Promise.resolve() } as never,
+        // money writes audit fail-closed inside their transaction (recordOrThrow, #183)
+        {
+          record: () => Promise.resolve(),
+          recordOrThrow: () => Promise.resolve(),
+        } as never,
         {} as never,
         repo(AdvanceRecoveryEntity),
         new PayrollSettingsService(repo(SystemSettingEntity)),
@@ -158,14 +166,22 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
       expect(generated.map((r) => r.employeeName)).toContain(
         DEMO_SPARE_AGENT.name,
       );
-      const monthBefore = await payrollView.month({ month, limit: 1000 }, now);
+      const monthBefore = await payrollView.month(
+        { month, limit: 1000 },
+        1,
+        now,
+      );
       expect(
         monthBefore.rows.some((r) => r.employeeName === DEMO_SPARE_AGENT.name),
       ).toBe(true);
 
       await reset(db);
 
-      const monthAfter = await payrollView.month({ month, limit: 1000 }, now);
+      const monthAfter = await payrollView.month(
+        { month, limit: 1000 },
+        1,
+        now,
+      );
       const others = monthBefore.rows.filter(
         (r) => r.employeeName !== DEMO_SPARE_AGENT.name,
       );

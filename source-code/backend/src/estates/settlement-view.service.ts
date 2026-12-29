@@ -123,17 +123,23 @@ export class SettlementViewService {
     private readonly settingRepo: Repository<SystemSettingEntity>,
   ) {}
 
-  async list(q: SettlementQuery): Promise<SettlementListResult> {
+  /** The caller's factory's settlements only (and its routes as filter options). */
+  async list(
+    q: SettlementQuery,
+    factoryId: number,
+  ): Promise<SettlementListResult> {
     const facts = await this.estateFacts();
-    const all = await this.allRows(facts);
+    const all = await this.allRows(facts, factoryId);
     const periodRows = rowsInPeriod(all, q.month);
     const months = settledMonths(all);
     // the generator says what the month still needs (Settlement-Addendum)
     const run =
-      q.month === ALL_PERIODS ? null : await this.generator.run(q.month);
+      q.month === ALL_PERIODS
+        ? null
+        : await this.generator.run(q.month, factoryId);
 
     const filtered = sortRows(applyFilters(periodRows, q), q.sort, q.dir);
-    const routes = (await this.routeRepo.find())
+    const routes = (await this.routeRepo.find({ where: { factoryId } }))
       .map((r) => ({ id: r.id, name: r.name ?? '' }))
       .sort((a, b) => a.name.localeCompare(b.name));
     return {
@@ -156,8 +162,8 @@ export class SettlementViewService {
   }
 
   /** Estates with deliveries in `month` and no settlement yet: not prepared, or waiting. */
-  async unsettled(month: string): Promise<UnsettledOwner[]> {
-    const run = await this.generator.run(month);
+  async unsettled(month: string, factoryId: number): Promise<UnsettledOwner[]> {
+    const run = await this.generator.run(month, factoryId);
     const facts = await this.estateFacts();
     const fact = (estateId: string) =>
       facts.get(Number(estateId.replace(/^EST-/, '')));
@@ -194,15 +200,19 @@ export class SettlementViewService {
     return [...notPrepared, ...waiting];
   }
 
-  async detail(id: string): Promise<SettlementDetail> {
+  /** One of the caller's factory's settlements; another factory's is 404, like a missing one. */
+  async detail(id: string, factoryId: number): Promise<SettlementDetail> {
     const facts = await this.estateFacts();
-    const settlement = (await this.allRows(facts)).find((r) => r.id === id);
+    const settlement = (await this.allRows(facts, factoryId)).find(
+      (r) => r.id === id,
+    );
     if (!settlement) throw new NotFoundException(`No settlement "${id}".`);
     const estateId = Number(settlement.estateId.replace(/^EST-/, ''));
 
+    // only this factory's deliveries, charges and advances of the estate
     const deliveries = (
       await this.collectionRepo.find({
-        where: { estateId, status: 'confirmed' },
+        where: { estateId, status: 'confirmed', factoryId },
       })
     )
       .filter((d) => d.collectionDate.slice(0, 7) === settlement.month)
@@ -222,7 +232,9 @@ export class SettlementViewService {
       });
 
     // recovered by THIS settlement; a pending one previews the estate's outstanding deduct charges
-    const charges = (await this.chargeRepo.find({ where: { estateId } }))
+    const charges = (
+      await this.chargeRepo.find({ where: { estateId, factoryId } })
+    )
       .filter((c) =>
         settlement.status === 'Pending'
           ? c.settlementId === null &&
@@ -238,7 +250,9 @@ export class SettlementViewService {
         recovered: c.settlementId !== null,
       }));
 
-    const advances = (await this.advanceRepo.find({ where: { estateId } }))
+    const advances = (
+      await this.advanceRepo.find({ where: { estateId, factoryId } })
+    )
       .filter((a) =>
         settlement.status === 'Legacy'
           ? false
@@ -261,7 +275,7 @@ export class SettlementViewService {
       deliveries,
       fertilizerCharges: charges,
       advances,
-      calculation: await this.calculationOf(id, settlement),
+      calculation: await this.calculationOf(id, settlement, factoryId),
       statement: await this.parties(estateId),
     };
   }
@@ -270,14 +284,15 @@ export class SettlementViewService {
   private async calculationOf(
     id: string,
     settlement: SettlementRow,
+    factoryId: number,
   ): Promise<SettlementCalculation | null> {
     if (!settlement.generated) return null;
     if (settlement.status === 'Pending') {
-      const run = await this.generator.run(settlement.month);
+      const run = await this.generator.run(settlement.month, factoryId);
       const live = run.rows.find((r) => r.settlementId === id);
       if (live) return live.calc;
     }
-    const row = await this.settlementRepo.findOne({ where: { id } });
+    const row = await this.settlementRepo.findOne({ where: { id, factoryId } });
     return (row?.calculation as SettlementCalculation) ?? null;
   }
 
@@ -317,8 +332,9 @@ export class SettlementViewService {
 
   private async allRows(
     facts: Map<number, EstateFacts>,
+    factoryId: number,
   ): Promise<SettlementRow[]> {
-    const settlements = await this.estates.listSettlements();
+    const settlements = await this.estates.listSettlements(factoryId);
     return settlements.map((s) =>
       toSettlementRow(s, facts.get(Number(s.estateId.replace(/^EST-/, '')))),
     );

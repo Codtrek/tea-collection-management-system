@@ -14,7 +14,10 @@ import type {
  * server (`actorFactoryId()`, `factoryOf()`), never from the request.
  */
 
-type FactoryOwned = ObjectLiteral & { id: unknown; factoryId: number | null };
+type FactoryOwned = ObjectLiteral & {
+  id: unknown;
+  factoryId?: number | null;
+};
 
 /** `where` limited to one factory; an array of alternatives is limited in each one. */
 export function scopedWhere<T extends FactoryOwned>(

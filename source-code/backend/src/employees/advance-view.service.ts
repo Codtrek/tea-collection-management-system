@@ -18,6 +18,7 @@ import {
 import { localDate } from '../dispatch/dispatch-map';
 import { RolePermissionEntity } from '../admin/role-permission.entity';
 import { levelAtLeast } from '../auth/permissions';
+import { actorFactoryId } from '../auth/session-check';
 import { keyToLabel } from '../reports/reports-map';
 import {
   type AdvanceListResult,
@@ -90,16 +91,19 @@ export class AdvanceViewService {
     return levelAtLeast(row?.level, 'approve');
   }
 
-  async list(q: AdvanceQuery): Promise<AdvanceListResult> {
+  /** The caller's factory's advances only. */
+  async list(q: AdvanceQuery, factoryId: number): Promise<AdvanceListResult> {
     const [rows, routes] = await Promise.all([
-      this.rows(),
-      this.employeeRoutes.routes(),
+      this.rows(await this.advanceRepo.find({ where: { factoryId } })),
+      this.employeeRoutes.routes(factoryId),
     ]);
     return listAdvanceView(rows, q, routes);
   }
 
+  /** One of the viewer's factory's advances; another factory's is 404, like a missing one. */
   async detail(id: string, viewer: Actor): Promise<AdvanceDetail> {
-    const entities = await this.advanceRepo.find();
+    const factoryId = actorFactoryId(viewer);
+    const entities = await this.advanceRepo.find({ where: { factoryId } });
     const rows = await this.rows(entities);
     const advance = rows.find((r) => r.id === id);
     if (!advance) throw new NotFoundException(`No advance request "${id}".`);
