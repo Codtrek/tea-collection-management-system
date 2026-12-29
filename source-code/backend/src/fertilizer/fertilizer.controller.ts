@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { UsersService } from '../users/users.service';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import {
@@ -50,7 +50,7 @@ import { type Actor, FertilizerService } from './fertilizer.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 @Scope('factory', 'fertilizer')
 @Controller('fertilizer')
@@ -400,12 +400,13 @@ export class FertilizerController {
   /** Resolves the JWT's `sub` to the acting user's display name + role for stamping. */
   private async resolveActor(
     req: AuthedRequest,
-  ): Promise<Actor & { sub: number }> {
+  ): Promise<Actor & { sub: number; factoryId?: number }> {
     const profile = await this.usersService.getProfile(Number(req.user.sub));
     return {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
       sub: Number(req.user.sub),
+      factoryId: req.user.factoryId,
     };
   }
 }

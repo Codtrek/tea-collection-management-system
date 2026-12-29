@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { PermissionLevel } from '../admin/admin-map';
@@ -45,13 +46,18 @@ const manager: Actor = {
   role: 'Manager',
   sub: 3,
   nic: '198011112222',
+  factoryId: 1,
 };
 const admin: Actor = {
   name: 'A. Bandara',
   role: 'Administrator',
   sub: 1,
   nic: '197512345678',
+  factoryId: 1,
 };
+/** the same roles, in another factory (which has no employees in these tests) */
+const managerB: Actor = { ...manager, sub: 23, nic: null, factoryId: 2 };
+const adminB: Actor = { ...admin, sub: 21, nic: null, factoryId: 2 };
 
 const employee = (o: Partial<EmployeeEntity>): EmployeeEntity =>
   ({
@@ -61,8 +67,16 @@ const employee = (o: Partial<EmployeeEntity>): EmployeeEntity =>
     role: 'Machine Operator',
     category: 'factory',
     status: 'Active',
+    factoryId: 1,
     ...o,
   }) as EmployeeEntity;
+
+/** `where` as the table reads it: every field given must match. */
+const matches = (row: object, where?: object) =>
+  !where ||
+  Object.entries(where).every(
+    ([k, v]) => (row as Record<string, unknown>)[k] === v,
+  );
 
 function build() {
   const adjustments: PayAdjustmentEntity[] = [];
@@ -132,11 +146,14 @@ function build() {
       else adjustments.push(clone(a));
       return Promise.resolve(a);
     },
-    findOne: ({ where }: { where: { id: number } }) => {
-      const a = adjustments.find((x) => x.id === where.id);
+    findOne: ({ where }: { where: { id: number; factoryId?: number } }) => {
+      const a = adjustments.find((x) => matches(x, where));
       return Promise.resolve(a ? clone(a) : null);
     },
-    find: () => Promise.resolve(adjustments.map(clone)),
+    find: (o?: { where?: object }) =>
+      Promise.resolve(
+        adjustments.filter((x) => matches(x, o?.where)).map(clone),
+      ),
   };
   const rateRepo = {
     create: (p: Partial<PayRateEntity>) => ({ ...p }),
@@ -195,7 +212,8 @@ function build() {
       manager: { transaction },
     } as unknown as Repository<PayAdjustmentEntity>,
     {
-      find: () => Promise.resolve(people),
+      find: (o?: { where?: object }) =>
+        Promise.resolve(people.filter((p) => matches(p, o?.where))),
     } as unknown as Repository<EmployeeEntity>,
     {
       find: () =>
@@ -211,7 +229,11 @@ function build() {
         ]),
     } as unknown as Repository<EmployeeAttendanceEntity>,
     {
-      find: () => Promise.resolve(runs),
+      // a run with no factory written is factory 1's (the tests' only factory with people)
+      find: (o?: { where?: object }) =>
+        Promise.resolve(
+          runs.filter((r) => matches({ factoryId: 1, ...r }, o?.where)),
+        ),
     } as unknown as Repository<PayrollRunEntity>,
     {
       versions: () => Promise.resolve(rates.map((r) => toPayVersion(r))),
@@ -494,5 +516,53 @@ describe('PayAdjustmentService', () => {
     expect(h.rates.filter((r) => r.adjustmentId === adj.id)).toHaveLength(
       status === 'approved' ? 2 : 0,
     );
+  });
+});
+
+describe('PayAdjustmentService — separated by factory (F4)', () => {
+  it("lists only the caller's factory's pay changes", async () => {
+    const h = build();
+    await h.service.prepare(raise, manager, NOW);
+    expect(await h.service.list(admin)).toHaveLength(1);
+    expect(await h.service.list(adminB)).toEqual([]);
+  });
+
+  it("another factory's Administrator gets 404 deciding a change: still pending, no pay history, no inbox item", async () => {
+    const h = build();
+    const adj = await h.service.prepare(raise, manager, NOW);
+    h.audit.write.mockClear();
+    for (const decision of ['approve', 'reject'] as const) {
+      await expect(
+        h.service.decide(adj.id, decision, 'not ours', adminB, NOW),
+      ).rejects.toThrow(
+        new NotFoundException(`Pay change #${adj.id} not found.`),
+      );
+    }
+    expect((await h.service.list(admin))[0].status).toBe('pending');
+    expect(h.rates).toHaveLength(2);
+    expect(h.world.notifications.rows).toEqual([]);
+    expect(h.audit.write).not.toHaveBeenCalled();
+    expect(h.refreshCache).not.toHaveBeenCalled();
+  });
+
+  it("another factory's employees are never in a change: their ids are left out like unknown ones", async () => {
+    const h = build();
+    const p = await h.service.preview(
+      {
+        ...raise,
+        scope: 'employees',
+        role: undefined,
+        employeeIds: ['EMP-0002', 'EMP-0006'],
+      },
+      managerB,
+      NOW,
+    );
+    expect(p.lines).toEqual([]);
+    const all = await h.service.preview(
+      { ...raise, scope: 'all' },
+      managerB,
+      NOW,
+    );
+    expect(all.lines).toEqual([]);
   });
 });
