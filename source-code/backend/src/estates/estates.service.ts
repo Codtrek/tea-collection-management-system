@@ -335,6 +335,13 @@ export class EstatesService {
     dto: IssueAdvanceDto,
     actor: Actor,
   ): Promise<PublicAdvance> {
+    // only to an estate this factory works with: any other is 404, the same as a missing one,
+    // before anything is read for the limit or written
+    const factoryId = actorFactoryId(actor);
+    const linked = await this.memberships.linkedEstateIds(factoryId);
+    if (!linked.has(parseEstateId(dto.estateId))) {
+      throw new NotFoundException(`No estate "${dto.estateId}".`);
+    }
     const { estate, limit, selfIssue } = await this.advanceIssueCheck(
       dto.estateId,
       actor,
@@ -361,6 +368,7 @@ export class EstatesService {
 
     const advance = this.advanceRepo.create({
       id: this.generateAdvanceId(),
+      factoryId,
       estateId: estate.id,
       estateName: estate.name,
       amount: String(dto.amount),
@@ -390,14 +398,20 @@ export class EstatesService {
     return this.toPublicAdvance(saved);
   }
 
-  async listSettlements(): Promise<PublicSettlement[]> {
+  /** One factory's settlements: its rows, the corrections on its deliveries, its delivery counts. */
+  async listSettlements(factoryId: number): Promise<PublicSettlement[]> {
     const settlements = await this.settlementRepo.find({
+      where: { factoryId },
       order: { period: 'DESC' },
     });
+    const deliveries = await this.collectionRepo.find({
+      where: { status: 'confirmed', factoryId },
+    });
+    const ownDeliveries = new Set(deliveries.map((d) => d.id));
     // A pending settlement previews the corrections it WILL carry; a processed one shows
     // what it carried (stored on the row).
     const pending = (await this.adjustmentRepo.find()).filter(
-      (a) => a.status === 'pending',
+      (a) => a.status === 'pending' && ownDeliveries.has(a.deliveryId),
     );
     const adjustmentOf = (s: SettlementEntity) =>
       s.status === 'pending'
@@ -416,7 +430,7 @@ export class EstatesService {
     const lines = transportLines(
       settlements.map((s) => this.transportFacts(s, adjustmentOf(s))),
       await this.transport.versions(),
-      await this.deliveryCounter(),
+      await this.deliveryCounter(deliveries),
       (s) =>
         s.status === 'pending' &&
         !missingBank.has(s.id) &&

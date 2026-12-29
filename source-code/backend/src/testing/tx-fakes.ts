@@ -62,6 +62,13 @@ export class SerialTxManager {
   /** How many top-level transactions committed / rolled back (for assertions). */
   committed = 0;
   rolledBack = 0;
+  /** Raw statements run through the manager (only the advisory locks use it); answered with []. */
+  readonly queries: Array<{ sql: string; params: unknown[] }> = [];
+
+  query(sql: string, params: unknown[] = []): Promise<unknown[]> {
+    this.queries.push({ sql, params });
+    return Promise.resolve([]);
+  }
 
   register(entity: unknown, repo: object): void {
     this.repos.set(entity, repo);
