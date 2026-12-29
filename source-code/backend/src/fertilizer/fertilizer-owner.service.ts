@@ -1,0 +1,799 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import type { EntityManager } from 'typeorm';
+import { Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
+import { localDate } from '../dispatch/dispatch-map';
+import {
+  NotificationEntity,
+  type NotificationType,
+} from '../dispatch/notification.entity';
+import { EstateEntity } from '../estates/estate.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
+import { formatEstateId } from '../estates/estate-map';
+import { RouteEntity } from '../estates/route.entity';
+import {
+  type EstateActor,
+  PluckingAccessService,
+} from '../plucking/plucking-access.service';
+import { EstateEmployee } from '../users/estate-employee.entity';
+import { fertilizerOutstanding } from './fertilizer-balance';
+import { FertilizerChargeEntity } from './fertilizer-charge.entity';
+import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
+import { paymentStatus } from './fertilizer-flow';
+import { FertilizerItemPriceEntity } from './fertilizer-item-price.entity';
+import { type FlowActor, logEvent, moveTo } from './fertilizer-journal';
+import {
+  formatChargeId,
+  formatRequestId,
+  PAYMENT_METHOD_LABEL,
+  parseRequestId,
+} from './fertilizer-map';
+import { rejectedByOwner, waitingForOwner } from './fertilizer-owner-step';
+import { FertilizerPaymentEntity } from './fertilizer-payment.entity';
+import { FertilizerRequestEventEntity } from './fertilizer-request-event.entity';
+import { FertilizerRequestEntity } from './fertilizer-request.entity';
+import { pickPrice, writeOrder } from './fertilizer-request.service';
+import { round2 } from './fertilizer-stock-ledger.service';
+
+/** One item's price as the estate app shows it before asking. */
+export interface OwnerPrice {
+  item: string;
+  /** Rs per kg: what approval will fix on the request if the price doesn't change before then */
+  ratePerKg: number;
+  unit: 'kg' | 'bag';
+  bagSizeKg: number | null;
+  pricePerUnit: number;
+  effectiveDate: string;
+}
+
+/** A request as its estate's owner and manager see it: no stock, batches or staff internals. */
+export interface OwnerRequestView {
+  id: string;
+  orderRef: string | null;
+  estateId: string;
+  estateName: string;
+  item: string;
+  quantityKg: number;
+  approvedQtyKg: number | null;
+  deliveredQtyKg: number;
+  /** the request's status at the factory */
+  status: string;
+  /** what the estate app shows: the owner's step first, then the factory's status */
+  stage: string;
+  askedBy: 'Estate manager' | 'Estate owner' | 'Factory';
+  /** the owner's step, for a manager's request only */
+  ownerApproval: 'pending' | 'approved' | 'rejected' | null;
+  /** true when the signed-in user is this estate's owner and the request waits for them */
+  canDecide: boolean;
+  paymentMethod: string;
+  /** Rs/kg fixed at the factory's approval; null before it */
+  ratePerKg: number | null;
+  /** today's price, until approval fixes one */
+  priceNowPerKg: number | null;
+  /** the expected cost: approved (or asked) kg × the fixed (or today's) price */
+  estimatedRs: number | null;
+  /** the owner's or the factory's reason for a rejection or a partial approval */
+  reason: string | null;
+  /** the day the factory plans to deliver, while a delivery is open */
+  deliveryDate: string | null;
+  requestedAt: string;
+  timeline: { at: string; action: string; by: string }[];
+}
+
+export interface OwnerCharge {
+  id: string;
+  requestId: string | null;
+  item: string | null;
+  quantityKg: number;
+  ratePerKg: number;
+  totalRs: number;
+  paymentMethod: string;
+  /** Pending deduction, Deducted, Paid, Part paid or Unpaid (the portal's payment badge) */
+  status: string;
+  chargedOn: string;
+}
+
+export interface OwnerChargesView {
+  estates: {
+    estateId: string;
+    estateName: string;
+    chargedRs: number;
+    recoveredRs: number;
+    paidRs: number;
+    outstandingRs: number;
+    charges: OwnerCharge[];
+  }[];
+  outstandingRs: number;
+}
+
+export interface OwnerOrderResult {
+  orderRef: string;
+  /** true when this was a repeated tap: the same order already exists and nothing new was made */
+  repeated: boolean;
+  /** a manager's order waits for the estate owner before the factory sees it */
+  waitingForOwner: boolean;
+  requests: OwnerRequestView[];
+}
+
+/** An identical order within this window is the same tap again, not a new order. */
+const REPEAT_WINDOW_MS = 10 * 60 * 1000;
+/** `pg_advisory_xact_lock(key1, estateId)`: one new estate-app order per estate at a time. */
+const ORDER_LOCK_KEY = 222_001;
+const STAFF_ROLES = new Set(['Officer', 'Manager', 'Administrator']);
+
+const notFound = (id: string | number) =>
+  new NotFoundException(`No fertilizer request "${id}".`);
+
+/**
+ * The estate app's fertilizer API (#222): prices, asking, the owner's approval of a manager's
+ * request, the estate's requests and what the owner owes. Owners reach only their own estates and
+ * managers only the estate they manage (`PluckingAccessService`); anything else is 404.
+ *
+ * Not here yet (waiting for decisions): an owner-side delivery confirmation, owner pickup at the
+ * store, and the owner choosing the payment method. App requests use the default (deduction from
+ * the tea payment); the factory can change it as before.
+ */
+@Injectable()
+export class FertilizerOwnerService {
+  constructor(
+    @InjectRepository(FertilizerRequestEntity)
+    private readonly requests: Repository<FertilizerRequestEntity>,
+    @InjectRepository(EstateEntity)
+    private readonly estates: Repository<EstateEntity>,
+    @InjectRepository(RouteEntity)
+    private readonly routes: Repository<RouteEntity>,
+    @InjectRepository(EstateMembershipEntity)
+    private readonly memberships: Repository<EstateMembershipEntity>,
+    @InjectRepository(FertilizerItemPriceEntity)
+    private readonly prices: Repository<FertilizerItemPriceEntity>,
+    @InjectRepository(FertilizerChargeEntity)
+    private readonly charges: Repository<FertilizerChargeEntity>,
+    @InjectRepository(FertilizerPaymentEntity)
+    private readonly payments: Repository<FertilizerPaymentEntity>,
+    @InjectRepository(FertilizerDeliveryEntity)
+    private readonly deliveries: Repository<FertilizerDeliveryEntity>,
+    @InjectRepository(FertilizerRequestEventEntity)
+    private readonly events: Repository<FertilizerRequestEventEntity>,
+    @InjectRepository(EstateEmployee)
+    private readonly employees: Repository<EstateEmployee>,
+    private readonly access: PluckingAccessService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /* ── Prices ─────────────────────────────────────────────────────── */
+
+  /** Today's price per item, for an estate the caller owns or manages. */
+  async listPrices(
+    actor: EstateActor,
+    estateId: number,
+    now: Date = new Date(),
+  ): Promise<OwnerPrice[]> {
+    await this.access.forEstate(actor, estateId);
+    return this.currentPrices(localDate(now));
+  }
+
+  private async currentPrices(today: string): Promise<OwnerPrice[]> {
+    const rows = await this.prices.find();
+    const items = [...new Set(rows.map((r) => r.item))].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    const out: OwnerPrice[] = [];
+    for (const item of items) {
+      const p = pickPrice(
+        rows.filter((r) => r.item === item),
+        today,
+      );
+      if (!p) continue;
+      out.push({
+        item,
+        ratePerKg: Number(p.ratePerKg),
+        unit: p.unit ?? 'kg',
+        bagSizeKg:
+          p.bagSizeKg === null || p.bagSizeKg === undefined
+            ? null
+            : Number(p.bagSizeKg),
+        pricePerUnit: Number(p.pricePerUnit ?? p.ratePerKg),
+        effectiveDate: p.effectiveDate,
+      });
+    }
+    return out;
+  }
+
+  /* ── Asking ─────────────────────────────────────────────────────── */
+
+  /**
+   * The owner's order goes straight to the factory; a manager's waits for the owner (and the owner
+   * is told). The factory is the one whose route the estate is on, as for a phoned-in order.
+   */
+  async create(
+    actor: EstateActor,
+    estateId: number,
+    input: { items: { item: string; quantityKg: number }[]; reason?: string },
+    now: Date = new Date(),
+  ): Promise<OwnerOrderResult> {
+    const { estate } = await this.access.forEstate(actor, estateId);
+    if (estate.status !== 'active') {
+      throw new BadRequestException(`${estate.name} is not active.`);
+    }
+    if (estate.routeId === null) {
+      throw new BadRequestException(
+        `${estate.name} has no route yet — fertilizer is delivered on the estate's route.`,
+      );
+    }
+    const route = await this.routes.findOne({ where: { id: estate.routeId } });
+    const supplier =
+      route &&
+      (await this.memberships.findOne({
+        where: {
+          estateId: estate.id,
+          factoryId: route.factoryId,
+          status: 'approved',
+        },
+      }));
+    if (!route || !supplier) {
+      throw new BadRequestException(
+        `${estate.name} doesn't supply the factory of its route yet.`,
+      );
+    }
+    const factoryId = route.factoryId;
+    const items = input.items.map((i) => ({
+      item: i.item.trim(),
+      quantityKg: round2(i.quantityKg),
+    }));
+    if (items.length === 0) {
+      throw new BadRequestException('Add at least one item.');
+    }
+    if (new Set(items.map((i) => i.item)).size !== items.length) {
+      throw new BadRequestException(
+        'Each item can appear only once in an order.',
+      );
+    }
+    if (items.some((i) => !(i.quantityKg > 0))) {
+      throw new BadRequestException('Each quantity must be more than 0 kg.');
+    }
+    const priced = new Set(
+      (await this.currentPrices(localDate(now))).map((p) => p.item),
+    );
+    const unpriced = items.find((i) => !priced.has(i.item));
+    if (unpriced) {
+      throw new BadRequestException(
+        `"${unpriced.item}" has no price yet, so it can't be requested.`,
+      );
+    }
+
+    const isManager = actor.role === 'Estate Manager';
+    let requestedBy: number | null = null;
+    if (isManager) {
+      const manager = await this.access.managerOf(actor.userId);
+      if (!manager) {
+        throw new ForbiddenException("You aren't assigned to an estate.");
+      }
+      requestedBy = manager.employee_id;
+    }
+    const flow = await this.flowActor(actor, factoryId);
+    const reason = input.reason?.trim() || undefined;
+
+    const result = await this.requests.manager.transaction(async (em) => {
+      // two taps at once: the second waits here, then finds the first one's order
+      await em.query('SELECT pg_advisory_xact_lock($1, $2)', [
+        ORDER_LOCK_KEY,
+        estate.id,
+      ]);
+      const same = await this.findRepeat(
+        em,
+        estate.id,
+        requestedBy,
+        items,
+        now,
+      );
+      if (same) return { ...same, repeated: true };
+
+      const order = await writeOrder(em, {
+        estate,
+        factoryId,
+        items,
+        paymentMethod: 'deduct',
+        reason,
+        origin: 'mobile',
+        actor: flow,
+        now,
+        requestedBy,
+        ownerStatus: isManager ? 'pending' : 'approved',
+        action: isManager
+          ? 'Requested by the estate manager — waiting for the owner'
+          : 'Requested by the owner',
+      });
+      const what = items.map((i) => `${i.item} ${i.quantityKg} kg`).join(', ');
+      if (isManager) {
+        await this.notify(em, await this.access.ownerUserId(estate), {
+          type: 'fertilizer_approval',
+          title: 'Fertilizer request to approve',
+          body: `${flow.name} asked for ${what} for ${estate.name}. Approve it to send it to the factory, or reject it with a reason.`,
+          estateId: estate.id,
+          dedupeKey: `fert-owner-ask:${order.orderRef}`,
+          now,
+        });
+      }
+      await this.audit.recordOrThrow(
+        { name: flow.name, role: actor.role, sub: actor.userId },
+        {
+          action: isManager
+            ? 'Asked for fertilizer (waiting for the estate owner)'
+            : 'Requested fertilizer from the estate app',
+          module: 'Fertilizer',
+          record: order.orderRef,
+          details: `${estate.name} — ${what}`,
+          // a manager's order isn't the factory's until the owner approves it
+          ...(isManager
+            ? {}
+            : { factoryId, recordHref: '/fertilizer/requests' }),
+        },
+        em,
+      );
+      return { ...order, repeated: false };
+    });
+
+    return {
+      orderRef: result.orderRef,
+      repeated: result.repeated,
+      waitingForOwner: isManager,
+      requests: await Promise.all(
+        result.ids.map(async (id) =>
+          this.view(actor, await this.load(id), now),
+        ),
+      ),
+    };
+  }
+
+  /**
+   * The same asker's identical order on this estate, made in the last few minutes and not yet
+   * decided by anyone: the same tap again.
+   */
+  private async findRepeat(
+    em: EntityManager,
+    estateId: number,
+    requestedBy: number | null,
+    items: { item: string; quantityKg: number }[],
+    now: Date,
+  ): Promise<{ orderRef: string; ids: number[] } | null> {
+    const since = now.getTime() - REPEAT_WINDOW_MS;
+    const recent = (
+      await em
+        .getRepository(FertilizerRequestEntity)
+        .find({ where: { estateId, origin: 'mobile' } })
+    ).filter(
+      (r) =>
+        r.orderRef !== null &&
+        (r.requestedBy ?? null) === requestedBy &&
+        new Date(r.createdAt).getTime() >= since,
+    );
+    const key = (rows: { item: string; quantityKg: number }[]) =>
+      rows
+        .map((r) => `${r.item}|${round2(r.quantityKg)}`)
+        .sort()
+        .join(';');
+    const wanted = key(items);
+    for (const orderRef of new Set(recent.map((r) => r.orderRef!))) {
+      const lines = recent.filter((r) => r.orderRef === orderRef);
+      const undecided = lines.every(
+        (r) => r.status === 'Requested' && r.ownerStatus !== 'rejected',
+      );
+      const same =
+        key(
+          lines.map((r) => ({
+            item: r.item,
+            quantityKg: Number(r.quantityKg),
+          })),
+        ) === wanted;
+      if (undecided && same) {
+        return { orderRef, ids: lines.map((r) => r.id).sort((a, b) => a - b) };
+      }
+    }
+    return null;
+  }
+
+  /* ── The owner's decision on a manager's request ───────────────── */
+
+  async approve(
+    actor: EstateActor,
+    formattedId: string,
+    now: Date = new Date(),
+  ): Promise<OwnerRequestView> {
+    return this.decide(actor, formattedId, 'approve', undefined, now);
+  }
+
+  async reject(
+    actor: EstateActor,
+    formattedId: string,
+    reason: string,
+    now: Date = new Date(),
+  ): Promise<OwnerRequestView> {
+    const why = (reason ?? '').trim();
+    if (!why) throw new BadRequestException('A reason is required.');
+    return this.decide(actor, formattedId, 'reject', why, now);
+  }
+
+  private async decide(
+    actor: EstateActor,
+    formattedId: string,
+    decision: 'approve' | 'reject',
+    reason: string | undefined,
+    now: Date,
+  ): Promise<OwnerRequestView> {
+    if (actor.role !== 'Estate Owner') {
+      throw new ForbiddenException(
+        'Only the estate owner can approve or reject this request.',
+      );
+    }
+    const request = await this.loadFor(actor, formattedId);
+    const { estate } = await this.access.forEstate(actor, request.estateId);
+    if ((request.requestedBy ?? null) === null) {
+      throw new ConflictException(
+        "This request didn't need the owner's approval — it went straight to the factory.",
+      );
+    }
+    const asker = await this.employees.findOne({
+      where: { id: request.requestedBy! },
+    });
+    if (asker?.user_id === actor.userId) {
+      throw new ForbiddenException("You can't approve your own request.");
+    }
+    const flow = await this.flowActor(actor, request.factoryId ?? undefined);
+    const ref = formatRequestId(request.id, request.createdAt);
+    const what = `${request.item} ${Number(request.quantityKg)} kg`;
+
+    await this.requests.manager.transaction(async (em) => {
+      const row = await em.getRepository(FertilizerRequestEntity).findOne({
+        where: { id: request.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!row) throw notFound(formattedId);
+      const target = decision === 'approve' ? 'approved' : 'rejected';
+      // the same tap again: nothing new, no second timeline row or audit entry
+      if (row.ownerStatus === target) return;
+      if (row.ownerStatus !== 'pending' || row.status !== 'Requested') {
+        throw new ConflictException(
+          row.ownerStatus === 'approved'
+            ? 'You already approved this request — it is with the factory.'
+            : row.ownerStatus === 'rejected'
+              ? 'You already rejected this request.'
+              : `This request is "${row.status}" — it can't be decided now.`,
+        );
+      }
+      row.ownerStatus = target;
+      if (decision === 'approve') {
+        row.updatedAt = now;
+        await em.getRepository(FertilizerRequestEntity).save(row);
+        await logEvent(em, row.id, flow, now, {
+          action: 'Approved by the owner — sent to the factory',
+        });
+      } else {
+        row.decisionReason = reason!;
+        row.decidedBy = flow.name;
+        row.decidedOn = now;
+        await moveTo(em, row, 'Rejected', flow, now, {
+          action: 'Rejected by the owner',
+          note: reason,
+        });
+      }
+      await this.audit.recordOrThrow(
+        { name: flow.name, role: actor.role, sub: actor.userId },
+        {
+          action:
+            decision === 'approve'
+              ? "Approved the estate manager's fertilizer request"
+              : "Rejected the estate manager's fertilizer request",
+          module: 'Fertilizer',
+          record: ref,
+          details: `${estate.name} — ${what}`,
+          ...(decision === 'reject' ? { reason } : {}),
+          // approved, it is now the factory's request; rejected, it never reached the factory
+          ...(decision === 'approve' && row.factoryId !== null
+            ? {
+                factoryId: row.factoryId,
+                recordHref: `/fertilizer/requests/${ref}`,
+              }
+            : {}),
+        },
+        em,
+      );
+      await this.notify(em, asker?.user_id ?? null, {
+        type: 'fertilizer_update',
+        title:
+          decision === 'approve'
+            ? 'Owner approved your fertilizer request'
+            : 'Owner rejected your fertilizer request',
+        body:
+          decision === 'approve'
+            ? `${flow.name} approved ${what} for ${estate.name}. It has gone to the factory.`
+            : `${flow.name} rejected ${what} for ${estate.name}: ${reason}`,
+        estateId: estate.id,
+        dedupeKey: `fert-owner-${target}:${row.id}`,
+        now,
+      });
+    });
+    return this.view(actor, await this.load(request.id), now);
+  }
+
+  /* ── Reading ────────────────────────────────────────────────────── */
+
+  /** The caller's estates' requests, newest first; `waiting` keeps only those waiting for the owner. */
+  async list(
+    actor: EstateActor,
+    filter: { estateId?: number; waiting?: boolean } = {},
+    now: Date = new Date(),
+  ): Promise<OwnerRequestView[]> {
+    const ids = await this.estateIds(actor, filter.estateId);
+    const rows: FertilizerRequestEntity[] = [];
+    for (const estateId of ids) {
+      rows.push(...(await this.requests.find({ where: { estateId } })));
+    }
+    const out: OwnerRequestView[] = [];
+    for (const r of rows
+      .filter((r) => !filter.waiting || waitingForOwner(r))
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+          b.id - a.id,
+      )) {
+      out.push(await this.view(actor, r, now));
+    }
+    return out;
+  }
+
+  /** One request of the caller's estates; anyone else's is 404. */
+  async detail(
+    actor: EstateActor,
+    formattedId: string,
+    now: Date = new Date(),
+  ): Promise<OwnerRequestView> {
+    return this.view(actor, await this.loadFor(actor, formattedId), now);
+  }
+
+  /** What the owner owes for fertilizer, per estate, and each charge behind it. Owners only. */
+  async listCharges(
+    actor: EstateActor,
+    estateId?: number,
+  ): Promise<OwnerChargesView> {
+    if (actor.role !== 'Estate Owner') {
+      throw new ForbiddenException('Only the estate owner can see this.');
+    }
+    const out: OwnerChargesView = { estates: [], outstandingRs: 0 };
+    for (const id of await this.estateIds(actor, estateId)) {
+      const estate = await this.estates.findOne({ where: { id } });
+      if (!estate) continue;
+      const [charges, payments, requests] = await Promise.all([
+        this.charges.find({ where: { estateId: id } }),
+        this.payments.find({ where: { estateId: id } }),
+        this.requests.find({ where: { estateId: id } }),
+      ]);
+      const balance = fertilizerOutstanding(charges, payments);
+      const requestById = new Map(requests.map((r) => [r.id, r]));
+      const rows = [...charges]
+        .sort(
+          (a, b) =>
+            new Date(b.calculatedAt).getTime() -
+              new Date(a.calculatedAt).getTime() || b.id - a.id,
+        )
+        .map((c): OwnerCharge => {
+          const r =
+            c.fertilizerRequestId === null
+              ? undefined
+              : requestById.get(c.fertilizerRequestId);
+          const mine = charges.filter(
+            (x) => x.fertilizerRequestId === c.fertilizerRequestId,
+          );
+          const method = c.paymentMethod ?? r?.paymentMethod ?? 'deduct';
+          return {
+            id: formatChargeId(c.id),
+            requestId: r ? formatRequestId(r.id, r.createdAt) : null,
+            item: r?.item ?? null,
+            quantityKg: Number(c.quantityKg),
+            ratePerKg: Number(c.ratePerKg),
+            totalRs: Number(c.totalCharge),
+            paymentMethod: PAYMENT_METHOD_LABEL[method],
+            status: paymentStatus(method, {
+              amountOwedRs: mine.reduce((s, x) => s + Number(x.totalCharge), 0),
+              recoveredRs: mine
+                .filter((x) => x.settlementId)
+                .reduce((s, x) => s + Number(x.totalCharge), 0),
+              paidRs: payments
+                .filter(
+                  (p) =>
+                    c.fertilizerRequestId !== null &&
+                    p.requestId === c.fertilizerRequestId,
+                )
+                .reduce((s, p) => s + Number(p.amount), 0),
+            }),
+            chargedOn: new Date(c.calculatedAt).toISOString(),
+          };
+        });
+      out.estates.push({
+        estateId: formatEstateId(estate.id),
+        estateName: estate.name,
+        ...balance,
+        charges: rows,
+      });
+    }
+    out.outstandingRs = round2(
+      out.estates.reduce((s, e) => s + e.outstandingRs, 0),
+    );
+    return out;
+  }
+
+  /* ── internals ──────────────────────────────────────────────────── */
+
+  /** The estates the caller may read: the owner's (or one of them), the manager's own. */
+  private async estateIds(
+    actor: EstateActor,
+    estateId?: number,
+  ): Promise<number[]> {
+    if (estateId !== undefined) {
+      await this.access.forEstate(actor, estateId);
+      return [estateId];
+    }
+    if (actor.role === 'Estate Owner') {
+      return this.access.ownedEstateIds(actor.userId);
+    }
+    const manager = await this.access.managerOf(actor.userId);
+    if (!manager || manager.estate_id === null) {
+      throw new ForbiddenException("You aren't assigned to an estate.");
+    }
+    return [manager.estate_id];
+  }
+
+  private async load(id: number): Promise<FertilizerRequestEntity> {
+    const r = await this.requests.findOne({ where: { id } });
+    if (!r) throw notFound(id);
+    return r;
+  }
+
+  /** The request, only if it is on one of the caller's estates; otherwise 404 like a missing one. */
+  private async loadFor(
+    actor: EstateActor,
+    formattedId: string,
+  ): Promise<FertilizerRequestEntity> {
+    const id = /^\d+$/.test(formattedId)
+      ? Number(formattedId)
+      : parseRequestId(formattedId);
+    const request = Number.isSafeInteger(id)
+      ? await this.requests.findOne({ where: { id } })
+      : null;
+    if (!request) throw notFound(formattedId);
+    try {
+      await this.access.forEstate(actor, request.estateId);
+    } catch (err) {
+      if (err instanceof NotFoundException) throw notFound(formattedId);
+      throw err;
+    }
+    return request;
+  }
+
+  private async flowActor(
+    actor: EstateActor,
+    factoryId?: number,
+  ): Promise<FlowActor> {
+    const name =
+      (await this.access.names([actor.userId])).get(actor.userId) ?? actor.role;
+    return { name, role: actor.role, sub: actor.userId, factoryId };
+  }
+
+  private async view(
+    actor: EstateActor,
+    r: FertilizerRequestEntity,
+    now: Date,
+  ): Promise<OwnerRequestView> {
+    const [estate, events, deliveries] = await Promise.all([
+      this.estates.findOne({ where: { id: r.estateId } }),
+      this.events.find({ where: { requestId: r.id } }),
+      this.deliveries.find({ where: { requestId: r.id } }),
+    ]);
+    const open = deliveries
+      .filter((d) => d.outcome === null && d.cancelledAt === null)
+      .sort((a, b) => b.attemptNo - a.attemptNo)[0];
+    const waiting = waitingForOwner(r);
+    const rate = r.ratePerKg === null ? null : Number(r.ratePerKg);
+    const priceNow =
+      rate === null
+        ? ((await this.currentPrices(localDate(now))).find(
+            (p) => p.item === r.item,
+          )?.ratePerKg ?? null)
+        : null;
+    const kg =
+      r.approvedQtyKg === null ? Number(r.quantityKg) : Number(r.approvedQtyKg);
+    const perKg = rate ?? priceNow;
+    return {
+      id: formatRequestId(r.id, r.createdAt),
+      orderRef: r.orderRef,
+      estateId: formatEstateId(r.estateId),
+      estateName: estate?.name ?? '',
+      item: r.item,
+      quantityKg: Number(r.quantityKg),
+      approvedQtyKg: r.approvedQtyKg === null ? null : Number(r.approvedQtyKg),
+      deliveredQtyKg: Number(r.deliveredQtyKg),
+      status: r.status,
+      stage: waiting
+        ? 'Waiting for the owner'
+        : rejectedByOwner(r)
+          ? 'Rejected by the owner'
+          : r.status,
+      askedBy:
+        (r.requestedBy ?? null) !== null
+          ? 'Estate manager'
+          : r.origin === 'mobile'
+            ? 'Estate owner'
+            : 'Factory',
+      ownerApproval:
+        (r.requestedBy ?? null) === null
+          ? null
+          : (r.ownerStatus as 'pending' | 'approved' | 'rejected'),
+      canDecide: waiting && actor.role === 'Estate Owner',
+      paymentMethod: PAYMENT_METHOD_LABEL[r.paymentMethod],
+      ratePerKg: rate,
+      priceNowPerKg: priceNow,
+      estimatedRs:
+        perKg === null || r.status === 'Rejected' || r.status === 'Cancelled'
+          ? null
+          : round2(kg * perKg),
+      reason: r.decisionReason,
+      deliveryDate: open?.scheduledDate ?? null,
+      requestedAt: new Date(r.createdAt).toISOString(),
+      timeline: [...events]
+        .sort(
+          (a, b) =>
+            new Date(a.at).getTime() - new Date(b.at).getTime() || a.id - b.id,
+        )
+        .map((e) => ({
+          at: new Date(e.at).toISOString(),
+          action: e.action,
+          // staff names stay inside the factory
+          by: STAFF_ROLES.has(e.actorRole)
+            ? 'Factory'
+            : e.actorRole === 'System'
+              ? 'System'
+              : e.actorRole === 'Estate Owner' ||
+                  e.actorRole === 'Estate Manager'
+                ? e.actor
+                : 'Collection agent',
+        })),
+    };
+  }
+
+  /** One row in the other side's app inbox (`GET /mobile/notifications`), in the transaction. */
+  private async notify(
+    em: EntityManager,
+    userId: number | null,
+    n: {
+      type: NotificationType;
+      title: string;
+      body: string;
+      estateId: number;
+      dedupeKey: string;
+      now: Date;
+    },
+  ): Promise<void> {
+    if (userId === null) return;
+    const repo = em.getRepository(NotificationEntity);
+    if (await repo.findOne({ where: { dedupeKey: n.dedupeKey } })) return;
+    await repo.save(
+      repo.create({
+        userId,
+        type: n.type,
+        title: n.title.slice(0, 150),
+        body: n.body,
+        isRead: false,
+        referenceId: n.estateId,
+        referenceType: 'estate',
+        dedupeKey: n.dedupeKey.slice(0, 80),
+        createdAt: n.now,
+      }),
+    );
+  }
+}

@@ -149,56 +149,24 @@ export class FertilizerRequestService {
       );
     }
 
-    const ids = await this.requests.manager.transaction(async (em) => {
-      const repo = em.getRepository(FertilizerRequestEntity);
-      const saved: FertilizerRequestEntity[] = [];
-      for (const line of input.items) {
-        const request = await repo.save(
-          repo.create({
-            requestedBy: null,
-            estateId: estate.id,
-            ownerId: estate.ownerId,
-            item: line.item.trim(),
-            quantityKg: String(round2(line.quantityKg)),
-            justification: input.reason?.trim() || null,
-            factoryId,
-            origin,
-            status: 'Requested',
-            approvedQtyKg: null,
-            dispatchedQtyKg: '0',
-            decidedBy: null,
-            decidedOn: null,
-            orderRef: null,
-            routeId: estate.routeId,
-            paymentMethod: input.paymentMethod,
-            decisionReason: null,
-            ratePerKg: null,
-            priceId: null,
-            deliveredQtyKg: '0',
-            cycleFailures: 0,
-            managerDecidedBy: null,
-            managerDecidedOn: null,
-            createdAt: now,
-            updatedAt: now,
-          }),
-        );
-        saved.push(request);
-      }
-      const orderRef = formatOrderRef(saved[0].id);
-      for (const r of saved) {
-        r.orderRef = orderRef;
-        await repo.save(r);
-        await logEvent(em, r.id, actor, now, {
-          action:
-            origin === 'web'
-              ? 'Logged on the owner’s behalf'
-              : 'Requested by the owner',
-          to: 'Requested',
-          note: `${r.item} ${Number(r.quantityKg)} kg · ${PAYMENT_METHOD_LABEL[input.paymentMethod]}${r.justification ? ` · ${r.justification}` : ''}`,
-        });
-      }
-      return { orderRef, ids: saved.map((r) => r.id) };
-    });
+    const ids = await this.requests.manager.transaction((em) =>
+      writeOrder(em, {
+        estate,
+        factoryId,
+        items: input.items,
+        paymentMethod: input.paymentMethod,
+        reason: input.reason,
+        origin,
+        actor,
+        now,
+        requestedBy: null,
+        ownerStatus: null,
+        action:
+          origin === 'web'
+            ? 'Logged on the owner’s behalf'
+            : 'Requested by the owner',
+      }),
+    );
 
     await this.audit.record(actor as never, {
       action: 'Logged fertilizer order',
@@ -766,4 +734,78 @@ export function pickPrice(
         (a, b) => b.effectiveDate.localeCompare(a.effectiveDate) || b.id - a.id,
       )[0] ?? null
   );
+}
+
+/** What one order needs: written by the portal (FERT-07) and by the estate app (#222). */
+export interface WriteOrderInput {
+  estate: EstateEntity;
+  factoryId: number;
+  items: { item: string; quantityKg: number }[];
+  paymentMethod: PaymentMethod;
+  reason?: string;
+  origin: DbRequestOrigin;
+  actor: FlowActor;
+  now: Date;
+  /** the estate manager who asked (`estate_employees.id`); null for the owner or the factory */
+  requestedBy: number | null;
+  /** the owner's step (#222): 'pending' waits for the owner, 'approved' goes to the factory; null = not used */
+  ownerStatus: 'pending' | 'approved' | null;
+  /** the first timeline row */
+  action: string;
+}
+
+/**
+ * One order → one request per item, sharing an `orderRef`, each with its first timeline row.
+ * Runs inside the caller's transaction.
+ */
+export async function writeOrder(
+  em: EntityManager,
+  o: WriteOrderInput,
+): Promise<{ orderRef: string; ids: number[] }> {
+  const repo = em.getRepository(FertilizerRequestEntity);
+  const saved: FertilizerRequestEntity[] = [];
+  for (const line of o.items) {
+    const request = await repo.save(
+      repo.create({
+        requestedBy: o.requestedBy,
+        estateId: o.estate.id,
+        ownerId: o.estate.ownerId,
+        item: line.item.trim(),
+        quantityKg: String(round2(line.quantityKg)),
+        justification: o.reason?.trim() || null,
+        ...(o.ownerStatus ? { ownerStatus: o.ownerStatus } : {}),
+        factoryId: o.factoryId,
+        origin: o.origin,
+        status: 'Requested',
+        approvedQtyKg: null,
+        dispatchedQtyKg: '0',
+        decidedBy: null,
+        decidedOn: null,
+        orderRef: null,
+        routeId: o.estate.routeId,
+        paymentMethod: o.paymentMethod,
+        decisionReason: null,
+        ratePerKg: null,
+        priceId: null,
+        deliveredQtyKg: '0',
+        cycleFailures: 0,
+        managerDecidedBy: null,
+        managerDecidedOn: null,
+        createdAt: o.now,
+        updatedAt: o.now,
+      }),
+    );
+    saved.push(request);
+  }
+  const orderRef = formatOrderRef(saved[0].id);
+  for (const r of saved) {
+    r.orderRef = orderRef;
+    await repo.save(r);
+    await logEvent(em, r.id, o.actor, o.now, {
+      action: o.action,
+      to: 'Requested',
+      note: `${r.item} ${Number(r.quantityKg)} kg · ${PAYMENT_METHOD_LABEL[o.paymentMethod]}${r.justification ? ` · ${r.justification}` : ''}`,
+    });
+  }
+  return { orderRef, ids: saved.map((r) => r.id) };
 }

@@ -35,6 +35,11 @@ export interface AuditRecordInput {
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
   reason?: string;
+  /**
+   * The factory the entry belongs to, for an actor with no factory login (an estate owner deciding
+   * on a request to that factory). Staff entries get theirs from the login, so leave it out.
+   */
+  factoryId?: number;
 }
 
 export interface AuditListFilters {
@@ -131,6 +136,9 @@ export class AuditService {
         before: input.before ?? null,
         after: input.after ?? null,
         reason: input.reason ?? null,
+        ...(input.factoryId !== undefined
+          ? { factoryId: input.factoryId }
+          : {}),
       });
       try {
         // jsonb columns: TypeORM's deep-partial type can't express `Record<string, unknown>`

@@ -28,6 +28,7 @@ import { noticeStatusOf } from './fertilizer-notification.service';
 import { FertilizerPaymentEntity } from './fertilizer-payment.entity';
 import { FertilizerRequestEventEntity } from './fertilizer-request-event.entity';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
+import { factorySees } from './fertilizer-owner-step';
 import {
   FertilizerPositionService,
   type StockSnapshot,
@@ -82,14 +83,16 @@ export class FertilizerViewService {
     private readonly stock: FertilizerPositionService,
   ) {}
 
-  /** This factory's requests only. */
+  /** This factory's requests only; never one still waiting for its estate owner (#222). */
   async list(
     factoryId: number,
     now: Date = new Date(),
   ): Promise<PublicRequest[]> {
     const [rows, ctx, deliveries, allocations, charges, payments, notices] =
       await Promise.all([
-        this.requests.find({ where: { factoryId } }),
+        this.requests
+          .find({ where: { factoryId } })
+          .then((rs) => rs.filter(factorySees)),
         this.context(factoryId, now),
         this.deliveries.find({ where: { factoryId } }),
         this.allocations.find({ where: { state: 'active' } }),
@@ -208,13 +211,16 @@ export class FertilizerViewService {
   }
 
   /** Look a request up by 'FR-2026-0001', a bare id, or a number. 404 when missing. */
-  /** The request, only if it is this factory's: another factory's is 404, like a missing one. */
+  /**
+   * The request, only if it is this factory's: another factory's is 404, like a missing one. So is
+   * a manager's request its owner hasn't approved yet (#222): the factory can't see or act on it.
+   */
   async findOwned(
     formattedOrId: string,
     factoryId: number,
   ): Promise<FertilizerRequestEntity> {
     const request = await this.find(formattedOrId);
-    if (request.factoryId !== factoryId) {
+    if (request.factoryId !== factoryId || !factorySees(request)) {
       throw new NotFoundException(`No fertilizer request "${formattedOrId}".`);
     }
     return request;

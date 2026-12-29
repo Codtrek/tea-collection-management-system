@@ -16,6 +16,7 @@ import {
   statusLabel,
   visibleGroups,
 } from './search-rules';
+import { factorySeesSql } from '../fertilizer/fertilizer-owner-step';
 
 type Row = Record<string, unknown> & { total: string };
 
@@ -53,8 +54,9 @@ export const GROUP_SQL: Record<SearchGroupKey, string> = {
            e.name AS estate, r.item, r.status, count(*) OVER () AS total
       FROM fertilizer_requests r
       LEFT JOIN estates e ON e.id = r.estate_id
-     WHERE ('FR-' || to_char(COALESCE(r.created_at, now()), 'YYYY') || '-' || lpad(r.id::text, 4, '0')) ILIKE $1 ESCAPE '\\'
-        OR r.order_ref ILIKE $1 ESCAPE '\\'
+     WHERE ${factorySeesSql('r')}
+       AND (('FR-' || to_char(COALESCE(r.created_at, now()), 'YYYY') || '-' || lpad(r.id::text, 4, '0')) ILIKE $1 ESCAPE '\\'
+        OR r.order_ref ILIKE $1 ESCAPE '\\')
      ORDER BY r.id DESC
      LIMIT ${PER_GROUP}`,
 };

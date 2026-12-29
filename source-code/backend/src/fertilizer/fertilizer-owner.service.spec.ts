@@ -1,0 +1,445 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Repository } from 'typeorm';
+import type { AuditService } from '../audit/audit.service';
+import { FakeRepo } from '../collections/testing/fake-repo';
+import { NotificationEntity } from '../dispatch/notification.entity';
+import type { EstateEntity } from '../estates/estate.entity';
+import type {
+  EstateActor,
+  PluckingAccessService,
+} from '../plucking/plucking-access.service';
+import type { SerialTxManager } from '../testing/tx-fakes';
+import type { EstateEmployee } from '../users/estate-employee.entity';
+import { FertilizerOwnerService } from './fertilizer-owner.service';
+import {
+  at,
+  buildFertilizerHarness,
+  NOW,
+  officer,
+} from './testing/fertilizer-harness';
+
+/**
+ * #222 — the estate app's fertilizer API over the in-memory fertilizer harness: estate 1 (Green
+ * Valley, owner user 501, manager user 601) and estate 2 (Hilltop, owner 502, manager 602), both
+ * on factory 1's routes.
+ */
+const OWNER: EstateActor = { userId: 501, role: 'Estate Owner' };
+const MANAGER: EstateActor = { userId: 601, role: 'Estate Manager' };
+const OTHER_OWNER: EstateActor = { userId: 502, role: 'Estate Owner' };
+const OTHER_MANAGER: EstateActor = { userId: 602, role: 'Estate Manager' };
+const UREA = [{ item: 'Urea Fertilizer', quantityKg: 200 }];
+
+function build() {
+  const h = buildFertilizerHarness();
+  h.permanent(1, 1);
+  const tx = (h.requests as unknown as { manager: SerialTxManager }).manager;
+  const inbox = new FakeRepo<NotificationEntity>();
+  tx.register(NotificationEntity, inbox);
+  const employees = new FakeRepo<EstateEmployee>();
+  void employees.save({
+    id: 31,
+    user_id: 601,
+    estate_id: 1,
+    role: 'manager',
+    name: 'L. Dias',
+    is_active: true,
+  } as EstateEmployee);
+  void employees.save({
+    id: 32,
+    user_id: 602,
+    estate_id: 2,
+    role: 'manager',
+    name: 'P. Fonseka',
+    is_active: true,
+  } as EstateEmployee);
+  const names = new Map([
+    [501, 'K. Perera'],
+    [502, 'M. Silva'],
+    [601, 'L. Dias'],
+    [602, 'P. Fonseka'],
+  ]);
+  const managerOf = (userId: number) => {
+    const e = employees.rows.find((x) => x.user_id === userId);
+    return e
+      ? { id: e.id + 100, employee_id: e.id, estate_id: e.estate_id }
+      : null;
+  };
+  const ownedEstateIds = async (userId: number) => {
+    const owner = h.owners.rows.find((o) => o.userId === userId);
+    const estates = await h.estates.find();
+    return estates
+      .filter((e) => owner && e.ownerId === owner.id)
+      .map((e) => e.id);
+  };
+  // the same rules as PluckingAccessService.forEstate: anyone else's estate is 404
+  const access = {
+    async forEstate(actor: EstateActor, estateId: number) {
+      const ids =
+        actor.role === 'Estate Owner'
+          ? await ownedEstateIds(actor.userId)
+          : [managerOf(actor.userId)?.estate_id];
+      const estate = (await h.estates.find()).find((e) => e.id === estateId);
+      if (!estate || !ids.includes(estateId)) {
+        throw new NotFoundException('Estate not found.');
+      }
+      return { estate, userId: actor.userId };
+    },
+    ownedEstateIds,
+    managerOf: (userId: number) => Promise.resolve(managerOf(userId)),
+    ownerUserId: (estate: EstateEntity) =>
+      Promise.resolve(
+        h.owners.rows.find((o) => o.id === estate.ownerId)?.userId ?? null,
+      ),
+    names: (ids: number[]) =>
+      Promise.resolve(new Map(ids.map((id) => [id, names.get(id) ?? '?']))),
+  };
+  const cast = <T>(r: unknown) => r as Repository<T & object>;
+  const svc = new FertilizerOwnerService(
+    cast(h.requests),
+    cast(h.estates),
+    cast(h.routes),
+    cast(h.memberships),
+    cast(h.prices),
+    cast(h.charges),
+    cast(h.payments),
+    cast(h.deliveries),
+    cast(h.events),
+    cast(employees),
+    access as unknown as PluckingAccessService,
+    h.audit as unknown as AuditService,
+  );
+  /** Audit entries written so far: [actor, input]. */
+  const audits = () =>
+    h.audit.write.mock.calls as [
+      { name: string; role: string },
+      { action: string; factoryId?: number; reason?: string },
+    ][];
+  return { h, svc, inbox, tx, audits };
+}
+
+const factoryIds = async (h: ReturnType<typeof build>['h']) =>
+  (await h.view.list(1, NOW)).map((r) => r.id);
+
+describe("1. the owner's own request goes straight to the factory", () => {
+  it('is Requested, visible to the factory, audited for that factory, with no owner step', async () => {
+    const { h, svc, audits, inbox } = build();
+    const res = await svc.create(OWNER, 1, { items: UREA }, NOW);
+    expect(res).toMatchObject({ repeated: false, waitingForOwner: false });
+    const [r] = res.requests;
+    expect(r).toMatchObject({
+      status: 'Requested',
+      stage: 'Requested',
+      askedBy: 'Estate owner',
+      ownerApproval: null,
+      canDecide: false,
+      priceNowPerKg: 90,
+      estimatedRs: 18000,
+      paymentMethod: 'Deduct from tea payment',
+    });
+    expect(await factoryIds(h)).toEqual([r.id]);
+    expect(await h.view.findOwned(r.id, 1)).toMatchObject({
+      origin: 'mobile',
+      ownerStatus: 'approved',
+      requestedBy: null,
+    });
+    expect(audits().map(([, i]) => i)).toEqual([
+      expect.objectContaining({
+        action: 'Requested fertilizer from the estate app',
+        factoryId: 1,
+      }),
+    ]);
+    expect(inbox.rows).toHaveLength(0);
+  });
+});
+
+describe("2. a manager's request waits for the owner", () => {
+  it('is hidden from every factory list, count and lookup until the owner approves', async () => {
+    const { h, svc, inbox, audits } = build();
+    h.batch({ qty: 1000, expiry: '2027-06-30' });
+    const res = await svc.create(MANAGER, 1, { items: UREA }, NOW);
+    expect(res.waitingForOwner).toBe(true);
+    const id = res.requests[0].id;
+    expect(res.requests[0]).toMatchObject({
+      stage: 'Waiting for the owner',
+      askedBy: 'Estate manager',
+      ownerApproval: 'pending',
+      canDecide: false, // the manager can't decide it
+    });
+
+    expect(await factoryIds(h)).toEqual([]);
+    await expect(h.view.findOwned(id, 1)).rejects.toThrow(NotFoundException);
+    await expect(
+      h.requestService.decide(id, { decision: 'approve' }, officer, NOW),
+    ).rejects.toThrow(NotFoundException);
+    expect(await h.position('Urea Fertilizer')).toMatchObject({
+      pendingDemand: 0,
+      pendingCount: 0,
+    });
+
+    // the owner is told, and sees it as theirs to decide
+    expect(inbox.rows).toEqual([
+      expect.objectContaining({
+        userId: 501,
+        type: 'fertilizer_approval',
+        title: 'Fertilizer request to approve',
+      }),
+    ]);
+    const waiting = await svc.list(OWNER, { waiting: true }, NOW);
+    expect(waiting.map((r) => [r.id, r.canDecide])).toEqual([[id, true]]);
+    // not the factory's yet: its audit entry carries no factory
+    expect(audits()[0][1]).toMatchObject({
+      action: 'Asked for fertilizer (waiting for the estate owner)',
+    });
+    expect(audits()[0][1].factoryId).toBeUndefined();
+
+    // approved: the factory now sees it and can decide it
+    const approved = await svc.approve(OWNER, id, NOW);
+    expect(approved).toMatchObject({
+      stage: 'Requested',
+      ownerApproval: 'approved',
+      canDecide: false,
+    });
+    expect(await factoryIds(h)).toEqual([id]);
+    expect(await h.position('Urea Fertilizer')).toMatchObject({
+      pendingDemand: 200,
+      pendingCount: 1,
+    });
+    expect(audits().at(-1)![1]).toMatchObject({
+      action: "Approved the estate manager's fertilizer request",
+      factoryId: 1,
+    });
+    expect(inbox.rows.at(-1)).toMatchObject({
+      userId: 601,
+      type: 'fertilizer_update',
+      title: 'Owner approved your fertilizer request',
+    });
+  });
+
+  it('the same approval twice writes one timeline row and one audit entry; rejecting it after is 409', async () => {
+    const { h, svc, audits } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await svc.approve(OWNER, id, NOW);
+    const events = h.events.rows.length;
+    const entries = audits().length;
+    await svc.approve(OWNER, id, NOW);
+    expect(h.events.rows.length).toBe(events);
+    expect(audits().length).toBe(entries);
+    await expect(svc.reject(OWNER, id, 'Too much', NOW)).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('the owner rejects with a reason: Rejected, never seen by the factory, the manager is told why', async () => {
+    const { h, svc, inbox, audits } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await expect(svc.reject(OWNER, id, '   ', NOW)).rejects.toThrow(
+      BadRequestException,
+    );
+    const r = await svc.reject(OWNER, id, 'We still have 3 bags', NOW);
+    expect(r).toMatchObject({
+      status: 'Rejected',
+      stage: 'Rejected by the owner',
+      ownerApproval: 'rejected',
+      reason: 'We still have 3 bags',
+      estimatedRs: null,
+    });
+    expect(r.timeline.map((e) => [e.action, e.by])).toEqual([
+      ['Requested by the estate manager — waiting for the owner', 'L. Dias'],
+      ['Rejected by the owner', 'K. Perera'],
+    ]);
+    expect(await factoryIds(h)).toEqual([]);
+    expect(audits().at(-1)![1]).toMatchObject({
+      action: "Rejected the estate manager's fertilizer request",
+      reason: 'We still have 3 bags',
+    });
+    expect(audits().at(-1)![1].factoryId).toBeUndefined();
+    expect(inbox.rows.at(-1)).toMatchObject({
+      userId: 601,
+      type: 'fertilizer_update',
+    });
+    expect(inbox.rows.at(-1)?.body).toContain('We still have 3 bags');
+    // a second tap is the same answer; approving it now is 409
+    await svc.reject(OWNER, id, 'We still have 3 bags', NOW);
+    expect(inbox.rows.filter((n) => n.userId === 601)).toHaveLength(1);
+    await expect(svc.approve(OWNER, id, NOW)).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it("the manager can't approve or reject: only the owner decides", async () => {
+    const { svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await expect(svc.approve(MANAGER, id, NOW)).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(svc.reject(MANAGER, id, 'no', NOW)).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it("the owner's own request has no owner step to approve", async () => {
+    const { svc } = build();
+    const id = (await svc.create(OWNER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await expect(svc.approve(OWNER, id, NOW)).rejects.toThrow(
+      ConflictException,
+    );
+  });
+});
+
+describe('3. only your own estates', () => {
+  it("another owner or another estate's manager gets 404 for the estate and its requests", async () => {
+    const { svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    for (const actor of [OTHER_OWNER, OTHER_MANAGER]) {
+      await expect(svc.detail(actor, id, NOW)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(svc.list(actor, { estateId: 1 }, NOW)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(svc.listPrices(actor, 1, NOW)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(svc.create(actor, 1, { items: UREA }, NOW)).rejects.toThrow(
+        NotFoundException,
+      );
+    }
+    await expect(svc.approve(OTHER_OWNER, id, NOW)).rejects.toThrow(
+      NotFoundException,
+    );
+    await expect(svc.listCharges(OTHER_OWNER, 1)).rejects.toThrow(
+      NotFoundException,
+    );
+    // their own lists don't include it
+    expect(await svc.list(OTHER_OWNER, {}, NOW)).toEqual([]);
+    expect(await svc.list(OTHER_MANAGER, {}, NOW)).toEqual([]);
+    expect((await svc.list(MANAGER, {}, NOW)).map((r) => r.id)).toEqual([id]);
+  });
+
+  it("what the owner owes is the owner's only", async () => {
+    const { svc } = build();
+    await expect(svc.listCharges(MANAGER)).rejects.toThrow(ForbiddenException);
+  });
+});
+
+describe('4. a repeated tap', () => {
+  it('two identical orders at once make one order; a different quantity is a new one', async () => {
+    const { h, svc, tx } = build();
+    const [a, b] = await Promise.all([
+      svc.create(MANAGER, 1, { items: UREA }, NOW),
+      svc.create(MANAGER, 1, { items: UREA }, NOW),
+    ]);
+    expect(a.orderRef).toBe(b.orderRef);
+    expect([a.repeated, b.repeated].sort()).toEqual([false, true]);
+    expect(h.requests.rows).toHaveLength(1);
+    expect(
+      tx.queries.filter((q) => q.sql.includes('pg_advisory_xact_lock')),
+    ).toHaveLength(2);
+
+    const c = await svc.create(
+      MANAGER,
+      1,
+      { items: [{ item: 'Urea Fertilizer', quantityKg: 150 }] },
+      NOW,
+    );
+    expect(c.repeated).toBe(false);
+    expect(h.requests.rows).toHaveLength(2);
+    // the same order 11 minutes later is a new order
+    const later = new Date(NOW.getTime() + 11 * 60 * 1000);
+    expect(
+      (await svc.create(MANAGER, 1, { items: UREA }, later)).repeated,
+    ).toBe(false);
+  });
+});
+
+describe('5. prices', () => {
+  it("shows today's price, and an item without one can't be asked for", async () => {
+    const { svc } = build();
+    expect(await svc.listPrices(MANAGER, 1, NOW)).toEqual([
+      expect.objectContaining({
+        item: 'Urea Fertilizer',
+        ratePerKg: 90,
+        unit: 'kg',
+      }),
+    ]);
+    await expect(
+      svc.create(
+        OWNER,
+        1,
+        { items: [{ item: 'Dolomite', quantityKg: 50 }] },
+        NOW,
+      ),
+    ).rejects.toThrow(/no price yet/);
+  });
+});
+
+describe('6. the whole story', () => {
+  it('manager asks → owner approves → factory approves → delivered → charge the owner sees', async () => {
+    const { h, svc } = build();
+    h.batch({ qty: 1000, expiry: '2027-06-30' });
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await svc.approve(OWNER, id, NOW);
+    await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
+    await h.delivery.markReady(id, officer, NOW);
+    const attempt = await h.openAttempt(id);
+    expect((await svc.detail(OWNER, id, NOW)).deliveryDate).toBe(
+      attempt.scheduledDate,
+    );
+    await h.delivery.handover(id, 200, officer, at(attempt.scheduledDate));
+    await h.delivery.agentPickup(
+      h.uid(1),
+      attempt.id,
+      {
+        qtyKg: 200,
+        recordedAt: at(attempt.scheduledDate).toISOString(),
+        syncKey: 'pickup-1',
+      },
+      at(attempt.scheduledDate),
+    );
+    await h.delivered(1, attempt.id, 200, at(attempt.scheduledDate));
+
+    const seen = await svc.detail(OWNER, id, NOW);
+    expect(seen).toMatchObject({
+      status: 'Delivered',
+      ratePerKg: 90,
+      deliveredQtyKg: 200,
+      estimatedRs: 18000,
+    });
+    expect(seen.timeline.map((e) => e.by)).toEqual(
+      expect.arrayContaining(['L. Dias', 'K. Perera', 'Factory']),
+    );
+    // staff names never reach the estate app
+    expect(seen.timeline.map((e) => e.by)).not.toContain(officer.name);
+
+    const owed = await svc.listCharges(OWNER);
+    expect(owed.outstandingRs).toBe(18000);
+    expect(owed.estates).toEqual([
+      expect.objectContaining({
+        estateId: 'EST-0001',
+        chargedRs: 18000,
+        outstandingRs: 18000,
+        charges: [
+          expect.objectContaining({
+            requestId: id,
+            item: 'Urea Fertilizer',
+            quantityKg: 200,
+            ratePerKg: 90,
+            totalRs: 18000,
+            status: 'Pending deduction',
+          }),
+        ],
+      }),
+    ]);
+  });
+});
