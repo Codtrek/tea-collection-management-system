@@ -14,6 +14,7 @@ import { AuthService } from '../auth/auth.service';
 import { Scope } from '../auth/factory-scope';
 import type { EstateActor } from '../plucking/plucking-access.service';
 import {
+  OwnerApproveDto,
   OwnerChargesQuery,
   OwnerCreateRequestsDto,
   OwnerEstateQuery,
@@ -75,10 +76,15 @@ export class FertilizerOwnerController {
     return this.owner.create(await this.actor(req), estateId, dto);
   }
 
-  /** The estate owner sends a manager's request on to the factory. */
+  /** The estate owner sends a manager's request on to the factory, optionally choosing the payment method. */
   @Post('fertilizer/requests/:id/owner-approve')
-  async approve(@Req() req: Request, @Param('id') id: string) {
-    return this.owner.approve(await this.actor(req), id);
+  async approve(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body() dto: OwnerApproveDto,
+  ) {
+    // no body at all is a plain approval (Express leaves the body undefined)
+    return this.owner.approve(await this.actor(req), id, dto?.paymentMethod);
   }
 
   /** The estate owner turns a manager's request down; the reason goes to the manager. */
@@ -88,7 +94,7 @@ export class FertilizerOwnerController {
     @Param('id') id: string,
     @Body() dto: OwnerRejectDto,
   ) {
-    return this.owner.reject(await this.actor(req), id, dto.reason);
+    return this.owner.reject(await this.actor(req), id, dto?.reason);
   }
 
   /** What the owner owes for fertilizer, per estate. Owners only. */

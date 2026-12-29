@@ -11,11 +11,14 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import type { PaymentMethod } from '../fertilizer-map';
 import { RequestItemDto } from './fertilizer-flow.dto';
+
+const PAYMENT_METHODS: PaymentMethod[] = ['deduct', 'cash', 'bank'];
 
 /* ── Estate app (#222): estate owners and managers ── */
 
-/** One order from the estate app: one request per item. The payment method is the default. */
+/** One order from the estate app: one request per item, all with one payment method. */
 export class OwnerCreateRequestsDto {
   @IsArray()
   @ArrayMinSize(1)
@@ -28,6 +31,18 @@ export class OwnerCreateRequestsDto {
   @IsString()
   @MaxLength(500)
   reason?: string;
+
+  /** The owner's choice; a manager can't send one. None = deduct from the tea payment. */
+  @IsOptional()
+  @IsIn(PAYMENT_METHODS)
+  paymentMethod?: PaymentMethod;
+}
+
+/** The owner's approval of a manager's request, optionally choosing the payment method. */
+export class OwnerApproveDto {
+  @IsOptional()
+  @IsIn(PAYMENT_METHODS)
+  paymentMethod?: PaymentMethod;
 }
 
 /** The owner's rejection of a manager's request: the reason goes to the manager. */

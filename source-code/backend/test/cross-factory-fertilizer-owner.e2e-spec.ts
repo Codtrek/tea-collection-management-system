@@ -2,7 +2,8 @@
  * #222 on a real database: the estate app's fertilizer API. Who reaches which estate, a repeated
  * tap, a manager's request hidden from the factory until the owner approves it, and the whole
  * story: the manager asks → the owner approves → the factory approves → the agent delivers → the
- * charge the owner sees.
+ * charge the owner sees. Decision 4: the owner chooses the payment method, the factory may change it
+ * until pickup (the owner is told, it is audited), and a change and a pickup at the same moment.
  *
  * Runs with the cross-factory suite (same name prefix, same CI job): a LOCAL database with
  * `migration:run`, `seed` and `seed:second-factory`, Redis, and DATABASE_URL set explicitly.
@@ -58,8 +59,12 @@ interface OwnerView {
   ratePerKg: number | null;
   priceNowPerKg: number | null;
   deliveryDate: string | null;
+  paymentMethodCode: string;
+  paymentMethodLock: string | null;
   timeline: { action: string; by: string }[];
 }
+
+const LOCKED = "The payment method can't be changed after pickup.";
 
 interface Order {
   orderRef: string;
@@ -153,6 +158,21 @@ describe('the estate app fertilizer API (#222)', () => {
     };
   };
 
+  /** The estate's route runs today: a one-day override, removed again at the end. */
+  const routeRunsToday = async () => {
+    const runs = await db.query(
+      `SELECT 1 FROM route_schedule_overrides WHERE route_id = $1 AND date = $2`,
+      [routeId, today],
+    );
+    if (runs.rowCount === 0) {
+      await db.query(
+        `INSERT INTO route_schedule_overrides (route_id, date, kind, reason, created_by)
+         VALUES ($1, $2, 'ADD', $3, $4)`,
+        [routeId, today, TAG, OVERRIDE_BY],
+      );
+    }
+  };
+
   const cleanUp = async () => {
     // only undecided rows: what the factory approved and delivered stays, as real history
     const ids = (
@@ -166,6 +186,11 @@ describe('the estate app fertilizer API (#222)', () => {
     ).rows.map((r) => r.id);
     await db.query(
       `DELETE FROM notifications WHERE dedupe_key LIKE 'fert-owner-%'`,
+    );
+    await db.query(
+      `DELETE FROM notifications n USING fertilizer_requests r
+        WHERE r.justification = $1 AND n.dedupe_key LIKE 'fert-paymethod:' || r.id || ':%'`,
+      [TAG],
     );
     await db.query(
       `DELETE FROM fertilizer_request_events WHERE request_id = ANY($1)`,
@@ -348,6 +373,12 @@ describe('the estate app fertilizer API (#222)', () => {
       `/mobile/fertilizer/requests/${waitingId}/owner-reject`,
       { reason: 'x' },
     ).expect(404);
+    // no body: a reason is required (400, never a crash)
+    await as(
+      'owner',
+      'post',
+      `/mobile/fertilizer/requests/${waitingId}/owner-reject`,
+    ).expect(400);
     await as(
       'ownerB',
       'get',
@@ -365,6 +396,20 @@ describe('the estate app fertilizer API (#222)', () => {
       `/mobile/fertilizer/requests?estateId=${otherEstateId}`,
     ).expect(404);
     await ask('manager', 10, otherEstateId).expect(404);
+    // only the owner chooses the payment method
+    const chose = await as(
+      'manager',
+      'post',
+      `/mobile/estates/${estateId}/fertilizer/requests`,
+      {
+        items: [{ item: UREA, quantityKg: 10 }],
+        reason: TAG,
+        paymentMethod: 'cash',
+      },
+    ).expect(403);
+    expect((chose.body as { message: string }).message).toBe(
+      'Only the estate owner chooses the payment method.',
+    );
     await as('manager', 'get', '/mobile/fertilizer/charges').expect(403);
     await as('staffB', 'get', '/mobile/fertilizer/requests').expect(403);
     const mine = (
@@ -439,15 +484,18 @@ describe('the estate app fertilizer API (#222)', () => {
     const id = ((await ask('manager', 25).expect(201)).body as Order)
       .requests[0].id;
 
-    // the owner approves: now the factory sees it everywhere
+    // the owner approves and chooses cash: now the factory sees it everywhere
     const ok = await as(
       'owner',
       'post',
       `/mobile/fertilizer/requests/${id}/owner-approve`,
+      { paymentMethod: 'cash' },
     ).expect(201);
     expect(ok.body).toMatchObject({
       ownerApproval: 'approved',
       stage: 'Requested',
+      paymentMethodCode: 'cash',
+      paymentMethodLock: null,
     });
     // a second tap changes nothing
     await as(
@@ -462,12 +510,24 @@ describe('the estate app fertilizer API (#222)', () => {
       toDecide: before.toDecide + 1,
       searched: true,
     });
-    const audit = await db.query<{ role: string; factory_id: number | null }>(
-      `SELECT role, factory_id FROM audit_logs
+    const audit = await db.query<{
+      role: string;
+      factory_id: number | null;
+      before: unknown;
+      after: unknown;
+    }>(
+      `SELECT role, factory_id, before, after FROM audit_logs
         WHERE action = 'Approved the estate manager''s fertilizer request' AND record = $1`,
       [id],
     );
-    expect(audit.rows).toEqual([{ role: 'Estate Owner', factory_id: 1 }]);
+    expect(audit.rows).toEqual([
+      {
+        role: 'Estate Owner',
+        factory_id: 1,
+        before: { paymentMethod: 'deduct' },
+        after: { paymentMethod: 'cash' },
+      },
+    ]);
 
     // the factory approves (the price is fixed) and gets it ready
     await as('officer', 'patch', `/fertilizer/requests/${id}/decide`, {
@@ -477,17 +537,7 @@ describe('the estate app fertilizer API (#222)', () => {
       201,
     );
     // the route runs today for this test (removed again at the end), and the delivery moves to today
-    const runs = await db.query(
-      `SELECT 1 FROM route_schedule_overrides WHERE route_id = $1 AND date = $2`,
-      [routeId, today],
-    );
-    if (runs.rowCount === 0) {
-      await db.query(
-        `INSERT INTO route_schedule_overrides (route_id, date, kind, reason, created_by)
-         VALUES ($1, $2, 'ADD', $3, $4)`,
-        [routeId, today, TAG, OVERRIDE_BY],
-      );
-    }
+    await routeRunsToday();
     let view = (
       await as('owner', 'get', `/mobile/fertilizer/requests/${id}`).expect(200)
     ).body as OwnerView;
@@ -502,9 +552,79 @@ describe('the estate app fertilizer API (#222)', () => {
       await as('owner', 'get', `/mobile/fertilizer/requests/${id}`).expect(200)
     ).body as OwnerView;
     expect(view.deliveryDate).toBe(today);
+
+    // before pickup the factory may change the owner's choice: the owner is told, it is audited
+    const changed = await as(
+      'officer',
+      'patch',
+      `/fertilizer/requests/${id}/payment-method`,
+      { method: 'deduct' },
+    ).expect(200);
+    expect(changed.body).toMatchObject({
+      payment: { method: 'deduct' },
+      paymentMethodLock: null,
+    });
+    const notice = await db.query<{
+      type: string;
+      title: string;
+      body: string;
+    }>(
+      `SELECT n.type, n.title, n.body FROM notifications n JOIN users u ON u.id = n.user_id
+        WHERE u.phone = $1 AND n.dedupe_key LIKE 'fert-paymethod:%' AND n.body LIKE $2`,
+      [OWNER_PHONE, `%${id}%`],
+    );
+    expect(notice.rows).toEqual([
+      {
+        type: 'fertilizer_update',
+        title: 'Fertilizer payment method changed',
+        body: expect.stringContaining(
+          'Cash → Deduct from tea payment',
+        ) as unknown,
+      },
+    ]);
+    const changeAudit = await db.query<{
+      factory_id: number | null;
+      before: unknown;
+      after: unknown;
+    }>(
+      `SELECT factory_id, before, after FROM audit_logs
+        WHERE action = 'Changed fertilizer payment method' AND record = $1`,
+      [id],
+    );
+    expect(changeAudit.rows).toEqual([
+      {
+        factory_id: 1,
+        before: { paymentMethod: 'cash' },
+        after: { paymentMethod: 'deduct' },
+      },
+    ]);
+
     await as('officer', 'post', `/fertilizer/requests/${id}/handover`, {
       qtyKg: 25,
     }).expect(201);
+    // after pickup: refused with the reason, and both apps show it as locked
+    const late = await as(
+      'officer',
+      'patch',
+      `/fertilizer/requests/${id}/payment-method`,
+      { method: 'cash' },
+    ).expect(409);
+    expect((late.body as { message: string }).message).toBe(LOCKED);
+    expect(
+      (
+        (await as('officer', 'get', `/fertilizer/requests/${id}`).expect(200))
+          .body as { paymentMethodLock: string | null }
+      ).paymentMethodLock,
+    ).toBe(LOCKED);
+    expect(
+      (
+        (
+          await as('owner', 'get', `/mobile/fertilizer/requests/${id}`).expect(
+            200,
+          )
+        ).body as OwnerView
+      ).paymentMethodLock,
+    ).toBe(LOCKED);
 
     // the agent picks it up and delivers it, with the owner's confirmation
     const tasks = (
@@ -562,6 +682,15 @@ describe('the estate app fertilizer API (#222)', () => {
       totalRs: 2250,
       status: 'Pending deduction',
     });
+    // the charge took the method the request had at pickup
+    const charge = await db.query<{ payment_method: string }>(
+      `SELECT c.payment_method FROM fertilizer_charges c
+         JOIN fertilizer_requests r ON r.id = c.fertilizer_request_id
+        WHERE r.justification = $1 AND c.payment_method IS NOT NULL
+        ORDER BY c.id DESC LIMIT 1`,
+      [TAG],
+    );
+    expect(charge.rows).toEqual([{ payment_method: 'deduct' }]);
     // the manager was told at each owner step, never shown the money
     const told = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM notifications n JOIN users u ON u.id = n.user_id
@@ -569,5 +698,70 @@ describe('the estate app fertilizer API (#222)', () => {
       [MANAGER_PHONE],
     );
     expect(told.rows[0].n).toBeGreaterThanOrEqual(1);
+  });
+
+  it('a change and a pickup at the same moment: one runs after the other, never a change after pickup', async () => {
+    // the owner's own request goes straight to the factory
+    const id = ((await ask('owner', 20).expect(201)).body as Order).requests[0]
+      .id;
+    await as('officer', 'patch', `/fertilizer/requests/${id}/decide`, {
+      decision: 'approve',
+    }).expect(200);
+    await as('officer', 'post', `/fertilizer/requests/${id}/ready`, {}).expect(
+      201,
+    );
+    await routeRunsToday();
+    const view = (
+      await as('owner', 'get', `/mobile/fertilizer/requests/${id}`).expect(200)
+    ).body as OwnerView;
+    if (view.deliveryDate !== today) {
+      await as('officer', 'patch', `/fertilizer/requests/${id}/delivery-date`, {
+        date: today,
+        reason: TAG,
+      }).expect(200);
+    }
+
+    const [pickup, change] = await Promise.all([
+      as('officer', 'post', `/fertilizer/requests/${id}/handover`, {
+        qtyKg: 20,
+      }),
+      as('officer', 'patch', `/fertilizer/requests/${id}/payment-method`, {
+        method: 'cash',
+      }),
+    ]);
+    expect(pickup.status).toBe(201);
+    expect([200, 409]).toContain(change.status);
+
+    const row = await db.query<{
+      id: number;
+      status: string;
+      payment_method: string;
+    }>(
+      `SELECT r.id, r.status, r.payment_method FROM fertilizer_requests r
+        WHERE r.justification = $1 ORDER BY r.id DESC LIMIT 1`,
+      [TAG],
+    );
+    expect(row.rows[0].status).toBe('Picked up');
+    const events = (
+      await db.query<{ action: string; to_status: string | null }>(
+        `SELECT action, to_status FROM fertilizer_request_events
+          WHERE request_id = $1 ORDER BY id`,
+        [row.rows[0].id],
+      )
+    ).rows;
+    const changedAt = events.findIndex(
+      (e) => e.action === 'Payment method changed',
+    );
+    const pickedAt = events.findIndex((e) => e.to_status === 'Picked up');
+    if (change.status === 200) {
+      // the change ran first and the pickup carried it
+      expect(row.rows[0].payment_method).toBe('cash');
+      expect(changedAt).toBeGreaterThanOrEqual(0);
+      expect(changedAt).toBeLessThan(pickedAt);
+    } else {
+      expect((change.body as { message: string }).message).toBe(LOCKED);
+      expect(row.rows[0].payment_method).toBe('deduct');
+      expect(changedAt).toBe(-1);
+    }
   });
 });

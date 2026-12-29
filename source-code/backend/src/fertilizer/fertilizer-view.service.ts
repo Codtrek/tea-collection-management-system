@@ -12,7 +12,11 @@ import { fertilizerOutstanding } from './fertilizer-balance';
 import { FertilizerBatchEntity } from './fertilizer-batch.entity';
 import { FertilizerChargeEntity } from './fertilizer-charge.entity';
 import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
-import { attemptLabel, paymentStatus } from './fertilizer-flow';
+import {
+  attemptLabel,
+  paymentMethodLockReason,
+  paymentStatus,
+} from './fertilizer-flow';
 import {
   FAIL_REASON_LABEL,
   formatBatchId,
@@ -326,6 +330,7 @@ export class FertilizerViewService {
           paidRs: balance.paidRs,
         }),
       },
+      paymentMethodLock: paymentMethodLockReason(r, rel.charges.length),
       attempt: latest ? await this.attempt(latest, ctx) : null,
       attemptLabel: attemptLabel(r.status, r.cycleFailures, ctx.maxAttempts),
       pickupMismatch: rel.deliveries.some((d) => d.pickupMismatch),

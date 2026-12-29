@@ -26,7 +26,7 @@ import { EstateEmployee } from '../users/estate-employee.entity';
 import { fertilizerOutstanding } from './fertilizer-balance';
 import { FertilizerChargeEntity } from './fertilizer-charge.entity';
 import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
-import { paymentStatus } from './fertilizer-flow';
+import { paymentMethodLockReason, paymentStatus } from './fertilizer-flow';
 import { FertilizerItemPriceEntity } from './fertilizer-item-price.entity';
 import { type FlowActor, logEvent, moveTo } from './fertilizer-journal';
 import {
@@ -34,6 +34,7 @@ import {
   formatRequestId,
   PAYMENT_METHOD_LABEL,
   parseRequestId,
+  type PaymentMethod,
 } from './fertilizer-map';
 import { rejectedByOwner, waitingForOwner } from './fertilizer-owner-step';
 import { FertilizerPaymentEntity } from './fertilizer-payment.entity';
@@ -72,7 +73,11 @@ export interface OwnerRequestView {
   ownerApproval: 'pending' | 'approved' | 'rejected' | null;
   /** true when the signed-in user is this estate's owner and the request waits for them */
   canDecide: boolean;
+  /** the label: 'Deduct from tea payment', 'Cash' or 'Bank transfer' */
   paymentMethod: string;
+  paymentMethodCode: PaymentMethod;
+  /** why the factory can no longer change it (after pickup); null = it still may */
+  paymentMethodLock: string | null;
   /** Rs/kg fixed at the factory's approval; null before it */
   ratePerKg: number | null;
   /** today's price, until approval fixes one */
@@ -215,7 +220,12 @@ export class FertilizerOwnerService {
   async create(
     actor: EstateActor,
     estateId: number,
-    input: { items: { item: string; quantityKg: number }[]; reason?: string },
+    input: {
+      items: { item: string; quantityKg: number }[];
+      reason?: string;
+      /** the owner's choice (decision 4); a manager can't choose; none = deduct */
+      paymentMethod?: PaymentMethod;
+    },
     now: Date = new Date(),
   ): Promise<OwnerOrderResult> {
     const { estate } = await this.access.forEstate(actor, estateId);
@@ -277,6 +287,12 @@ export class FertilizerOwnerService {
       }
       requestedBy = manager.employee_id;
     }
+    if (isManager && input.paymentMethod !== undefined) {
+      throw new ForbiddenException(
+        'Only the estate owner chooses the payment method.',
+      );
+    }
+    const method: PaymentMethod = input.paymentMethod ?? 'deduct';
     const flow = await this.flowActor(actor, factoryId);
     const reason = input.reason?.trim() || undefined;
 
@@ -291,6 +307,7 @@ export class FertilizerOwnerService {
         estate.id,
         requestedBy,
         items,
+        method,
         now,
       );
       if (same) return { ...same, repeated: true };
@@ -299,7 +316,7 @@ export class FertilizerOwnerService {
         estate,
         factoryId,
         items,
-        paymentMethod: 'deduct',
+        paymentMethod: method,
         reason,
         origin: 'mobile',
         actor: flow,
@@ -361,6 +378,7 @@ export class FertilizerOwnerService {
     estateId: number,
     requestedBy: number | null,
     items: { item: string; quantityKg: number }[],
+    method: PaymentMethod,
     now: Date,
   ): Promise<{ orderRef: string; ids: number[] } | null> {
     const since = now.getTime() - REPEAT_WINDOW_MS;
@@ -372,6 +390,7 @@ export class FertilizerOwnerService {
       (r) =>
         r.orderRef !== null &&
         (r.requestedBy ?? null) === requestedBy &&
+        r.paymentMethod === method &&
         new Date(r.createdAt).getTime() >= since,
     );
     const key = (rows: { item: string; quantityKg: number }[]) =>
@@ -401,12 +420,21 @@ export class FertilizerOwnerService {
 
   /* ── The owner's decision on a manager's request ───────────────── */
 
+  /** The owner may choose the payment method here (decision 4); none = leave it (deduct). */
   async approve(
     actor: EstateActor,
     formattedId: string,
+    paymentMethod?: PaymentMethod,
     now: Date = new Date(),
   ): Promise<OwnerRequestView> {
-    return this.decide(actor, formattedId, 'approve', undefined, now);
+    return this.decide(
+      actor,
+      formattedId,
+      'approve',
+      undefined,
+      now,
+      paymentMethod,
+    );
   }
 
   async reject(
@@ -426,6 +454,7 @@ export class FertilizerOwnerService {
     decision: 'approve' | 'reject',
     reason: string | undefined,
     now: Date,
+    paymentMethod?: PaymentMethod,
   ): Promise<OwnerRequestView> {
     if (actor.role !== 'Estate Owner') {
       throw new ForbiddenException(
@@ -468,11 +497,18 @@ export class FertilizerOwnerService {
         );
       }
       row.ownerStatus = target;
+      let chosen: string | null = null;
+      const methodBefore = row.paymentMethod;
       if (decision === 'approve') {
+        if (paymentMethod && paymentMethod !== row.paymentMethod) {
+          chosen = `${PAYMENT_METHOD_LABEL[row.paymentMethod]} → ${PAYMENT_METHOD_LABEL[paymentMethod]}`;
+          row.paymentMethod = paymentMethod;
+        }
         row.updatedAt = now;
         await em.getRepository(FertilizerRequestEntity).save(row);
         await logEvent(em, row.id, flow, now, {
           action: 'Approved by the owner — sent to the factory',
+          note: `Payment: ${PAYMENT_METHOD_LABEL[row.paymentMethod]}${chosen ? ' (chosen by the owner)' : ''}`,
         });
       } else {
         row.decisionReason = reason!;
@@ -492,8 +528,14 @@ export class FertilizerOwnerService {
               : "Rejected the estate manager's fertilizer request",
           module: 'Fertilizer',
           record: ref,
-          details: `${estate.name} — ${what}`,
+          details: `${estate.name} — ${what}${decision === 'approve' ? ` · ${PAYMENT_METHOD_LABEL[row.paymentMethod]}${chosen ? ' (chosen by the owner)' : ''}` : ''}`,
           ...(decision === 'reject' ? { reason } : {}),
+          ...(chosen
+            ? {
+                before: { paymentMethod: methodBefore },
+                after: { paymentMethod: row.paymentMethod },
+              }
+            : {}),
           // approved, it is now the factory's request; rejected, it never reached the factory
           ...(decision === 'approve' && row.factoryId !== null
             ? {
@@ -690,10 +732,11 @@ export class FertilizerOwnerService {
     r: FertilizerRequestEntity,
     now: Date,
   ): Promise<OwnerRequestView> {
-    const [estate, events, deliveries] = await Promise.all([
+    const [estate, events, deliveries, charges] = await Promise.all([
       this.estates.findOne({ where: { id: r.estateId } }),
       this.events.find({ where: { requestId: r.id } }),
       this.deliveries.find({ where: { requestId: r.id } }),
+      this.charges.find({ where: { fertilizerRequestId: r.id } }),
     ]);
     const open = deliveries
       .filter((d) => d.outcome === null && d.cancelledAt === null)
@@ -736,6 +779,8 @@ export class FertilizerOwnerService {
           : (r.ownerStatus as 'pending' | 'approved' | 'rejected'),
       canDecide: waiting && actor.role === 'Estate Owner',
       paymentMethod: PAYMENT_METHOD_LABEL[r.paymentMethod],
+      paymentMethodCode: r.paymentMethod,
+      paymentMethodLock: paymentMethodLockReason(r, charges.length),
       ratePerKg: rate,
       priceNowPerKg: priceNow,
       estimatedRs:

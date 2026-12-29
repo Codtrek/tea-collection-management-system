@@ -7,7 +7,6 @@ import {
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
 import { FakeRepo } from '../collections/testing/fake-repo';
-import { NotificationEntity } from '../dispatch/notification.entity';
 import type { EstateEntity } from '../estates/estate.entity';
 import type {
   EstateActor,
@@ -38,8 +37,7 @@ function build() {
   const h = buildFertilizerHarness();
   h.permanent(1, 1);
   const tx = (h.requests as unknown as { manager: SerialTxManager }).manager;
-  const inbox = new FakeRepo<NotificationEntity>();
-  tx.register(NotificationEntity, inbox);
+  const inbox = h.inbox;
   const employees = new FakeRepo<EstateEmployee>();
   void employees.save({
     id: 31,
@@ -198,7 +196,7 @@ describe("2. a manager's request waits for the owner", () => {
     expect(audits()[0][1].factoryId).toBeUndefined();
 
     // approved: the factory now sees it and can decide it
-    const approved = await svc.approve(OWNER, id, NOW);
+    const approved = await svc.approve(OWNER, id, undefined, NOW);
     expect(approved).toMatchObject({
       stage: 'Requested',
       ownerApproval: 'approved',
@@ -224,10 +222,10 @@ describe("2. a manager's request waits for the owner", () => {
     const { h, svc, audits } = build();
     const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
       .id;
-    await svc.approve(OWNER, id, NOW);
+    await svc.approve(OWNER, id, undefined, NOW);
     const events = h.events.rows.length;
     const entries = audits().length;
-    await svc.approve(OWNER, id, NOW);
+    await svc.approve(OWNER, id, undefined, NOW);
     expect(h.events.rows.length).toBe(events);
     expect(audits().length).toBe(entries);
     await expect(svc.reject(OWNER, id, 'Too much', NOW)).rejects.toThrow(
@@ -268,7 +266,7 @@ describe("2. a manager's request waits for the owner", () => {
     // a second tap is the same answer; approving it now is 409
     await svc.reject(OWNER, id, 'We still have 3 bags', NOW);
     expect(inbox.rows.filter((n) => n.userId === 601)).toHaveLength(1);
-    await expect(svc.approve(OWNER, id, NOW)).rejects.toThrow(
+    await expect(svc.approve(OWNER, id, undefined, NOW)).rejects.toThrow(
       ConflictException,
     );
   });
@@ -277,7 +275,7 @@ describe("2. a manager's request waits for the owner", () => {
     const { svc } = build();
     const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
       .id;
-    await expect(svc.approve(MANAGER, id, NOW)).rejects.toThrow(
+    await expect(svc.approve(MANAGER, id, undefined, NOW)).rejects.toThrow(
       ForbiddenException,
     );
     await expect(svc.reject(MANAGER, id, 'no', NOW)).rejects.toThrow(
@@ -289,7 +287,7 @@ describe("2. a manager's request waits for the owner", () => {
     const { svc } = build();
     const id = (await svc.create(OWNER, 1, { items: UREA }, NOW)).requests[0]
       .id;
-    await expect(svc.approve(OWNER, id, NOW)).rejects.toThrow(
+    await expect(svc.approve(OWNER, id, undefined, NOW)).rejects.toThrow(
       ConflictException,
     );
   });
@@ -314,7 +312,7 @@ describe('3. only your own estates', () => {
         NotFoundException,
       );
     }
-    await expect(svc.approve(OTHER_OWNER, id, NOW)).rejects.toThrow(
+    await expect(svc.approve(OTHER_OWNER, id, undefined, NOW)).rejects.toThrow(
       NotFoundException,
     );
     await expect(svc.listCharges(OTHER_OWNER, 1)).rejects.toThrow(
@@ -389,7 +387,7 @@ describe('6. the whole story', () => {
     h.batch({ qty: 1000, expiry: '2027-06-30' });
     const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
       .id;
-    await svc.approve(OWNER, id, NOW);
+    await svc.approve(OWNER, id, undefined, NOW);
     await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
     await h.delivery.markReady(id, officer, NOW);
     const attempt = await h.openAttempt(id);
@@ -441,5 +439,129 @@ describe('6. the whole story', () => {
         ],
       }),
     ]);
+  });
+});
+
+describe('7. who chooses the payment method (decision 4)', () => {
+  it('the owner chooses it when asking; nothing chosen is deduct from the tea payment', async () => {
+    const { h, svc } = build();
+    const cash = await svc.create(
+      OWNER,
+      1,
+      { items: UREA, paymentMethod: 'cash' },
+      NOW,
+    );
+    expect(cash.requests[0]).toMatchObject({
+      paymentMethod: 'Cash',
+      paymentMethodCode: 'cash',
+      paymentMethodLock: null,
+    });
+    expect((await h.view.findOwned(cash.requests[0].id, 1)).paymentMethod).toBe(
+      'cash',
+    );
+    const plain = await svc.create(OTHER_OWNER, 2, { items: UREA }, NOW);
+    expect(plain.requests[0]).toMatchObject({
+      paymentMethod: 'Deduct from tea payment',
+      paymentMethodCode: 'deduct',
+    });
+  });
+
+  it("a manager can't choose it: 403, and nothing is written", async () => {
+    const { h, svc, inbox } = build();
+    await expect(
+      svc.create(MANAGER, 1, { items: UREA, paymentMethod: 'bank' }, NOW),
+    ).rejects.toThrow(
+      new ForbiddenException(
+        'Only the estate owner chooses the payment method.',
+      ),
+    );
+    expect(h.requests.rows).toHaveLength(0);
+    expect(inbox.rows).toHaveLength(0);
+    // without one, the manager's request starts as deduct
+    const res = await svc.create(MANAGER, 1, { items: UREA }, NOW);
+    expect(res.requests[0].paymentMethodCode).toBe('deduct');
+  });
+
+  it("the owner chooses it when approving a manager's request: timeline, audit before → after", async () => {
+    const { h, svc, audits } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    const approved = await svc.approve(OWNER, id, 'bank', NOW);
+    expect(approved).toMatchObject({
+      paymentMethod: 'Bank transfer',
+      paymentMethodCode: 'bank',
+    });
+    expect((await h.view.findOwned(id, 1)).paymentMethod).toBe('bank');
+    expect(h.events.rows.at(-1)!.note).toBe(
+      'Payment: Bank transfer (chosen by the owner)',
+    );
+    const entry = audits().at(-1)![1] as {
+      before?: unknown;
+      after?: unknown;
+      action: string;
+    };
+    expect(entry).toMatchObject({
+      action: "Approved the estate manager's fertilizer request",
+      before: { paymentMethod: 'deduct' },
+      after: { paymentMethod: 'bank' },
+    });
+    // the factory then sees the owner's method and may still change it before pickup
+    const changed = await h.requestService.setPaymentMethod(
+      id,
+      'cash',
+      officer,
+      NOW,
+    );
+    expect(changed.payment.method).toBe('cash');
+  });
+
+  it('approving without a method keeps deduct and records no change', async () => {
+    const { h, svc, audits } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    const approved = await svc.approve(OWNER, id, undefined, NOW);
+    expect(approved.paymentMethodCode).toBe('deduct');
+    expect(h.events.rows.at(-1)!.note).toBe('Payment: Deduct from tea payment');
+    expect(audits().at(-1)![1]).not.toHaveProperty('before');
+  });
+
+  it('a repeated tap with another payment method is a new order', async () => {
+    const { h, svc } = build();
+    const a = await svc.create(
+      OWNER,
+      1,
+      { items: UREA, paymentMethod: 'cash' },
+      NOW,
+    );
+    const b = await svc.create(
+      OWNER,
+      1,
+      { items: UREA, paymentMethod: 'cash' },
+      NOW,
+    );
+    expect(b).toMatchObject({ repeated: true, orderRef: a.orderRef });
+    const c = await svc.create(
+      OWNER,
+      1,
+      { items: UREA, paymentMethod: 'bank' },
+      NOW,
+    );
+    expect(c.repeated).toBe(false);
+    expect(h.requests.rows).toHaveLength(2);
+  });
+
+  it('after pickup the owner sees the method as locked, with the reason', async () => {
+    const { h, svc } = build();
+    h.batch({ qty: 1000, expiry: '2027-06-30' });
+    const id = (await svc.create(OWNER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
+    await h.delivery.markReady(id, officer, NOW);
+    const attempt = await h.openAttempt(id);
+    expect((await svc.detail(OWNER, id, NOW)).paymentMethodLock).toBeNull();
+    await h.delivery.handover(id, 200, officer, at(attempt.scheduledDate));
+    expect((await svc.detail(OWNER, id, NOW)).paymentMethodLock).toBe(
+      "The payment method can't be changed after pickup.",
+    );
   });
 });
