@@ -353,6 +353,9 @@ export class FactorySettings1798523973230 implements MigrationInterface {
         )
       : [];
 
+    // no copy list: factories set these up after M2 ran with none, so check before any change
+    if (!meta) await this.downCollisions(q);
+
     if (meta) {
       const home = meta.factory_id;
       // rows another factory made after M2 that a record still uses can't go back to one list
@@ -447,6 +450,90 @@ export class FactorySettings1798523973230 implements MigrationInterface {
         );
       }
       await q(`DROP TABLE m2_removed_defaults`);
+    }
+  }
+
+  /**
+   * down() with no copy list: M2 ran when there was no factory, and any factory made since has its
+   * own prices, rates and categories. The old one-list keys come back in down(), together with the
+   * defaults M2 removed; if those would clash, stop now with a clear message instead of failing
+   * half-way on a key. Nothing is changed either way.
+   */
+  private async downCollisions(q: Q): Promise<void> {
+    const [{ kept }] = await q<{ kept: boolean }>(
+      `SELECT to_regclass('public.m2_removed_defaults') IS NOT NULL AS kept`,
+    );
+    const keys: {
+      table: string;
+      label: string;
+      cols: string;
+      where: string;
+    }[] = [
+      {
+        table: 'expense_categories',
+        label: 'expense categories',
+        cols: 'name',
+        where: 'true',
+      },
+      {
+        table: 'fertilizer_item_prices',
+        label: 'item prices',
+        cols: 'item, effective_date',
+        where: 'cancelled_at IS NULL',
+      },
+      {
+        table: 'pay_rates',
+        label: 'role pay rates',
+        cols: 'role, effective_date',
+        where: "scope = 'role'",
+      },
+      {
+        table: 'transport_rates',
+        label: 'transport rates',
+        cols: 'effective_date',
+        where: 'cancelled_at IS NULL',
+      },
+      {
+        table: 'grade_rates',
+        label: 'grade rates',
+        cols: 'effective_date',
+        where: 'cancelled_at IS NULL',
+      },
+      {
+        table: 'holiday_types',
+        label: 'holiday types',
+        cols: 'type',
+        where: 'true',
+      },
+      {
+        table: 'role_permissions',
+        label: 'role permissions',
+        cols: 'role, module',
+        where: 'true',
+      },
+    ];
+    const clashes: string[] = [];
+    for (const k of keys) {
+      // the rows there now, plus the defaults down() would put back
+      const restored = kept
+        ? ` UNION ALL SELECT ${k.cols} FROM (
+              SELECT (jsonb_populate_record(NULL::${k.table}, row_data)).*
+                FROM m2_removed_defaults WHERE table_name = '${k.table}') d WHERE ${k.where}`
+        : '';
+      const rows = await q<{ v: string }>(
+        `SELECT concat_ws(' ', ${k.cols}) AS v
+           FROM (SELECT ${k.cols} FROM ${k.table} WHERE ${k.where}${restored}) x
+          GROUP BY ${k.cols} HAVING count(*) > 1 ORDER BY 1 LIMIT 3`,
+      );
+      if (rows.length > 0) {
+        clashes.push(`${k.label} (${rows.map((r) => r.v).join(', ')})`);
+      }
+    }
+    if (clashes.length > 0) {
+      throw new Error(
+        `M2 down stopped: ${clashes.join('; ')} exist once per factory (set up after M2 ran ` +
+          `with no factory), so they can't go back to one shared list. Nothing was changed.`,
+      );
     }
   }
 
