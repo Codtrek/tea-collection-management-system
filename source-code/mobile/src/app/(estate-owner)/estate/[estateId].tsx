@@ -68,20 +68,25 @@ export default function EstateDetails() {
     return <EstatePage title="Estate details">{offlineBanner}<AppText accessibilityRole="alert">{estateLoadError || "Estate not found."}</AppText></EstatePage>;
   }
 
-  const presentCount = workers?.filter((worker) => worker.present).length ?? 0;
+  const presentWorkers = workers?.filter((worker) => worker.present) ?? [];
+  const presentCount = presentWorkers.length;
   const attendanceTime = getAttendanceSavedAt(estate.id);
   const latestRecord = records?.[0];
   const todayRecords = records?.filter((record) => isToday(record.recordedAt)) ?? [];
   const awaiting = records?.reduce((total, record) => total + record.weightKg, 0) ?? 0;
-  const activities = todayRecords.map((record) => ({
-    title: "Plucking recorded",
-    detail: `${record.weightKg.toLocaleString()} kg · ${record.workerName}`,
-    time: record.recordedAt,
-    icon: "leaf-outline" as const,
-  }));
+  const attendanceSavedToday = attendanceTime !== undefined && isToday(attendanceTime);
+  // One entry for the day, shown once every worker marked present has a plucking record.
+  const pluckingComplete = attendanceSavedToday && presentCount > 0
+    && presentWorkers.every((worker) => todayRecords.some((record) => record.workerId === worker.id));
+  const todayKg = todayRecords.reduce((total, record) => total + record.weightKg, 0);
   const todayActivities = [
-    ...activities,
-    ...(attendanceTime && isToday(attendanceTime) ? [{
+    ...(pluckingComplete ? [{
+      title: "Plucking recorded",
+      detail: `${todayKg.toLocaleString()} kg from ${todayRecords.length} ${todayRecords.length === 1 ? "worker" : "workers"}`,
+      time: Math.max(...todayRecords.map((record) => record.recordedAt)),
+      icon: "leaf-outline" as const,
+    }] : []),
+    ...(attendanceSavedToday ? [{
       title: "Worker attendance updated",
       detail: `${presentCount} workers marked present`,
       time: attendanceTime,

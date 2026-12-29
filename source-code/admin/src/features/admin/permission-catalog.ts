@@ -120,6 +120,18 @@ export const PERMISSION_CATALOG: PermissionKeyInfo[] = [
     label: 'Salary advances (employees)',
     description: 'See employee salary advances; Edit records requests and repayments; Approve decides them.',
   },
+  {
+    key: 'bankFiles',
+    section: 'Finance',
+    label: 'Bank payment files',
+    description: 'See the files with account numbers masked; Edit creates and downloads them, leaves payments out and asks to cancel a file; Approve sets the start month.',
+  },
+  {
+    key: 'bankFilesCancel',
+    section: 'Finance',
+    label: 'Confirm cancelling a bank payment file',
+    description: 'Approve confirms or refuses a request to cancel a file, but never one’s own request.',
+  },
   // People
   {
     key: 'estateMemberships',
@@ -193,6 +205,7 @@ export const SEPARATED_KEYS: ModuleKey[] = [
   'fertilizerManagerApproval',
   'expenses',
   'estateMemberships',
+  'bankFilesCancel',
 ]
 
 export const SEPARATED_ADMIN_LEVELS: PermissionLevel[] = ['none', 'view']
@@ -206,6 +219,8 @@ export const FINANCE_KEYS: ModuleKey[] = [
   'expenses',
   'itemPrices',
   'payRates',
+  'bankFiles',
+  'bankFilesCancel',
   'reports',
 ]
 

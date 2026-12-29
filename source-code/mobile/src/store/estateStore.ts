@@ -19,6 +19,7 @@ export const useEstateStore = create<{
   updateEstate: (id: string, changes: Partial<Pick<EstateProfile, "name" | "location" | "areaAcres">>) => void;
   addPluckingRecord: (id: string, record: Omit<PluckingRecord, "id">) => void;
   updatePluckingWeight: (id: string, recordId: number, weightKg: number) => void;
+  deletePluckingRecord: (id: string, recordId: number) => void;
 }>((set) => ({
   estates: estateProfiles,
   pluckingByEstate: {},
@@ -49,6 +50,12 @@ export const useEstateStore = create<{
       [id]: (state.pluckingByEstate[id] ?? []).map((record) =>
         record.id === recordId ? { ...record, weightKg } : record
       ),
+    },
+  })),
+  deletePluckingRecord: (id, recordId) => set((state) => ({
+    pluckingByEstate: {
+      ...state.pluckingByEstate,
+      [id]: (state.pluckingByEstate[id] ?? []).filter((record) => record.id !== recordId),
     },
   })),
 }));

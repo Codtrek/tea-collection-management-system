@@ -1119,3 +1119,29 @@ describe('pure rules', () => {
     expect(planFefo(batches, new Map(), 250, TODAY)).toBeNull(); // batch 3 is expired
   });
 });
+
+describe("the agent app and another factory's fertilizer (F3)", () => {
+  it("another factory's delivery is 404, before and after its handover, and nothing changes", async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.ready(200);
+    const attempt = await h.openAttempt(id);
+    // agent 5 works for another factory
+    h.agentRows.rows.find((a) => a.id === 5)!.factoryId = 2;
+    const pickup = () =>
+      h.delivery.agentPickup(
+        h.uid(5),
+        attempt.id,
+        { qtyKg: 200, recordedAt: at(D1).toISOString(), syncKey: 'other-f-1' },
+        at(D1),
+      );
+    // not "the factory hasn't recorded the handover yet" (409), which would reveal the delivery
+    await expect(pickup()).rejects.toThrow(NotFoundException);
+    await h.delivery.handover(id, 200, officer, at(D1));
+    await expect(pickup()).rejects.toThrow(NotFoundException);
+    await expect(h.failed(5, attempt.id, at(D1))).rejects.toThrow(
+      NotFoundException,
+    );
+    expect((await h.openAttempt(id)).agentConfirmQtyKg).toBeNull();
+  });
+});

@@ -24,7 +24,7 @@ describe('attendance ↔ dispatch', () => {
       reason: 'Attendance: Absent',
     });
     await h.dispatch.markAbsent(1, 'Fever', officer, NOW);
-    const ranked = await h.dispatch.candidates(1, NOW);
+    const ranked = await h.dispatch.candidates(1, 1, NOW);
     expect(ranked.map((c) => c.agentId)).not.toContain(2);
   });
 
