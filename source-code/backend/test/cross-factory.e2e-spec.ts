@@ -88,6 +88,10 @@ const GUARDED_TABLES = [
   'fertilizer_notifications',
   'holidays',
   'holiday_requests',
+  'bank_payment_files',
+  'bank_payment_file_lines',
+  'bank_payment_choices',
+  'bank_file_settings',
 ];
 
 /**
@@ -486,6 +490,19 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
   let agentA: number;
   let routeB: number;
   let agentB: number;
+  /** A's bank payment file, a payment in it, one left out, and their month (see beforeAll). */
+  let bankA: {
+    fileId: number;
+    leftOutId: number;
+    addedId: number;
+    addedSettlementId: string;
+    settlementId: string;
+    /** one of A's processed payslips */
+    payslipId: string;
+    month: string;
+  };
+  /** B's Manager, who by default may decide a cancel. */
+  let managerToken: string;
 
   const tableHashes = async (): Promise<Record<string, string>> => {
     const out: Record<string, string> = {};
@@ -691,6 +708,82 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         [factoryA, SWEEP_TAG],
       );
     }
+    bankA = await ensureBankFileOfA();
+  };
+
+  /** Three of A's processed settlements of one month: in a bank file, left out, added by hand. */
+  const ensureBankFileOfA = async (): Promise<typeof bankA> => {
+    const s = await db.query<{ id: string; month: string }>(
+      `SELECT id, to_char(to_date(period, 'FMMonth YYYY'), 'YYYY-MM') AS month
+         FROM settlements
+        WHERE factory_id = $1 AND status = 'processed' AND period = (
+          SELECT period FROM settlements WHERE factory_id = $1 AND status = 'processed'
+           GROUP BY period HAVING count(*) > 2 ORDER BY period LIMIT 1)
+        ORDER BY id LIMIT 3`,
+      [factoryA],
+    );
+    const [inFile, leftOut, added] = s.rows;
+    const staffA = `(SELECT min(user_id) FROM factory_employees WHERE factory_id = $1)`;
+    await db.query(
+      `INSERT INTO bank_file_settings (factory_id, start_month, set_by_user_id, set_by)
+       VALUES ($1, $2, ${staffA}, $3) ON CONFLICT (factory_id) DO NOTHING`,
+      [factoryA, inFile.month, SWEEP_TAG],
+    );
+    const line = await db.query<{ file_id: number }>(
+      `SELECT file_id FROM bank_payment_file_lines
+        WHERE settlement_id = $1 AND file_status <> 'cancelled'`,
+      [inFile.id],
+    );
+    let fileId = line.rows[0]?.file_id;
+    if (!fileId) {
+      const f = await db.query<{ id: number }>(
+        `INSERT INTO bank_payment_files
+           (factory_id, payee_type, month, payment_count, total_amount, left_out,
+            created_by_user_id, created_by)
+         VALUES ($1, 'owners', $2, 1, 100, '[]', ${staffA}, $3) RETURNING id`,
+        [factoryA, inFile.month, SWEEP_TAG],
+      );
+      fileId = f.rows[0].id;
+      await db.query(
+        `INSERT INTO bank_payment_file_lines
+           (file_id, factory_id, settlement_id, position, payee_name, description, bank_name,
+            bank_branch, account_number, amount, reference)
+         SELECT $2, $1, s.id, 1, 'Sweep Payee', s.estate_name, 'Example Bank', 'Example Branch',
+                '000900090009', 100, s.id
+           FROM settlements s WHERE s.id = $3`,
+        [factoryA, fileId, inFile.id],
+      );
+    }
+    const choose = async (
+      id: string,
+      choice: 'left_out' | 'added',
+      reason: string | null,
+    ) =>
+      (
+        await db.query<{ id: number }>(
+          `INSERT INTO bank_payment_choices
+             (factory_id, settlement_id, choice, reason, note, made_by_user_id, made_by)
+           VALUES ($1, $2, $4, $5, $3, ${staffA}, $3)
+           ON CONFLICT (settlement_id) WHERE undone_at IS NULL
+             DO UPDATE SET note = EXCLUDED.note RETURNING id`,
+          [factoryA, id, SWEEP_TAG, choice, reason],
+        )
+      ).rows[0].id;
+    return {
+      fileId,
+      leftOutId: await choose(leftOut.id, 'left_out', 'on_hold'),
+      addedId: await choose(added.id, 'added', null),
+      addedSettlementId: added.id,
+      settlementId: leftOut.id,
+      payslipId: (
+        await db.query<{ id: string }>(
+          `SELECT id FROM payroll_runs
+            WHERE factory_id = $1 AND status = 'Processed' ORDER BY id LIMIT 1`,
+          [factoryA],
+        )
+      ).rows[0].id,
+      month: inFile.month,
+    };
   };
 
   beforeAll(async () => {
@@ -764,6 +857,12 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         SECOND_FACTORY_USERS.agent.phone,
       ),
     };
+
+    const manager = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ phone: SECOND_FACTORY_USERS.manager.phone, password })
+      .expect(201);
+    managerToken = (manager.body as { accessToken: string }).accessToken;
 
     await ensureRowsOfA();
     before = await tableHashes();
@@ -1230,6 +1329,122 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       expect(leaked(res.body)).toEqual([]);
       expect((res.body as { id?: unknown }).id).not.toBe(a.id);
       if (a.email) expect(JSON.stringify(res.body)).not.toContain(a.email);
+    });
+  });
+
+  /** Valid requests with factory A's ids, so nothing but the factory check can refuse them. */
+  describe("bank payment files: factory B can't reach factory A's", () => {
+    const send = (
+      method: 'get' | 'post',
+      url: string,
+      body?: object,
+      token = tokens.factory,
+    ) =>
+      request(app.getHttpServer())
+        [method](url)
+        .set('Authorization', `Bearer ${token}`)
+        .send(body);
+
+    it('GET /bank-files lists none of them', async () => {
+      const res = await send('get', '/bank-files').expect(200);
+      expect(idsIn(res.body)).not.toContain(bankA.fileId);
+    });
+
+    it('404s for the file, its download and every cancel step', async () => {
+      const file = `/bank-files/${bankA.fileId}`;
+      const reason = { reason: 'cross-factory sweep' };
+      const answers = [
+        await send('get', file),
+        await send('post', `${file}/download`, { format: 'csv' }),
+        await send('post', `${file}/download`, { format: 'xlsx' }),
+        await send('post', `${file}/cancel-request`, reason),
+        await send('get', file, undefined, managerToken),
+        await send('post', `${file}/cancel-confirm`, {}, managerToken),
+        await send('post', `${file}/cancel-refuse`, reason, managerToken),
+      ];
+      expect(answers.map((a) => a.status)).toEqual(answers.map(() => 404));
+      for (const a of answers) {
+        expect(a.text).not.toMatch(/Sweep Payee|000900090009|0009/);
+      }
+    });
+
+    it("404s for leaving out or putting back A's payment", async () => {
+      await send('post', '/bank-files/left-out', {
+        type: 'owners',
+        id: bankA.settlementId,
+        reason: 'on_hold',
+      }).expect(404);
+      await send(
+        'post',
+        `/bank-files/left-out/${bankA.leftOutId}/put-back`,
+      ).expect(404);
+    });
+
+    it("404s for adding A's payment by hand or undoing it", async () => {
+      await send('post', '/bank-files/added', {
+        type: 'owners',
+        id: bankA.addedSettlementId,
+        reason: 'Checked: not paid yet',
+      }).expect(404);
+      await send('post', `/bank-files/added/${bankA.addedId}/undo`).expect(404);
+    });
+
+    it("404s for leaving out or adding A's payslip", async () => {
+      await send('post', '/bank-files/left-out', {
+        type: 'staff',
+        id: bankA.payslipId,
+        reason: 'on_hold',
+      }).expect(404);
+      await send('post', '/bank-files/added', {
+        type: 'staff',
+        id: bankA.payslipId,
+        reason: 'Checked: not paid yet',
+      }).expect(404);
+    });
+
+    it("B sees only its own start month, and never A's payments", async () => {
+      const theirs = await db.query<{ start_month: string }>(
+        `SELECT start_month FROM bank_file_settings
+          WHERE factory_id = (SELECT id FROM factories WHERE name = $1)`,
+        [SECOND_FACTORY_NAME],
+      );
+      const settings = await send('get', '/bank-files/settings').expect(200);
+      expect((settings.body as { startMonth: string | null }).startMonth).toBe(
+        theirs.rows[0]?.start_month ?? null,
+      );
+
+      // with a start month of its own, B's preview of A's month is empty
+      await db.query(
+        `INSERT INTO bank_file_settings (factory_id, start_month, set_by_user_id, set_by)
+         SELECT f.id, '2019-01', min(fe.user_id), $2 FROM factories f
+           JOIN factory_employees fe ON fe.factory_id = f.id WHERE f.name = $1 GROUP BY f.id
+         ON CONFLICT (factory_id) DO UPDATE SET start_month = EXCLUDED.start_month`,
+        [SECOND_FACTORY_NAME, SWEEP_TAG],
+      );
+      try {
+        const res = await send(
+          'get',
+          `/bank-files/preview?type=owners&month=${bankA.month}`,
+        ).expect(200);
+        expect(res.body).toMatchObject({
+          blocked: null,
+          payments: [],
+          leftOut: [],
+          count: 0,
+        });
+        await send('post', '/bank-files', {
+          type: 'owners',
+          month: bankA.month,
+          expectedCount: 1,
+          expectedTotal: 100,
+        }).expect(409);
+      } finally {
+        await db.query(
+          `DELETE FROM bank_file_settings WHERE set_by = $1
+              AND factory_id = (SELECT id FROM factories WHERE name = $2)`,
+          [SWEEP_TAG, SECOND_FACTORY_NAME],
+        );
+      }
     });
   });
 

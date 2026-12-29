@@ -50,6 +50,10 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     itemPrices: 'approve',
     // Pay Rates (Administration-Addendum §6–7): the Administrator approves pay changes
     payRates: 'approve',
+    // Bank payment files (Bank-File-Addendum): the Administrator makes and downloads them and asks to
+    // cancel one; a Manager confirms the cancel (`bankFilesCancel`, a separated duty).
+    bankFiles: 'approve',
+    bankFilesCancel: 'view',
     dispatch: 'approve',
     // Collection routes (Routes-Addendum): view the routes · edit = create, change stops and agent, archive.
     routes: 'approve',
@@ -84,6 +88,8 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     // reads the selling prices requests are approved at
     itemPrices: 'view',
     payRates: 'none',
+    bankFiles: 'none',
+    bankFilesCancel: 'none',
     // Agent Dispatch: view the board · edit = mark absent / send cover · approve = permanent reassignment.
     dispatch: 'edit',
     routes: 'view',
@@ -115,6 +121,9 @@ export const DEFAULT_PERMISSIONS: PermissionMatrix = {
     itemPrices: 'view',
     // prepares pay changes; the Administrator approves
     payRates: 'edit',
+    // sees the files (account numbers masked) and confirms or refuses a cancel
+    bankFiles: 'view',
+    bankFilesCancel: 'approve',
     dispatch: 'approve',
     routes: 'approve',
     grading: 'view',

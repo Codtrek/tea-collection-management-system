@@ -140,7 +140,7 @@ With GV-2026-0718 and MR-2026-0717 excluded, three settlements process: net Rs. 
     - Net payable
     - "Not yet prepared: N owners", which opens the list of estates without a draft, or waiting with the reason
   - **Prepare / Recalculate settlements for <month>**, with the number of estates.
-  - **Generate Bank Payment File** is not shown until it is built.
+  - **Generate Bank Payment File** opens the bank file page for the month (`Bank-File-Addendum.md`).
 - **Process (EST-08):**
   - **Rows:** one per estate, expanding into the full calculation (`SettlementCalculationView`).
   - **Warnings at the top:** transport not configured, drafts changed since prepared, estates not prepared, estates excluded with reasons, Legacy rows.
@@ -157,7 +157,7 @@ With GV-2026-0718 and MR-2026-0717 excluded, three settlements process: net Rs. 
 
 ## 6. Not built / open
 
-- **Bank payment file:** not built.
+- **Bank payment file:** built 2026-12-26, see `Bank-File-Addendum.md`.
 - **Fertilizer:** recovered whole charges only (§2.3).
 - **Transport amount:** the real figure isn't decided. No real version is published anywhere; specs and scratch databases use test values.
 - **Leaf Purchase report:** it still counts "Collected" deliveries that have grade lines (July shows Rs. 754,821 there against the generator's Rs. 720,041). Aligning it with the settlement rule is a follow-up.
