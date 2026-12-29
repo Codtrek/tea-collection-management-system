@@ -33,6 +33,11 @@ import {
 } from './demo-estate-points';
 import { DEMO_ACTOR, addDays, mulberry32 } from './demo-plan';
 import {
+  DEMO_FERTILIZER_ITEM,
+  demoPriceSnapshot,
+  loadDemoPrices,
+} from './demo-price';
+import {
   demoKg,
   pickScenario,
   planRole,
@@ -307,6 +312,12 @@ async function build(db: Db, now: Date): Promise<string[]> {
   const factory = (
     await all<{ id: number }>('SELECT id FROM factories ORDER BY id LIMIT 1')
   )[0];
+  // today's requests were approved 2 days ago, at the price in force then
+  const price = demoPriceSnapshot(
+    await loadDemoPrices(db),
+    DEMO_FERTILIZER_ITEM,
+    addDays(today, -2),
+  );
   const profile = (
     await all<{ value: { lat?: number | null; lng?: number | null } }>(
       `SELECT value FROM system_settings WHERE key = 'factoryProfile'`,
@@ -497,7 +508,9 @@ async function build(db: Db, now: Date): Promise<string[]> {
         const req = await insert(db, 'fertilizer_requests', {
           estate_id: e.id,
           owner_id: e.owner_id,
+          item: DEMO_FERTILIZER_ITEM,
           quantity_kg: qty,
+          ...price,
           justification: 'Demo seed',
           owner_status: 'approved',
           factory_id: factory.id,
