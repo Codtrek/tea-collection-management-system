@@ -44,7 +44,8 @@ interface StampRule {
 
 /**
  * How each factory-side table gets its factory: from the row it hangs on, else from the
- * signed-in portal user or agent. The same links as migration `FactoryOnEveryRecord`.
+ * signed-in portal user or agent. The same links as migration `FactoryOnEveryRecord`, plus the
+ * tables made later with a required `factory_id`.
  */
 export const FACTORY_STAMP_RULES: Readonly<Record<string, StampRule>> = {
   tea_collection_records: { links: [ROUTE, agent('agentId'), ESTATE] },
@@ -102,6 +103,18 @@ export const FACTORY_STAMP_RULES: Readonly<Record<string, StampRule>> = {
   },
   // empty = a platform or system action
   audit_logs: { links: [staff('userId')], mayBeEmpty: true },
+  // bank payment files (migration BankPaymentFiles): the service always sets the factory
+  bank_payment_files: { links: [staff('createdByUserId')] },
+  bank_payment_file_lines: {
+    links: [parent('fileId', 'bank_payment_files')],
+  },
+  bank_payment_choices: {
+    links: [
+      parent('settlementId', 'settlements'),
+      parent('payrollRunId', 'payroll_runs'),
+    ],
+  },
+  bank_file_settings: { links: [staff('setByUserId')] },
 };
 
 /** At most one warning per table in this window. */

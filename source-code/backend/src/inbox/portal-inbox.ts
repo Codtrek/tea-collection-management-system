@@ -93,6 +93,35 @@ export async function toRequester(
   return 1;
 }
 
+/** Active portal users of one factory whose role has `module` at `level` or above. */
+export async function holderIds(
+  m: EntityManager,
+  factoryId: number,
+  need: { module: ModuleKey; level: Exclude<PermissionLevel, 'none'> },
+): Promise<number[]> {
+  const grants = await m
+    .getRepository(RolePermissionEntity)
+    .find({ where: { module: need.module } });
+  const roles = new Set(
+    grants.filter((g) => levelAtLeast(g.level, need.level)).map((g) => g.role),
+  );
+  if (roles.size === 0) return [];
+
+  const staff = await m
+    .getRepository(FactoryEmployee)
+    .find({ where: { factory_id: factoryId } });
+  const ids: number[] = [];
+  for (const s of staff) {
+    const user = await m
+      .getRepository(User)
+      .findOne({ where: { id: s.user_id } });
+    if (!user || user.status !== 'active') continue;
+    if (!PORTAL_DB_ROLES.includes(user.role)) continue;
+    if (roles.has(toAppRole(user.role))) ids.push(user.id);
+  }
+  return ids;
+}
+
 /** An event, to everyone in the actor's factory who holds `module` at `level` or above. */
 export async function toHolders(
   m: EntityManager,
@@ -103,28 +132,10 @@ export async function toHolders(
   const factoryId =
     actor.factoryId ?? (actor.sub ? await portalFactoryOf(m, actor.sub) : null);
   if (factoryId === null || factoryId === undefined) return 0;
-
-  const grants = await m
-    .getRepository(RolePermissionEntity)
-    .find({ where: { module: need.module } });
-  const roles = new Set(
-    grants.filter((g) => levelAtLeast(g.level, need.level)).map((g) => g.role),
-  );
-  if (roles.size === 0) return 0;
-
-  const staff = await m
-    .getRepository(FactoryEmployee)
-    .find({ where: { factory_id: factoryId } });
   let sent = 0;
-  for (const s of staff) {
-    if (s.user_id === actor.sub) continue;
-    const user = await m
-      .getRepository(User)
-      .findOne({ where: { id: s.user_id } });
-    if (!user || user.status !== 'active') continue;
-    if (!PORTAL_DB_ROLES.includes(user.role)) continue;
-    if (!roles.has(toAppRole(user.role))) continue;
-    await write(m, user.id, factoryId, item);
+  for (const userId of await holderIds(m, factoryId, need)) {
+    if (userId === actor.sub) continue;
+    await write(m, userId, factoryId, item);
     sent += 1;
   }
   return sent;
