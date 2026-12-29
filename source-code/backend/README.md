@@ -42,7 +42,8 @@ An ssh tunnel on 5432/5433 makes the hosted database answer on `localhost`, wher
 createdb -h localhost -p 5433 tea_dev
 npm run migration:run   # dev's Baseline + every migration in src/migrations/
 npm run seed            # staff, estates, deliveries, settlements …
-npm run seed:demo       # optional: a few months of realistic demo data
+npm run seed:holidays   # Sri Lanka's 2026 Poya and public holidays, from a saved file (no internet)
+npm run seed:demo       # optional: a few months of realistic demo data (needs seed:holidays)
 ```
 
 Both seeds refuse any database that isn't on this machine: they check the URL and the server's own address (`src/local-db-guard.ts`). Never run migrations or seeds against the hosted database; the team's pipeline does that.

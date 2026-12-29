@@ -24,6 +24,7 @@ import { SalaryAdvanceEntity } from '../employees/salary-advance.entity';
 import { assertLocalDatabaseUrl } from '../local-db-guard';
 import { DEMO_SPARE_AGENT } from './demo-plan';
 import { reset, seed } from './seed-demo';
+import { BUNDLED_HOLIDAYS, importHolidays } from './seed-holidays';
 
 /*
   seed:demo → generate this month's payroll → seed:demo:reset, against a real database
@@ -31,11 +32,15 @@ import { reset, seed } from './seed-demo';
   must clear it while it is Pending, refuse (naming the month) once it is Processed, and leave
   everyone else's payroll month as it was. Opt-in. Each test runs in one transaction that is
   ROLLED BACK, so the database is left as it was — still, point it at a throwaway database that
-  has had `migration:run` and `seed` but not `seed:demo`:
+  has had `migration:run` and `seed` but not `seed:demo` (the holidays seed:demo needs are added
+  inside the transaction, from the same file as `seed:holidays`):
 
     DEMO_RESET_CHECK_URL=postgresql://tea@localhost:5433/<throwaway> npx jest seed-demo.int
+
+  seed:demo writes about 2,900 rows one by one (8–10 s here), so the tests get a longer timeout.
 */
 const URL = process.env.DEMO_RESET_CHECK_URL;
+const SLOW = 120_000;
 
 const entityGlob = join(__dirname, '..', '**', '*.entity.ts');
 const DEV_PASSWORD = /^const DEV_PASSWORD = '(.*)';$/m.exec(
@@ -66,6 +71,7 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
 (URL ? describe : describe.skip)(
   'seed:demo reset with the spare in payroll',
   () => {
+    jest.setTimeout(SLOW);
     let ds: DataSource;
     let qr: QueryRunner;
     let db: Client;
@@ -97,6 +103,8 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
       await qr.startTransaction();
       // the scripts take a pg client; this one is inside the same transaction
       db = await (qr.connect() as Promise<Client>);
+      // seed:demo needs a Poya or public holiday each month; a migrate + seed database has none
+      await importHolidays(db, readFileSync(BUNDLED_HOLIDAYS, 'utf8'));
       const repo = <T extends object>(e: new () => T) =>
         qr.manager.getRepository<T>(e);
       const employeeRoutes = new EmployeeRoutesService(
@@ -113,7 +121,11 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
         repo(EmployeeAttendanceEntity),
         repo(SalaryAdvanceEntity),
         repo(PayrollRunEntity),
-        { record: () => Promise.resolve() } as never,
+        // money writes audit fail-closed inside their transaction (recordOrThrow, #183)
+        {
+          record: () => Promise.resolve(),
+          recordOrThrow: () => Promise.resolve(),
+        } as never,
         {} as never,
         repo(AdvanceRecoveryEntity),
         new PayrollSettingsService(repo(SystemSettingEntity)),

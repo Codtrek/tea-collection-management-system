@@ -223,7 +223,7 @@ export async function seed(db: Client): Promise<void> {
       )
     ) {
       throw new Error(
-        `No Poya or public holiday found for ${m}. Run the Sri Lanka holiday import first — the seed doesn't invent holiday dates.`,
+        `No Poya or public holiday found for ${m}. Run \`npm run seed:holidays\` first (Sri Lanka's 2026 holidays from a saved file, no internet needed) — the seed doesn't invent holiday dates.`,
       );
     }
   }
