@@ -12,8 +12,8 @@ export interface UserProfile {
 /** Where one role's session stands. */
 export type RoleSession =
   | { status: "signed-in"; profile?: UserProfile }
-  /** The temporary password must be changed on `screen` before the role's screens open. */
-  | { status: "password-change"; screen: Href }
+  /** The temporary password must be changed before the role's screens open. */
+  | { status: "password-change" }
   /** A session is saved, but the server couldn't be reached to check it. */
   | { status: "unavailable" };
 
@@ -37,6 +37,11 @@ export interface RoleAuth {
   signIn(result: MobileLoginResult): Promise<RoleSession>;
   /** The session saved on this device, or undefined when there is none that still works. */
   restore(): Promise<RoleSession | undefined>;
+  /**
+   * Replaces the temporary password and returns the answer to sign in with.
+   * Only for roles whose accounts start with one, i.e. that can answer "password-change".
+   */
+  changeTemporaryPassword?(newPassword: string): Promise<MobileLoginResult>;
   /** Forgets this role's session. Safe to call when it has none. */
   signOut(): Promise<void>;
   /**

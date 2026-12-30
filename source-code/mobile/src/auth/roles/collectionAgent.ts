@@ -1,4 +1,5 @@
 import {
+  changeAgentPassword,
   validateAgentSession,
   type AgentLoginResult,
   type AgentProfile,
@@ -16,10 +17,7 @@ import {
   storePendingCollectorSession,
 } from "@/utils/collectorSession";
 
-const PASSWORD_CHANGE: RoleSession = {
-  status: "password-change",
-  screen: "/auth/collector-change-password",
-};
+const PASSWORD_CHANGE: RoleSession = { status: "password-change" };
 
 // Several requests can fail together when a session ends; only the first one is acted on.
 let ended = false;
@@ -82,6 +80,15 @@ export const collectionAgent: RoleAuth = {
       }
       return { status: "unavailable" };
     }
+  },
+
+  async changeTemporaryPassword(newPassword) {
+    const waiting = await getPendingCollectorSession();
+    if (!waiting) {
+      throw new ApiError("Your sign-in session has expired. Please sign in again.", 401);
+    }
+    const { accessToken } = await changeAgentPassword(waiting.accessToken, newPassword);
+    return { accessToken, agent: waiting.agent, mustChangePassword: false };
   },
 
   async signOut() {

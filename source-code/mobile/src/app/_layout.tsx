@@ -42,7 +42,7 @@ function RootNavigator() {
         <Stack.Screen name="auth/forgot-password" />
         <Stack.Screen name="auth/verify-otp" />
         <Stack.Screen name="auth/reset-password" />
-        <Stack.Screen name="auth/collector-change-password" />
+        <Stack.Screen name="auth/change-temporary-password" />
       </Stack.Protected>
 
       {/* each role's own screens, open only to that role */}

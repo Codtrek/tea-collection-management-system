@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Stack, useRouter } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
-import { useAuth } from "@/auth/AuthContext";
+import { landingScreen, useAuth } from "@/auth/AuthContext";
 import AuthUnavailableNotice from "@/components/auth/AuthUnavailableNotice";
 
 export default function CollectorLayout() {
@@ -12,7 +12,7 @@ export default function CollectorLayout() {
     if (state.status === "signed-out") {
       router.replace("/auth/login");
     } else if (state.status === "password-change") {
-      router.replace(state.screen);
+      router.replace(landingScreen(state) ?? "/auth/login");
     }
   }, [router, state]);
 

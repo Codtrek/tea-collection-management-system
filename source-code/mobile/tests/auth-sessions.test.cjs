@@ -199,7 +199,7 @@ test("collector: a temporary password must be changed before the collector home 
   });
 
   await signIn(app);
-  assert.equal(app.destination, "auth/collector-change-password");
+  assert.equal(app.destination, "auth/change-temporary-password");
   assertOnlyOpen(app, null);
   assert.equal(app.storage.mobileActiveRole, "CollectionAgentPending");
 
@@ -211,6 +211,63 @@ test("collector: a temporary password must be changed before the collector home 
   assert.equal(app.destination, "teacollector/teacollectorMobile");
   assertOnlyOpen(app, "teacollector");
   assert.deepEqual(app.storage, savedCollectorSession(renewed));
+});
+
+async function openPasswordChange(t, passwordAnswer) {
+  const app = await launch(t, {
+    path: "auth/login",
+    api: {
+      [LOGIN]: ok({
+        accessToken: makeToken("CollectionAgent"),
+        agent: AGENT,
+        mustChangePassword: true,
+      }),
+      [AGENT_PASSWORD]: passwordAnswer,
+    },
+  });
+  await signIn(app);
+  return app;
+}
+
+async function changePassword(app, password, confirmation = password) {
+  await app.type("New Password", password);
+  await app.type("Confirm New Password", confirmation);
+  await app.press("Update password");
+}
+
+test("collector: a password the app or the server refuses keeps the user on the screen", async (t) => {
+  const message = "Choose a new password different from the current one.";
+  const app = await openPasswordChange(t, refused(409, message));
+  const { length } = app.requests;
+
+  await changePassword(app, "short");
+  assert.equal(
+    app.fieldError("New Password"),
+    "The new password must be at least 8 characters.",
+  );
+  await changePassword(app, "NewPassword1", "NewPassword2");
+  assert.equal(app.fieldError("Confirm New Password"), "Passwords do not match.");
+  assert.equal(app.requests.length, length, "nothing is sent until the form is valid");
+
+  await changePassword(app, "Password123!");
+  assert.equal(app.fieldError("New Password"), message);
+  assertOnlyOpen(app, null);
+});
+
+test("collector: a session that ended before the password change returns to sign-in", async (t) => {
+  const app = await openPasswordChange(t, refused(401, "Your session has ended."));
+  await changePassword(app, "NewPassword1");
+
+  assert.equal(app.destination, "auth/login");
+  assert.deepEqual(app.storage, {});
+});
+
+test("the password change screen without a waiting sign-in sends the user back", async (t) => {
+  const app = await launch(t, { path: "auth/change-temporary-password" });
+
+  assert.ok(app.sees("Your sign-in session has expired. Please sign in again."));
+  await app.press("Back to sign in");
+  assert.equal(app.destination, "auth/login");
 });
 
 test("collector: a restart checks the session with the server, then opens the home", async (t) => {
@@ -233,7 +290,7 @@ test("collector: a restart halfway through a password change returns to that scr
     api: { [AGENT_SESSION]: ok({ agent: AGENT, mustChangePassword: true }) },
   });
 
-  assert.equal(app.destination, "auth/collector-change-password");
+  assert.equal(app.destination, "auth/change-temporary-password");
   assertOnlyOpen(app, null);
 });
 
@@ -346,6 +403,39 @@ test("a new role signs in, restarts and signs out from its definition alone", as
   await restarted.press("Sign out");
   assert.ok(!restarted.canOpen("test-role"));
   assert.deepEqual(restarted.storage, {});
+});
+
+test("a new role can use the shared temporary password screen", async (t) => {
+  let password = "temporary";
+  const addRole = () => ({
+    role: "Test Role",
+    area: "test-role",
+    home: "/test-role/home",
+    accepts: (result) => result.user?.role === "Test Role",
+    signIn: async () => ({
+      status: password === "temporary" ? "password-change" : "signed-in",
+    }),
+    restore: async () => undefined,
+    changeTemporaryPassword: async (newPassword) => {
+      password = newPassword;
+      return estateLogin("Test Role");
+    },
+    signOut: async () => {},
+  });
+  const app = await launch(t, {
+    addRole,
+    path: "auth/login",
+    api: { [LOGIN]: ok(estateLogin("Test Role")) },
+  });
+
+  await signIn(app);
+  assert.equal(app.destination, "auth/change-temporary-password");
+  assert.ok(!app.canOpen("test-role"));
+
+  await changePassword(app, "NewPassword1");
+  assert.equal(password, "NewPassword1");
+  assert.equal(app.destination, "test-role/home");
+  assert.ok(app.canOpen("test-role"));
 });
 
 test("web: a sign-in is saved in the browser under the same keys", async (t) => {

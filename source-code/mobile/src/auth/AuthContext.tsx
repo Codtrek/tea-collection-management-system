@@ -24,6 +24,8 @@ interface AuthContextValue {
   profile?: UserProfile;
   /** Saves the session from a sign-in answer and returns the screen to open next. */
   signIn: (result: MobileLoginResult) => Promise<Href>;
+  /** Replaces the temporary password; pass the answer to `signIn` to continue. */
+  changeTemporaryPassword: (newPassword: string) => Promise<MobileLoginResult>;
   logout: () => Promise<void>;
   restoreSession: () => Promise<void>;
 }
@@ -33,7 +35,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 /** The screen a signed-in user belongs on, or undefined when nobody is signed in. */
 export function landingScreen(state: AuthState): Href | undefined {
   if (state.status === "signed-in") return state.role.home;
-  if (state.status === "password-change") return state.screen;
+  if (state.status === "password-change") return "/auth/change-temporary-password";
   return undefined;
 }
 
@@ -57,6 +59,16 @@ export function AuthProvider({
       return landingScreen(next) ?? role.home;
     },
     [roles],
+  );
+
+  const changeTemporaryPassword = useCallback(
+    async (newPassword: string) => {
+      if (state.status !== "password-change" || !state.role.changeTemporaryPassword) {
+        throw new Error("There is no temporary password to change.");
+      }
+      return state.role.changeTemporaryPassword(newPassword);
+    },
+    [state],
   );
 
   const logout = useCallback(async () => {
@@ -98,10 +110,11 @@ export function AuthProvider({
       state,
       profile: state.status === "signed-in" ? state.profile : undefined,
       signIn,
+      changeTemporaryPassword,
       logout,
       restoreSession,
     }),
-    [state, signIn, logout, restoreSession],
+    [state, signIn, changeTemporaryPassword, logout, restoreSession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

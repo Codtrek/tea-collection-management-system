@@ -195,7 +195,7 @@ async function launchApp({
     index: "app/index.tsx",
     "auth/login": "app/auth/login.tsx",
     "auth/register": "app/auth/register.tsx",
-    "auth/collector-change-password": "app/auth/collector-change-password.tsx",
+    "auth/change-temporary-password": "app/auth/change-temporary-password.tsx",
     "teacollector/teacollectorMobile": "app/teacollector/_layout.tsx",
     "(estate-owner)/profile": "app/(estate-owner)/profile.tsx",
     "estatemanager/EmployeeProfile": "app/estatemanager/EmployeeProfile.tsx",
