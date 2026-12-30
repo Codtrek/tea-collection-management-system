@@ -40,7 +40,7 @@ const TARGETS: Record<string, Target> = {
   },
   bank_file: { modules: ['bankFiles'], href: (k) => `/bank-files/${encodeURIComponent(k)}` },
   delivery: { modules: ['collection'], href: (k) => `/collections/${encodeURIComponent(k)}` },
-  complaint: { modules: ['collection'], href: (k) => `/collections/complaints/${encodeURIComponent(k)}` },
+  complaint: { modules: ['collection', 'fertilizer'], href: (k) => `/collections/complaints/${encodeURIComponent(k)}` },
 }
 
 export function inboxLink(ref: { type: string; key: string } | null, can: Can): string | null {

@@ -377,7 +377,7 @@ describe('DashboardService.summary', () => {
       overTolerance: 2,
       // weight complaints still open in this factory (#208)
       openComplaints: 2,
-      complaintsHref: '/collections/complaints?status=unresolved',
+      complaintsHref: '/collections/complaints?status=unresolved&type=weight',
     });
     expect(s.todayView?.agents).toMatchObject({
       onRoute: 1,
@@ -514,7 +514,7 @@ describe('DashboardService.summary', () => {
     expect(s.actions.find((a) => a.key === 'openComplaints')).toMatchObject({
       group: 'toDecide',
       count: 2,
-      href: '/collections/complaints?status=unresolved',
+      href: '/collections/complaints?status=unresolved&type=weight',
       label: '2 weight complaints to resolve',
     });
   });

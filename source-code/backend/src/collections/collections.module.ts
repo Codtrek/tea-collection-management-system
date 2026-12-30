@@ -1,5 +1,8 @@
 import { ComplaintsController } from './complaints.controller';
 import { ComplaintsService } from './complaints.service';
+import { ComplaintsOwnerController } from './complaints-owner.controller';
+import { ComplaintsOwnerService } from './complaints-owner.service';
+import { PluckingAccessService } from '../plucking/plucking-access.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from '../audit/audit.module';
@@ -66,6 +69,7 @@ import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collec
     CollectionsController,
     CollectionRequestController,
     CollectionRequestAgentController,
+    ComplaintsOwnerController,
   ],
   providers: [
     CollectionsService,
@@ -76,6 +80,8 @@ import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collec
     GradingNotificationService,
     GradingNotificationTasks,
     ComplaintsService,
+    ComplaintsOwnerService,
+    PluckingAccessService,
   ],
   exports: [
     CollectionSettingsService,

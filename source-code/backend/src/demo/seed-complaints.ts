@@ -2,6 +2,7 @@ import type { Client } from 'pg';
 import { toAppRole } from '../auth/role-map';
 import {
   COMPLAINT_ACTIONS,
+  FERTILIZER_COMPLAINT_ACTIONS,
   complaintCode,
   complaintHref,
 } from '../collections/complaint-map';
@@ -150,6 +151,91 @@ export async function seedComplaint(
       }),
     ],
   );
+  return id;
+}
+
+/**
+ * A fertilizer complaint on a seeded delivered request, raised by the estate's owner, with its audit
+ * rows (module Fertilizer). Re-running finds the request's complaint again instead of adding one.
+ */
+export interface FertilizerComplaintSeed {
+  requestId: number;
+  description: string;
+  /** users.id of the estate owner */
+  ownerUserId: number;
+  raisedAt: string;
+  steps?: ComplaintSeed['steps'];
+}
+
+/** The complaint's id, or null when the request isn't seeded. */
+export async function seedFertilizerComplaint(
+  db: Client,
+  factoryId: number,
+  s: FertilizerComplaintSeed,
+  insertRow: InsertRow = plainInsert(db),
+): Promise<number | null> {
+  const request = await db.query<{ id: number }>(
+    `SELECT id FROM fertilizer_requests WHERE id = $1`,
+    [s.requestId],
+  );
+  if (!request.rows[0]) return null;
+  const existing = await db.query<{ id: number }>(
+    `SELECT id FROM complaints
+      WHERE fertilizer_request_id = $1 AND type = 'fertilizer_quality'
+      ORDER BY id LIMIT 1`,
+    [s.requestId],
+  );
+  if (existing.rows[0]) return existing.rows[0].id;
+
+  const status = s.steps?.[s.steps.length - 1]?.kind ?? 'open';
+  const inserted = await insertRow('complaints', {
+    type: 'fertilizer_quality',
+    raised_by_user_id: s.ownerUserId,
+    fertilizer_request_id: s.requestId,
+    description: s.description,
+    status,
+    created_at: s.raisedAt,
+    factory_id: factoryId,
+  });
+  const id = Number(inserted.id);
+  const audit = async (
+    userId: number,
+    at: string,
+    action: string,
+    extra: { details?: string; reason?: string },
+  ) => {
+    const who = await person(db, userId);
+    await insertRow('audit_logs', {
+      id: await nextAuditId(db),
+      created_at: at,
+      user_id: who.id,
+      user_name: who.name,
+      role: toAppRole(who.role),
+      action,
+      module: 'Fertilizer',
+      record: complaintCode(id),
+      record_href: complaintHref(id),
+      details: extra.details ?? null,
+      reason: extra.reason ?? null,
+      factory_id: factoryId,
+    });
+  };
+  await audit(
+    s.ownerUserId,
+    s.raisedAt,
+    FERTILIZER_COMPLAINT_ACTIONS.raisedByPerson,
+    { details: s.description },
+  );
+  for (const step of s.steps ?? []) {
+    await audit(
+      step.userId,
+      step.at,
+      step.kind === 'resolved'
+        ? FERTILIZER_COMPLAINT_ACTIONS.resolved
+        : FERTILIZER_COMPLAINT_ACTIONS.acknowledged,
+      step.kind === 'resolved' ? { reason: step.note } : {},
+    );
+  }
   return id;
 }
 

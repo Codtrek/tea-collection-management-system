@@ -1,3 +1,5 @@
+import { complaintCode } from '../collections/complaint-map';
+import { ComplaintEntity } from '../collections/complaint.entity';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -127,16 +129,27 @@ export class FertilizerViewService {
   ): Promise<PublicRequestDetail> {
     const request = await this.find(formattedOrId);
     const id = request.id;
-    const [ctx, deliveries, allocations, charges, payments, notices, events] =
-      await Promise.all([
-        this.context(request.factoryId ?? 0, now),
-        this.deliveries.find({ where: { requestId: id } }),
-        this.allocations.find({ where: { requestId: id } }),
-        this.charges.find({ where: { fertilizerRequestId: id } }),
-        this.payments.find({ where: { requestId: id } }),
-        this.notices.find({ where: { requestId: id } }),
-        this.events.find({ where: { requestId: id } }),
-      ]);
+    const [
+      ctx,
+      deliveries,
+      allocations,
+      charges,
+      payments,
+      notices,
+      events,
+      complaints,
+    ] = await Promise.all([
+      this.context(request.factoryId ?? 0, now),
+      this.deliveries.find({ where: { requestId: id } }),
+      this.allocations.find({ where: { requestId: id } }),
+      this.charges.find({ where: { fertilizerRequestId: id } }),
+      this.payments.find({ where: { requestId: id } }),
+      this.notices.find({ where: { requestId: id } }),
+      this.events.find({ where: { requestId: id } }),
+      this.deliveries.manager.getRepository(ComplaintEntity).find({
+        where: { fertilizerRequestId: id, type: 'fertilizer_quality' },
+      }),
+    ]);
     const base = await this.toPublic(request, ctx, {
       deliveries,
       active: allocations.filter((a) => a.state === 'active'),
@@ -154,6 +167,13 @@ export class FertilizerViewService {
     }
     return {
       ...base,
+      complaints: [...complaints]
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+            b.id - a.id,
+        )
+        .map((c) => ({ id: complaintCode(c.id), status: c.status })),
       allocations: allocations
         .filter((a) => a.state !== 'released')
         .map((a) => ({

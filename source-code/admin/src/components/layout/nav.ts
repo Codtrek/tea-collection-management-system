@@ -34,7 +34,8 @@ export interface NavItem {
   label: string
   to: string
   icon: LucideIcon
-  module: ModuleKey
+  /** shown with view on this module, or on any of them */
+  module: ModuleKey | ModuleKey[]
 }
 
 export interface NavGroup {
@@ -51,8 +52,8 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Operations',
     items: [
       { label: 'Tea Leaf Collection', to: '/collections', icon: Leaf, module: 'collection' },
-      // Weight complaints (#208): Collections permissions
-      { label: 'Weight Complaints', to: '/collections/complaints', icon: MessageSquareWarning, module: 'collection' },
+      // Complaints (#208): weight complaints use Collections, fertilizer complaints Fertilizer
+      { label: 'Complaints', to: '/collections/complaints', icon: MessageSquareWarning, module: ['collection', 'fertilizer'] },
       // Agent Dispatch (COL-05) — its own page, gated by the data-driven `dispatch` module
       { label: 'Agent Dispatch', to: '/collections/dispatch', icon: Radar, module: 'dispatch' },
       // Collection routes (Routes-Addendum): the factory's own routes, stops and primary agents
@@ -97,9 +98,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Collection Reports', to: '/reports/collection', icon: BarChart3, module: 'reports' },
       { label: 'Leaf Purchase Report', to: '/reports/leaf-purchases', icon: ShoppingBasket, module: 'reports' },
       { label: 'Expense Reports', to: '/reports/expenses', icon: FileText, module: 'reports' },
-      // #174 — also reachable with Fertilizer view only (the route and API take either)
-      { label: 'Fertilizer Report', to: '/reports/fertilizer', icon: Sprout, module: 'reports' },
-      { label: 'Beneficiary Item Report', to: '/reports/beneficiary-items', icon: Gift, module: 'reports' },
+      // #174 — view on Reports or on Fertilizer shows them (the route and the API take either)
+      { label: 'Fertilizer Report', to: '/reports/fertilizer', icon: Sprout, module: ['fertilizer', 'reports'] },
+      { label: 'Beneficiary Item Report', to: '/reports/beneficiary-items', icon: Gift, module: ['fertilizer', 'reports'] },
     ],
   },
   {

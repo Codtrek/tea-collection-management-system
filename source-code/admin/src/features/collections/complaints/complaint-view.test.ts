@@ -7,13 +7,14 @@ import {
   isComplaintId,
   readComplaintFilters,
   signedKg,
+  visibleKinds,
 } from './complaint-view'
 
 const read = (qs: string) => readComplaintFilters(new URLSearchParams(qs))
 
 describe('weight complaint filters in the URL', () => {
   it('"Not resolved" is the default; the dashboard link opens it', () => {
-    expect(read('')).toEqual({ status: 'unresolved', estateId: '', from: '', to: '' })
+    expect(read('')).toEqual({ status: 'unresolved', type: '', estateId: '', from: '', to: '' })
     expect(read('status=unresolved').status).toBe('unresolved')
     expect(complaintParams(read('status=unresolved')).toString()).toBe('')
   })
@@ -21,8 +22,9 @@ describe('weight complaint filters in the URL', () => {
   it('round-trips status, estate and dates; junk is ignored', () => {
     const qs = 'status=resolved&estateId=3&from=2026-12-01&to=2026-12-30'
     expect(complaintParams(read(qs)).toString()).toBe(qs)
-    expect(read('status=deleted&estateId=EST-3&from=1/12/2026')).toEqual({
+    expect(read('status=deleted&type=quality&estateId=EST-3&from=1/12/2026')).toEqual({
       status: 'unresolved',
+      type: '',
       estateId: '',
       from: '',
       to: '',
@@ -60,5 +62,21 @@ describe('history and figures', () => {
     expect(isComplaintId('C-12')).toBe(true)
     expect(isComplaintId('unfiled')).toBe(false)
     expect(isComplaintId('CMP-2026-0009')).toBe(false)
+  })
+})
+
+describe('complaint types', () => {
+  it('round-trips the type filter and sends it to the server', () => {
+    expect(complaintParams(read('type=fertilizer')).toString()).toBe('type=fertilizer')
+    expect(complaintQuery(read('type=weight')).type).toBe('weight')
+    expect(complaintQuery(read('')).type).toBeUndefined()
+  })
+
+  it('shows each kind only with view on its module', () => {
+    const grant = (mods: string[]) => (m: string) => mods.includes(m)
+    expect(visibleKinds(grant(['collection', 'fertilizer']))).toEqual(['weight', 'fertilizer'])
+    expect(visibleKinds(grant(['fertilizer']))).toEqual(['fertilizer'])
+    expect(visibleKinds(grant(['collection']))).toEqual(['weight'])
+    expect(visibleKinds(grant([]))).toEqual([])
   })
 })
