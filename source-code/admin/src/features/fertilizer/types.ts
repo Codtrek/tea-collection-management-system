@@ -193,6 +193,8 @@ export interface FertilizerRequest {
   /** the part of `committedKg` on a batch that has since expired or been discarded — move it to live stock */
   staleCommittedKg: number
   payment: PaymentSummary
+  /** why the payment method can't change any more (from pickup on, or once charged); null = it may */
+  paymentMethodLock?: string | null
   attempt: DeliveryAttempt | null
   /** "Attempt 2 of 3" while a delivery is in play */
   attemptLabel: string | null

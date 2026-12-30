@@ -12,13 +12,15 @@ import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
 import { type AuditRecordInput, AuditService } from '../audit/audit.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
+import { NotificationEntity } from '../dispatch/notification.entity';
 import { EstateEntity } from '../estates/estate.entity';
+import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { parseEstateId } from '../estates/estate-map';
 import { fertilizerOutstanding } from './fertilizer-balance';
 import { FertilizerChargeEntity } from './fertilizer-charge.entity';
 import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
-import { CANCELLABLE, PAYMENT_METHOD_LOCKED } from './fertilizer-flow';
+import { CANCELLABLE, paymentMethodLockReason } from './fertilizer-flow';
 import { FertilizerItemPriceEntity } from './fertilizer-item-price.entity';
 import { type FlowActor, logEvent, moveTo } from './fertilizer-journal';
 import {
@@ -149,56 +151,24 @@ export class FertilizerRequestService {
       );
     }
 
-    const ids = await this.requests.manager.transaction(async (em) => {
-      const repo = em.getRepository(FertilizerRequestEntity);
-      const saved: FertilizerRequestEntity[] = [];
-      for (const line of input.items) {
-        const request = await repo.save(
-          repo.create({
-            requestedBy: null,
-            estateId: estate.id,
-            ownerId: estate.ownerId,
-            item: line.item.trim(),
-            quantityKg: String(round2(line.quantityKg)),
-            justification: input.reason?.trim() || null,
-            factoryId,
-            origin,
-            status: 'Requested',
-            approvedQtyKg: null,
-            dispatchedQtyKg: '0',
-            decidedBy: null,
-            decidedOn: null,
-            orderRef: null,
-            routeId: estate.routeId,
-            paymentMethod: input.paymentMethod,
-            decisionReason: null,
-            ratePerKg: null,
-            priceId: null,
-            deliveredQtyKg: '0',
-            cycleFailures: 0,
-            managerDecidedBy: null,
-            managerDecidedOn: null,
-            createdAt: now,
-            updatedAt: now,
-          }),
-        );
-        saved.push(request);
-      }
-      const orderRef = formatOrderRef(saved[0].id);
-      for (const r of saved) {
-        r.orderRef = orderRef;
-        await repo.save(r);
-        await logEvent(em, r.id, actor, now, {
-          action:
-            origin === 'web'
-              ? 'Logged on the owner’s behalf'
-              : 'Requested by the owner',
-          to: 'Requested',
-          note: `${r.item} ${Number(r.quantityKg)} kg · ${PAYMENT_METHOD_LABEL[input.paymentMethod]}${r.justification ? ` · ${r.justification}` : ''}`,
-        });
-      }
-      return { orderRef, ids: saved.map((r) => r.id) };
-    });
+    const ids = await this.requests.manager.transaction((em) =>
+      writeOrder(em, {
+        estate,
+        factoryId,
+        items: input.items,
+        paymentMethod: input.paymentMethod,
+        reason: input.reason,
+        origin,
+        actor,
+        now,
+        requestedBy: null,
+        ownerStatus: null,
+        action:
+          origin === 'web'
+            ? 'Logged on the owner’s behalf'
+            : 'Requested by the owner',
+      }),
+    );
 
     await this.audit.record(actor as never, {
       action: 'Logged fertilizer order',
@@ -527,17 +497,19 @@ export class FertilizerRequestService {
     );
     const factoryId = actorFactoryId(actor);
     const request = await this.view.findOwned(formattedId, factoryId);
-    const lockedOut = (status: FertilizerRequestEntity['status']) =>
-      new ConflictException(
-        `The payment method can't change once a request is "${status}".`,
-      );
-    if (PAYMENT_METHOD_LOCKED.includes(request.status)) {
-      throw lockedOut(request.status);
-    }
+    const chargesOf = (em: EntityManager) =>
+      em
+        .getRepository(FertilizerChargeEntity)
+        .find({ where: { fertilizerRequestId: request.id } });
+    const early = paymentMethodLockReason(
+      request,
+      (await chargesOf(this.requests.manager)).length,
+    );
+    if (early) throw new ConflictException(early);
     if (request.paymentMethod === method) return this.view.detail(request.id);
-    const before = request.paymentMethod;
     await this.requests.manager.transaction(async (em) => {
-      // the factory check and the row lock in one statement; the status again on the locked row
+      // the factory check and the row lock in one statement — the same lock the handover takes,
+      // so a change and a pickup at the same moment run one after the other
       const locked = await loadOwnedForUpdate(
         em,
         FertilizerRequestEntity,
@@ -545,23 +517,56 @@ export class FertilizerRequestService {
         factoryId,
         'This fertilizer request no longer exists.',
       );
-      if (PAYMENT_METHOD_LOCKED.includes(locked.status)) {
-        throw lockedOut(locked.status);
-      }
-      request.paymentMethod = method;
-      request.updatedAt = now;
-      await em.getRepository(FertilizerRequestEntity).save(request);
-      await logEvent(em, request.id, actor, now, {
+      const reason = paymentMethodLockReason(
+        locked,
+        (await chargesOf(em)).length,
+      );
+      if (reason) throw new ConflictException(reason);
+      const before = locked.paymentMethod;
+      if (before === method) return;
+      const change = `${PAYMENT_METHOD_LABEL[before]} → ${PAYMENT_METHOD_LABEL[method]}`;
+      locked.paymentMethod = method;
+      locked.updatedAt = now;
+      await em.getRepository(FertilizerRequestEntity).save(locked);
+      await logEvent(em, locked.id, actor, now, {
         action: 'Payment method changed',
-        note: `${PAYMENT_METHOD_LABEL[before]} → ${PAYMENT_METHOD_LABEL[method]}`,
+        note: change,
       });
+      const ref = formatRequestId(locked.id, locked.createdAt);
+      await this.audit.recordOrThrow(
+        actor as never,
+        {
+          action: 'Changed fertilizer payment method',
+          module: 'Fertilizer',
+          record: ref,
+          recordHref: `/fertilizer/requests/${ref}`,
+          details: change,
+          before: { paymentMethod: before },
+          after: { paymentMethod: method },
+        },
+        em,
+      );
+      // the owner chose it (decision 4), so the owner hears when the factory changes it
+      const owner = await em
+        .getRepository(EstateOwnerEntity)
+        .findOne({ where: { id: locked.ownerId } });
+      if (owner?.userId) {
+        const notes = em.getRepository(NotificationEntity);
+        await notes.save(
+          notes.create({
+            userId: owner.userId,
+            type: 'fertilizer_update',
+            title: 'Fertilizer payment method changed',
+            body: `Payment method changed for ${ref} (${locked.item}): ${change}.`,
+            isRead: false,
+            referenceId: locked.estateId,
+            referenceType: 'estate',
+            dedupeKey: `fert-paymethod:${locked.id}:${now.getTime()}`,
+            createdAt: now,
+          }),
+        );
+      }
     });
-    await this.auditDecision(
-      actor,
-      request,
-      'Changed fertilizer payment method',
-      `${PAYMENT_METHOD_LABEL[before]} → ${PAYMENT_METHOD_LABEL[method]}`,
-    );
     return this.view.detail(request.id);
   }
 
@@ -766,4 +771,78 @@ export function pickPrice(
         (a, b) => b.effectiveDate.localeCompare(a.effectiveDate) || b.id - a.id,
       )[0] ?? null
   );
+}
+
+/** What one order needs: written by the portal (FERT-07) and by the estate app (#222). */
+export interface WriteOrderInput {
+  estate: EstateEntity;
+  factoryId: number;
+  items: { item: string; quantityKg: number }[];
+  paymentMethod: PaymentMethod;
+  reason?: string;
+  origin: DbRequestOrigin;
+  actor: FlowActor;
+  now: Date;
+  /** the estate manager who asked (`estate_employees.id`); null for the owner or the factory */
+  requestedBy: number | null;
+  /** the owner's step (#222): 'pending' waits for the owner, 'approved' goes to the factory; null = not used */
+  ownerStatus: 'pending' | 'approved' | null;
+  /** the first timeline row */
+  action: string;
+}
+
+/**
+ * One order → one request per item, sharing an `orderRef`, each with its first timeline row.
+ * Runs inside the caller's transaction.
+ */
+export async function writeOrder(
+  em: EntityManager,
+  o: WriteOrderInput,
+): Promise<{ orderRef: string; ids: number[] }> {
+  const repo = em.getRepository(FertilizerRequestEntity);
+  const saved: FertilizerRequestEntity[] = [];
+  for (const line of o.items) {
+    const request = await repo.save(
+      repo.create({
+        requestedBy: o.requestedBy,
+        estateId: o.estate.id,
+        ownerId: o.estate.ownerId,
+        item: line.item.trim(),
+        quantityKg: String(round2(line.quantityKg)),
+        justification: o.reason?.trim() || null,
+        ...(o.ownerStatus ? { ownerStatus: o.ownerStatus } : {}),
+        factoryId: o.factoryId,
+        origin: o.origin,
+        status: 'Requested',
+        approvedQtyKg: null,
+        dispatchedQtyKg: '0',
+        decidedBy: null,
+        decidedOn: null,
+        orderRef: null,
+        routeId: o.estate.routeId,
+        paymentMethod: o.paymentMethod,
+        decisionReason: null,
+        ratePerKg: null,
+        priceId: null,
+        deliveredQtyKg: '0',
+        cycleFailures: 0,
+        managerDecidedBy: null,
+        managerDecidedOn: null,
+        createdAt: o.now,
+        updatedAt: o.now,
+      }),
+    );
+    saved.push(request);
+  }
+  const orderRef = formatOrderRef(saved[0].id);
+  for (const r of saved) {
+    r.orderRef = orderRef;
+    await repo.save(r);
+    await logEvent(em, r.id, o.actor, o.now, {
+      action: o.action,
+      to: 'Requested',
+      note: `${r.item} ${Number(r.quantityKg)} kg · ${PAYMENT_METHOD_LABEL[o.paymentMethod]}${r.justification ? ` · ${r.justification}` : ''}`,
+    });
+  }
+  return { orderRef, ids: saved.map((r) => r.id) };
 }

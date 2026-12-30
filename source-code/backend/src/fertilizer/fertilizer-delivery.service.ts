@@ -25,6 +25,7 @@ import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { FertilizerChargeEntity } from './fertilizer-charge.entity';
 import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
+import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
 import { PRE_PICKUP, WITH_AGENT } from './fertilizer-flow';
 import { type FlowActor, logEvent, moveTo, SYSTEM } from './fertilizer-journal';
 import {
@@ -346,6 +347,22 @@ export class FertilizerDeliveryService implements OnModuleInit {
     const qty = round2(qtyKg);
 
     await this.requests.manager.transaction(async (em) => {
+      // Lock the request row first and decide on what is locked — the same lock a payment-method
+      // change takes, so the two never overlap: a change either lands before the pickup or is
+      // refused after it, and the pickup never writes back an older copy of the row.
+      const locked = await loadOwnedForUpdate(
+        em,
+        FertilizerRequestEntity,
+        request.id,
+        actorFactoryId(actor),
+        'This fertilizer request no longer exists.',
+      );
+      if (!PRE_PICKUP.includes(locked.status)) {
+        throw new ConflictException(
+          `Only a request waiting for pickup can be handed over (this one is "${locked.status}").`,
+        );
+      }
+      Object.assign(request, locked);
       const committed = await this.ledger.committedFor(em, request.id);
       if (qty !== committed) {
         throw new ConflictException(
