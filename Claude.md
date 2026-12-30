@@ -1915,3 +1915,21 @@ Collections → **Weight Complaints** (`/collections/complaints`, `/collections/
 - **Dashboard:** "Open weight complaints" on Today (Collections view) and a To decide item `openComplaints` (Collections approve).
 - **Seeds:** `seed.ts` makes the two seeded mismatch banners real complaints (`demo/seed-complaints.ts`); `seed:demo` adds four (open, acknowledged, resolved by grading's three latest weight outliers, and one raised by hand), all in the demo registry.
 - **Factory:** area `collections`; every complaint route is in the cross-factory sweep's `STRICT_404` (fixture `complaint`, `C-<id>`).
+
+## Batch expiry notices (#175, 2026-12-30, `feat/expiry-notices`, no migration)
+
+- **What:** each active Manager of a factory gets one portal inbox item for every fertilizer or beneficiary batch of that factory that comes close to expiry.
+  - "Close to expiry" is exactly Fertilizer → Alerts' rule (`expiryBucketOf`): "use first" (≤ 7 days) or "expiring soon" (≤ the factory's `expiringSoonDays`).
+  - Expired, empty and discarded batches get none.
+- **Never repeated:** `dedupe_key = batch-expiry:<batchId>:<expiryDate>:<userId>`, written with `ON CONFLICT DO NOTHING` (`writeOnce` in `inbox/portal-inbox.ts`).
+  - A second sweep, or a second server, adds nothing.
+  - A corrected expiry date gets one new notice.
+  - A Manager who joins later gets the notices still due.
+- **Code:**
+  - `fertilizer/expiry-notice-rules.ts` (pure), `expiry-notice.service.ts` (`sweep()`: active factories → Managers → `FertilizerPositionService.snapshot`);
+  - `expiry-notice.tasks.ts` (hourly at :15; kept apart from the service, like the other `*.tasks.ts`);
+  - `factoryManagerIds()` is now the one definition of "the factory's Managers" (`toFactoryManagers` uses it).
+- **Inbox:** type `fertilizer_update` (already allowed by the DB CHECK), ref `fertilizer_batch` / `FB-0010`. The portal links to `/fertilizer/FB-0010` (needs Fertilizer view) and shows a sprout icon.
+  - The owner app also writes `fertilizer_update`, always with no factory, so the portal inbox never shows or purges those rows.
+- **Limit:** the inbox keeps 90 days. If a factory ever sets its window above 90 days, a still-unused batch could get one more notice after the clean-up.
+- **Tests:** `expiry-notice-rules.spec.ts`, `test/cross-factory-expiry-notices.e2e-spec.ts` (per Manager, once, other factory, inbox link, corrected date, emptied batch).

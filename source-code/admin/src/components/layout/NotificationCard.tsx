@@ -1,4 +1,4 @@
-import { CalendarDays, ClipboardCheck, Coins, Landmark, ReceiptText, type LucideIcon } from 'lucide-react'
+import { CalendarDays, ClipboardCheck, Coins, Landmark, ReceiptText, Sprout, type LucideIcon } from 'lucide-react'
 import type { InboxItem } from '@/services/inbox'
 import { formatDateTime, formatRelative } from '@/lib/format'
 import { cn } from '@/lib/cn'
@@ -16,6 +16,8 @@ const iconFor: Record<string, LucideIcon> = {
   bank_file_cancel_requested: Landmark,
   bank_file_cancel_decided: Landmark,
   grade_correction_decided: ClipboardCheck,
+  // #175: a fertilizer or beneficiary batch close to expiry
+  fertilizer_update: Sprout,
 }
 
 /* Single NotificationCard shared by the header dropdown and the full page, so both stay identical. */

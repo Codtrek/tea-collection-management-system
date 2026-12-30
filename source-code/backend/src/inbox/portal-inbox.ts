@@ -152,25 +152,69 @@ export async function toHolders(
   return sent;
 }
 
+/** The active Managers of one factory (users.id), as `toFactoryManagers` and the expiry notices use. */
+export async function factoryManagerIds(
+  m: EntityManager,
+  factoryId: number,
+): Promise<number[]> {
+  const staff = await m
+    .getRepository(FactoryEmployee)
+    .find({ where: { factory_id: factoryId } });
+  const ids: number[] = [];
+  for (const s of staff) {
+    const user = await m
+      .getRepository(User)
+      .findOne({ where: { id: s.user_id } });
+    if (!user || user.status !== 'active' || user.role !== 'factory_manager')
+      continue;
+    ids.push(user.id);
+  }
+  return ids;
+}
+
 /** An event, to the active Managers of the actor's factory, never to the person who acted. */
 export async function toFactoryManagers(
   m: EntityManager,
   actor: InboxActor,
   item: InboxItem,
 ): Promise<number> {
-  const staff = await m
-    .getRepository(FactoryEmployee)
-    .find({ where: { factory_id: actor.factoryId } });
   let sent = 0;
-  for (const s of staff) {
-    if (s.user_id === actor.sub) continue;
-    const user = await m
-      .getRepository(User)
-      .findOne({ where: { id: s.user_id } });
-    if (!user || user.status !== 'active' || user.role !== 'factory_manager')
-      continue;
-    await write(m, user.id, actor.factoryId, item);
+  for (const userId of await factoryManagerIds(m, actor.factoryId)) {
+    if (userId === actor.sub) continue;
+    await write(m, userId, actor.factoryId, item);
     sent += 1;
   }
   return sent;
+}
+
+/**
+ * A notice nobody acted on (a scheduled check), written at most once per `dedupeKey`: a second
+ * write with the same key — a rerun, or another server running the same check — does nothing.
+ * Returns 1 when it wrote the row, 0 when one was already there.
+ */
+export async function writeOnce(
+  m: EntityManager,
+  userId: number,
+  factoryId: number,
+  item: InboxItem,
+  dedupeKey: string,
+): Promise<number> {
+  const rows = await m.query<{ id: number }[]>(
+    `INSERT INTO notifications
+       (user_id, factory_id, type, title, body, is_read, reference_type, reference_key, dedupe_key)
+     VALUES ($1, $2, $3, $4, $5, false, $6, $7, $8)
+     ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+     RETURNING id`,
+    [
+      userId,
+      factoryId,
+      item.type,
+      item.title.slice(0, 150),
+      item.body,
+      item.refType,
+      item.refKey.slice(0, 50),
+      dedupeKey.slice(0, 80),
+    ],
+  );
+  return rows.length;
 }
