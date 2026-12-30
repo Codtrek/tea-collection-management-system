@@ -53,6 +53,7 @@ import { EstateEntity } from './estate.entity';
 import { visibleDocuments } from './estate-documents';
 import { EstateOwnerEntity } from './estate-owner.entity';
 import { SettlementEntity } from './settlement.entity';
+import { factorySees } from '../fertilizer/fertilizer-owner-step';
 
 /** Mirrors `CollectionsService.toPublic` — kept local since that mapper is private to its own module. */
 function toPublicCollection(entity: CollectionRecordEntity): PublicCollection {
@@ -221,7 +222,10 @@ export class EstateLifetimeService {
           where: { estateId: estate.id, status: 'processed', factoryId },
         }),
         this.advanceRepo.find({ where: { estateId: estate.id, factoryId } }),
-        this.requestRepo.find({ where: { estateId: estate.id, factoryId } }),
+        // a request still waiting for the estate's owner isn't the factory's yet (#222)
+        this.requestRepo
+          .find({ where: { estateId: estate.id, factoryId } })
+          .then((rs) => rs.filter(factorySees)),
         this.chargeRepo.find({ where: { estateId: estate.id, factoryId } }),
         this.paymentRepo.find({ where: { estateId: estate.id, factoryId } }),
       ]);
@@ -352,7 +356,10 @@ export class EstateLifetimeService {
       // Same estate scope a charge's stock_movement carries — resolves a
       // Fertilizer entry's recordHref without querying per charge.
       this.movementRepo.find({ where: { estateId: estate.id, factoryId } }),
-      this.requestRepo.find({ where: { estateId: estate.id, factoryId } }),
+      // a request still waiting for the estate's owner isn't the factory's yet (#222)
+      this.requestRepo
+        .find({ where: { estateId: estate.id, factoryId } })
+        .then((rs) => rs.filter(factorySees)),
       this.batchRepo.find({ where: { factoryId } }),
       this.auditRepo.find({ where: { module: 'Estate Owner', factoryId } }),
     ]);
@@ -742,7 +749,10 @@ export class EstateLifetimeService {
     const [charges, movements, requests, batches] = await Promise.all([
       this.chargeRepo.find({ where: { estateId: estate.id, factoryId } }),
       this.movementRepo.find({ where: { estateId: estate.id, factoryId } }),
-      this.requestRepo.find({ where: { estateId: estate.id, factoryId } }),
+      // a request still waiting for the estate's owner isn't the factory's yet (#222)
+      this.requestRepo
+        .find({ where: { estateId: estate.id, factoryId } })
+        .then((rs) => rs.filter(factorySees)),
       this.batchRepo.find({ where: { factoryId } }),
     ]);
     const movementById = new Map(movements.map((m) => [m.id, m]));
