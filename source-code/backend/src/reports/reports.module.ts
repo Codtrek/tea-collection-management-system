@@ -18,6 +18,7 @@ import { EstateEntity } from '../estates/estate.entity';
 import { SettlementEntity } from '../estates/settlement.entity';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
 import { StockMovementEntity } from '../fertilizer/stock-movement.entity';
+import { FertilizerModule } from '../fertilizer/fertilizer.module';
 import { UsersModule } from '../users/users.module';
 import { ExpenseCategoryEntity } from './expense-category.entity';
 import { ExpenseEntryEntity } from './expense-entry.entity';
@@ -27,6 +28,7 @@ import { CollectionReportService } from './collection-report.service';
 import { FinanceService } from './finance.service';
 import { LeafPurchaseService } from './leaf-purchase.service';
 import { ReportsService } from './reports.service';
+import { SupplyReportService } from './supply-report.service';
 
 @Module({
   imports: [
@@ -65,6 +67,8 @@ import { ReportsService } from './reports.service';
     CollectionsModule,
     // DispatchAccessService — the data-driven `expenses` / `administration` permission checks
     DispatchModule,
+    // FertilizerService — Fertilizer → Stock's own positions, for RPT-05's "today" figures
+    FertilizerModule,
   ],
   controllers: [ReportsController],
   providers: [
@@ -72,6 +76,7 @@ import { ReportsService } from './reports.service';
     CollectionReportService,
     FinanceService,
     LeafPurchaseService,
+    SupplyReportService,
   ],
   // the Dashboard reads these reports as they are (Dashboard-Addendum)
   exports: [CollectionReportService, FinanceService, LeafPurchaseService],

@@ -1915,3 +1915,18 @@ Collections → **Weight Complaints** (`/collections/complaints`, `/collections/
 - **Dashboard:** "Open weight complaints" on Today (Collections view) and a To decide item `openComplaints` (Collections approve).
 - **Seeds:** `seed.ts` makes the two seeded mismatch banners real complaints (`demo/seed-complaints.ts`); `seed:demo` adds four (open, acknowledged, resolved by grading's three latest weight outliers, and one raised by hand), all in the demo registry.
 - **Factory:** area `collections`; every complaint route is in the cross-factory sweep's `STRICT_404` (fixture `complaint`, `C-<id>`).
+
+## Fertilizer and beneficiary item reports RPT-05 (#174, 2026-12-30, `feat/supply-reports`, no migration)
+
+- **One report, two kinds:** `GET /reports/supply?kind=fertilizer|beneficiary` with the usual period params (`month` / `from&to` / `thisMonth`, default the last full month) plus `item`, `routeId`, `estateId`. `@RequirePermission('fertilizer', 'reports')`: view on either opens it. Own factory only (`actorFactoryId`).
+  - `backend/src/reports/supply-report-rules.ts` (pure) decides every figure; `supply-report.service.ts` loads the factory's batches, movements, requests (`factorySeesSql`, as on the request pages) and delivery attempts.
+  - "Today" columns are `FertilizerService.listPositions` — exactly Fertilizer → Stock's figures.
+- **"Register batch" now writes one Incoming movement** with the starting kg (note `REGISTERED_BATCH_NOTE`, no unit cost, `movement_date = received_date`), in the same transaction as the batch. Before this, it wrote none.
+  - Nothing adds movements up into stock (stock = `batch.quantity_kg`). The Expense report already counts a batch through its Incoming movement when it has one, otherwise the batch itself, so a batch is never counted twice there; item prices ignore uncosted movements.
+  - Old batches were not changed and get no movement.
+- **Received kg per batch, never twice:** its own receipt movements (Incoming with no request: Register batch, Record incoming) when it has any; otherwise "worked out" = today's kg + Outgoing + Write-off − returns, on its received date; if that isn't a positive number, "unknown" (counted, adds no kg). A return (Incoming with a request) is never a receipt. The page and CSV mark each row Recorded / Worked out / Unknown.
+- **Delivered** = agents' delivered/partial attempts, as on the request pages. A request that shows delivered kg with no attempt (older data) counts on the day of its last handover to the agent; with no handover it is "undated" (in no period). Over all time, delivered + undated = Σ the request list's delivered kg (unit and e2e tested).
+- **Supply and write-offs are factory-wide**; route and estate filters narrow requests, deliveries, ad-hoc issues and handovers only (the page says so).
+- **Beneficiary items:** batches with category `Beneficiary` (Rice). The page says "No beneficiary items have been distributed yet — only stock received and requests are shown." while nothing of that kind has ever gone out. Nothing is invented.
+- **Portal:** `SupplyReportPage` (`kind` prop) at `/reports/fertilizer` and `/reports/beneficiary-items` (guard `['fertilizer','reports']`, nav under Reports), `supply-report-view.ts` (URL state, CSV per tab with a Source column). Tabs: By item, By estate, Stock received, Deliveries.
+- **Tests:** `supply-report-rules.spec.ts`, `fertilizer.service.spec.ts` (Register batch movement + rollback), `test/cross-factory-supply-report.e2e-spec.ts` (today = `/fertilizer/positions`, requests = `/fertilizer/requests`, one Register batch counted once here and in the Expense report, factory B sees none of A), `supply-report-view.test.ts`.

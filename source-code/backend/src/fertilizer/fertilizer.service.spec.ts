@@ -251,6 +251,68 @@ describe('FertilizerService', () => {
     });
   });
 
+  describe('createBatch — Register batch keeps its starting kg (#174)', () => {
+    const dto = {
+      item: 'Urea Fertilizer',
+      category: 'Fertilizer' as const,
+      quantityKg: 600,
+      unit: 'kg' as const,
+      receivedDate: '2026-10-05',
+      expiryDate: '2027-10-01',
+      supplier: 'Agri Co',
+    };
+
+    it('writes the batch and exactly one Incoming movement with the starting kg, no unit cost', async () => {
+      const h = buildFertilizerHarness();
+      const b = await h.stock.createBatch(dto, asActor(officer));
+      expect(h.batches.rows).toHaveLength(1);
+      expect(h.movements.rows).toEqual([
+        expect.objectContaining({
+          batchId: h.batches.rows[0].id,
+          type: 'Incoming',
+          quantityKg: '600',
+          movementDate: '2026-10-05',
+          linkedRequestId: null,
+          unitCost: null,
+          supplier: 'Agri Co',
+          notes: 'Registered batch',
+        }),
+      ]);
+      expect(b.id).toBe(formatBatchId(h.batches.rows[0].id));
+    });
+
+    it('rolls the batch back when its movement cannot be written', async () => {
+      const h = buildFertilizerHarness();
+      jest
+        .spyOn(h.movements, 'save')
+        .mockRejectedValueOnce(new Error('disk full'));
+      await expect(h.stock.createBatch(dto, asActor(officer))).rejects.toThrow(
+        'disk full',
+      );
+      expect(h.batches.rows).toEqual([]);
+      expect(h.movements.rows).toEqual([]);
+    });
+
+    it('a restock through Record incoming adds its own movement only', async () => {
+      const h = buildFertilizerHarness();
+      const b = await h.stock.createBatch(dto, asActor(officer));
+      await h.stock.recordMovement(
+        {
+          type: 'Incoming',
+          batchId: b.id,
+          quantityKg: 100,
+          date: TODAY,
+          unitCost: 80,
+        },
+        asActor(officer),
+      );
+      expect(h.movements.rows.map((m) => [m.quantityKg, m.notes])).toEqual([
+        ['600', 'Registered batch'],
+        ['100', null],
+      ]);
+    });
+  });
+
   describe('writeOffBatch', () => {
     it('rejects Manager (needs fertilizer: edit)', async () => {
       const h = buildFertilizerHarness();

@@ -26,6 +26,7 @@ import {
   type LucideIcon,
   Tags,
   BadgeDollarSign,
+  Gift,
 } from 'lucide-react'
 import type { ModuleKey } from '@/types'
 
@@ -96,6 +97,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Collection Reports', to: '/reports/collection', icon: BarChart3, module: 'reports' },
       { label: 'Leaf Purchase Report', to: '/reports/leaf-purchases', icon: ShoppingBasket, module: 'reports' },
       { label: 'Expense Reports', to: '/reports/expenses', icon: FileText, module: 'reports' },
+      // #174 — also reachable with Fertilizer view only (the route and API take either)
+      { label: 'Fertilizer Report', to: '/reports/fertilizer', icon: Sprout, module: 'reports' },
+      { label: 'Beneficiary Item Report', to: '/reports/beneficiary-items', icon: Gift, module: 'reports' },
     ],
   },
   {

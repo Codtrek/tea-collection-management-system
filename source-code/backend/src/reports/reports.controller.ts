@@ -33,6 +33,10 @@ import type { ExpenseReport } from './finance-rules';
 import { FinanceService, type ExpenseReportQuery } from './finance.service';
 import type { PublicExpenseCategory, PublicExpenseEntry } from './reports-map';
 import { type Actor, ReportsService } from './reports.service';
+import {
+  SupplyReportService,
+  type SupplyReportResponse,
+} from './supply-report.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
 import { actorFactoryId } from '../auth/session-check';
@@ -49,6 +53,7 @@ export class ReportsController {
     private readonly leafPurchases: LeafPurchaseService,
     private readonly finance: FinanceService,
     private readonly usersService: UsersService,
+    private readonly supply: SupplyReportService,
   ) {}
 
   /**
@@ -105,6 +110,33 @@ export class ReportsController {
           q.grade === 'super' || q.grade === 'normal' ? q.grade : undefined,
         includeDemo: q.demo !== '0',
         groupBy: q.groupBy as LeafPurchaseQuery['groupBy'],
+      },
+      actorFactoryId(req.user),
+    );
+  }
+
+  /**
+   * RPT-05 Fertilizer / beneficiary item supply and distribution (#174). `kind=fertilizer` (default)
+   * or `beneficiary`; same period params as RPT-01; filters item, routeId, estateId. Opens with view
+   * on Fertilizer or on Reports.
+   */
+  @RequirePermission('fertilizer', 'reports')
+  @Get('supply')
+  supplyReport(
+    @Query() q: Record<string, string | undefined>,
+    @Req() req: AuthedRequest,
+  ): Promise<SupplyReportResponse> {
+    const int = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
+    return this.supply.report(
+      {
+        kind: q.kind === 'beneficiary' ? 'beneficiary' : 'fertilizer',
+        month: q.month,
+        from: q.from,
+        to: q.to,
+        thisMonth: q.thisMonth === '1',
+        item: q.item ? q.item.slice(0, 100) : undefined,
+        routeId: int(q.routeId),
+        estateId: int(q.estateId),
       },
       actorFactoryId(req.user),
     );
