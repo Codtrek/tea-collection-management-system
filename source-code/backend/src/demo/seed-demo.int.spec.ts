@@ -23,7 +23,13 @@ import { PayrollViewService } from '../employees/payroll-view.service';
 import { SalaryAdvanceEntity } from '../employees/salary-advance.entity';
 import { assertLocalDatabaseUrl } from '../local-db-guard';
 import { DEMO_SPARE_AGENT } from './demo-plan';
-import { reset, seed } from './seed-demo';
+import {
+  DEMO_NO_BANK_ESTATE,
+  DEMO_NO_BANK_STAFF,
+  reset,
+  seed,
+} from './seed-demo';
+import { BUNDLED_HOLIDAYS, importHolidays } from './seed-holidays';
 
 /*
   seed:demo → generate this month's payroll → seed:demo:reset, against a real database
@@ -31,11 +37,15 @@ import { reset, seed } from './seed-demo';
   must clear it while it is Pending, refuse (naming the month) once it is Processed, and leave
   everyone else's payroll month as it was. Opt-in. Each test runs in one transaction that is
   ROLLED BACK, so the database is left as it was — still, point it at a throwaway database that
-  has had `migration:run` and `seed` but not `seed:demo`:
+  has had `migration:run` and `seed` but not `seed:demo` (the holidays seed:demo needs are added
+  inside the transaction, from the same file as `seed:holidays`):
 
     DEMO_RESET_CHECK_URL=postgresql://tea@localhost:5433/<throwaway> npx jest seed-demo.int
+
+  seed:demo writes about 2,900 rows one by one (8–10 s here), so the tests get a longer timeout.
 */
 const URL = process.env.DEMO_RESET_CHECK_URL;
+const SLOW = 120_000;
 
 const entityGlob = join(__dirname, '..', '**', '*.entity.ts');
 const DEV_PASSWORD = /^const DEV_PASSWORD = '(.*)';$/m.exec(
@@ -70,6 +80,7 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
 (URL ? describe : describe.skip)(
   'seed:demo reset with the spare in payroll',
   () => {
+    jest.setTimeout(SLOW);
     let ds: DataSource;
     let qr: QueryRunner;
     let db: Client;
@@ -101,6 +112,8 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
       await qr.startTransaction();
       // the scripts take a pg client; this one is inside the same transaction
       db = await (qr.connect() as Promise<Client>);
+      // seed:demo needs a Poya or public holiday each month; a migrate + seed database has none
+      await importHolidays(db, readFileSync(BUNDLED_HOLIDAYS, 'utf8'));
       const repo = <T extends object>(e: new () => T) =>
         qr.manager.getRepository<T>(e);
       const employeeRoutes = new EmployeeRoutesService(
@@ -152,6 +165,38 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
         [DEMO_SPARE_AGENT.phone],
       )) as { user: number; hash: string; employee: number | null }[];
 
+    const bankFacts = async () =>
+      (await qr.query(
+        `SELECT id, name, bank_name, bank_branch, bank_account FROM employees ORDER BY id`,
+      )) as { id: number; name: string; bank_account: string | null }[];
+
+    it('gives demo estates and staff fake bank details, leaving one of each, and reset puts the staff back', async () => {
+      const before = await bankFacts();
+      await seed(db);
+      const during = await bankFacts();
+      const changed = during.filter(
+        (e, i) => before[i] && e.bank_account !== before[i].bank_account,
+      );
+      expect(changed.length).toBeGreaterThan(0);
+      expect(
+        changed.every((e) => /^0{6}\d{6}$/.test(e.bank_account ?? '')),
+      ).toBe(true);
+      expect(changed.map((e) => e.name)).not.toContain(DEMO_NO_BANK_STAFF);
+      const estates = (await qr.query(
+        `SELECT name, bank_account FROM estates WHERE name LIKE '%(demo)' AND route_id IS NOT NULL`,
+      )) as { name: string; bank_account: string | null }[];
+      expect(estates.filter((e) => !e.bank_account).map((e) => e.name)).toEqual(
+        [DEMO_NO_BANK_ESTATE],
+      );
+      const [{ n: rates }] = (await qr.query(
+        `SELECT count(*)::int AS n FROM transport_rates WHERE basis = 'fixed_month' AND cancelled_at IS NULL AND effective_date = '2026-08-01'`,
+      )) as { n: number }[];
+      expect(rates).toBe(1);
+
+      await reset(db);
+      expect(await bankFacts()).toEqual(before);
+    });
+
     it('clears his Pending payroll row; everyone else’s month is unchanged', async () => {
       const before = await counts(qr);
       await seed(db);
@@ -186,9 +231,15 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
         (r) => r.employeeName !== DEMO_SPARE_AGENT.name,
       );
       // the same rows and money for everyone else; only their route chips lose the demo routes
-      // that reset removed (N. Perera and D. Silva drive Route 6 / 7 (demo))
+      // that reset removed (N. Perera and D. Silva drive Route 6 / 7 (demo)), and the agents'
+      // live "no bank details" flag is back, because reset put their (empty) bank details back
+      // — checked on its own in the test above
       const withoutRoutes = (rows: typeof others) =>
-        rows.map((r) => ({ ...r, routes: undefined }));
+        rows.map((r) => ({
+          ...r,
+          routes: undefined,
+          problems: { ...r.problems, noBank: undefined },
+        }));
       expect(withoutRoutes(monthAfter.rows)).toEqual(withoutRoutes(others));
       expect(monthAfter.summary.employees).toBe(
         monthBefore.summary.employees - 1,
