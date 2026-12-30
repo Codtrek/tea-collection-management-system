@@ -14,11 +14,16 @@ import {
 } from './testing/fertilizer-harness';
 
 /** FERT-01/02/03 — batches, stock movements and the position arithmetic. */
-const asActor = (a: { name: string; role: string }) => ({
+const asActor = (a: { name: string; role: string; factoryId?: number }) => ({
   name: a.name,
   role: a.role as AppRole,
+  factoryId: a.factoryId ?? 1,
 });
-const managerActor = { name: 'R. Jayasuriya', role: 'Manager' as AppRole };
+const managerActor = {
+  name: 'R. Jayasuriya',
+  role: 'Manager' as AppRole,
+  factoryId: 1,
+};
 
 function outgoing(
   batchId: string,
@@ -264,10 +269,10 @@ describe('FertilizerService', () => {
   describe('not found', () => {
     it('rejects an unknown or malformed batch id', async () => {
       const h = buildFertilizerHarness();
-      await expect(h.stock.getBatch('FB-9999')).rejects.toThrow(
+      await expect(h.stock.getBatch('FB-9999', 1)).rejects.toThrow(
         NotFoundException,
       );
-      await expect(h.stock.getBatch('nonsense')).rejects.toThrow(
+      await expect(h.stock.getBatch('nonsense', 1)).rejects.toThrow(
         NotFoundException,
       );
     });

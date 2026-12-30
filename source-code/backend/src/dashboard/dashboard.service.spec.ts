@@ -432,9 +432,10 @@ describe('DashboardService.summary', () => {
       'settlements({"month":"all","status":"Pending","limit":0})',
     );
     expect(calls).toContain('transport(["July 2026"])');
-    // the queue's own read path: reconcile, then list
-    expect(calls.indexOf('reconcile([])')).toBeLessThan(
-      calls.indexOf('fertilizerList([])'),
+    // the queue's own read path: reconcile, then list, both for the caller's factory only
+    expect(calls).toContain('reconcile([null,7])');
+    expect(calls.indexOf('reconcile([null,7])')).toBeLessThan(
+      calls.indexOf('fertilizerList([7])'),
     );
     // never computed for an Officer
     expect(calls.some((c) => c.startsWith('corrections'))).toBe(false);

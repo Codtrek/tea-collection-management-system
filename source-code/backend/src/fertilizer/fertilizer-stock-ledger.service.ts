@@ -102,8 +102,9 @@ export class FertilizerStockLedger {
     const today = localDate(now);
     const batchRepo = em.getRepository(FertilizerBatchEntity);
     const allocRepo = em.getRepository(FertilizerAllocationEntity);
+    // Stock is per factory: only the request's own factory's batches can cover it.
     const batches = await batchRepo.find({
-      where: { item: request.item },
+      where: { item: request.item, factoryId: request.factoryId ?? -1 },
       lock: { mode: 'pessimistic_write' },
     });
     const ids = new Set(batches.map((b) => b.id));

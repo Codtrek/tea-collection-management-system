@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
 import type { CollectionSettingsService } from '../collections/collection-settings.service';
@@ -218,6 +218,7 @@ function setup(role = 'Manager', historyDays = 5) {
         role: 'Tea Collecting Agent',
         category: 'factory',
         status: 'Active',
+        factoryId: 1,
       },
       {
         id: 8,
@@ -225,6 +226,7 @@ function setup(role = 'Manager', historyDays = 5) {
         role: 'Tea Collecting Agent',
         category: 'factory',
         status: 'Active',
+        factoryId: 1,
       },
       {
         id: 2,
@@ -232,11 +234,12 @@ function setup(role = 'Manager', historyDays = 5) {
         role: 'Machine Operator',
         category: 'factory',
         status: 'Active',
+        factoryId: 1,
       },
     ]),
     repo([
-      { id: 1, hrEmployeeId: 7 },
-      { id: 2, hrEmployeeId: 8 },
+      { id: 1, hrEmployeeId: 7, factoryId: 1 },
+      { id: 2, hrEmployeeId: 8, factoryId: 1 },
     ]),
     repo(attendance),
     repo(records),
@@ -263,7 +266,7 @@ const agentRow = async (s = setup()) => {
     '2026-10',
     1,
     'agents',
-    { role: 'Manager' },
+    { role: 'Manager', factoryId: 1 },
     NOW,
   );
   return { t, row: t.rows.find((r) => r.employeeId === 'EMP-0007')! };
@@ -364,7 +367,7 @@ describe('PerformanceService', () => {
       '2026-10',
       1,
       'staff',
-      { role: 'Manager' },
+      { role: 'Manager', factoryId: 1 },
       NOW,
     );
     expect(t.rows.map((r) => r.employeeId)).toEqual(['EMP-0002']);
@@ -379,7 +382,12 @@ describe('PerformanceService', () => {
   describe('the employee tab', () => {
     it('shows the same measures month by month (last 6 complete months)', async () => {
       const { service } = setup();
-      const emp = await service.employee(7, 6, { role: 'Manager' }, NOW);
+      const emp = await service.employee(
+        7,
+        6,
+        { role: 'Manager', factoryId: 1 },
+        NOW,
+      );
       expect(emp.months.map((m) => m.month)).toEqual([
         '2026-05',
         '2026-06',
@@ -403,7 +411,7 @@ describe('PerformanceService', () => {
         7,
         'routeCompletion',
         '2026-10',
-        { role: 'Manager' },
+        { role: 'Manager', factoryId: 1 },
         NOW,
       );
       expect(missed.rows).toEqual([
@@ -418,7 +426,7 @@ describe('PerformanceService', () => {
         7,
         'weightAccuracy',
         '2026-10',
-        { role: 'Manager' },
+        { role: 'Manager', factoryId: 1 },
         NOW,
       );
       expect(weight.rows.map((r) => r.title)).toEqual(['Estate B (B)']);
@@ -429,7 +437,7 @@ describe('PerformanceService', () => {
         7,
         'fertilizer',
         '2026-10',
-        { role: 'Manager' },
+        { role: 'Manager', factoryId: 1 },
         NOW,
       );
       expect(fert.rows.map((r) => [r.detail, r.tag])).toEqual([
@@ -440,7 +448,7 @@ describe('PerformanceService', () => {
         7,
         'leave',
         '2026-10',
-        { role: 'Manager' },
+        { role: 'Manager', factoryId: 1 },
         NOW,
       );
       expect(leave.rows.map((r) => r.date)).toEqual(['2026-10-14']);
@@ -451,7 +459,7 @@ describe('PerformanceService', () => {
       await service.addNote(
         7,
         '  Talked about the Route 3 Tuesday stops.  ',
-        { role: 'Manager', name: 'R. Jayasuriya', sub: 3 },
+        { role: 'Manager', factoryId: 1, name: 'R. Jayasuriya', sub: 3 },
         NOW,
       );
       expect(saved[0]).toMatchObject({
@@ -467,17 +475,25 @@ describe('PerformanceService', () => {
         }),
       );
       await expect(
-        service.addNote(7, 'x', { role: 'Officer', name: 'S. Fernando' }, NOW),
+        service.addNote(
+          7,
+          'x',
+          { role: 'Officer', factoryId: 1, name: 'S. Fernando' },
+          NOW,
+        ),
       ).rejects.toThrow(ForbiddenException);
       expect(
-        (await service.employee(7, 6, { role: 'Manager' }, NOW)).notes,
+        (await service.employee(7, 6, { role: 'Manager', factoryId: 1 }, NOW))
+          .notes,
       ).toHaveLength(1);
     });
   });
 
   it('the definitions page reads the live tolerance and minimums from the rules', async () => {
     const { service } = setup();
-    expect(await service.definitions({ role: 'Manager' })).toMatchObject({
+    expect(
+      await service.definitions({ role: 'Manager', factoryId: 1 }),
+    ).toMatchObject({
       tolerancePct: 5,
       minimums: {
         workingDays: 5,
@@ -491,7 +507,13 @@ describe('PerformanceService', () => {
   it('the permission is enforced on the server', async () => {
     const { service } = setup();
     await expect(
-      service.team('2026-10', 1, 'agents', { role: 'Officer' }, NOW),
+      service.team(
+        '2026-10',
+        1,
+        'agents',
+        { role: 'Officer', factoryId: 1 },
+        NOW,
+      ),
     ).rejects.toThrow(ForbiddenException);
   });
 
@@ -505,5 +527,29 @@ describe('PerformanceService', () => {
       to: '2026-10-31',
       label: 'August – October 2026',
     });
+  });
+});
+
+describe('PerformanceService — factory separation (F5)', () => {
+  const otherFactory = {
+    role: 'Manager' as const,
+    name: 'B. Manager',
+    sub: 60,
+    factoryId: 2,
+  };
+
+  it('another factory’s employee is 404 for the tab, the drill-downs and notes; no note is written', async () => {
+    const s = setup();
+    await expect(
+      s.service.employee(7, 6, otherFactory, NOW),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      s.service.drill(7, 'routeCompletion', '2026-10', otherFactory, NOW),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      s.service.addNote(7, 'x', otherFactory, NOW),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(s.saved).toHaveLength(0);
+    expect(s.audit.record).not.toHaveBeenCalled();
   });
 });

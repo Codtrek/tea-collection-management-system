@@ -18,6 +18,7 @@ import {
   type DayInfo,
   dayInfo,
 } from '../holidays/working-days';
+import { actorFactoryId } from '../auth/session-check';
 import { keyToLabel } from '../reports/reports-map';
 import {
   type AttendanceCode,
@@ -159,8 +160,10 @@ export class AttendanceService {
 
   // ── views ───────────────────────────────────────────────────────────────
 
+  /** F5: the caller's factory's employees, attendance, closures and routes only. */
   async month(
     month: string,
+    factoryId: number,
     f: MonthFilters = {},
     now: Date = new Date(),
   ): Promise<AttendanceMonth> {
@@ -171,12 +174,12 @@ export class AttendanceService {
     const dates = datesOfMonth(month);
     const [employees, rows, facts, routesByEmployee, routes, locks] =
       await Promise.all([
-        this.employees.find(),
-        this.attendance.find(),
-        this.holidays.facts(dates[0], dates.at(-1)!),
-        this.employeeRoutes.routesByEmployee(),
-        this.employeeRoutes.routes(),
-        this.payrollLocks(),
+        this.employees.find({ where: { factoryId } }),
+        this.attendance.find({ where: { factoryId } }),
+        this.holidays.facts(dates[0], dates.at(-1)!, factoryId),
+        this.employeeRoutes.routesByEmployee(now, factoryId),
+        this.employeeRoutes.routes(factoryId),
+        this.payrollLocks(factoryId),
       ]);
     const inMonth = rows.filter((r) => r.date.startsWith(`${month}-`));
     const people = employees.filter(
@@ -250,6 +253,7 @@ export class AttendanceService {
   async day(
     date: string,
     actor: Actor | null,
+    factoryId: number,
     now: Date = new Date(),
   ): Promise<AttendanceDay> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -258,11 +262,11 @@ export class AttendanceService {
     const today = localDate(now);
     const [employees, rows, facts, routesByEmployee, locks, windowDays] =
       await Promise.all([
-        this.employees.find(),
-        this.attendance.find({ where: { date } }),
-        this.holidays.facts(date, date),
-        this.employeeRoutes.routesByEmployee(),
-        this.payrollLocks(),
+        this.employees.find({ where: { factoryId } }),
+        this.attendance.find({ where: { date, factoryId } }),
+        this.holidays.facts(date, date, factoryId),
+        this.employeeRoutes.routesByEmployee(now, factoryId),
+        this.payrollLocks(factoryId),
         this.editWindowDays(),
       ]);
     const list = employees
@@ -337,12 +341,14 @@ export class AttendanceService {
         : new ForbiddenException(why);
     }
     const older = daysBack(dto.date, today) > windowDays;
+    // F5: another factory's employee is "no such employee", the same as a missing one
+    const factoryId = actorFactoryId(actor);
 
     const [employees, existing, facts, locks] = await Promise.all([
-      this.employees.find(),
-      this.attendance.find({ where: { date: dto.date } }),
-      this.holidays.facts(dto.date, dto.date),
-      this.payrollLocks(),
+      this.employees.find({ where: { factoryId } }),
+      this.attendance.find({ where: { date: dto.date, factoryId } }),
+      this.holidays.facts(dto.date, dto.date, factoryId),
+      this.payrollLocks(factoryId),
     ]);
     // check every record before writing any
     const plan: {
@@ -378,6 +384,7 @@ export class AttendanceService {
         r ??
         this.attendance.create({
           employeeId: e.id,
+          factoryId,
           date: dto.date,
           leaveRequestId: null,
         });
@@ -461,9 +468,9 @@ export class AttendanceService {
   }
 
   /** "employeeId:YYYY-MM" for every Processed payroll row — those months are locked for them. */
-  private async payrollLocks(): Promise<Set<string>> {
+  private async payrollLocks(factoryId: number): Promise<Set<string>> {
     return new Set(
-      (await this.payroll.find())
+      (await this.payroll.find({ where: { factoryId } }))
         .filter((p) => p.status === 'Processed')
         .map((p) => `${p.employeeId}:${p.period}`),
     );
