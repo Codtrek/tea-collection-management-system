@@ -243,7 +243,8 @@ test("collector: a restart with no signal keeps the session and can be retried",
   const app = await launch(t, { storage: { ...storage }, api });
 
   assert.equal(app.destination, undefined);
-  assert.ok(app.sees("Unable to verify your Collector session"));
+  assert.ok(app.sees("Unable to verify your sign-in"));
+  assert.ok(app.splashHidden, "the notice must not stay behind the splash screen");
   assert.deepEqual(app.storage, storage);
 
   api[AGENT_SESSION] = ok({ agent: AGENT, mustChangePassword: false });
@@ -298,6 +299,53 @@ test("a first launch with nothing saved goes to onboarding", async (t) => {
 
   assert.equal(app.destination, "(onboarding)");
   assertOnlyOpen(app, null);
+});
+
+test("an account with no mobile role is refused and saves nothing", async (t) => {
+  const app = await launch(t, {
+    path: "auth/login",
+    api: { [LOGIN]: ok(estateLogin("Factory Manager")) },
+  });
+
+  await signIn(app);
+
+  assert.ok(app.sees("This account does not have a mobile dashboard yet."));
+  assert.equal(app.destination, undefined);
+  assert.deepEqual(app.storage, {});
+});
+
+// The open/closed check: this role exists only in this test, and no app file knows about it.
+test("a new role signs in, restarts and signs out from its definition alone", async (t) => {
+  const addRole = ({ getStoredValue, setStoredValue, removeStoredValue }) => ({
+    role: "Test Role",
+    area: "test-role",
+    home: "/test-role/home",
+    accepts: (result) => result.user?.role === "Test Role",
+    signIn: async (result) => {
+      await setStoredValue("testRoleSession", result.accessToken);
+      return { status: "signed-in" };
+    },
+    restore: async () =>
+      (await getStoredValue("testRoleSession")) ? { status: "signed-in" } : undefined,
+    signOut: () => removeStoredValue("testRoleSession"),
+  });
+  const result = estateLogin("Test Role");
+
+  const app = await launch(t, { addRole, path: "auth/login", api: { [LOGIN]: ok(result) } });
+  assert.ok(!app.canOpen("test-role"));
+  await signIn(app);
+  assert.equal(app.destination, "test-role/home");
+  assert.ok(app.canOpen("test-role"));
+  assert.deepEqual(AREAS.filter(app.canOpen), [], "the other roles' screens stay closed");
+  assert.deepEqual(app.storage, { testRoleSession: result.accessToken });
+
+  const restarted = await launch(t, { addRole, storage: app.storage });
+  assert.equal(restarted.destination, "test-role/home");
+
+  await restarted.goTo("(estate-owner)/profile"); // any screen with a sign-out button
+  await restarted.press("Sign out");
+  assert.ok(!restarted.canOpen("test-role"));
+  assert.deepEqual(restarted.storage, {});
 });
 
 test("web: a sign-in is saved in the browser under the same keys", async (t) => {

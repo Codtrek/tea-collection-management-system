@@ -28,7 +28,7 @@ import DemoTeaCollectorCollect from '@/app/teacollector/demo-teacollector-collec
 import DemoTeaCollectorFertilizer from '@/app/teacollector/demo-teacollector-fertilizer';
 import DemoTeaCollectorAlerts from '@/app/teacollector/demo-teacollector-alerts';
 import DemoTeaCollectorProfile from '@/app/teacollector/demo-teacollector-profile';
-import { useCollectorAuth } from '@/context/CollectorAuthContext';
+import { useAuth } from '@/auth/AuthContext';
 import {
   FertilizerRequestFilter,
   RequestFilter,
@@ -241,7 +241,7 @@ const NOTIFICATIONS: React.ComponentProps<typeof DemoTeaCollectorAlerts>['notifi
 // ---------- Main App ----------
 export default function TeaCollectorMobile() {
   const router = useRouter();
-  const { profile: collectorProfile, logout } = useCollectorAuth();
+  const { profile: collectorProfile, logout } = useAuth();
   const [tab, setTab] = useState("home");
   const [filter, setFilter] = useState<RequestFilter>("all");
   const [fertilizerFilter, setFertilizerFilter] =

@@ -19,7 +19,7 @@ import {
   getPendingCollectorSession,
   type CollectorSession,
 } from "@/utils/collectorSession";
-import { useCollectorAuth } from "@/context/CollectorAuthContext";
+import { useAuth } from "@/auth/AuthContext";
 import { spacing } from "@/theme/spacing";
 
 type PasswordFieldErrors = {
@@ -29,7 +29,7 @@ type PasswordFieldErrors = {
 
 export default function CollectorChangePasswordScreen() {
   const router = useRouter();
-  const { authenticate, logout } = useCollectorAuth();
+  const { signIn, logout } = useAuth();
   const [session, setSession] = useState<CollectorSession>();
   const [loadingSession, setLoadingSession] = useState(true);
   const [newPassword, setNewPassword] = useState("");
@@ -127,8 +127,8 @@ export default function CollectorChangePasswordScreen() {
     }
 
     try {
-      await authenticate(updatedSession);
-      router.replace("/teacollector/teacollectorMobile");
+      const { accessToken, agent } = updatedSession;
+      router.replace(await signIn({ accessToken, agent, mustChangePassword: false }));
     } catch {
       setFormError(
         "Your password was updated, but we couldn't save your session. Please sign in with your new password.",

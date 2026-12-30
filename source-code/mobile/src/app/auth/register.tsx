@@ -14,11 +14,10 @@ import MobileLoginScreen, { AuthScrollGroup } from "@/components/auth/MobileLogi
 import AppText from "@/components/ui/AppText";
 import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
 import { useTheme } from "@/hooks/use-theme";
-import { useCollectorAuth } from "@/context/CollectorAuthContext";
+import { useAuth } from "@/auth/AuthContext";
 import { spacing } from "@/theme";
 import { register } from "../services/api/auth.api";
 import { ApiError, getErrorMessages } from "../services/api/client";
-import { saveEstateSession } from "@/utils/estateSession";
 import {
   getPhoneNumberError,
   getPhoneNumberResponseError,
@@ -34,7 +33,7 @@ type RegisterFieldErrors = {
 
 export default function SignUpScreen() {
   const router = useRouter();
-  const { activateEstateRole } = useCollectorAuth();
+  const { signIn } = useAuth();
   const { isDark } = useTheme();
   const palette = getAuthPalette(isDark);
   const [name, setName] = useState("");
@@ -87,7 +86,7 @@ export default function SignUpScreen() {
     try {
       setLoading(true);
 
-      const session = await register(
+      const result = await register(
         name,
         normalizedPhoneNumber,
         normalizedNIC,
@@ -97,9 +96,7 @@ export default function SignUpScreen() {
 
       // the account is active at once: keep the session, as sign-in does, so the owner home can
       // load their estates
-      await saveEstateSession(session);
-      await activateEstateRole("Estate Owner");
-      router.replace("/(estate-owner)/home");
+      router.replace(await signIn(result));
     } catch (error) {
       // too many sign-ups from this network (the server allows 5 an hour per address)
       if (error instanceof ApiError && error.status === 429) {

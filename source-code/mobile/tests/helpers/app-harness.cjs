@@ -76,14 +76,38 @@ function compile(file) {
  * @param storage what the phone has saved; reuse the same object to "restart" the app
  * @param api     answers by "METHOD /path": a value, or a function that returns or throws one
  * @param path    the screen the app opens on
+ * @param addRole a role definition to add to the app's list, given the device storage module
  */
-async function launchApp({ storage = {}, api = {}, path: startPath = "index", platform = "ios" } = {}) {
+async function launchApp({
+  storage = {},
+  api = {},
+  path: startPath = "index",
+  platform = "ios",
+  addRole,
+} = {}) {
   const navigations = [];
   const requests = [];
   const onScreen = new Set();
   const modules = new Map();
   let openScreens = [];
-  let navigate;
+  let splashHidden = false;
+
+  // ---- the current route, readable from any component as expo-router allows ------------------
+
+  let currentRoute = startPath;
+  const routeListeners = new Set();
+  const navigate = (route) => {
+    currentRoute = route;
+    routeListeners.forEach((listener) => listener());
+  };
+  const useRoute = () =>
+    React.useSyncExternalStore(
+      (listener) => {
+        routeListeners.add(listener);
+        return () => routeListeners.delete(listener);
+      },
+      () => currentRoute,
+    );
 
   // ---- what is on screen -------------------------------------------------------------------
 
@@ -196,11 +220,8 @@ async function launchApp({ storage = {}, api = {}, path: startPath = "index", pl
     });
   }
   function Stack({ children }) {
-    const [route, setRoute] = React.useState(startPath);
+    const route = useRoute();
     const isRoot = React.Children.count(children) > 0;
-    React.useLayoutEffect(() => {
-      if (isRoot) navigate = setRoute;
-    }, [isRoot]);
     if (!isRoot) return null; // a nested stack: its layout let the user in
     openScreens = screensIn(children);
     const file = screens[route];
@@ -259,13 +280,29 @@ async function launchApp({ storage = {}, api = {}, path: startPath = "index", pl
       Text: TextStub,
       Pressable: PressableStub,
       Image: () => null,
+      ActivityIndicator: () => null,
       Alert: {
         // press the button that goes ahead
         alert: (_title, _message, buttons = []) =>
           buttons.find((button) => button.style !== "cancel")?.onPress?.(),
       },
     },
-    "expo-router": { Stack, router, useRouter: () => router, useLocalSearchParams: () => ({}) },
+    "expo-router": {
+      Stack,
+      router,
+      useRouter: () => router,
+      useLocalSearchParams: () => ({}),
+      useSegments: () => {
+        const route = useRoute();
+        return route === "index" ? [] : route.split("/");
+      },
+    },
+    "expo-splash-screen": {
+      preventAutoHideAsync: async () => true,
+      hide: () => {
+        splashHidden = true;
+      },
+    },
     "expo-secure-store": secureStore,
     "expo-constants": { __esModule: true, default: { expoConfig: { hostUri: "localhost:8081" } } },
     "@expo/vector-icons": { Ionicons: () => null },
@@ -299,7 +336,8 @@ async function launchApp({ storage = {}, api = {}, path: startPath = "index", pl
         ? path.join(SRC, specifier.slice(2))
         : path.resolve(path.dirname(file), specifier);
       const isVisual =
-        base.startsWith(path.join(SRC, "components")) && path.basename(base) !== "MobileLoginForm";
+        base.startsWith(path.join(SRC, "components")) &&
+        !["MobileLoginForm", "AuthUnavailableNotice"].includes(path.basename(base));
       if (isVisual) return componentModule(path.basename(base));
 
       const source = resolveSource(base);
@@ -336,6 +374,15 @@ async function launchApp({ storage = {}, api = {}, path: startPath = "index", pl
     return match;
   };
 
+  if (addRole) {
+    const roles = load(path.join(SRC, "auth/roles/index.ts"));
+    const added = addRole(load(path.join(SRC, "utils/deviceStorage.ts")));
+    modules.get(path.join(SRC, "auth/roles/index.ts")).exports = {
+      ...roles,
+      mobileRoles: [...roles.mobileRoles, added],
+    };
+  }
+
   const RootLayout = load(path.join(SRC, "app/_layout.tsx")).default;
   const root = createRoot(emptyContainer());
   await act(() => root.render(React.createElement(RootLayout)));
@@ -347,6 +394,9 @@ async function launchApp({ storage = {}, api = {}, path: startPath = "index", pl
     /** The last place the app sent the user, or undefined if it stayed put. */
     get destination() {
       return navigations.at(-1);
+    },
+    get splashHidden() {
+      return splashHidden;
     },
     canOpen: (screen) => openScreens.includes(screen),
     sees: (text) => [...onScreen].some((ref) => ref.current.label === text),

@@ -1,0 +1,111 @@
+import {
+  validateAgentSession,
+  type AgentLoginResult,
+  type AgentProfile,
+  type MobileLoginResult,
+} from "@/app/services/api/auth.api";
+import { ApiError, setAgentAuthFailureHandler } from "@/app/services/api/client";
+import type { RoleAuth, RoleSession } from "@/auth/types";
+import {
+  clearCollectorSession,
+  clearCompletedCollectorSession,
+  completeCollectorSession,
+  getActiveMobileRole,
+  getCollectorSession,
+  getPendingCollectorSession,
+  storePendingCollectorSession,
+} from "@/utils/collectorSession";
+
+const PASSWORD_CHANGE: RoleSession = {
+  status: "password-change",
+  screen: "/auth/collector-change-password",
+};
+
+// Several requests can fail together when a session ends; only the first one is acted on.
+let ended = false;
+
+function signedIn({ name, role, phone }: AgentProfile): RoleSession {
+  ended = false;
+  return { status: "signed-in", profile: { name, role, phone } };
+}
+
+const isAgentLogin = (result: MobileLoginResult): result is AgentLoginResult => "agent" in result;
+
+export const collectionAgent: RoleAuth = {
+  role: "CollectionAgent",
+  area: "teacollector",
+  areaTitle: "Tea Collector",
+  home: "/teacollector/teacollectorMobile",
+  accepts: isAgentLogin,
+
+  async signIn(result) {
+    if (!isAgentLogin(result)) throw new Error("This sign-in is not for a collection agent.");
+    const session = { accessToken: result.accessToken, agent: result.agent };
+    if (result.mustChangePassword) {
+      await storePendingCollectorSession(session);
+      return PASSWORD_CHANGE;
+    }
+    await completeCollectorSession(session);
+    return signedIn(result.agent);
+  },
+
+  // The server is asked first: an agent can be suspended or re-assigned at any time.
+  async restore() {
+    try {
+      const activeRole = await getActiveMobileRole();
+      const isPending = activeRole === "CollectionAgentPending";
+      if (activeRole !== "CollectionAgent" && !isPending) return undefined;
+
+      const saved = isPending ? await getPendingCollectorSession() : await getCollectorSession();
+      if (!saved) {
+        await clearCollectorSession();
+        return undefined;
+      }
+
+      const { agent, mustChangePassword } = await validateAgentSession(saved.accessToken);
+      const session = { accessToken: saved.accessToken, agent };
+      if (mustChangePassword) {
+        await storePendingCollectorSession(session);
+        await clearCompletedCollectorSession();
+        return PASSWORD_CHANGE;
+      }
+      await completeCollectorSession(session);
+      return signedIn(agent);
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        try {
+          await clearCollectorSession();
+          return undefined;
+        } catch {
+          return { status: "unavailable" };
+        }
+      }
+      return { status: "unavailable" };
+    }
+  },
+
+  async signOut() {
+    ended = true;
+    await clearCollectorSession();
+  },
+
+  watch(onChange) {
+    return setAgentAuthFailureHandler(async (error) => {
+      if (ended) return;
+      ended = true;
+
+      if (error.code === "AGENT_PASSWORD_CHANGE_REQUIRED") {
+        const session = await getCollectorSession();
+        if (session) {
+          await storePendingCollectorSession(session);
+          await clearCompletedCollectorSession();
+          onChange(PASSWORD_CHANGE);
+          return;
+        }
+      }
+
+      await clearCollectorSession();
+      onChange(undefined);
+    });
+  },
+};

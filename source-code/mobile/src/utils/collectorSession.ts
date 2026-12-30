@@ -1,6 +1,6 @@
-import { Platform } from "react-native";
-import * as SecureStore from "expo-secure-store";
 import { jwtDecode } from "jwt-decode";
+
+import { getStoredValue, removeStoredValue, setStoredValue } from "@/utils/deviceStorage";
 
 export interface CollectorAgent {
   id: number;
@@ -50,32 +50,6 @@ interface LegacyCollectorUser {
   role?: unknown;
   jobRole?: unknown;
   phone?: unknown;
-}
-
-async function setStoredValue(key: string, value: string): Promise<void> {
-  if (Platform.OS === "web") {
-    localStorage.setItem(key, value);
-    return;
-  }
-
-  await SecureStore.setItemAsync(key, value);
-}
-
-async function getStoredValue(key: string): Promise<string | null> {
-  if (Platform.OS === "web") {
-    return localStorage.getItem(key);
-  }
-
-  return SecureStore.getItemAsync(key);
-}
-
-async function removeStoredValue(key: string): Promise<void> {
-  if (Platform.OS === "web") {
-    localStorage.removeItem(key);
-    return;
-  }
-
-  await SecureStore.deleteItemAsync(key);
 }
 
 function isActiveRole(value: string | null): value is ActiveMobileRole {
@@ -178,12 +152,6 @@ async function restoreNonCollectorRole(): Promise<void> {
   } else {
     await removeStoredValue(ACTIVE_ROLE_KEY);
   }
-}
-
-export async function setActiveMobileRole(
-  role: "Estate Owner" | "Estate Manager",
-): Promise<void> {
-  await setStoredValue(ACTIVE_ROLE_KEY, role);
 }
 
 export async function getActiveMobileRole(): Promise<
@@ -346,14 +314,6 @@ export async function getCollectorSession(): Promise<
   await removeStoredValue(LEGACY_USER_KEY);
   await setStoredValue(ACTIVE_ROLE_KEY, "CollectionAgent");
   return legacySession;
-}
-
-export async function clearEstateSession(): Promise<void> {
-  await Promise.all([
-    removeStoredValue(LEGACY_TOKEN_KEY),
-    removeStoredValue(LEGACY_USER_KEY),
-    removeStoredValue(ACTIVE_ROLE_KEY),
-  ]);
 }
 
 export async function clearCollectorSession(): Promise<void> {

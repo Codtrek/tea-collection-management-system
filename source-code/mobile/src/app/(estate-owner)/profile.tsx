@@ -7,10 +7,10 @@ import { Screen, AppText, SearchBar, GeneralHeader, Avatar, AppCard, Stat} from 
 import { ProfileFeatureCard } from "@/components/estate-owner";
 import { colors, spacing } from "@/theme";
 import { clearOwnerCache } from "@/utils/ownerCache";
-import { useCollectorAuth } from "@/context/CollectorAuthContext";
+import { useAuth } from "@/auth/AuthContext";
 
 export default function Profile() {
-    const { logout } = useCollectorAuth();
+    const { logout } = useAuth();
     return(
         <>            
             <Screen

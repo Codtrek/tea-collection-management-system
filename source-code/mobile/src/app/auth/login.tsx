@@ -3,8 +3,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import MobileLoginForm from "@/components/auth/MobileLoginForm";
 import MobileLoginScreen from "@/components/auth/MobileLoginScreen";
 import { login } from "../services/api/auth.api";
-import { useCollectorAuth } from "@/context/CollectorAuthContext";
-import { saveEstateSession } from "@/utils/estateSession";
+import { useAuth } from "@/auth/AuthContext";
 import {
   isPasswordRecoveryUserType,
   type PasswordRecoveryUserType,
@@ -19,51 +18,10 @@ export default function LogInScreen() {
     isPasswordRecoveryUserType(userTypeParam)
       ? userTypeParam
       : "estate-owner";
-  const {
-    authenticate,
-    beginPasswordChange,
-    activateEstateRole,
-  } = useCollectorAuth();
+  const { signIn } = useAuth();
 
   async function handleLogIn(phoneNumber: string, password: string) {
-    
-    const result = await login(phoneNumber, password);
-
-    // Collection Agent login
-    if ("agent" in result) {
-      const session = {
-        accessToken: result.accessToken,
-        agent: result.agent,
-      };
-
-      if (result.mustChangePassword) {
-        await beginPasswordChange(session);
-        router.replace("/auth/collector-change-password");
-        return;
-      }
-
-      await authenticate(session);
-      router.replace("/teacollector/teacollectorMobile");
-      return;
-    }
-
-    // Estate Owner / Estate Manager login
-    await saveEstateSession(result);
-
-    switch (result.user.role) {
-      case "Estate Owner":
-        await activateEstateRole("Estate Owner");
-        router.replace("/(estate-owner)/home");
-        return;
-
-      case "Estate Manager":
-        await activateEstateRole("Estate Manager");
-        router.replace("/estate-manager");
-        return;
-
-      default:
-        throw new Error("This account does not have a mobile dashboard yet.");
-    }
+    router.replace(await signIn(await login(phoneNumber, password)));
   }
 
   return (
