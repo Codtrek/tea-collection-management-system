@@ -16,7 +16,11 @@ import { RequirePermission, RequirePermissionLevel } from '../auth/permissions';
 import { actorFactoryId } from '../auth/session-check';
 import { UsersService } from '../users/users.service';
 import type { Actor } from './collections.service';
-import type { PublicComplaint, PublicComplaintRow } from './complaint-map';
+import type {
+  PublicComplaint,
+  PublicComplaintRow,
+  PublicWeightComplaint,
+} from './complaint-map';
 import { ComplaintsService } from './complaints.service';
 import {
   ListComplaintsDto,
@@ -27,9 +31,11 @@ import {
 type AuthedRequest = Request & { user: JwtPayload & { factoryId?: number } };
 
 /**
- * Weight complaints (#208), under Collections and its permissions: view to read, edit to raise
- * and acknowledge, approve to resolve. Registered before CollectionsController, so `/collections/complaints`
- * is never read as a delivery id.
+ * Complaints (#208) on the Collections page. Weight complaints use the Collections permissions and
+ * fertilizer complaints the Fertilizer ones: view to read, edit to acknowledge (and, for weight, to
+ * raise), approve to resolve. The routes take either key; the service checks the complaint's own
+ * module, and a kind the caller can't view is 404. Registered before CollectionsController, so
+ * `/collections/complaints` is never read as a delivery id.
  */
 @Scope('factory', 'collections')
 @Controller('collections')
@@ -40,7 +46,7 @@ export class ComplaintsController {
     private readonly usersService: UsersService,
   ) {}
 
-  @RequirePermission('collection')
+  @RequirePermission('collection', 'fertilizer')
   @Get('complaints')
   async list(
     @Query() q: ListComplaintsDto,
@@ -49,7 +55,7 @@ export class ComplaintsController {
     return this.complaints.list(q, await this.actor(req));
   }
 
-  @RequirePermission('collection')
+  @RequirePermission('collection', 'fertilizer')
   @Get('complaints/:complaintId')
   async findOne(
     @Param('complaintId') id: string,
@@ -58,7 +64,7 @@ export class ComplaintsController {
     return this.complaints.detail(id, await this.actor(req));
   }
 
-  @RequirePermissionLevel('edit', 'collection')
+  @RequirePermissionLevel('edit', 'collection', 'fertilizer')
   @Post('complaints/:complaintId/acknowledge')
   async acknowledge(
     @Param('complaintId') id: string,
@@ -67,7 +73,7 @@ export class ComplaintsController {
     return this.complaints.acknowledge(id, await this.actor(req));
   }
 
-  @RequirePermissionLevel('approve', 'collection')
+  @RequirePermissionLevel('approve', 'collection', 'fertilizer')
   @Post('complaints/:complaintId/resolve')
   async resolve(
     @Param('complaintId') id: string,
@@ -84,7 +90,7 @@ export class ComplaintsController {
     @Param('id') id: string,
     @Body() dto: RaiseComplaintDto,
     @Req() req: AuthedRequest,
-  ): Promise<{ created: boolean; complaint: PublicComplaint }> {
+  ): Promise<{ created: boolean; complaint: PublicWeightComplaint }> {
     return this.complaints.raise(id, dto.description, await this.actor(req));
   }
 

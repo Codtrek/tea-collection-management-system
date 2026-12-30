@@ -108,7 +108,7 @@ describe('Dashboard — figures come from the response', () => {
     toDecide: 2,
     todayView: {
       leaf: { kg: 4321, deliveries: 12, compareKg: 3456, changePct: 25, compareDate: '2026-11-10', href: '/reports/collection?from=2026-11-17&to=2026-11-17' },
-      grading: { waiting: 0, waitingHref: '/collections?grade=Ungraded', overTolerance: 0, tolerancePct: 5, mismatchHref: '/x', openComplaints: 2, complaintsHref: '/collections/complaints?status=unresolved' },
+      grading: { waiting: 0, waitingHref: '/collections?grade=Ungraded', overTolerance: 0, tolerancePct: 5, mismatchHref: '/x', openComplaints: 2, complaintsHref: '/collections/complaints?status=unresolved&type=weight' },
       agents: { onRoute: 4, notStarted: 1, absent: 0, covering: 0, completed: 0, scheduled: 5, href: '/collections/dispatch' },
       fertilizer: { done: 0, failed: 0, pending: 0, total: 0, href: '/fertilizer/requests?tab=all&scope=today' },
     },

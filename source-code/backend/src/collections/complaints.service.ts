@@ -14,35 +14,69 @@ import { AuditService } from '../audit/audit.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { holderIds } from '../inbox/portal-inbox';
+import { FactoryEmployee } from '../users/factory-employee.entity';
 import { User } from '../users/user.entity';
+import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
+import { EstateEntity } from '../estates/estate.entity';
+import { FertilizerChargeEntity } from '../fertilizer/fertilizer-charge.entity';
+import { FertilizerDeliveryEntity } from '../fertilizer/fertilizer-delivery.entity';
+import {
+  formatRequestId,
+  PAYMENT_METHOD_LABEL,
+} from '../fertilizer/fertilizer-map';
+import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
 import { gradedTotalKg, gradingState, toAppStatus } from './collection-map';
 import { CollectionRecordEntity } from './collection-record.entity';
 import { CollectionSettingsService } from './collection-settings.service';
 import { type Actor } from './collections.service';
 import {
   COMPLAINT_ACTIONS,
+  FERTILIZER_APPROVER_ACTIONS,
+  FERTILIZER_HANDOVER_ACTIONS,
   GRADER_ACTIONS,
+  MODULE_OF,
+  RAISED_BY_PERSON_ACTIONS,
+  STEP_ACTIONS,
+  TYPE_OF,
   UNRESOLVED,
   buildHistory,
   canResolve,
+  canResolveFertilizer,
   complaintCode,
   complaintHref,
+  kindOf,
   parseComplaintId,
   raisedBy,
   weightGap,
+  type CanResolve,
+  type ComplaintKind,
   type ComplaintStatus,
+  type FertilizerComplaintPart,
+  type FertilizerComplaintRow,
   type PublicComplaint,
   type PublicComplaintRow,
+  type PublicFertilizerComplaint,
+  type PublicWeightComplaint,
+  type WeightComplaintRow,
 } from './complaint-map';
 import {
   auditStep,
   tellManagers,
-  tellOwnerResolved,
+  tellOwner,
   unresolvedComplaint,
+  type OwnerNoticeSubject,
 } from './complaint-steps';
+import { lastDeliveredPart, partTime } from './complaint-windows';
 import { ComplaintEntity } from './complaint.entity';
 
+const MODULE_LABEL: Record<ComplaintKind, string> = {
+  weight: 'Collections',
+  fertilizer: 'Fertilizer',
+};
+
 export interface ComplaintFilters {
+  /** only one kind; both when left out (each only with view on its module) */
+  type?: ComplaintKind;
   /** 'unresolved' = open or acknowledged */
   status?: ComplaintStatus | 'unresolved';
   estateId?: number;
@@ -52,10 +86,12 @@ export interface ComplaintFilters {
 }
 
 /**
- * Weight complaints (#208): the Complaints page under Collections. Raising, acknowledging and
- * resolving never change a weight or a payment: a wrong weight is fixed through grading's own
- * correction flow, which the page links to. Every read and write is limited to the caller's
- * factory; another factory's complaint or delivery answers 404.
+ * Complaints (#208): the Complaints page under Collections. Two kinds, each under its own
+ * permissions: weight complaints (Collections) and fertilizer complaints (Fertilizer); view reads,
+ * edit acknowledges, approve resolves, and a kind the caller can't view answers 404. Raising,
+ * acknowledging and resolving never change a weight, stock, a charge or a payment: those are fixed
+ * on their own pages, which the complaint links to. Every read and write is limited to the
+ * caller's factory; another factory's complaint or delivery answers 404.
  */
 @Injectable()
 export class ComplaintsService {
@@ -85,6 +121,10 @@ export class ComplaintsService {
     actor: Actor,
   ): Promise<PublicComplaintRow[]> {
     const factoryId = actorFactoryId(actor);
+    const kinds = (await this.visibleKinds(actor)).filter(
+      (k) => filters.type === undefined || filters.type === k,
+    );
+    if (kinds.length === 0) return [];
     const status =
       filters.status === 'unresolved'
         ? In(UNRESOLVED)
@@ -92,21 +132,27 @@ export class ComplaintsService {
     const rows = await this.complaints.find({
       where: {
         factoryId,
-        type: 'weight_mismatch',
+        type: In(kinds.map((k) => TYPE_OF[k])),
         ...(status ? { status } : {}),
       },
       order: { createdAt: 'DESC', id: 'DESC' },
     });
-    const inRange = rows.filter((c) => {
-      const day = localDate(c.createdAt);
-      return (
-        (!filters.from || day >= filters.from) &&
-        (!filters.to || day <= filters.to)
+    const inRange = rows
+      .filter((c) => {
+        const day = localDate(c.createdAt);
+        return (
+          (!filters.from || day >= filters.from) &&
+          (!filters.to || day <= filters.to)
+        );
+      })
+      .sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id,
       );
-    });
+    const weight = inRange.filter((c) => c.type === 'weight_mismatch');
+    const fertilizer = inRange.filter((c) => c.type === 'fertilizer_quality');
     const deliveryIds = [
       ...new Set(
-        inRange.map((c) => c.collectionRecordId).filter((id) => id !== null),
+        weight.map((c) => c.collectionRecordId).filter((id) => id !== null),
       ),
     ];
     const records = deliveryIds.length
@@ -114,9 +160,23 @@ export class ComplaintsService {
       : [];
     const byId = new Map(records.map((r) => [r.id, r]));
     const people = await this.peopleOf(inRange);
-    const raisers = await this.personRaised(inRange.map((c) => c.id));
+    const raisers = await this.personRaised(weight.map((c) => c.id));
+    const fertilizerRows = await this.fertilizerRows(fertilizer, factoryId);
     return inRange
-      .map((c) => {
+      .map((c): PublicComplaintRow | null => {
+        if (c.type === 'fertilizer_quality') {
+          const row = fertilizerRows.get(c.id);
+          if (!row) return null;
+          if (
+            filters.estateId !== undefined &&
+            row.estate.id !== filters.estateId
+          )
+            return null;
+          return {
+            ...row,
+            raisedByName: people.get(c.raisedByUserId) ?? 'Unknown',
+          };
+        }
         const record = c.collectionRecordId
           ? byId.get(c.collectionRecordId)
           : undefined;
@@ -138,7 +198,7 @@ export class ComplaintsService {
 
   async detail(code: string, actor: Actor): Promise<PublicComplaint> {
     const factoryId = actorFactoryId(actor);
-    const complaint = await this.find(code, factoryId);
+    const complaint = await this.find(code, factoryId, actor);
     return this.toPublic(complaint, actor);
   }
 
@@ -151,7 +211,7 @@ export class ComplaintsService {
     deliveryId: string,
     description: string,
     actor: Actor,
-  ): Promise<{ created: boolean; complaint: PublicComplaint }> {
+  ): Promise<{ created: boolean; complaint: PublicWeightComplaint }> {
     const factoryId = actorFactoryId(actor);
     const text = description.trim();
     if (text.length < 3)
@@ -203,14 +263,19 @@ export class ComplaintsService {
     });
     return {
       created: result.created,
-      complaint: await this.toPublic(result.complaint, actor),
+      complaint: await this.toPublicWeight(result.complaint, actor),
     };
   }
 
   async acknowledge(code: string, actor: Actor): Promise<PublicComplaint> {
     const factoryId = actorFactoryId(actor);
     const complaint = await this.complaints.manager.transaction(async (m) => {
-      const c = await this.lock(m, code, factoryId);
+      const c = await this.lock(m, code, factoryId, actor);
+      const kind = kindOf(c.type);
+      if (!levelAtLeast(await this.levelOf(actor, kind), 'edit'))
+        throw new ForbiddenException(
+          `Acknowledging needs ${MODULE_LABEL[kind]} edit permission.`,
+        );
       if (c.status !== 'open')
         throw new ConflictException(
           c.status === 'resolved'
@@ -224,7 +289,15 @@ export class ComplaintsService {
         m,
         actor,
         c.id,
-        COMPLAINT_ACTIONS.acknowledged,
+        STEP_ACTIONS[kind].acknowledged,
+        { kind },
+      );
+      await tellOwner(
+        m,
+        c,
+        'acknowledged',
+        await this.noticeSubject(m, c, factoryId),
+        actor,
       );
       return c;
     });
@@ -232,8 +305,9 @@ export class ComplaintsService {
   }
 
   /**
-   * Resolve with a required note. Never by the person who graded the delivery or raised the
-   * complaint. Changes no weight and no payment; the estate owner gets one notice.
+   * Resolve with a required note. A weight complaint never by the person who graded the delivery or
+   * raised it; a fertilizer complaint never by a person who approved the request, handed it over or
+   * delivered it. Changes no weight, stock, charge or payment; the estate owner gets one notice.
    */
   async resolve(
     code: string,
@@ -245,11 +319,24 @@ export class ComplaintsService {
     if (text.length < 3)
       throw new BadRequestException('Write what was found and done.');
     const complaint = await this.complaints.manager.transaction(async (m) => {
-      const c = await this.lock(m, code, factoryId);
+      const c = await this.lock(m, code, factoryId, actor);
       if (c.status === 'resolved')
         throw new ConflictException('This complaint is already resolved.');
-      const record = await this.recordOf(m, c, factoryId);
-      const who = await this.whoCanResolve(m, c, record, actor);
+      const kind = kindOf(c.type);
+      const who =
+        kind === 'weight'
+          ? await this.whoCanResolve(
+              m,
+              c,
+              await this.recordOf(m, c, factoryId),
+              actor,
+            )
+          : await this.whoCanResolveFertilizer(
+              m,
+              await this.requestOf(m, c, factoryId),
+              c,
+              actor,
+            );
       if (!who.allowed)
         throw new ForbiddenException(
           who.who.length
@@ -258,10 +345,17 @@ export class ComplaintsService {
         );
       c.status = 'resolved';
       await m.getRepository(ComplaintEntity).save(c);
-      await auditStep(this.audit, m, actor, c.id, COMPLAINT_ACTIONS.resolved, {
+      await auditStep(this.audit, m, actor, c.id, STEP_ACTIONS[kind].resolved, {
         reason: text,
+        kind,
       });
-      await tellOwnerResolved(m, c, record);
+      await tellOwner(
+        m,
+        c,
+        'resolved',
+        await this.noticeSubject(m, c, factoryId),
+        actor,
+      );
       return c;
     });
     return this.toPublic(complaint, actor);
@@ -269,23 +363,36 @@ export class ComplaintsService {
 
   /* ── reads ── */
 
-  private async find(code: string, factoryId: number) {
+  /** The kinds the caller may view: weight with Collections view, fertilizer with Fertilizer view. */
+  async visibleKinds(actor: Actor): Promise<ComplaintKind[]> {
+    const out: ComplaintKind[] = [];
+    for (const kind of ['weight', 'fertilizer'] as const)
+      if (levelAtLeast(await this.levelOf(actor, kind), 'view')) out.push(kind);
+    return out;
+  }
+
+  private levelOf(actor: Actor, kind: ComplaintKind) {
+    return this.access.levelFor(actor.role, MODULE_OF[kind]);
+  }
+
+  /** The complaint in this factory, of a kind the caller may view; 404 otherwise. */
+  private async find(code: string, factoryId: number, actor: Actor) {
     const id = parseComplaintId(code);
     const c =
       id === null
         ? null
-        : await this.complaints.findOne({
-            where: { id, factoryId, type: 'weight_mismatch' },
-          });
-    if (!c) throw new NotFoundException(`No complaint "${code}".`);
+        : await this.complaints.findOne({ where: { id, factoryId } });
+    if (!c || !(await this.visibleKinds(actor)).includes(kindOf(c.type)))
+      throw new NotFoundException(`No complaint "${code}".`);
     return c;
   }
 
-  /** The complaint in this factory, row-locked for the step; 404 otherwise. */
+  /** The complaint in this factory, of a kind the caller may view, row-locked for the step; 404 otherwise. */
   private async lock(
     m: EntityManager,
     code: string,
     factoryId: number,
+    actor: Actor,
   ): Promise<ComplaintEntity> {
     const id = parseComplaintId(code);
     if (id !== null)
@@ -296,10 +403,11 @@ export class ComplaintsService {
     const c =
       id === null
         ? null
-        : await m.getRepository(ComplaintEntity).findOne({
-            where: { id, factoryId, type: 'weight_mismatch' },
-          });
-    if (!c) throw new NotFoundException(`No complaint "${code}".`);
+        : await m
+            .getRepository(ComplaintEntity)
+            .findOne({ where: { id, factoryId } });
+    if (!c || !(await this.visibleKinds(actor)).includes(kindOf(c.type)))
+      throw new NotFoundException(`No complaint "${code}".`);
     return c;
   }
 
@@ -318,10 +426,16 @@ export class ComplaintsService {
     return record;
   }
 
-  private async toPublic(
+  private toPublic(c: ComplaintEntity, actor: Actor): Promise<PublicComplaint> {
+    return c.type === 'fertilizer_quality'
+      ? this.toPublicFertilizer(c, actor)
+      : this.toPublicWeight(c, actor);
+  }
+
+  private async toPublicWeight(
     c: ComplaintEntity,
     actor: Actor,
-  ): Promise<PublicComplaint> {
+  ): Promise<PublicWeightComplaint> {
     const factoryId = actorFactoryId(actor);
     const m = this.complaints.manager;
     const record = await this.recordOf(m, c, factoryId);
@@ -357,10 +471,11 @@ export class ComplaintsService {
     record: CollectionRecordEntity,
     raisedByName: string,
     by: 'system' | 'person',
-  ): PublicComplaintRow {
+  ): WeightComplaintRow {
     const estateKg = Number(record.weightKg);
     const factoryKg = Math.round(gradedTotalKg(record) * 100) / 100;
     return {
+      kind: 'weight',
       id: complaintCode(c.id),
       status: c.status,
       raisedAt: c.createdAt.toISOString(),
@@ -430,6 +545,264 @@ export class ComplaintsService {
     return new Map(users.map((u) => [u.id, u.name]));
   }
 
+  /* ── fertilizer complaints ── */
+
+  private async requestOf(
+    m: EntityManager,
+    c: ComplaintEntity,
+    factoryId: number,
+  ): Promise<FertilizerRequestEntity> {
+    const request = c.fertilizerRequestId
+      ? await m
+          .getRepository(FertilizerRequestEntity)
+          .findOne({ where: { id: c.fertilizerRequestId, factoryId } })
+      : null;
+    if (!request)
+      throw new NotFoundException(`No complaint "${complaintCode(c.id)}".`);
+    return request;
+  }
+
+  /** List rows for fertilizer complaints, keyed by complaint id; requests of other factories drop out. */
+  private async fertilizerRows(
+    rows: ComplaintEntity[],
+    factoryId: number,
+  ): Promise<Map<number, Omit<FertilizerComplaintRow, 'raisedByName'>>> {
+    const out = new Map<number, Omit<FertilizerComplaintRow, 'raisedByName'>>();
+    if (rows.length === 0) return out;
+    const m = this.complaints.manager;
+    const ids = [
+      ...new Set(
+        rows.map((c) => c.fertilizerRequestId).filter((id) => id !== null),
+      ),
+    ];
+    const requests = ids.length
+      ? await m
+          .getRepository(FertilizerRequestEntity)
+          .find({ where: { id: In(ids), factoryId } })
+      : [];
+    const byId = new Map(requests.map((r) => [r.id, r]));
+    const estateIds = [...new Set(requests.map((r) => r.estateId))];
+    const estates = estateIds.length
+      ? await m
+          .getRepository(EstateEntity)
+          .find({ where: { id: In(estateIds) } })
+      : [];
+    const estateName = new Map(estates.map((e) => [e.id, e.name]));
+    const parts = ids.length
+      ? await m
+          .getRepository(FertilizerDeliveryEntity)
+          .find({ where: { requestId: In(ids) } })
+      : [];
+    for (const c of rows) {
+      const r = c.fertilizerRequestId ? byId.get(c.fertilizerRequestId) : null;
+      if (!r) continue;
+      const last = lastDeliveredPart(parts.filter((p) => p.requestId === r.id));
+      const at = last ? partTime(last) : null;
+      out.set(c.id, {
+        kind: 'fertilizer',
+        id: complaintCode(c.id),
+        status: c.status,
+        raisedAt: c.createdAt.toISOString(),
+        raisedBy: 'person',
+        estate: { id: r.estateId, name: estateName.get(r.estateId) ?? '' },
+        request: {
+          id: formatRequestId(r.id, new Date(r.createdAt)),
+          item: r.item,
+          deliveredKg: Number(r.deliveredQtyKg),
+          deliveredOn: at ? localDate(at) : null,
+        },
+        description: c.description,
+      });
+    }
+    return out;
+  }
+
+  private async toPublicFertilizer(
+    c: ComplaintEntity,
+    actor: Actor,
+  ): Promise<PublicFertilizerComplaint> {
+    const factoryId = actorFactoryId(actor);
+    const m = this.complaints.manager;
+    const request = await this.requestOf(m, c, factoryId);
+    const [row, people, entries, level, who, deliveries, charges] =
+      await Promise.all([
+        this.fertilizerRows([c], factoryId).then((r) => r.get(c.id)!),
+        this.peopleOf([c]),
+        this.audit.forRecord(complaintHref(c.id)),
+        this.levelOf(actor, 'fertilizer'),
+        this.whoCanResolveFertilizer(m, request, c, actor),
+        m
+          .getRepository(FertilizerDeliveryEntity)
+          .find({ where: { requestId: request.id } }),
+        m
+          .getRepository(FertilizerChargeEntity)
+          .find({ where: { fertilizerRequestId: request.id } }),
+      ]);
+    const raiserName = people.get(c.raisedByUserId) ?? 'Unknown';
+    const agents = await this.agentNames(
+      deliveries.map((d) => d.pickupAgentId),
+    );
+    const parts = [...deliveries]
+      .filter((d) => d.cancelledAt === null || d.outcome !== null)
+      .sort((a, b) => a.attemptNo - b.attemptNo)
+      .map((d): FertilizerComplaintPart => {
+        const at = partTime(d);
+        return {
+          attemptNo: d.attemptNo,
+          scheduledDate: d.scheduledDate,
+          outcome: d.outcome,
+          deliveredKg:
+            d.deliveredQtyKg === null ? null : Number(d.deliveredQtyKg),
+          recordedAt: at ? at.toISOString() : null,
+          agentName:
+            d.pickupAgentId === null
+              ? null
+              : (agents.get(d.pickupAgentId) ?? null),
+          handoverBy: d.handoverBy,
+          handoverAt: d.handoverAt ? d.handoverAt.toISOString() : null,
+          handoverKg: d.handoverQtyKg === null ? null : Number(d.handoverQtyKg),
+          ownerName: d.ownerName,
+          ownerConfirmedAt: d.ownerConfirmedAt
+            ? d.ownerConfirmedAt.toISOString()
+            : null,
+        };
+      });
+    const last = lastDeliveredPart(deliveries);
+    const charged = charges.reduce(
+      (sum, ch) => sum + Number(ch.totalCharge),
+      0,
+    );
+    return {
+      ...row,
+      raisedByName: raiserName,
+      request: {
+        ...row.request,
+        status: request.status,
+        quantityKg: Number(request.quantityKg),
+        approvedKg:
+          request.approvedQtyKg === null ? null : Number(request.approvedQtyKg),
+        ratePerKg:
+          request.ratePerKg === null ? null : Number(request.ratePerKg),
+        chargedRs: Math.round(charged * 100) / 100,
+        paymentMethod: PAYMENT_METHOD_LABEL[request.paymentMethod],
+      },
+      part: last
+        ? (parts.find((p) => p.attemptNo === last.attemptNo) ?? null)
+        : null,
+      parts,
+      history: buildHistory(c, raiserName, entries),
+      canAcknowledge: c.status === 'open' && levelAtLeast(level, 'edit'),
+      canResolve: who,
+    };
+  }
+
+  /** Agent id → the agent's name (their factory employee profile). */
+  private async agentNames(
+    agentIds: (number | null)[],
+  ): Promise<Map<number, string>> {
+    const ids = [...new Set(agentIds.filter((id) => id !== null))];
+    if (ids.length === 0) return new Map();
+    const m = this.complaints.manager;
+    const agents = await m
+      .getRepository(CollectionAgentEntity)
+      .find({ where: { id: In(ids) } });
+    const staff = agents.length
+      ? await m
+          .getRepository(FactoryEmployee)
+          .find({ where: { id: In(agents.map((a) => a.employeeId)) } })
+      : [];
+    const name = new Map(staff.map((s) => [s.id, s.name]));
+    return new Map(agents.map((a) => [a.id, name.get(a.employeeId) ?? '']));
+  }
+
+  /** The logins of the agents who delivered a part of the request. */
+  private async agentUserIds(
+    m: EntityManager,
+    deliveries: FertilizerDeliveryEntity[],
+  ): Promise<Set<number>> {
+    const ids = [
+      ...new Set(
+        deliveries
+          .filter((d) => d.outcome === 'delivered' || d.outcome === 'partial')
+          .map((d) => d.pickupAgentId)
+          .filter((id) => id !== null),
+      ),
+    ];
+    if (ids.length === 0) return new Set();
+    const agents = await m
+      .getRepository(CollectionAgentEntity)
+      .find({ where: { id: In(ids) } });
+    const staff = agents.length
+      ? await m
+          .getRepository(FactoryEmployee)
+          .find({ where: { id: In(agents.map((a) => a.employeeId)) } })
+      : [];
+    return new Set(staff.map((s) => s.user_id));
+  }
+
+  /** Who may resolve a fertilizer complaint (Fertilizer approve, minus the blocked people). */
+  private async whoCanResolveFertilizer(
+    m: EntityManager,
+    request: FertilizerRequestEntity,
+    c: ComplaintEntity,
+    actor: Actor,
+  ): Promise<CanResolve> {
+    const factoryId = actorFactoryId(actor);
+    const href = `/fertilizer/requests/${formatRequestId(request.id, new Date(request.createdAt))}`;
+    const userIdsOf = (rows: AuditLogEntity[]) =>
+      new Set(
+        rows.map((r) => r.userId).filter((id): id is number => id !== null),
+      );
+    const [approvers, handovers, deliveries, holders, level] =
+      await Promise.all([
+        m.getRepository(AuditLogEntity).find({
+          where: { recordHref: href, action: In(FERTILIZER_APPROVER_ACTIONS) },
+        }),
+        m.getRepository(AuditLogEntity).find({
+          where: { recordHref: href, action: In(FERTILIZER_HANDOVER_ACTIONS) },
+        }),
+        m
+          .getRepository(FertilizerDeliveryEntity)
+          .find({ where: { requestId: request.id } }),
+        holderIds(m, factoryId, { module: 'fertilizer', level: 'approve' }),
+        this.levelOf(actor, 'fertilizer'),
+      ]);
+    const names = holders.length
+      ? await m.getRepository(User).find({ where: { id: In(holders) } })
+      : [];
+    return canResolveFertilizer({
+      status: c.status,
+      actorId: actor.sub,
+      actorCanApprove: levelAtLeast(level, 'approve'),
+      approverIds: userIdsOf(approvers),
+      handoverIds: userIdsOf(handovers),
+      agentIds: await this.agentUserIds(m, deliveries),
+      holders: new Map(names.map((u) => [u.id, u.name])),
+    });
+  }
+
+  /** What the owner's notice names: the delivery, or the request's item and ref. */
+  private async noticeSubject(
+    m: EntityManager,
+    c: ComplaintEntity,
+    factoryId: number,
+  ): Promise<OwnerNoticeSubject> {
+    if (c.type === 'fertilizer_quality') {
+      const r = await this.requestOf(m, c, factoryId);
+      return {
+        kind: 'fertilizer',
+        estateId: r.estateId,
+        what: `${r.item} (${formatRequestId(r.id, new Date(r.createdAt))})`,
+      };
+    }
+    const record = await this.recordOf(m, c, factoryId);
+    return {
+      kind: 'weight',
+      estateId: record.estateId,
+      what: `your delivery of ${record.collectionDate} (${record.id})`,
+    };
+  }
+
   /** Complaint ids that a person raised (they have a "raised by a person" audit row). */
   private async personRaised(ids: number[]): Promise<Set<number>> {
     if (ids.length === 0) return new Set();
@@ -438,7 +811,7 @@ export class ComplaintsService {
       .find({
         where: {
           recordHref: In(ids.map(complaintHref)),
-          action: COMPLAINT_ACTIONS.raisedByPerson,
+          action: In(RAISED_BY_PERSON_ACTIONS),
         },
       });
     const out = new Set<number>();

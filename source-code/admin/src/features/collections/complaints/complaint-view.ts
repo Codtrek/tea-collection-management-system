@@ -1,7 +1,24 @@
 import type { BadgeTone } from '@/components/ui/StatusBadge'
-import type { ComplaintHistoryEntry, ComplaintStatus } from './types'
+import type { ModuleKey, PermissionLevel } from '@/types'
+import type { ComplaintHistoryEntry, ComplaintKind, ComplaintStatus } from './types'
 
-/* Weight complaints (#208): the page's words and filters, kept apart so they can be tested. */
+/* Complaints (#208): the page's words and filters, kept apart so they can be tested. */
+
+export const KIND_LABEL: Record<ComplaintKind, string> = {
+  weight: 'Weight',
+  fertilizer: 'Fertilizer',
+}
+
+/** Each kind follows its own module's permissions. */
+export const KIND_MODULE: Record<ComplaintKind, ModuleKey> = {
+  weight: 'collection',
+  fertilizer: 'fertilizer',
+}
+
+/** The kinds this user may see (view on the kind's module), in a fixed order. */
+export function visibleKinds(can: (m: ModuleKey, level: PermissionLevel) => boolean): ComplaintKind[] {
+  return (['weight', 'fertilizer'] as const).filter((k) => can(KIND_MODULE[k], 'view'))
+}
 
 export const STATUS_LABEL: Record<ComplaintStatus, string> = {
   open: 'Open',
@@ -26,6 +43,8 @@ export const STATUS_FILTERS = [
 
 export interface ComplaintFilters {
   status: string
+  /** '' = every kind the user may see */
+  type: '' | ComplaintKind
   estateId: string
   from: string
   to: string
@@ -35,12 +54,14 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/
 
 export function readComplaintFilters(p: URLSearchParams): ComplaintFilters {
   const status = p.get('status') ?? 'unresolved'
+  const type = p.get('type')
   const day = (k: string) => {
     const v = p.get(k) ?? ''
     return DAY.test(v) ? v : ''
   }
   return {
     status: STATUS_FILTERS.some((f) => f.value === status) ? status : 'unresolved',
+    type: type === 'weight' || type === 'fertilizer' ? type : '',
     estateId: /^\d+$/.test(p.get('estateId') ?? '') ? p.get('estateId')! : '',
     from: day('from'),
     to: day('to'),
@@ -51,6 +72,7 @@ export function readComplaintFilters(p: URLSearchParams): ComplaintFilters {
 export function complaintParams(f: ComplaintFilters): URLSearchParams {
   const p = new URLSearchParams()
   if (f.status && f.status !== 'unresolved') p.set('status', f.status)
+  if (f.type) p.set('type', f.type)
   if (f.estateId) p.set('estateId', f.estateId)
   if (f.from) p.set('from', f.from)
   if (f.to) p.set('to', f.to)
@@ -61,6 +83,7 @@ export function complaintParams(f: ComplaintFilters): URLSearchParams {
 export function complaintQuery(f: ComplaintFilters) {
   return {
     status: f.status === 'all' ? undefined : f.status,
+    type: f.type || undefined,
     estateId: f.estateId || undefined,
     from: f.from || undefined,
     to: f.to || undefined,

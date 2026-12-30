@@ -10,9 +10,11 @@ import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
+import { useAuth } from '@/context/AuthContext'
 import * as complaintsService from '@/services/complaints'
 import { formatDate, formatWeight } from '@/lib/format'
 import {
+  KIND_LABEL,
   STATUS_FILTERS,
   STATUS_LABEL,
   STATUS_TONE,
@@ -20,15 +22,24 @@ import {
   complaintQuery,
   readComplaintFilters,
   signedKg,
+  visibleKinds,
   type ComplaintFilters,
 } from './complaint-view'
-import type { ComplaintRow } from './types'
+import { complaintEstate, type ComplaintRow } from './types'
 
-/* Weight complaints (#208): every weight complaint of this factory, newest first. */
+/*
+  Complaints (#208): every weight and fertilizer complaint of this factory that the user may see,
+  newest first. Each kind follows its own module: Collections for weight, Fertilizer for fertilizer.
+*/
 export function ComplaintListPage() {
   const navigate = useNavigate()
+  const { can } = useAuth()
+  const kinds = visibleKinds(can)
+  const both = kinds.length > 1
   const [searchParams, setSearchParams] = useSearchParams()
-  const filters = readComplaintFilters(searchParams)
+  const read = readComplaintFilters(searchParams)
+  // a kind the user can't see is never asked for
+  const filters = read.type && !kinds.includes(read.type) ? { ...read, type: '' as const } : read
   const setFilters = (patch: Partial<ComplaintFilters>) =>
     setSearchParams(complaintParams({ ...filters, ...patch }), { replace: true })
   const query = complaintQuery(filters)
@@ -41,11 +52,14 @@ export function ComplaintListPage() {
   const { data: everything } = useQuery({ queryKey: ['complaints', {}], queryFn: () => complaintsService.list() })
   const estates = useMemo(() => {
     const seen = new Map<number, string>()
-    for (const c of everything ?? []) if (c.delivery.estateId !== null) seen.set(c.delivery.estateId, c.delivery.estateName)
+    for (const c of everything ?? []) {
+      const e = complaintEstate(c)
+      if (e.id !== null) seen.set(e.id, e.name)
+    }
     return [...seen].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => ({ value: String(id), label: name }))
   }, [everything])
 
-  const filtered = filters.estateId !== '' || filters.from !== '' || filters.to !== '' || filters.status !== 'unresolved'
+  const filtered = filters.type !== '' || filters.estateId !== '' || filters.from !== '' || filters.to !== '' || filters.status !== 'unresolved'
 
   const columns: Column<ComplaintRow>[] = [
     {
@@ -60,33 +74,57 @@ export function ComplaintListPage() {
         </div>
       ),
     },
+    ...(both
+      ? [
+          {
+            key: 'kind',
+            header: 'Type',
+            render: (c: ComplaintRow) => <span className="text-text">{KIND_LABEL[c.kind]}</span>,
+          },
+        ]
+      : []),
     {
-      key: 'delivery',
-      header: 'Delivery',
-      render: (c) => (
-        <div>
-          <p className="text-text">{c.delivery.estateName}</p>
-          <p className="id text-xs text-text-muted">
-            {c.delivery.id} · {formatDate(c.delivery.date)}
-          </p>
-        </div>
-      ),
+      key: 'subject',
+      header: 'About',
+      render: (c) =>
+        c.kind === 'weight' ? (
+          <div>
+            <p className="text-text">{c.delivery.estateName}</p>
+            <p className="id text-xs text-text-muted">
+              {c.delivery.id} · {formatDate(c.delivery.date)}
+            </p>
+          </div>
+        ) : (
+          <div>
+            <p className="text-text">{c.estate.name}</p>
+            <p className="text-xs text-text-muted">
+              <span className="id">{c.request.id}</span> · {c.request.item}
+              {c.request.deliveredOn ? ` · ${formatDate(c.request.deliveredOn)}` : ''}
+            </p>
+          </div>
+        ),
     },
     {
       key: 'weights',
-      header: 'Estate → factory',
+      header: 'Weight',
       align: 'right',
-      render: (c) => (
-        <div className="tabular">
-          <p>
-            {formatWeight(c.estateKg)} → {formatWeight(c.factoryKg)}
-          </p>
-          <p className="text-xs text-text-muted">
-            {signedKg(c.diffKg)}
-            {c.diffPct !== null ? ` · ${c.diffPct}%` : ''}
-          </p>
-        </div>
-      ),
+      render: (c) =>
+        c.kind === 'weight' ? (
+          <div className="tabular">
+            <p>
+              {formatWeight(c.estateKg)} → {formatWeight(c.factoryKg)}
+            </p>
+            <p className="text-xs text-text-muted">
+              {signedKg(c.diffKg)}
+              {c.diffPct !== null ? ` · ${c.diffPct}%` : ''}
+            </p>
+          </div>
+        ) : (
+          <div className="tabular">
+            <p>{formatWeight(c.request.deliveredKg)}</p>
+            <p className="text-xs text-text-muted">delivered</p>
+          </div>
+        ),
     },
     {
       key: 'status',
@@ -98,15 +136,26 @@ export function ComplaintListPage() {
   return (
     <div>
       <PageHeader
-        title="Weight Complaints"
-        breadcrumb={[
-          { label: 'Home', to: '/dashboard' },
-          { label: 'Tea Leaf Collection', to: '/collections' },
-          { label: 'Weight Complaints' },
-        ]}
+        title={both ? 'Complaints' : `${KIND_LABEL[kinds[0] ?? 'weight']} Complaints`}
+        breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Complaints' }]}
       />
 
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[170px_1fr_160px_160px]">
+      <div
+        className={
+          both
+            ? 'mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[150px_170px_1fr_160px_160px]'
+            : 'mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[170px_1fr_160px_160px]'
+        }
+      >
+        {both && (
+          <Select
+            label="Type"
+            placeholder="All types"
+            value={filters.type}
+            onChange={(e) => setFilters({ type: e.target.value as ComplaintFilters['type'] })}
+            options={kinds.map((k) => ({ value: k, label: KIND_LABEL[k] }))}
+          />
+        )}
         <Select
           label="Status"
           value={filters.status}
@@ -148,11 +197,13 @@ export function ComplaintListPage() {
           emptyState={
             <EmptyState
               icon={<MessageSquareWarning className="size-6" strokeWidth={1.5} />}
-              title={filtered ? 'No complaints match these filters' : 'No open weight complaints'}
+              title={filtered ? 'No complaints match these filters' : 'No open complaints'}
               description={
                 filtered
                   ? 'Change or clear the filters to see more.'
-                  : 'Grading raises one when the factory and estate weights differ by more than the tolerance; staff can raise one from a delivery.'
+                  : kinds.includes('fertilizer')
+                    ? 'Grading raises a weight complaint when the weights differ by more than the tolerance. Estate owners raise them from the app, for a delivery or a fertilizer request.'
+                    : 'Grading raises one when the factory and estate weights differ by more than the tolerance; staff and estate owners can raise one for a delivery.'
               }
             />
           }

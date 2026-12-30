@@ -478,7 +478,7 @@ export class DashboardService {
           tolerancePct: todayReport.tolerancePct,
           mismatchHref: `/reports/collection?${q({ from: today, to: today })}#weight-differences`,
           openComplaints,
-          complaintsHref: `/collections/complaints?${q({ status: 'unresolved' })}`,
+          complaintsHref: `/collections/complaints?${q({ status: 'unresolved', type: 'weight' })}`,
         };
       }
     }
@@ -794,7 +794,7 @@ export class DashboardService {
         count: openComplaints,
         label: `${plural(openComplaints, 'weight complaint')} to resolve`,
         reason: 'Open or acknowledged',
-        href: `/collections/complaints?${q({ status: 'unresolved' })}`,
+        href: `/collections/complaints?${q({ status: 'unresolved', type: 'weight' })}`,
       });
     }
     if (payChanges) {
