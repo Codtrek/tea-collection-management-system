@@ -324,7 +324,7 @@ export function renderReport(
     '# in source-code/backend, with DATABASE_URL and DATABASE_URL_DIRECT pointing at <fresh>',
     'npm run migration:run',
     'npm run seed',
-    'pg_dump --data-only -t holidays tea_dev | psql <fresh>   # the holiday calendar (only read from tea_dev)',
+    'npm run seed:holidays   # the holiday calendar, from the saved 2026 file (no internet)',
     'npm run seed:demo',
     'DEMO_EXPECTED_CHECK_URL=postgresql://tea@localhost:5433/<fresh> npx jest demo-expected.check',
     'dropdb -h ::1 -p 5433 -U tea <fresh>',

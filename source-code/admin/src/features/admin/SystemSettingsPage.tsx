@@ -60,7 +60,7 @@ const securityValid = (key: SecurityKey, v: string) => {
   return /^\d+$/.test(v) && Number(v) >= f.min && Number(v) <= f.max
 }
 
-export function SystemSettingsPage() {
+function SystemSettingsContent() {
   const { toast } = useToast()
   const queryClient = useQueryClient()
 
@@ -147,7 +147,7 @@ export function SystemSettingsPage() {
   })
 
   return (
-    <AdminGuard>
+    <>
       <PageHeader
         title="System Settings"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Administration' }, { label: 'System Settings' }]}
@@ -338,6 +338,18 @@ export function SystemSettingsPage() {
           </div>
         </div>
       )}
+    </>
+  )
+}
+
+/*
+  The guard decides before anything loads: without Administration the content never mounts, so
+  its API reads (Administrator-only on the server) are never sent — no 403 for other roles.
+*/
+export function SystemSettingsPage() {
+  return (
+    <AdminGuard>
+      <SystemSettingsContent />
     </AdminGuard>
   )
 }
