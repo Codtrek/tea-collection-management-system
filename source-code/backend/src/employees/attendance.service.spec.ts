@@ -44,9 +44,11 @@ const emp = (
   id: number,
   name: string,
   category: 'factory' | 'office' = 'factory',
+  factoryId = 1,
 ) =>
   ({
     id,
+    factoryId,
     name,
     role: 'Machine Operator',
     category,
@@ -54,8 +56,12 @@ const emp = (
     deactivatedOn: null,
   }) as EmployeeEntity;
 
-const officer: Actor = { name: 'S. Fernando', role: 'Officer' };
-const manager: Actor = { name: 'M. Gunawardena', role: 'Manager' };
+const officer: Actor = { name: 'S. Fernando', role: 'Officer', factoryId: 1 };
+const manager: Actor = {
+  name: 'M. Gunawardena',
+  role: 'Manager',
+  factoryId: 1,
+};
 const NOW = new Date('2026-11-10T06:00:00Z'); // factory day 10 Nov 2026 (a Tuesday)
 
 const facts: CalendarFacts = {
@@ -92,6 +98,8 @@ function setup(payroll: Partial<PayrollRunEntity>[] = []) {
   const employees = fake<EmployeeEntity>([
     emp(1, 'N. Silva'),
     emp(7, 'R. Senanayake'),
+    // another factory's employee: never listed, never marked from factory 1
+    emp(9, 'B. Factory Two', 'factory', 2),
   ]);
   const sync = jest.fn().mockResolvedValue(undefined);
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
@@ -103,7 +111,7 @@ function setup(payroll: Partial<PayrollRunEntity>[] = []) {
     attendance as unknown as Repository<EmployeeAttendanceEntity>,
     employees as unknown as Repository<EmployeeEntity>,
     fake(
-      payroll as PayrollRunEntity[],
+      payroll.map((p) => ({ factoryId: 1, ...p })) as PayrollRunEntity[],
     ) as unknown as Repository<PayrollRunEntity>,
     fake<SystemSettingEntity>([
       {
@@ -218,11 +226,12 @@ describe('AttendanceService views', () => {
     const { service, attendance } = setup();
     attendance.rows.push({
       employeeId: 1,
+      factoryId: 1,
       date: '2026-11-10',
       status: 'Present',
       holidayWorked: false,
     } as EmployeeAttendanceEntity);
-    const m = await service.month('2026-11', {}, NOW);
+    const m = await service.month('2026-11', 1, {}, NOW);
     expect(m.days).toHaveLength(30);
     expect(m.days.find((d) => d.date === '2026-11-09')).toMatchObject({
       dayType: 'poya',
@@ -237,14 +246,68 @@ describe('AttendanceService views', () => {
     expect(silva.cells.find((c) => c.date === '2026-11-10')?.code).toBe('P');
     expect(silva.totals.present).toBe(1);
     expect(
-      (await service.month('2026-11', { unmarked: true }, NOW)).rows.length,
+      (await service.month('2026-11', 1, { unmarked: true }, NOW)).rows.length,
     ).toBe(2);
   });
 
   it('the day view: no one defaults to Present', async () => {
     const { service } = setup();
-    const d = await service.day('2026-11-10', null, NOW);
+    const d = await service.day('2026-11-10', null, 1, NOW);
     expect(d.rows.every((r) => r.status === null)).toBe(true);
     expect(d.summary.notMarked).toBe(2);
+  });
+});
+
+describe('AttendanceService — factory separation', () => {
+  it('lists only the caller’s factory’s employees', async () => {
+    const { service } = setup();
+    const m = await service.month('2026-11', 1, {}, NOW);
+    expect(m.rows.map((r) => r.name)).not.toContain('B. Factory Two');
+    const d = await service.day('2026-11-10', null, 1, NOW);
+    expect(d.rows.map((r) => r.name)).not.toContain('B. Factory Two');
+    const other = await service.day('2026-11-10', null, 2, NOW);
+    expect(other.rows.map((r) => r.name)).toEqual(['B. Factory Two']);
+  });
+
+  it('another factory’s employee is refused like a missing one, and nothing is written', async () => {
+    const { service, attendance, sync } = setup();
+    const err = await service
+      .mark(
+        {
+          date: '2026-11-10',
+          records: [{ employeeId: 'EMP-0009', status: 'Present' }],
+        } as never,
+        officer,
+        NOW,
+      )
+      .catch((e: unknown) => e);
+    const missing = await service
+      .mark(
+        {
+          date: '2026-11-10',
+          records: [{ employeeId: 'EMP-0404', status: 'Present' }],
+        } as never,
+        officer,
+        NOW,
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).constructor).toBe((missing as Error).constructor);
+    expect((err as Error).message).toBe(
+      (missing as Error).message.replace('EMP-0404', 'EMP-0009'),
+    );
+    expect(attendance.rows).toHaveLength(0);
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('a login with no factory is refused before anything is read', async () => {
+    const { service } = setup();
+    await expect(
+      service.mark(
+        mark('2026-11-10', 'Present') as never,
+        { name: 'X', role: 'Officer' },
+        NOW,
+      ),
+    ).rejects.toThrow("Your login isn't linked to a factory.");
   });
 });

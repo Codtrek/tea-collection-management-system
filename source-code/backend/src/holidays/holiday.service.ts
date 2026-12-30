@@ -13,6 +13,7 @@ import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
+import { actorFactoryId } from '../auth/session-check';
 import { DispatchNotifier } from '../dispatch/dispatch-notifier.service';
 import { RouteResolverService } from '../dispatch/route-resolver.service';
 import { RouteScheduleOverrideEntity } from '../dispatch/route-schedule.entity';
@@ -59,7 +60,17 @@ export interface HolidayActor {
   name: string;
   role: AppRole;
   sub?: number | null;
+  /** the portal user's factory, from the session check (never from the token) */
+  factoryId?: number;
 }
+
+/**
+ * F5: a factory sees the shared Poya and public holidays (no factory) and its own closures only.
+ * Public holidays stay editable by a factory's holidayStatutory holders for now (a platform
+ * screen for them comes later).
+ */
+const visibleTo = (h: { factoryId?: number | null }, factoryId: number) =>
+  h.factoryId == null || h.factoryId === factoryId;
 
 export interface PublicHoliday {
   id: number;
@@ -168,7 +179,12 @@ export class HolidayService {
   // ── reads ───────────────────────────────────────────────────────────────
 
   /** Everything the working-day rule needs for dates in [from, to]. */
-  async facts(from: string, to: string): Promise<CalendarFacts> {
+  async facts(
+    from: string,
+    to: string,
+    /** shared public holidays plus this factory's own closures */
+    factoryId: number,
+  ): Promise<CalendarFacts> {
     const [rows, typeRows, weekly, rest] = await Promise.all([
       this.holidays.find(),
       this.types.find(),
@@ -178,7 +194,13 @@ export class HolidayService {
     const types = this.typeMap(typeRows);
     return {
       holidays: rows
-        .filter((h) => !h.cancelledAt && h.date >= from && h.date <= to)
+        .filter(
+          (h) =>
+            !h.cancelledAt &&
+            h.date >= from &&
+            h.date <= to &&
+            visibleTo(h, factoryId),
+        )
         .map((h) => ({
           date: h.date,
           name: h.name,
@@ -235,20 +257,25 @@ export class HolidayService {
    * routes scheduled, approved leave (null until leave requests exist, Phase 2).
    */
   async day(date: string, actor: HolidayActor, now: Date = new Date()) {
-    const [all, typeRows, pending, levels, employees, locks, marked, routes] =
+    const factoryId = actorFactoryId(actor);
+    const [rows, typeRows, pending, levels, employees, locks, marked, routes] =
       await Promise.all([
         this.holidays.find(),
         this.types.find(),
-        this.requests.find({ where: { status: 'pending' } }),
+        this.requests.find({ where: { status: 'pending', factoryId } }),
         this.levels(actor),
-        this.employees.find(),
-        this.payrollLocks(),
-        this.attendance.find({ where: { date } }),
-        this.routes.find(),
+        this.employees.find({ where: { factoryId } }),
+        this.payrollLocks(factoryId),
+        this.attendance.find({ where: { date, factoryId } }),
+        this.routes.find({ where: { factoryId } }),
       ]);
+    const all = rows.filter((h) => visibleTo(h, factoryId));
     const types = this.typeMap(typeRows);
-    const facts = await this.facts(date, date);
-    const scheduled = await this.schedule.scheduledRoutesOn(date);
+    const facts = await this.facts(date, date, factoryId);
+    const ownRoutes = new Set(routes.map((r) => r.id));
+    const scheduled = [...(await this.schedule.scheduledRoutesOn(date))].filter(
+      (id) => ownRoutes.has(id),
+    );
     const names = marked
       .map((a) => employees.find((e) => e.id === a.employeeId)?.name)
       .filter((n): n is string => !!n)
@@ -294,11 +321,12 @@ export class HolidayService {
 
   /** The calendar page: a year's holidays, pending requests, the type defaults, weekly rules, rest days. */
   async year(year: number, actor: HolidayActor, now: Date = new Date()) {
+    const factoryId = actorFactoryId(actor);
     const [
-      rows,
+      allRows,
       typeRows,
       weekly,
-      rest,
+      allRest,
       employees,
       pending,
       levels,
@@ -309,12 +337,15 @@ export class HolidayService {
       this.types.find(),
       this.weekly.find(),
       this.restDays.find(),
-      this.employees.find(),
-      this.requests.find({ where: { status: 'pending' } }),
+      this.employees.find({ where: { factoryId } }),
+      this.requests.find({ where: { status: 'pending', factoryId } }),
       this.levels(actor),
-      this.payrollLocks(),
+      this.payrollLocks(factoryId),
       this.weekStartsOn(),
     ]);
+    const rows = allRows.filter((h) => visibleTo(h, factoryId));
+    const ownEmployees = new Set(employees.map((e) => e.id));
+    const rest = allRest.filter((r) => ownEmployees.has(r.employeeId));
     const types = this.typeMap(typeRows);
     const inYear = (y: number) =>
       rows.filter((h) => h.date.startsWith(`${y}-`));
@@ -405,8 +436,8 @@ export class HolidayService {
   }
 
   /** Requests for the Administrator's panel (pending first, then the last decided ones). */
-  async listRequests(): Promise<PublicHolidayRequest[]> {
-    return (await this.requests.find())
+  async listRequests(factoryId: number): Promise<PublicHolidayRequest[]> {
+    return (await this.requests.find({ where: { factoryId } }))
       .sort(
         (a, b) =>
           Number(b.status === 'pending') - Number(a.status === 'pending') ||
@@ -456,7 +487,10 @@ export class HolidayService {
     actor: HolidayActor,
   ): Promise<PublicHoliday> {
     const h = await this.holidays.findOne({ where: { id } });
-    if (!h || h.cancelledAt) throw new NotFoundException(`No holiday ${id}.`);
+    // another factory's closure is 404, the same as a missing holiday
+    if (!h || h.cancelledAt || !visibleTo(h, actorFactoryId(actor))) {
+      throw new NotFoundException(`No holiday ${id}.`);
+    }
     if (h.type === 'closure') {
       throw new BadRequestException(
         'A declared holiday is changed by cancelling it and declaring again.',
@@ -490,7 +524,9 @@ export class HolidayService {
     now: Date = new Date(),
   ): Promise<void> {
     const h = await this.holidays.findOne({ where: { id } });
-    if (!h || h.cancelledAt) throw new NotFoundException(`No holiday ${id}.`);
+    if (!h || h.cancelledAt || !visibleTo(h, actorFactoryId(actor))) {
+      throw new NotFoundException(`No holiday ${id}.`);
+    }
     if (h.declareGroup) {
       return this.cancelDeclared(h.declareGroup, reason, actor, now);
     }
@@ -587,10 +623,11 @@ export class HolidayService {
     actor: HolidayActor,
     now: Date = new Date(),
   ): Promise<void> {
+    const factoryId = actorFactoryId(actor);
     await this.gate(actor, 'restDay');
     this.assertNotPast(dto.effectiveFrom, now);
     const employee = await this.employees.findOne({
-      where: { id: employeeId },
+      where: { id: employeeId, factoryId },
     });
     if (!employee) throw new NotFoundException(`No employee ${employeeId}.`);
     const weekday = dto.weekday ?? null;
@@ -614,12 +651,17 @@ export class HolidayService {
   // ── Declare holiday (closures, category holidays) ──────────────────────────
 
   /** What declaring would touch — shown before confirming. */
-  async declarePreview(dto: DeclareHolidayDto): Promise<DeclarePreview> {
+  async declarePreview(
+    dto: DeclareHolidayDto,
+    factoryId: number,
+  ): Promise<DeclarePreview> {
     const dates = this.rangeOf(dto);
+    // F5: only this factory's attendance, employees and routes (a closure never touches another
+    // factory's collection days)
     const [marked, employees, routes] = await Promise.all([
-      this.attendance.find(),
-      this.employees.find(),
-      this.routes.find(),
+      this.attendance.find({ where: { factoryId } }),
+      this.employees.find({ where: { factoryId } }),
+      this.routes.find({ where: { factoryId } }),
     ]);
     const applies = (e: EmployeeEntity | undefined) =>
       !!e && (dto.appliesTo === 'all' || e.category === dto.appliesTo);
@@ -627,6 +669,7 @@ export class HolidayService {
     if (dto.collectionStops) {
       for (const date of dates) {
         for (const routeId of await this.schedule.scheduledRoutesOn(date)) {
+          if (!routes.some((r) => r.id === routeId)) continue;
           routeDays.push({
             routeId,
             routeName:
@@ -681,7 +724,7 @@ export class HolidayService {
     ) {
       throw new BadRequestException('An emergency closure is for today only.');
     }
-    const preview = await this.declarePreview(dto);
+    const preview = await this.declarePreview(dto, actorFactoryId(actor));
     if (preview.attendance.length > 0 && !dto.attendance) {
       throw new ConflictException(
         'Attendance is already marked on those dates — choose to keep it as "Worked on holiday" or clear it.',
@@ -736,14 +779,16 @@ export class HolidayService {
     actor: HolidayActor,
     now: Date = new Date(),
   ): Promise<void> {
-    const all = await this.holidays.find();
+    // F5: only this factory's declared holidays; another factory's group is 404
+    const factoryId = actorFactoryId(actor);
+    const all = await this.holidays.find({ where: { factoryId } });
     const rows = all.filter((h) => h.declareGroup === group && !h.cancelledAt);
     if (rows.length === 0)
       throw new NotFoundException('No such declared holiday.');
     const [levels, employees, locks] = await Promise.all([
       this.levels(actor),
-      this.employees.find(),
-      this.payrollLocks(),
+      this.employees.find({ where: { factoryId } }),
+      this.payrollLocks(factoryId),
     ]);
     this.orThrow(
       this.changeOutcome(rows[0], all, actor, levels, employees, locks, now),
@@ -752,7 +797,7 @@ export class HolidayService {
     const why = this.reasonIfPast(first, reason, now);
     const restored = await this.undoGroup(rows, why, actor, now);
     // an emergency closure still waiting for review is settled by cancelling it
-    const review = (await this.requests.find()).find(
+    const review = (await this.requests.find({ where: { factoryId } })).find(
       (r) => r.declareGroup === group && r.status === 'pending',
     );
     if (review) {
@@ -788,10 +833,12 @@ export class HolidayService {
     actor: HolidayActor,
     now: Date = new Date(),
   ): Promise<PublicHolidayRequest> {
+    const factoryId = actorFactoryId(actor);
     await this.gate(actor, 'approve');
     const why = reason?.trim();
     if (!why) throw new BadRequestException('A reason is required.');
-    const req = await this.requests.findOne({ where: { id } });
+    // another factory's request is 404, the same as a missing one
+    const req = await this.requests.findOne({ where: { id, factoryId } });
     if (!req) throw new NotFoundException(`No holiday request ${id}.`);
     if (req.status !== 'pending') {
       throw new ConflictException('This request has already been decided.');
@@ -826,7 +873,7 @@ export class HolidayService {
             'These dates have passed — reject the request instead.',
           );
         }
-        const preview = await this.declarePreview(dto);
+        const preview = await this.declarePreview(dto, factoryId);
         const { group } = await this.applyDeclare(
           { ...dto, attendance: dto.attendance ?? 'keep' },
           preview,
@@ -843,9 +890,9 @@ export class HolidayService {
           : 'Rejected a factory closure';
     } else {
       if (decision === 'reject') {
-        const rows = (await this.holidays.find()).filter(
-          (h) => h.declareGroup === req.declareGroup && !h.cancelledAt,
-        );
+        const rows = (
+          await this.holidays.find({ where: { factoryId } })
+        ).filter((h) => h.declareGroup === req.declareGroup && !h.cancelledAt);
         const restored = await this.undoGroup(
           rows,
           `Reverted: ${why}`,
@@ -863,7 +910,13 @@ export class HolidayService {
             });
           }
         }
-        if (restored.length > 0) await this.deliveries.reconcile(now);
+        if (restored.length > 0) {
+          await this.deliveries.reconcile(
+            now,
+            undefined,
+            actorFactoryId(actor),
+          );
+        }
         note = ` · ${restored.length} route day(s) restored, ${(req.snapshot ?? []).length} attendance record(s) put back`;
       }
       req.status = decision === 'approve' ? 'kept' : 'reverted';
@@ -904,8 +957,9 @@ export class HolidayService {
   async dayFor(
     date: string,
     employee: { id: number; category: 'factory' | 'office' },
+    factoryId: number,
   ) {
-    return dayInfo(date, employee, await this.facts(date, date));
+    return dayInfo(date, employee, await this.facts(date, date, factoryId));
   }
 
   // ── helpers ────────────────────────────────────────────────────────────
@@ -963,10 +1017,10 @@ export class HolidayService {
     });
   }
 
-  /** "employeeId:Month YYYY" for every Processed payroll row. */
-  private async payrollLocks(): Promise<Set<string>> {
+  /** "employeeId:Month YYYY" for every Processed payroll row of this factory. */
+  private async payrollLocks(factoryId: number): Promise<Set<string>> {
     return new Set(
-      (await this.payroll.find())
+      (await this.payroll.find({ where: { factoryId } }))
         .filter((p) => p.status === 'Processed')
         .map((p) => `${p.employeeId}:${p.period}`),
     );
@@ -1005,6 +1059,7 @@ export class HolidayService {
     now: Date,
   ): Promise<{ group: string; snapshot: AttendanceSnapshot[] }> {
     const group = randomUUID();
+    const factoryId = actorFactoryId(actor);
     // the holiday rows and the "holiday declared" inbox items commit together
     await this.holidays.manager.transaction(async (m) => {
       const holidays = m.getRepository(HolidayEntity);
@@ -1012,6 +1067,7 @@ export class HolidayService {
         await holidays.save(
           holidays.create({
             date,
+            factoryId,
             name: dto.name.trim(),
             type: 'closure',
             paid: dto.paid,
@@ -1047,7 +1103,9 @@ export class HolidayService {
 
     // Attendance already marked those days: keep → "Worked on holiday"; clear → removed.
     // An Absent can't stand on a holiday, so it is always cleared.
-    const marked = (await this.attendance.find()).filter((a) =>
+    const marked = (
+      await this.attendance.find({ where: { factoryId } })
+    ).filter((a) =>
       preview.attendance.some(
         (p) => p.date === a.date && p.employeeId === fmtEmp(a.employeeId),
       ),
@@ -1089,7 +1147,9 @@ export class HolidayService {
         });
       }
     }
-    if (cancelled > 0) await this.deliveries.reconcile(now);
+    if (cancelled > 0) {
+      await this.deliveries.reconcile(now, undefined, actorFactoryId(actor));
+    }
 
     await this.audit.record(actor, {
       action: dto.emergency
@@ -1191,6 +1251,7 @@ export class HolidayService {
         payload: payload as Record<string, unknown>,
         dateFrom,
         dateTo,
+        factoryId: actorFactoryId(actor),
         requestedBy: actor.name,
         requestedByUserId: actor.sub ?? null,
         requestedAt: now,

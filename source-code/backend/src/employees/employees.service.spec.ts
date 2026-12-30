@@ -1268,11 +1268,11 @@ describe('EmployeesService', () => {
 
   describe('not found', () => {
     it('rejects an unknown employee id', async () => {
-      await expect(service.findById('EMP-9999')).rejects.toThrow();
+      await expect(service.findById('EMP-9999', 1)).rejects.toThrow();
     });
 
     it('rejects a malformed employee id', async () => {
-      await expect(service.findById('nope')).rejects.toThrow();
+      await expect(service.findById('nope', 1)).rejects.toThrow();
     });
   });
 
@@ -1519,6 +1519,74 @@ describe('EmployeesService', () => {
       expect(row).toMatchObject({ id: 'PR-A', status: 'Pending' });
       expect(await service.listPayroll(2)).toEqual([]);
       expect((await service.listPayroll(1)).map((r) => r.id)).toEqual(['PR-A']);
+    });
+  });
+
+  describe('separated by factory (F5)', () => {
+    const adminB: Actor = { ...admin, factoryId: 2 };
+
+    it("lists only the caller's factory's employees; another factory's is 404 like a missing one", async () => {
+      employeeRepo.seed(makeEmployee());
+      employeeRepo.seed(
+        makeEmployee({
+          id: 2,
+          factoryId: 2,
+          name: 'B. Worker',
+          nic: '199812345678',
+          contact: '0718888888',
+        }),
+      );
+      expect((await service.findAll(1)).map((e) => e.name)).toEqual([
+        'N. Silva',
+      ]);
+      await expect(service.findById('EMP-0002', 1)).rejects.toThrow(
+        NotFoundException,
+      );
+      const other = await service
+        .findById('EMP-0002', 1)
+        .catch((e: unknown) => (e as Error).message);
+      const missing = (await service
+        .findById('EMP-0404', 1)
+        .catch((e: unknown) => (e as Error).message)) as string;
+      expect(other).toBe(missing.replace('EMP-0404', 'EMP-0002'));
+    });
+
+    it("another factory's employee is 404 to change or deactivate; nothing changes", async () => {
+      employeeRepo.seed(makeEmployee());
+      const before = JSON.stringify(await employeeRepo.find());
+      await expect(
+        service.update('EMP-0001', { name: 'Changed' } as never, adminB),
+      ).rejects.toThrow(NotFoundException);
+      await expect(service.deactivate('EMP-0001', adminB)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(JSON.stringify(await employeeRepo.find())).toBe(before);
+      expect(auditRecord).not.toHaveBeenCalled();
+      expect(provisioning.deprovision).not.toHaveBeenCalled();
+    });
+
+    it('a NIC registered at another factory gets a clear refusal, and no second HR record', async () => {
+      employeeRepo.seed(makeEmployee());
+      const err = await service
+        .create(validEmployeeDto, adminB)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as Error).message).toMatch(
+        /already registered at another factory/,
+      );
+      // at its own factory the usual duplicate message
+      const same = await service
+        .create(validEmployeeDto, admin)
+        .catch((e: unknown) => (e as Error).message);
+      expect(same).not.toMatch(/another factory/);
+      expect(await employeeRepo.find()).toHaveLength(1);
+    });
+
+    it("attendance lists only the caller's factory's rows", async () => {
+      employeeRepo.seed(makeEmployee());
+      attendanceRepo.seed(makeAttendance({ factoryId: 1 }));
+      expect(await service.listAttendance(2)).toEqual([]);
+      expect(await service.listAttendance(1)).toHaveLength(1);
     });
   });
 });

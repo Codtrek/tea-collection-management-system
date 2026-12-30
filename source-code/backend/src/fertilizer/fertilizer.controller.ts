@@ -49,6 +49,7 @@ import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { type Actor, FertilizerService } from './fertilizer.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -68,14 +69,14 @@ export class FertilizerController {
 
   @RequirePermission('fertilizer')
   @Get('positions')
-  listPositions(): Promise<PublicItemPosition[]> {
-    return this.fertilizerService.listPositions();
+  listPositions(@Req() req: AuthedRequest): Promise<PublicItemPosition[]> {
+    return this.fertilizerService.listPositions(actorFactoryId(req.user));
   }
 
   @RequirePermission('fertilizer')
   @Get('batches')
-  listBatches(): Promise<PublicBatch[]> {
-    return this.fertilizerService.listBatches();
+  listBatches(@Req() req: AuthedRequest): Promise<PublicBatch[]> {
+    return this.fertilizerService.listBatches(actorFactoryId(req.user));
   }
 
   @ServiceChecked(
@@ -94,15 +95,18 @@ export class FertilizerController {
 
   @RequirePermission('fertilizer')
   @Get('batches/:id')
-  getBatch(@Param('id') id: string): Promise<PublicBatch> {
-    return this.fertilizerService.getBatch(id);
+  getBatch(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicBatch> {
+    return this.fertilizerService.getBatch(id, actorFactoryId(req.user));
   }
 
   /** Expiry Alerts: expired / within 7 days / within the window — never overlapping. */
   @RequirePermission('fertilizer')
   @Get('alerts')
-  expiryAlerts(): Promise<PublicExpiryAlerts> {
-    return this.fertilizerService.expiryAlerts();
+  expiryAlerts(@Req() req: AuthedRequest): Promise<PublicExpiryAlerts> {
+    return this.fertilizerService.expiryAlerts(actorFactoryId(req.user));
   }
 
   /** Expiry Alerts / FERT-03: write off expired, damaged or other lost stock (`fertilizer: edit`). */
@@ -126,9 +130,10 @@ export class FertilizerController {
 
   @RequirePermission('fertilizer')
   @Get('requests')
-  async listRequests(): Promise<PublicRequest[]> {
-    await this.deliveries.reconcile();
-    return this.view.list();
+  async listRequests(@Req() req: AuthedRequest): Promise<PublicRequest[]> {
+    const factoryId = actorFactoryId(req.user);
+    await this.deliveries.reconcile(new Date(), undefined, factoryId);
+    return this.view.list(factoryId);
   }
 
   /** FERT-07: one order → one request per item, sharing an order reference. */
@@ -149,8 +154,11 @@ export class FertilizerController {
 
   @RequirePermission('fertilizer')
   @Get('requests/:id')
-  async getRequest(@Param('id') id: string): Promise<PublicRequestDetail> {
-    const request = await this.view.find(id);
+  async getRequest(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicRequestDetail> {
+    const request = await this.view.findOwned(id, actorFactoryId(req.user));
     await this.deliveries.reconcile(new Date(), request.id);
     return this.view.detail(request.id);
   }
@@ -379,8 +387,8 @@ export class FertilizerController {
 
   @RequirePermission('fertilizer')
   @Get('movements')
-  listMovements(): Promise<PublicMovement[]> {
-    return this.fertilizerService.listMovements();
+  listMovements(@Req() req: AuthedRequest): Promise<PublicMovement[]> {
+    return this.fertilizerService.listMovements(actorFactoryId(req.user));
   }
 
   @ServiceChecked(

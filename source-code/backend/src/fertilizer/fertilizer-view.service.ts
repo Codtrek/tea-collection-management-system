@@ -82,15 +82,19 @@ export class FertilizerViewService {
     private readonly stock: FertilizerPositionService,
   ) {}
 
-  async list(now: Date = new Date()): Promise<PublicRequest[]> {
+  /** This factory's requests only. */
+  async list(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicRequest[]> {
     const [rows, ctx, deliveries, allocations, charges, payments, notices] =
       await Promise.all([
-        this.requests.find(),
-        this.context(now),
-        this.deliveries.find(),
+        this.requests.find({ where: { factoryId } }),
+        this.context(factoryId, now),
+        this.deliveries.find({ where: { factoryId } }),
         this.allocations.find({ where: { state: 'active' } }),
-        this.charges.find(),
-        this.payments.find(),
+        this.charges.find({ where: { factoryId } }),
+        this.payments.find({ where: { factoryId } }),
         this.notices.find(),
       ]);
     const out: PublicRequest[] = [];
@@ -118,7 +122,7 @@ export class FertilizerViewService {
     const id = request.id;
     const [ctx, deliveries, allocations, charges, payments, notices, events] =
       await Promise.all([
-        this.context(now),
+        this.context(request.factoryId ?? 0, now),
         this.deliveries.find({ where: { requestId: id } }),
         this.allocations.find({ where: { requestId: id } }),
         this.charges.find({ where: { fertilizerRequestId: id } }),
@@ -232,13 +236,14 @@ export class FertilizerViewService {
     return request;
   }
 
-  private async context(now: Date): Promise<Context> {
+  /** The lookups a request view needs, with the stock of the request's own factory. */
+  private async context(factoryId: number, now: Date): Promise<Context> {
     const [estates, routes, agentNames, settings, stock] = await Promise.all([
       this.estates.find(),
       this.routes.find(),
       this.directory.names(),
       this.settings.get(),
-      this.stock.snapshot(now),
+      this.stock.snapshot(factoryId, now),
     ]);
     return {
       stock,
