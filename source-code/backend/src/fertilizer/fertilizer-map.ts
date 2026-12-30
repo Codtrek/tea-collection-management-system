@@ -365,6 +365,8 @@ export interface PublicRequestDetail extends PublicRequest {
   maxAttempts: number;
   /** Officer-approval threshold from settings, so the UI can say when a Manager is needed */
   managerApprovalAboveKg: number;
+  /** the owner's complaints on this request, newest first (#208): the page links to each */
+  complaints: { id: string; status: 'open' | 'acknowledged' | 'resolved' }[];
 }
 
 /** A fertilizer task on the agent's phone (`GET /dispatch/me/fertilizer`). */

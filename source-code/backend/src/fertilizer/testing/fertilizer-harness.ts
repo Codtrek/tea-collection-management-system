@@ -1,3 +1,4 @@
+import { ComplaintEntity } from '../../collections/complaint.entity';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../../audit/audit.service';
 import { FakeRepo } from '../../collections/testing/fake-repo';
@@ -161,6 +162,8 @@ export function buildFertilizerHarness(
   manager_.register(EstateOwnerEntity, owners);
   // the app inboxes (`GET /mobile/notifications`): owner notices written inside a transaction
   const inbox = repo<NotificationEntity>(NotificationEntity);
+  // complaints on a delivered request (#208): the owner's request view shows the latest one
+  const complaints = repo<ComplaintEntity>(ComplaintEntity);
   const tokens = new FakeRepository<DevicePushTokenEntity>(null);
   const perms = new FakeRepository<RolePermissionEntity>(null);
   // Both estates supply factory 1 (the harness's only factory).
@@ -342,6 +345,7 @@ export function buildFertilizerHarness(
     memberships,
     owners,
     inbox,
+    complaints,
     tokens,
     audit,
     settingsSvc,
