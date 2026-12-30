@@ -43,9 +43,20 @@ import {
   mulberry32,
 } from './demo-plan';
 import { loadFacts, loadRows } from './demo-db';
+import {
+  DEMO_FERTILIZER_ITEM,
+  demoPriceSnapshot,
+  loadDemoPrices,
+} from './demo-price';
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
 import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
+import {
+  seedComplaint,
+  seedFertilizerComplaint,
+  staffId,
+  type ComplaintSeed,
+} from './seed-complaints';
 import { seededFactoryId, stampSeededRows } from './stamp-factory';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 import { defaultRouteCode } from '../route-management/route-code';
@@ -281,6 +292,8 @@ export async function seed(db: Client): Promise<void> {
   const factory = await one<{ id: number }>(
     'SELECT id FROM factories ORDER BY id LIMIT 1',
   );
+  // the price each demo request was approved at (a delivery is charged from it)
+  const prices = await loadDemoPrices(db);
 
   // the holiday calendar must already cover the period — never invented here
   const facts = await loadFacts(db);
@@ -623,6 +636,76 @@ export async function seed(db: Client): Promise<void> {
     }
   }
 
+  // 5b. weight complaints (#208): grading's own on the three latest weight outliers (open,
+  // acknowledged, resolved) and one an Officer raised by hand; every step is in the audit log
+  {
+    const officerId = await staffId(db, { role: 'factory_officer' });
+    const adminId = await staffId(db, { role: 'factory_admin' });
+    const visited = plan.collections
+      .filter((c) => c.visited)
+      .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+    const outliers = visited.filter((c) => c.outlier).slice(0, 3);
+    const byHand = visited.find((c) => !c.outlier);
+    const record = (t: string, row: Record<string, unknown>) =>
+      insert(db, t, row);
+    const gap = (c: (typeof visited)[number]) => {
+      const factoryKg = (c.superKg ?? 0) + (c.normalKg ?? 0);
+      const pct = ((c.estateKg - factoryKg) / c.estateKg) * 100;
+      return `Estate weight ${c.estateKg} kg vs factory graded total ${Math.round(factoryKg * 100) / 100} kg (${pct.toFixed(1)}% apart).`;
+    };
+    const steps: NonNullable<ComplaintSeed['steps']>[] = [
+      [],
+      [
+        {
+          kind: 'acknowledged',
+          userId: adminId,
+          at: at(outliers[1]?.date ?? '2026-10-01', '16:00'),
+        },
+      ],
+      [
+        {
+          kind: 'acknowledged',
+          userId: adminId,
+          at: at(outliers[2]?.date ?? '2026-10-01', '16:00'),
+        },
+        {
+          kind: 'resolved',
+          userId: adminId,
+          at: at(addDays(outliers[2]?.date ?? '2026-10-01', 1), '10:00'),
+          note: 'Leaf was wet after the rain: the loss is moisture. The owner agreed; weights stay as graded.',
+        },
+      ],
+    ];
+    for (const [i, c] of outliers.entries()) {
+      await seedComplaint(
+        db,
+        factory.id,
+        {
+          deliveryId: c.id,
+          description: gap(c),
+          raisedBy: { userId: officerId, byGrading: true },
+          raisedAt: at(c.date, '12:00'),
+          steps: steps[i],
+        },
+        record,
+      );
+    }
+    if (byHand) {
+      await seedComplaint(
+        db,
+        factory.id,
+        {
+          deliveryId: byHand.id,
+          description:
+            'Owner says their own scale read 4 kg more at pickup. Please check the agent scale.',
+          raisedBy: { userId: officerId },
+          raisedAt: at(byHand.date, '15:00'),
+        },
+        record,
+      );
+    }
+  }
+
   // 6. attendance, and the dispatch board's view of agent absences (one record, two views)
   for (const a of plan.attendance) {
     await insert(db, 'employee_attendance', {
@@ -657,6 +740,12 @@ export async function seed(db: Client): Promise<void> {
   }
 
   // 7. fertilizer requests (final: Delivered — no committed stock) and their attempts
+  const delivered: {
+    id: number;
+    estateId: number;
+    ownerId: number;
+    on: string;
+  }[] = [];
   for (const f of plan.fertilizer) {
     const owner = await one<{ owner_id: number }>(
       'SELECT owner_id FROM estates WHERE id = $1',
@@ -666,7 +755,9 @@ export async function seed(db: Client): Promise<void> {
     const req = await insert(db, 'fertilizer_requests', {
       estate_id: f.estateId,
       owner_id: owner.owner_id,
+      item: DEMO_FERTILIZER_ITEM,
       quantity_kg: f.qtyKg,
+      ...demoPriceSnapshot(prices, DEMO_FERTILIZER_ITEM, f.requestedOn),
       justification: 'Demo seed',
       owner_status: 'approved',
       factory_id: factory.id,
@@ -683,6 +774,12 @@ export async function seed(db: Client): Promise<void> {
       route_id: f.routeId,
       payment_method: 'cash',
       cycle_failures: failures,
+    });
+    delivered.push({
+      id: Number(req.id),
+      estateId: f.estateId,
+      ownerId: owner.owner_id,
+      on: f.attempts.at(-1)!.date,
     });
     for (const [i, x] of f.attempts.entries()) {
       const ok = x.outcome === 'delivered';
@@ -710,6 +807,65 @@ export async function seed(db: Client): Promise<void> {
         checked_in_by: ok ? null : DEMO_ACTOR,
         checked_in_at: ok ? null : at(x.date, '16:00'),
       });
+    }
+  }
+
+  // 7b. fertilizer complaints (#208) on the three latest delivered requests, each raised by the
+  // estate's owner the day after delivery: one open, one acknowledged by an Officer, one resolved
+  // by the Administrator. Every step is in the audit log; nothing changes stock or a charge.
+  {
+    const officerId = await staffId(db, { role: 'factory_officer' });
+    const adminId = await staffId(db, { role: 'factory_admin' });
+    const latest = [...delivered]
+      .sort((a, b) => b.on.localeCompare(a.on) || b.id - a.id)
+      .slice(0, 3);
+    const texts = [
+      'Two of the bags were wet and the fertilizer had caked.',
+      'One bag was torn and about 5 kg was lost on the way.',
+      'The fertilizer looked darker than usual. Is it the right item?',
+    ];
+    for (const [i, r] of latest.entries()) {
+      const ownerUser = await one<{ user_id: number }>(
+        'SELECT user_id FROM tea_estate_owners WHERE id = $1',
+        [r.ownerId],
+      );
+      const raisedAt = at(addDays(r.on, 1), '08:30');
+      const steps: NonNullable<ComplaintSeed['steps']> =
+        i === 0
+          ? []
+          : i === 1
+            ? [
+                {
+                  kind: 'acknowledged',
+                  userId: officerId,
+                  at: at(addDays(r.on, 1), '11:00'),
+                },
+              ]
+            : [
+                {
+                  kind: 'acknowledged',
+                  userId: officerId,
+                  at: at(addDays(r.on, 1), '11:00'),
+                },
+                {
+                  kind: 'resolved',
+                  userId: adminId,
+                  at: at(addDays(r.on, 2), '10:00'),
+                  note: 'Checked the batch: it is the right item; the colour differs by supplier lot. Nothing to replace.',
+                },
+              ];
+      await seedFertilizerComplaint(
+        db,
+        factory.id,
+        {
+          requestId: r.id,
+          description: texts[i],
+          ownerUserId: ownerUser.user_id,
+          raisedAt,
+          steps,
+        },
+        (t, row) => insert(db, t, row),
+      );
     }
   }
 

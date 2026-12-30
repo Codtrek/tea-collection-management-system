@@ -2,8 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { MODULE_KEYS } from '../admin/admin-map';
 import type { PublicAuditEntry } from '../audit/audit-map';
 import { AuditService } from '../audit/audit.service';
+import { actorFactoryId } from '../auth/session-check';
 import type { PublicCollection } from '../collections/collection-map';
 import { CollectionsService } from '../collections/collections.service';
+import { ComplaintsService } from '../collections/complaints.service';
 import { GradingService } from '../collections/grading.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
@@ -131,6 +133,9 @@ export interface DashboardSummary {
       overTolerance: number;
       tolerancePct: number;
       mismatchHref: string;
+      /** weight complaints open or acknowledged, any day (#208) */
+      openComplaints: number;
+      complaintsHref: string;
     };
     agents?: AgentCounts & { href: string };
     fertilizer?: FertilizerToday & { href: string };
@@ -232,6 +237,7 @@ export class DashboardService {
     private readonly transport: TransportStatusService,
     private readonly audit: AuditService,
     private readonly memberships: EstateMembershipService,
+    private readonly complaints: ComplaintsService,
   ) {}
 
   async perms(role: string): Promise<Perms> {
@@ -275,18 +281,21 @@ export class DashboardService {
       canAct(perms, 'estatesNoBank') ||
       (showsSection(actor.role, 'month') &&
         (perms.estateOwners ?? 'none') !== 'none');
-    // collections are limited to the caller's factory (F2); the rest of the dashboard follows in F6
-    const factoryId = actor.factoryId;
+    // every figure is the caller's factory's (a login with no factory is refused before this)
+    const factoryId = actorFactoryId(actor);
     const collectionsP =
       needCollections && factoryId !== undefined
         ? shared(() => this.collections.findAll(factoryId))
         : none;
-    const requestsP = needRequests
-      ? shared(() => this.fertilizerRequests())
-      : none;
+    const requestsP =
+      needRequests && factoryId !== undefined
+        ? shared(() => this.fertilizerRequests(factoryId))
+        : none;
     const reportP =
       (showsSection(actor.role, 'month') && has('intake')) || has('charts')
-        ? shared(() => this.collectionReport.report({ thisMonth: true }, now))
+        ? shared(() =>
+            this.collectionReport.report({ thisMonth: true }, factoryId, now),
+          )
         : none;
     const settlementsP =
       needSettlements && factoryId !== undefined
@@ -332,7 +341,7 @@ export class DashboardService {
           ? guard(
               'charts',
               errors,
-              async () => this.charts(await reportP, lastMonth, now),
+              async () => this.charts(await reportP, lastMonth, factoryId, now),
               null,
             )
           : null,
@@ -356,7 +365,9 @@ export class DashboardService {
           'activity',
           errors,
           () =>
-            this.audit.list().then((all) => visibleActivity(all, perms, 10)),
+            this.audit
+              .list({ factoryId })
+              .then((all) => visibleActivity(all, perms, 10)),
           [],
         ),
       ],
@@ -379,9 +390,11 @@ export class DashboardService {
   }
 
   /** The queue's own read path: reconcile first, then list (GET /fertilizer/requests). */
-  private async fertilizerRequests(): Promise<PublicRequest[]> {
-    await this.fertilizerDeliveries.reconcile();
-    return this.fertilizerView.list();
+  private async fertilizerRequests(
+    factoryId: number,
+  ): Promise<PublicRequest[]> {
+    await this.fertilizerDeliveries.reconcile(new Date(), undefined, factoryId);
+    return this.fertilizerView.list(factoryId);
   }
 
   /**
@@ -415,17 +428,25 @@ export class DashboardService {
     now: Date,
     collections: PublicCollection[] | null,
     requests: PublicRequest[] | null,
-    factoryId: number | undefined,
+    factoryId: number,
   ): Promise<NonNullable<DashboardSummary['todayView']>> {
     const lastWeek = addDays(today, -7);
     const view: NonNullable<DashboardSummary['todayView']> = {};
     const leafOrGrading = showsFigure(perms, 'leafToday');
     const [todayReport, lastWeekReport, board] = await Promise.all([
       leafOrGrading
-        ? this.collectionReport.report({ from: today, to: today }, now)
+        ? this.collectionReport.report(
+            { from: today, to: today },
+            factoryId,
+            now,
+          )
         : null,
       leafOrGrading
-        ? this.collectionReport.report({ from: lastWeek, to: lastWeek }, now)
+        ? this.collectionReport.report(
+            { from: lastWeek, to: lastWeek },
+            factoryId,
+            now,
+          )
         : null,
       // the agents figure counts the caller's factory's board only
       showsFigure(perms, 'agents') && factoryId !== undefined
@@ -449,12 +470,15 @@ export class DashboardService {
         href: `/reports/collection?${q({ from: today, to: today })}`,
       };
       if (collections && showsFigure(perms, 'grading')) {
+        const openComplaints = await this.complaints.openCount(factoryId);
         view.grading = {
           waiting: ungradedOn(collections, today),
           waitingHref: `/collections?${q({ grade: 'Ungraded', status: 'Collected', date: today })}`,
           overTolerance: todayReport.cards.weightDiff.overTolerance.length,
           tolerancePct: todayReport.tolerancePct,
           mismatchHref: `/reports/collection?${q({ from: today, to: today })}#weight-differences`,
+          openComplaints,
+          complaintsHref: `/collections/complaints?${q({ status: 'unresolved', type: 'weight' })}`,
         };
       }
     }
@@ -477,17 +501,17 @@ export class DashboardService {
     now: Date,
     report: CollectionReport | null,
     settlementState: SettlementState | null,
-    factoryId: number | undefined,
+    factoryId: number,
   ): Promise<NonNullable<DashboardSummary['monthView']>> {
     const view: NonNullable<DashboardSummary['monthView']> = {
       label: report?.period.label ?? `${monthName(month)} so far`,
     };
     const [leaf, expenses, payrollNow, payrollLast] = await Promise.all([
       showsFigure(perms, 'leafPurchase')
-        ? this.leafPurchase.report({ thisMonth: true }, now)
+        ? this.leafPurchase.report({ thisMonth: true }, factoryId, now)
         : null,
       showsFigure(perms, 'expenses')
-        ? this.finance.expenseReport({ thisMonth: true }, now)
+        ? this.finance.expenseReport({ thisMonth: true }, factoryId, now)
         : null,
       showsFigure(perms, 'payroll') && factoryId !== undefined
         ? this.payroll.month({ month, limit: 1 }, factoryId, now)
@@ -543,10 +567,15 @@ export class DashboardService {
   private async charts(
     report: CollectionReport | null,
     lastMonth: string,
+    factoryId: number,
     now: Date,
   ): Promise<NonNullable<DashboardSummary['charts']>> {
     if (!report) throw new Error('no collection report');
-    const prev = await this.collectionReport.report({ month: lastMonth }, now);
+    const prev = await this.collectionReport.report(
+      { month: lastMonth },
+      factoryId,
+      now,
+    );
     return {
       // last month aligned by day of the month (1st with 1st)
       daily: report.trend.points.map((p, i) => ({
@@ -587,6 +616,7 @@ export class DashboardService {
       alerts,
       corrections,
       estateRequests,
+      openComplaints,
     ] = await Promise.all([
       can('payrollDue') && factoryId !== undefined
         ? this.payroll.month({ month: lastMonth, limit: 1 }, factoryId, now)
@@ -617,7 +647,9 @@ export class DashboardService {
       can('holidayRequests')
         ? this.holidays.year(Number(today.slice(0, 4)), actor, now)
         : null,
-      can('expiredStock') ? this.fertilizer.expiryAlerts(now) : null,
+      can('expiredStock') && factoryId !== undefined
+        ? this.fertilizer.expiryAlerts(factoryId, now)
+        : null,
       can('gradingCorrections') && actor.factoryId !== undefined
         ? this.grading.pendingCorrectionDeliveryIds(actor.factoryId)
         : null,
@@ -634,6 +666,9 @@ export class DashboardService {
             'pending',
             now,
           )
+        : null,
+      can('openComplaints') && factoryId !== undefined
+        ? this.complaints.openCount(factoryId)
         : null,
     ]);
 
@@ -751,6 +786,15 @@ export class DashboardService {
         label: `${plural(n, 'grading correction')} to approve`,
         reason: 'Each one is decided on its delivery',
         href: `/collections?${q({ corrections: 'pending' })}`,
+      });
+    }
+    if (openComplaints !== null) {
+      out.push({
+        key: 'openComplaints',
+        count: openComplaints,
+        label: `${plural(openComplaints, 'weight complaint')} to resolve`,
+        reason: 'Open or acknowledged',
+        href: `/collections/complaints?${q({ status: 'unresolved', type: 'weight' })}`,
       });
     }
     if (payChanges) {

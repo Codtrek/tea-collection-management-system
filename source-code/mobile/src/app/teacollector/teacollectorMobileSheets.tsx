@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, ScrollView, Pressable } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, Text, TextInput, ScrollView, Pressable,View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Sheet } from '@/components/ui/demo-teacollector-sheet';
 import { DetailRow } from '@/components/ui/demo-teacollector-detail-row';
@@ -432,7 +432,13 @@ export const DeclineSheet = ({
   );
 };
 
-export const CancelPickupSheet = ({ open, onBack, onConfirm, requestLabel = "pickup" }: any) => {
+export const CancelPickupSheet = ({
+  open,
+  onBack,
+  onConfirm,
+  requestLabel = "pickup",
+  busy = false,
+}: any) => {
   const [reason, setReason] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [showWarning, setShowWarning] = useState(false);
@@ -497,7 +503,13 @@ export const CancelPickupSheet = ({ open, onBack, onConfirm, requestLabel = "pic
         </Field>
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <View style={{ flex: 1 }}>
-            <Btn variant="danger" block disabled={!reason} onPress={() => setShowWarning(true)}>
+            <Btn
+              variant="danger"
+              block
+              disabled={!reason || busy}
+              loading={busy}
+              onPress={() => setShowWarning(true)}
+            >
               Confirm Cancel
             </Btn>
           </View>
@@ -688,14 +700,29 @@ export const CollectSheet = ({ open, stop, onClose, onBack, onSubmit }: any) => 
   }
 
   const addPhoto = async () => {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) return;
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      quality: 0.7,
-    });
-    if (!result.canceled && result.assets[0]?.uri) {
-      setPhotoUri(result.assets[0].uri);
+    try {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Camera permission required",
+          "Allow camera access to capture the tea-weight photo.",
+        );
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.7,
+      });
+      if (!result.canceled && result.assets[0]?.uri) {
+        setPhotoUri(result.assets[0].uri);
+      }
+    } catch (error: unknown) {
+      Alert.alert(
+        "Could not capture photo",
+        error instanceof Error && error.message
+          ? error.message
+          : "Try opening the camera again before submitting the collection.",
+      );
     }
   };
 
@@ -792,6 +819,7 @@ export const CollectSheet = ({ open, stop, onClose, onBack, onSubmit }: any) => 
 type ConfirmSheetProps = {
   open: boolean;
   weight: number;
+  busy?: boolean;
   stop?: {
     name: string;
     estimatedWeight?: number;
@@ -800,7 +828,14 @@ type ConfirmSheetProps = {
   onClose: () => void;
 };
 
-export const ConfirmSheet = ({ open, weight, stop, onBack, onClose }: ConfirmSheetProps) => {
+export const ConfirmSheet = ({
+  open,
+  weight,
+  stop,
+  busy = false,
+  onBack,
+  onClose,
+}: ConfirmSheetProps) => {
   return (
     <Sheet open={open} onClose={onClose}>
       <Text style={{
@@ -856,7 +891,15 @@ export const ConfirmSheet = ({ open, weight, stop, onBack, onClose }: ConfirmShe
           <Btn variant="ghost" block onPress={onBack}>Back</Btn>
         </View>
         <View style={{ flex: 1 }}>
-          <Btn variant="primary" block onPress={onClose}>Continue Collecting</Btn>
+          <Btn
+            variant="primary"
+            block
+            disabled={busy}
+            loading={busy}
+            onPress={onClose}
+          >
+            Owner confirms &amp; continue
+          </Btn>
         </View>
       </View>
     </Sheet>

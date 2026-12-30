@@ -18,7 +18,21 @@ function setup() {
     findById: jest.fn().mockResolvedValue({ id: 'EST-0003' }),
     update: jest.fn().mockResolvedValue({ id: 'EST-0003' }),
     deactivate: jest.fn().mockResolvedValue({ id: 'EST-0003' }),
+    advanceIssueCheck: jest
+      .fn()
+      .mockResolvedValue({ limit: {}, selfIssue: {} }),
   };
+  const tab = () => jest.fn().mockResolvedValue({});
+  const lifetime = {
+    lifetime: tab(),
+    timeline: tab(),
+    analytics: tab(),
+    deliveries: tab(),
+    payments: tab(),
+    advancesFor: tab(),
+    fertilizerFor: tab(),
+  };
+  const advanceView = { context: tab() };
   const memberships = {
     linkedEstateIds: jest.fn((factoryId: number) =>
       Promise.resolve(new Set(LINKS[factoryId] ?? [])),
@@ -36,9 +50,9 @@ function setup() {
   ) => EstatesController;
   const controller = new Controller(
     estatesService,
+    lifetime,
     none,
-    none,
-    none,
+    advanceView,
     none,
     users,
     none,
@@ -54,7 +68,7 @@ function setup() {
         factoryId,
       } as unknown as PortalPrincipal,
     }) as never;
-  return { controller, estatesService, req };
+  return { controller, estatesService, lifetime, advanceView, req };
 }
 
 const dto = {
@@ -93,7 +107,7 @@ describe('EstatesController — an estate of another factory', () => {
     await controller.findOne('EST-0003', req(1));
     await controller.update('EST-0003', dto, req(1));
     await controller.deactivate('EST-0003', req(1));
-    expect(estatesService.findById).toHaveBeenCalledWith('EST-0003');
+    expect(estatesService.findById).toHaveBeenCalledWith('EST-0003', 1);
     expect(estatesService.update).toHaveBeenCalledWith(
       'EST-0003',
       dto,
@@ -103,5 +117,49 @@ describe('EstatesController — an estate of another factory', () => {
       'EST-0003',
       expect.objectContaining({ factoryId: 1 }),
     );
+  });
+});
+
+describe('EstatesController — the estate detail tabs (F6)', () => {
+  const tabs = (c: EstatesController, r: never) => [
+    () => c.lifetimeMetrics('EST-0003', r),
+    () => c.timeline('EST-0003', r),
+    () => c.analytics('EST-0003', r),
+    () => c.deliveries('EST-0003', r),
+    () => c.payments('EST-0003', r),
+    () => c.advancesForEstate('EST-0003', r),
+    () => c.fertilizerForEstate('EST-0003', r),
+    () => c.advanceContext('EST-0003', r),
+    () => c.advanceLimit('EST-0003', r, '1000'),
+  ];
+
+  it('every tab of another factory’s estate is a 404, before anything is read', async () => {
+    const { controller, estatesService, lifetime, advanceView, req } = setup();
+    for (const open of tabs(controller, req(2))) {
+      await expect(open()).rejects.toThrow(
+        new NotFoundException('No estate "EST-0003".'),
+      );
+    }
+    for (const fn of Object.values(lifetime)) expect(fn).not.toHaveBeenCalled();
+    expect(advanceView.context).not.toHaveBeenCalled();
+    expect(estatesService.advanceIssueCheck).not.toHaveBeenCalled();
+  });
+
+  it('its own factory opens every tab, with its factory passed on', async () => {
+    const { controller, lifetime, advanceView, req } = setup();
+    for (const open of tabs(controller, req(1))) await open();
+    for (const fn of [lifetime.lifetime, lifetime.analytics]) {
+      expect(fn).toHaveBeenCalledWith('EST-0003', 1);
+    }
+    for (const fn of [
+      lifetime.timeline,
+      lifetime.deliveries,
+      lifetime.payments,
+      lifetime.advancesFor,
+      lifetime.fertilizerFor,
+    ]) {
+      expect(fn).toHaveBeenCalledWith('EST-0003', 1, expect.anything());
+    }
+    expect(advanceView.context).toHaveBeenCalledWith('EST-0003', 1);
   });
 });

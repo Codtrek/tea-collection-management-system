@@ -2,6 +2,7 @@ import type { EntityManager } from 'typeorm';
 import { RolePermissionEntity } from '../admin/role-permission.entity';
 import type { ModuleKey, PermissionLevel } from '../admin/admin-map';
 import { levelAtLeast } from '../auth/permissions';
+import { actorFactoryId } from '../auth/session-check';
 import { toAppRole } from '../auth/role-map';
 import { NotificationEntity } from '../dispatch/notification.entity';
 import { FactoryEmployee } from '../users/factory-employee.entity';
@@ -14,11 +15,14 @@ import type { PortalInboxRef, PortalInboxType } from './inbox-types';
  * back never leaves one, and an item that can't be written rolls the decision back with it.
  *
  * Who gets one is decided here, never by role name:
- * - `toRequester`: the person who asked (by users.id; a NULL id — an old request — gets none);
- * - `toHolders`: everyone in the factory whose role has `module` at `level` or above in
- *   `role_permissions`.
+ * - `toRequester`: the person who asked (by users.id; a NULL id — an old request — gets none),
+ *   only when they work at the same factory as the person who acted;
+ * - `toHolders`: everyone in the acting person's factory whose role has `module` at `level` or
+ *   above in `role_permissions`.
  * Both skip the person who acted, users who aren't active, and users with no factory-portal
- * login in a factory.
+ * login in a factory. Nobody at another factory ever gets an item: the factory is the acting
+ * person's (from the session check), and every decision has already loaded its record with that
+ * factory.
  */
 
 export interface InboxItem {
@@ -29,10 +33,18 @@ export interface InboxItem {
   refKey: string;
 }
 
-/** Who acted: their users.id, and their factory when the request carried it. */
+/** Who acted: their users.id, and their factory (from the session check). */
 export interface InboxActor {
   sub?: number | null;
+  factoryId: number;
+}
+
+/** The acting person for an inbox write; a login with no factory is refused (403). */
+export function inboxActor(actor: {
+  sub?: number | null;
   factoryId?: number;
+}): InboxActor {
+  return { sub: actor.sub, factoryId: actorFactoryId(actor) };
 }
 
 const PORTAL_DB_ROLES: DbRole[] = [
@@ -88,7 +100,8 @@ export async function toRequester(
 ): Promise<number> {
   if (!requesterUserId || requesterUserId === actor.sub) return 0;
   const factoryId = await portalFactoryOf(m, requesterUserId);
-  if (factoryId === null) return 0;
+  // someone who now works at another factory (or at none) is not told about this one's decision
+  if (factoryId === null || factoryId !== actor.factoryId) return 0;
   await write(m, requesterUserId, factoryId, item);
   return 1;
 }
@@ -129,13 +142,34 @@ export async function toHolders(
   need: { module: ModuleKey; level: Exclude<PermissionLevel, 'none'> },
   item: InboxItem,
 ): Promise<number> {
-  const factoryId =
-    actor.factoryId ?? (actor.sub ? await portalFactoryOf(m, actor.sub) : null);
-  if (factoryId === null || factoryId === undefined) return 0;
+  const factoryId = actor.factoryId;
   let sent = 0;
   for (const userId of await holderIds(m, factoryId, need)) {
     if (userId === actor.sub) continue;
     await write(m, userId, factoryId, item);
+    sent += 1;
+  }
+  return sent;
+}
+
+/** An event, to the active Managers of the actor's factory, never to the person who acted. */
+export async function toFactoryManagers(
+  m: EntityManager,
+  actor: InboxActor,
+  item: InboxItem,
+): Promise<number> {
+  const staff = await m
+    .getRepository(FactoryEmployee)
+    .find({ where: { factory_id: actor.factoryId } });
+  let sent = 0;
+  for (const s of staff) {
+    if (s.user_id === actor.sub) continue;
+    const user = await m
+      .getRepository(User)
+      .findOne({ where: { id: s.user_id } });
+    if (!user || user.status !== 'active' || user.role !== 'factory_manager')
+      continue;
+    await write(m, user.id, actor.factoryId, item);
     sent += 1;
   }
   return sent;

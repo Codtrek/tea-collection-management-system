@@ -57,6 +57,9 @@ export interface TodayView {
     overTolerance: number
     tolerancePct: number
     mismatchHref: string
+    /** weight complaints open or acknowledged, any day (#208) */
+    openComplaints: number
+    complaintsHref: string
   }
   agents?: {
     onRoute: number

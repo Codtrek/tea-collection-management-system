@@ -269,6 +269,8 @@ export interface PublicRequest {
   /** the part of `committedKg` sitting on a batch that has since expired or been discarded */
   staleCommittedKg: number;
   payment: PublicPaymentSummary;
+  /** why the payment method can't change now (read-only in the portal); null = it may change */
+  paymentMethodLock: string | null;
   /** the latest delivery attempt, if any */
   attempt: PublicAttempt | null;
   /** "Attempt 2 of 3" while a delivery is in play; null before dispatch / after it ends */
@@ -363,6 +365,8 @@ export interface PublicRequestDetail extends PublicRequest {
   maxAttempts: number;
   /** Officer-approval threshold from settings, so the UI can say when a Manager is needed */
   managerApprovalAboveKg: number;
+  /** the owner's complaints on this request, newest first (#208): the page links to each */
+  complaints: { id: string; status: 'open' | 'acknowledged' | 'resolved' }[];
 }
 
 /** A fertilizer task on the agent's phone (`GET /dispatch/me/fertilizer`). */

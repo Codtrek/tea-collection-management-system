@@ -13,6 +13,7 @@ import {
   Info,
   Landmark,
   Minus,
+  MessageSquareWarning,
   Package,
   RefreshCw,
   Scale,
@@ -328,6 +329,7 @@ const ITEM_ICON: Record<string, LucideIcon> = {
   payChanges: Tag,
   holidayRequests: CalendarDays,
   estateRequests: UserPlus,
+  openComplaints: MessageSquareWarning,
 }
 
 function NeedsAction({ items }: { items: ActionItem[] }) {
@@ -538,6 +540,17 @@ function TodayPanel({ view, today }: { view: TodayView; today: string }) {
           rule={`Today's graded deliveries whose factory weight differs from the estate's weight by more than the ${grading.tolerancePct}% tolerance (Collection Report, weight differences).`}
           href={grading.mismatchHref}
           openLabel="Open the weight differences"
+        />
+      )}
+      {grading && (
+        <FigureRow
+          label="Open weight complaints"
+          value={formatNumber(grading.openComplaints)}
+          tone={grading.openComplaints > 0 ? 'danger' : 'default'}
+          detail={grading.openComplaints === 0 ? 'None waiting' : 'Open or acknowledged, any day'}
+          rule="Weight complaints of this factory that are open or acknowledged (the Complaints list, weight, not resolved)."
+          href={grading.complaintsHref}
+          openLabel="Open the weight complaints"
         />
       )}
       {agents && (

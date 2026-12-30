@@ -16,6 +16,7 @@ import {
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
 import { FertilizerSettingsService } from './fertilizer-settings.service';
 import { isLive, planFefo, round2 } from './fertilizer-stock-ledger.service';
+import { factorySees } from './fertilizer-owner-step';
 
 /** Everything a stock figure depends on, loaded once and shared by every caller in a request. */
 export interface StockSnapshot {
@@ -140,14 +141,23 @@ export class FertilizerPositionService {
     private readonly settings: FertilizerSettingsService,
   ) {}
 
-  async snapshot(now: Date = new Date()): Promise<StockSnapshot> {
+  /** One factory's stock: its batches, its requests and what's promised from its batches. */
+  async snapshot(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<StockSnapshot> {
     const today = localDate(now);
-    const [batches, requests, active, settings] = await Promise.all([
-      this.batches.find(),
-      this.requests.find(),
+    const [batches, requests, allActive, settings] = await Promise.all([
+      this.batches.find({ where: { factoryId } }),
+      // a request still waiting for its estate owner (#222) isn't the factory's to decide yet
+      this.requests
+        .find({ where: { factoryId } })
+        .then((rs) => rs.filter(factorySees)),
       this.allocations.find({ where: { state: 'active' } }),
       this.settings.get(),
     ]);
+    const ownBatchIds = new Set(batches.map((b) => b.id));
+    const active = allActive.filter((a) => ownBatchIds.has(a.batchId));
     const windowDays = settings.expiringSoonDays;
     const activeByBatch = new Map<number, number>();
     for (const a of active) {
@@ -249,8 +259,11 @@ export class FertilizerPositionService {
       }));
   }
 
-  async listPositions(now: Date = new Date()): Promise<PublicItemPosition[]> {
-    return [...(await this.snapshot(now)).positions.values()];
+  async listPositions(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicItemPosition[]> {
+    return [...(await this.snapshot(factoryId, now)).positions.values()];
   }
 
   /** A batch's state on the factory calendar, with what's still free of it. */

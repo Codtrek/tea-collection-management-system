@@ -44,6 +44,7 @@ import {
   type RoutesActor,
   RouteStopChangeService,
 } from './route-stop-change.service';
+import { factorySees } from '../fertilizer/fertilizer-owner-step';
 
 export interface PublicRouteAgent {
   agentId: number;
@@ -535,7 +536,9 @@ export class RoutesService {
       openFertilizer: (
         await this.fertilizer.find({ where: { routeId } })
       ).filter(
-        (q) => CANCELLABLE.includes(q.status) || WITH_AGENT.includes(q.status),
+        (q) =>
+          factorySees(q) &&
+          (CANCELLABLE.includes(q.status) || WITH_AGENT.includes(q.status)),
       ).length,
       collectingToday: await this.load.hasCollectionStarted(routeId, today),
       waitingCollections: (

@@ -76,7 +76,8 @@ export type ActionKey =
   | 'ungradedOld'
   | 'employeesNoBank'
   | 'estatesNoBank'
-  | 'estateRequests';
+  | 'estateRequests'
+  | 'openComplaints';
 
 /**
  * urgent: blocks money moving, or is overdue · dueSoon: due this cycle · toDecide: someone is
@@ -198,6 +199,14 @@ export const ACTION_RULES: Record<
     level: 'approve',
     group: 'toDecide',
     urgency: 36,
+    action: 'Review',
+  },
+  // weight complaints (#208): resolving needs Collections approve
+  openComplaints: {
+    module: 'collection',
+    level: 'approve',
+    group: 'toDecide',
+    urgency: 37,
     action: 'Review',
   },
 };

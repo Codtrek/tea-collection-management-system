@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SystemSettingEntity } from '../admin/system-setting.entity';
 import { AuditModule } from '../audit/audit.module';
+import { AuthModule } from '../auth/auth.module';
 import { AgentDayStatusEntity } from '../dispatch/agent-day-status.entity';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
 import { DevicePushTokenEntity } from '../dispatch/device-push-token.entity';
@@ -9,7 +10,11 @@ import { DispatchModule } from '../dispatch/dispatch.module';
 import { RouteAssignmentEntity } from '../dispatch/route-assignment.entity';
 import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { EstateEntity } from '../estates/estate.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { RouteEntity } from '../estates/route.entity';
+import { PluckingAccessService } from '../plucking/plucking-access.service';
+import { EstateEmployee } from '../users/estate-employee.entity';
+import { EstateManager } from '../users/estate-manager.entity';
 import { UsersModule } from '../users/users.module';
 import { AgentFertilizerHistoryService } from './agent-fertilizer-history.service';
 import { FertilizerAgentController } from './fertilizer-agent.controller';
@@ -31,6 +36,8 @@ import { FertilizerSettingsService } from './fertilizer-settings.service';
 import { FertilizerStockLedger } from './fertilizer-stock-ledger.service';
 import { FertilizerViewService } from './fertilizer-view.service';
 import { FertilizerController } from './fertilizer.controller';
+import { FertilizerOwnerController } from './fertilizer-owner.controller';
+import { FertilizerOwnerService } from './fertilizer-owner.service';
 import { FertilizerService } from './fertilizer.service';
 import { ItemPriceService } from './item-price.service';
 import { StockMovementEntity } from './stock-movement.entity';
@@ -59,13 +66,23 @@ import { StockMovementEntity } from './stock-movement.entity';
       SystemSettingEntity,
       CollectionAgentEntity,
       RouteAssignmentEntity,
+      EstateMembershipEntity,
+      // the estate app's fertilizer API (#222): who manages which estate
+      EstateEmployee,
+      EstateManager,
     ]),
     UsersModule,
     AuditModule,
     // route schedule, route → agent resolver, agent identity, permission checks, owner notifier
     DispatchModule,
+    // the estate app's session check (#222)
+    AuthModule,
   ],
-  controllers: [FertilizerController, FertilizerAgentController],
+  controllers: [
+    FertilizerController,
+    FertilizerAgentController,
+    FertilizerOwnerController,
+  ],
   providers: [
     FertilizerService,
     FertilizerStockLedger,
@@ -78,6 +95,8 @@ import { StockMovementEntity } from './stock-movement.entity';
     FertilizerNotificationTasks,
     AgentFertilizerHistoryService,
     ItemPriceService,
+    FertilizerOwnerService,
+    PluckingAccessService,
   ],
   // the Employee detail page's "Fertilizer deliveries" tab
   // FertilizerDeliveryService: a declared holiday moves deliveries off cancelled collection days

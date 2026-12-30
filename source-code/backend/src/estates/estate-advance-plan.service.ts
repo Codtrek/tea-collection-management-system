@@ -17,7 +17,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import { lockPeople } from '../common/money-locks';
-import { toRequester } from '../inbox/portal-inbox';
+import { toRequester, inboxActor } from '../inbox/portal-inbox';
 import { keyToLabel } from '../reports/reports-map';
 import type {
   DecideRescheduleDto,
@@ -177,7 +177,7 @@ export class EstateAdvancePlanService {
       const saved = await m
         .getRepository(EstateAdvanceRescheduleEntity)
         .save(r);
-      await toRequester(m, actor, r.requestedByUserId, {
+      await toRequester(m, inboxActor(actor), r.requestedByUserId, {
         type: 'estate_advance_reschedule_decided',
         title: `Estate advance reschedule ${r.status.toLowerCase()} — ${advance.estateName}`,
         body:
