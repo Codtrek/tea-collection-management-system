@@ -205,4 +205,10 @@ describe('fertilizer complaint page', () => {
     const text = render({ ...fertilizer, part: null, parts: [] })
     expect(text).toContain('No delivered part is recorded.')
   })
+
+  it('shows the charge, or that none is recorded', () => {
+    expect(render(fertilizer)).toMatch(/Charged Rs\.? ?4,500/)
+    const none = render({ ...fertilizer, request: { ...fertilizer.request, chargedRs: 0, paymentMethod: 'cash' } })
+    expect(none).toContain('no charge recorded · Cash')
+  })
 })

@@ -253,7 +253,11 @@ function FertilizerFigures({ c }: { c: FertilizerComplaint }) {
         note={r.ratePerKg !== null ? `${formatCurrency(r.ratePerKg)} per kg` : 'no rate yet'}
       />
       <Figure label="Delivered" value={formatWeight(r.deliveredKg)} note={r.deliveredOn ? `last part ${formatDate(r.deliveredOn)}` : 'no delivery recorded'} />
-      <Figure label="Charged" value={formatCurrency(r.chargedRs)} note={methodLabel(r.paymentMethod)} />
+      <Figure
+        label="Charged"
+        value={r.chargedRs > 0 ? formatCurrency(r.chargedRs) : '—'}
+        note={r.chargedRs > 0 ? methodLabel(r.paymentMethod) : `no charge recorded · ${methodLabel(r.paymentMethod)}`}
+      />
     </dl>
   )
 }
