@@ -15,6 +15,13 @@
  * against the business rules. No payroll, settlements, stock movements, notifications or
  * audit rows are created.
  *
+ * So the money pages can be shown end to end, it also sets up what paying needs: clearly fake
+ * bank details (DEMO BANK, account numbers made of zeros) on the demo estates and staff — one
+ * estate and one staff member are left without, to show the "no bank details" block — a monthly
+ * transport charge from August 2026, and the bank-file start month. Base-seed staff are UPDATEd,
+ * not inserted: each change is kept in `demo_seed_updates` with the old values, and reset puts
+ * them back (unless someone changed them since).
+ *
  * The one exception to "exactly the demo rows": the demo's spare agent is an Active employee, so
  * the app itself writes rows for him (a Pending payroll row, his day status…). Reset clears those
  * first — see spare-cleanup.ts for which, and when it refuses instead.
@@ -36,6 +43,11 @@ import {
   mulberry32,
 } from './demo-plan';
 import { loadFacts, loadRows } from './demo-db';
+import {
+  DEMO_FERTILIZER_ITEM,
+  demoPriceSnapshot,
+  loadDemoPrices,
+} from './demo-price';
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
 import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
@@ -46,6 +58,20 @@ import { defaultRouteCode } from '../route-management/route-code';
 const START = '2026-05-01';
 const ATTENDANCE_START = '2026-08-01';
 const END = '2026-11-05';
+/** Clearly not a real bank: the bank-file rules only need the three fields filled, digits only. */
+const DEMO_BANK = {
+  bank_name: 'DEMO BANK (not real)',
+  bank_branch: 'Demo branch',
+};
+const demoAccount = (serial: number) =>
+  `000000${String(serial).padStart(6, '0')}`;
+/** Left without bank details, so the settlement run shows the block (a factory-1 estate). */
+export const DEMO_NO_BANK_ESTATE = 'Wattegodde Estate (demo)';
+/** The base seed's staff member without bank details, left so payroll shows the block. */
+export const DEMO_NO_BANK_STAFF = 'T. Rajapaksa';
+const TRANSPORT_FROM = '2026-08-01';
+const TRANSPORT_CHARGE = 1500;
+const BANK_FILE_START = '2026-08';
 export const REPORT = join(
   __dirname,
   '..',
@@ -109,6 +135,62 @@ async function ensureRegistry(db: Client): Promise<void> {
     row_key    JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
+  // changes to rows the demo didn't create (base-seed staff), with the values to put back
+  await db.query(`CREATE TABLE IF NOT EXISTS demo_seed_updates (
+    id         SERIAL PRIMARY KEY,
+    table_name VARCHAR(60) NOT NULL,
+    row_key    JSONB NOT NULL,
+    old_values JSONB NOT NULL,
+    new_values JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+}
+
+async function updateCount(db: Client): Promise<number> {
+  const exists = await db.query<{ t: string | null }>(
+    `SELECT to_regclass('public.demo_seed_updates') AS t`,
+  );
+  if (!exists.rows[0].t) return 0;
+  return Number(
+    (
+      await db.query<{ count: string }>(
+        'SELECT count(*) FROM demo_seed_updates',
+      )
+    ).rows[0].count,
+  );
+}
+
+/** UPDATE one existing row and record its old values, so reset can put them back. */
+async function update(
+  db: Client,
+  table: string,
+  key: Record<string, unknown>,
+  values: Record<string, unknown>,
+): Promise<void> {
+  const keyCols = Object.keys(key);
+  const cols = Object.keys(values);
+  const where = keyCols.map((c, i) => `${c} = $${i + 1}`).join(' AND ');
+  const keyArgs = keyCols.map((c) => key[c]);
+  const before = (
+    await db.query(
+      `SELECT ${cols.join(', ')} FROM ${table} WHERE ${where} FOR UPDATE`,
+      keyArgs,
+    )
+  ).rows[0] as Record<string, unknown> | undefined;
+  if (!before) throw new Error(`${table} ${JSON.stringify(key)} not found.`);
+  await db.query(
+    `UPDATE ${table} SET ${cols.map((c, i) => `${c} = $${keyCols.length + i + 1}`).join(', ')} WHERE ${where}`,
+    [...keyArgs, ...cols.map((c) => values[c])],
+  );
+  await db.query(
+    'INSERT INTO demo_seed_updates (table_name, row_key, old_values, new_values) VALUES ($1, $2, $3, $4)',
+    [
+      table,
+      JSON.stringify(key),
+      JSON.stringify(before),
+      JSON.stringify(values),
+    ],
+  );
 }
 
 async function registryCount(db: Client): Promise<number> {
@@ -204,6 +286,8 @@ export async function seed(db: Client): Promise<void> {
   const factory = await one<{ id: number }>(
     'SELECT id FROM factories ORDER BY id LIMIT 1',
   );
+  // the price each demo request was approved at (a delivery is charged from it)
+  const prices = await loadDemoPrices(db);
 
   // the holiday calendar must already cover the period — never invented here
   const facts = await loadFacts(db);
@@ -223,7 +307,7 @@ export async function seed(db: Client): Promise<void> {
       )
     ) {
       throw new Error(
-        `No Poya or public holiday found for ${m}. Run the Sri Lanka holiday import first — the seed doesn't invent holiday dates.`,
+        `No Poya or public holiday found for ${m}. Run \`npm run seed:holidays\` first (Sri Lanka's 2026 holidays from a saved file, no internet needed) — the seed doesn't invent holiday dates.`,
       );
     }
   }
@@ -301,6 +385,9 @@ export async function seed(db: Client): Promise<void> {
         registered_on: '2026-04-15',
         last_updated_by: DEMO_ACTOR,
         payment_method: 'bank',
+        ...(name === DEMO_NO_BANK_ESTATE
+          ? {}
+          : { ...DEMO_BANK, bank_account: demoAccount(n + 1) }),
         // along the route's road (demo-estate-points.ts); a route without a corridor: near town
         lat: demoEstatePoint(r.name, i)?.[0] ?? 6.95 + rng() * 0.1,
         lng: demoEstatePoint(r.name, i)?.[1] ?? 80.75 + rng() * 0.1,
@@ -586,7 +673,9 @@ export async function seed(db: Client): Promise<void> {
     const req = await insert(db, 'fertilizer_requests', {
       estate_id: f.estateId,
       owner_id: owner.owner_id,
+      item: DEMO_FERTILIZER_ITEM,
       quantity_kg: f.qtyKg,
+      ...demoPriceSnapshot(prices, DEMO_FERTILIZER_ITEM, f.requestedOn),
       justification: 'Demo seed',
       owner_status: 'approved',
       factory_id: factory.id,
@@ -633,13 +722,110 @@ export async function seed(db: Client): Promise<void> {
     }
   }
 
+  // 8. what paying needs (see the header): transport charge, bank-file start month, staff bank
+  const money = await seedMoneySetup(db, factory.id, estates);
+
   await seedSpareAgent(db, factory.id);
 
   const count = await registryCount(db);
   console.log(
     `Seeded ${count} rows: ${plan.collections.length} collections (${plan.collections.filter((c) => !c.visited).length} missed), ` +
-      `${plan.attendance.length} attendance marks, ${plan.covers.length} cover requests, ${plan.fertilizer.length} fertilizer requests, ${estates.length} estates, 2 routes, ${asking.length} estates asking to join.\n`,
+      `${plan.attendance.length} attendance marks, ${plan.covers.length} cover requests, ${plan.fertilizer.length} fertilizer requests, ${estates.length} estates, 2 routes, ${asking.length} estates asking to join.\n` +
+      `${money}\n`,
   );
+}
+
+/**
+ * Section 8: what the settlement, payroll and bank-file pages need to run end to end. Each part
+ * is skipped (and said) when the database already has its own value — the demo never replaces it.
+ */
+async function seedMoneySetup(
+  db: Client,
+  factoryId: number,
+  estates: DemoContext['estates'],
+): Promise<string> {
+  const said: string[] = [];
+  const noBank = estates.find((e) => e.name === DEMO_NO_BANK_ESTATE);
+  if (!noBank) {
+    throw new Error(
+      `${DEMO_NO_BANK_ESTATE} wasn't created — the demo needs it to show the "no bank details" block.`,
+    );
+  }
+  said.push(
+    `Bank details: ${estates.length - 1} demo estates (fake DEMO BANK), ${DEMO_NO_BANK_ESTATE} left without`,
+  );
+
+  // a monthly transport charge per estate from August 2026 (the shape Factory Setup saves)
+  const live = await db.query(
+    `SELECT 1 FROM transport_rates WHERE basis = 'fixed_month' AND cancelled_at IS NULL LIMIT 1`,
+  );
+  if (live.rowCount) {
+    said.push('Transport: a monthly charge is already set — left as it is');
+  } else {
+    await insert(db, 'transport_rates', {
+      effective_date: TRANSPORT_FROM,
+      basis: 'fixed_month',
+      rate: TRANSPORT_CHARGE,
+      minimum_charge: 0,
+      basis_confirmed: true,
+      never_applied: false,
+      reason: 'Demo: flat monthly transport charge',
+      set_by: DEMO_ACTOR,
+    });
+    said.push(
+      `Transport: Rs. ${TRANSPORT_CHARGE.toLocaleString('en-US')} a month per estate from August 2026`,
+    );
+  }
+
+  // the bank-file start month (Bank Payment Files asks for it once)
+  const settings = await db.query(
+    'SELECT 1 FROM bank_file_settings WHERE factory_id = $1',
+    [factoryId],
+  );
+  const admin = await db.query<{ id: number }>(
+    `SELECT id FROM users WHERE role = 'factory_admin' ORDER BY id LIMIT 1`,
+  );
+  if (settings.rowCount) {
+    said.push('Bank-file start month: already set — left as it is');
+  } else if (!admin.rows[0]) {
+    said.push('Bank-file start month: not set (no Administrator login found)');
+  } else {
+    await insert(
+      db,
+      'bank_file_settings',
+      {
+        factory_id: factoryId,
+        start_month: BANK_FILE_START,
+        set_by_user_id: admin.rows[0].id,
+        set_by: DEMO_ACTOR,
+      },
+      ['factory_id'],
+    );
+    said.push('Bank-file start month: August 2026');
+  }
+
+  // base-seed staff paid by bank with no details: fake ones, put back by reset
+  const staff = await db.query<{ id: number }>(
+    `SELECT id FROM employees
+      WHERE status = 'Active' AND payment_method = 'bank'
+        AND (factory_id = $1 OR factory_id IS NULL)
+        AND (COALESCE(bank_name, '') = '' OR COALESCE(bank_branch, '') = '' OR COALESCE(bank_account, '') = '')
+        AND name <> $2
+      ORDER BY id`,
+    [factoryId, DEMO_NO_BANK_STAFF],
+  );
+  for (const [i, e] of staff.rows.entries()) {
+    await update(
+      db,
+      'employees',
+      { id: e.id },
+      { ...DEMO_BANK, bank_account: demoAccount(900 + i + 1) },
+    );
+  }
+  said.push(
+    `Staff bank details: ${staff.rows.length} base-seed staff + the demo spare (fake), ${DEMO_NO_BANK_STAFF} left without`,
+  );
+  return said.join('. ') + '.';
 }
 
 /**
@@ -674,6 +860,8 @@ async function seedSpareAgent(db: Client, factoryId: number): Promise<void> {
     employment_type: 'Permanent',
     status: 'Active',
     has_login: true,
+    ...DEMO_BANK,
+    bank_account: demoAccount(999),
   });
   await insert(db, 'collection_agents', {
     employee_id: fe.id,
@@ -821,7 +1009,7 @@ async function softReferences(db: Client): Promise<string[]> {
 }
 
 export async function reset(db: Client): Promise<void> {
-  if ((await registryCount(db)) === 0) {
+  if ((await registryCount(db)) === 0 && (await updateCount(db)) === 0) {
     console.log('No demo data to remove.');
     return;
   }
@@ -840,9 +1028,11 @@ export async function reset(db: Client): Promise<void> {
   const refs = await foreignReferences(db);
   if (refs.length > 0) {
     throw new Error(
-      `Not resetting — rows created outside the seed point at demo data:\n  ${refs.join('\n  ')}\nRemove or re-point them first (they were made by using the app on demo data).`,
+      `Not resetting — rows created outside the seed point at demo data:\n  ${refs.join('\n  ')}\nThey were made by using the app on demo data. Remove or re-point them first, or rebuild the demo database instead: npm run demo:rebuild`,
     );
   }
+  const restored = await restoreUpdates(db);
+  if (restored) console.log(restored);
   const rows = (
     await db.query(
       'SELECT table_name, row_key FROM demo_seed_rows ORDER BY id DESC',
@@ -857,13 +1047,70 @@ export async function reset(db: Client): Promise<void> {
     );
     deleted += res.rowCount ?? 0;
   }
-  await db.query('DROP TABLE demo_seed_rows');
+  await db.query('DROP TABLE IF EXISTS demo_seed_rows');
   console.log(`Removed ${deleted} demo rows (of ${rows.length} recorded).`);
   const soft = await softReferences(db);
   console.log(
     soft.length
       ? `Still mentioning demo data:\n  ${soft.join('\n  ')}`
       : 'Nothing else references demo data.',
+  );
+}
+
+/**
+ * Puts back what the seed changed on rows it didn't create, newest change first. A value that
+ * isn't the one the seed wrote any more was changed by someone since: it is left alone and named.
+ */
+/** Column values as text, for comparing what is there with what the seed wrote. */
+const asText = (v: unknown): string =>
+  v === null || v === undefined ? '' : JSON.stringify(v);
+
+async function restoreUpdates(db: Client): Promise<string | null> {
+  if ((await updateCount(db)) === 0) {
+    await db.query('DROP TABLE IF EXISTS demo_seed_updates');
+    return null;
+  }
+  const rows = (
+    await db.query(
+      'SELECT table_name, row_key, old_values, new_values FROM demo_seed_updates ORDER BY id DESC',
+    )
+  ).rows as {
+    table_name: string;
+    row_key: Record<string, unknown>;
+    old_values: Record<string, unknown>;
+    new_values: Record<string, unknown>;
+  }[];
+  let restored = 0;
+  const kept: string[] = [];
+  for (const r of rows) {
+    const keyCols = Object.keys(r.row_key);
+    const where = keyCols.map((c, i) => `${c} = $${i + 1}`).join(' AND ');
+    const keyArgs = keyCols.map((c) => r.row_key[c]);
+    const cols = Object.keys(r.new_values);
+    const now = (
+      await db.query(
+        `SELECT ${cols.join(', ')} FROM ${r.table_name} WHERE ${where}`,
+        keyArgs,
+      )
+    ).rows[0] as Record<string, unknown> | undefined;
+    if (!now) continue; // the row is gone: nothing to put back
+    const same = cols.every((c) => asText(now[c]) === asText(r.new_values[c]));
+    if (!same) {
+      kept.push(`${r.table_name} ${JSON.stringify(r.row_key)}`);
+      continue;
+    }
+    await db.query(
+      `UPDATE ${r.table_name} SET ${cols.map((c, i) => `${c} = $${keyCols.length + i + 1}`).join(', ')} WHERE ${where}`,
+      [...keyArgs, ...cols.map((c) => r.old_values[c] ?? null)],
+    );
+    restored += 1;
+  }
+  await db.query('DROP TABLE demo_seed_updates');
+  return (
+    `Put back ${restored} base-seed row${restored === 1 ? '' : 's'} the demo had changed (staff bank details).` +
+    (kept.length
+      ? `\nLeft as they are (changed since the demo seed): ${kept.join(', ')}`
+      : '')
   );
 }
 
