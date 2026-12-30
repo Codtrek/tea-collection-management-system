@@ -18,6 +18,8 @@ const iconFor: Record<string, LucideIcon> = {
   grade_correction_decided: ClipboardCheck,
   // #175: a fertilizer or beneficiary batch close to expiry
   fertilizer_update: Sprout,
+  // #175: a delivery's grading is final, to the Officers
+  delivery_graded: ClipboardCheck,
 }
 
 /* Single NotificationCard shared by the header dropdown and the full page, so both stay identical. */

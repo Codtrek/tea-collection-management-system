@@ -152,10 +152,11 @@ export async function toHolders(
   return sent;
 }
 
-/** The active Managers of one factory (users.id), as `toFactoryManagers` and the expiry notices use. */
-export async function factoryManagerIds(
+/** The active staff of one factory with one portal role (users.id). */
+export async function factoryStaffIds(
   m: EntityManager,
   factoryId: number,
+  role: 'factory_manager' | 'factory_officer' | 'factory_admin',
 ): Promise<number[]> {
   const staff = await m
     .getRepository(FactoryEmployee)
@@ -165,12 +166,15 @@ export async function factoryManagerIds(
     const user = await m
       .getRepository(User)
       .findOne({ where: { id: s.user_id } });
-    if (!user || user.status !== 'active' || user.role !== 'factory_manager')
-      continue;
+    if (!user || user.status !== 'active' || user.role !== role) continue;
     ids.push(user.id);
   }
   return ids;
 }
+
+/** The active Managers of one factory (users.id), as `toFactoryManagers` and the expiry notices use. */
+export const factoryManagerIds = (m: EntityManager, factoryId: number) =>
+  factoryStaffIds(m, factoryId, 'factory_manager');
 
 /** An event, to the active Managers of the actor's factory, never to the person who acted. */
 export async function toFactoryManagers(

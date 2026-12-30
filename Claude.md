@@ -1933,8 +1933,16 @@ Portal → **Complaints** (`/collections/complaints`, `/collections/complaints/C
 - **Code:**
   - `fertilizer/expiry-notice-rules.ts` (pure), `expiry-notice.service.ts` (`sweep()`: active factories → Managers → `FertilizerPositionService.snapshot`);
   - `expiry-notice.tasks.ts` (hourly at :15; kept apart from the service, like the other `*.tasks.ts`);
-  - `factoryManagerIds()` is now the one definition of "the factory's Managers" (`toFactoryManagers` uses it).
+  - `factoryStaffIds(m, factoryId, role)` is now the one definition of "the factory's Managers / Officers" (`factoryManagerIds`, `toFactoryManagers` and the Officers' notice use it).
 - **Inbox:** type `fertilizer_update` (already allowed by the DB CHECK), ref `fertilizer_batch` / `FB-0010`. The portal links to `/fertilizer/FB-0010` (needs Fertilizer view) and shows a sprout icon.
   - The owner app also writes `fertilizer_update`, always with no factory, so the portal inbox never shows or purges those rows.
 - **Limit:** the inbox keeps 90 days. If a factory ever sets its window above 90 days, a still-unused batch could get one more notice after the clean-up.
 - **Tests:** `expiry-notice-rules.spec.ts`, `test/cross-factory-expiry-notices.e2e-spec.ts` (per Manager, once, other factory, inbox link, corrected date, emptied batch).
+
+### "Delivery finalized" to the Officers (#175, same PR, no migration)
+
+- **What:** when a delivery's grading becomes final (Finalize, or the correction window ends), each active Officer of the delivery's factory gets one portal inbox item: "Delivery finalized: <estate> (<id>)", with the kg and grades, linking to `/collections/<id>`.
+- **Where:** `GradingNotificationService.sendOne` (`tellOfficers`), for `kind = 'graded'` only, before the owner lookup, so Officers are told even if the owner can't be reached. Corrections, cancelled notices and deliveries graded to nothing tell nobody.
+- **Once:** `dedupe_key = delivery-finalized:<deliveryId>:<userId>` via `writeOnce`; a resend or a second sweep adds nothing.
+- **Inbox:** type `delivery_graded` (already allowed by the DB CHECK; the owner's notice of that type has no factory, so the inbox never shows or purges it), ref `delivery`.
+- **Tests:** `grading-notification.service.spec.ts` ("Delivery finalized" block; the in-memory `FakeManager.query` plays `writeOnce`'s insert), `test/cross-factory-delivery-finalized.e2e-spec.ts`.
