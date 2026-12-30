@@ -14,6 +14,7 @@ import { Client } from 'pg';
 import { assertLocalDatabaseUrl, assertLocalServer } from './local-db-guard';
 import { AGENT_JOB_ROLE } from './employees/employee-roles';
 import { defaultRouteCode } from './route-management/route-code';
+import { seedComplaint, staffId } from './demo/seed-complaints';
 import { stampSeededRows } from './demo/stamp-factory';
 import { isPlatformSettingKey } from './admin/factory-settings';
 import { provisionFactory } from './platform/factory-defaults';
@@ -4104,6 +4105,37 @@ async function seed() {
       [factoryId],
     );
     console.log("Seeded pay history from the employees' rates");
+
+    // Weight complaints (#208): the two seeded mismatch banners point at real complaints,
+    // raised by the Officer from the portal; the older one was resolved by the Administrator.
+    const officerId = await staffId(client, {
+      phone: SEED_USERS.find((u) => u.role === 'factory_officer')!.phone,
+    });
+    const adminId = await staffId(client, {
+      phone: SEED_USERS.find((u) => u.role === 'factory_admin')!.phone,
+    });
+    await seedComplaint(client, factoryId, {
+      deliveryId: 'HT-2026-0716',
+      description:
+        'Owner reported 152 kg at pickup; agent recorded 145 kg. Complaint open.',
+      raisedBy: { userId: officerId },
+      raisedAt: '2026-07-16T11:05:00+05:30',
+    });
+    await seedComplaint(client, factoryId, {
+      deliveryId: 'GV-2023-0912',
+      description: 'Owner reported 330 kg at pickup; agent recorded 320 kg.',
+      raisedBy: { userId: officerId },
+      raisedAt: '2023-09-12T12:00:00+05:30',
+      steps: [
+        {
+          kind: 'resolved',
+          userId: adminId,
+          at: '2023-09-14T10:00:00+05:30',
+          note: 'Checked with the owner: their home scale read 10 kg high. Weights stay as recorded.',
+        },
+      ],
+    });
+    console.log('Seeded 2 weight complaints');
     // plain SQL above doesn't pass through FactoryStampSubscriber
     await stampSeededRows(client, factoryId);
   } finally {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Flag, Loader2, Lock, Pencil, Scale, Upload } from 'lucide-react'
+import { Check, Flag, Loader2, Lock, MessageSquareWarning, Pencil, Scale, Upload } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { PhotoEvidenceGallery } from '@/components/patterns/PhotoEvidenceGallery'
 import { LightConfirmModal } from '@/components/patterns/LightConfirmModal'
@@ -13,6 +13,10 @@ import { Input } from '@/components/ui/Input'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import * as collectionsService from '@/services/collections'
+import * as complaintsService from '@/services/complaints'
+import { ComplaintBanner } from './complaints/ComplaintBanner'
+import { isComplaintId } from './complaints/complaint-view'
+import { RaiseComplaintModal } from './complaints/RaiseComplaintModal'
 import { COLLECTION_TONE, isLocked } from './status'
 import { GradeChips } from './GradeChips'
 import { GradeDeliveryModal, type GradingMode } from './GradeDeliveryModal'
@@ -39,6 +43,7 @@ export function CollectionDetailPage() {
   const [finalizing, setFinalizing] = useState(false)
   const [deciding, setDeciding] = useState<{ request: CorrectionRequest; action: 'approve' | 'reject' } | null>(null)
   const [rejectNote, setRejectNote] = useState('')
+  const [raising, setRaising] = useState(false)
 
   const {
     data: record,
@@ -63,6 +68,14 @@ export function CollectionDetailPage() {
     enabled: !!id && graded,
   })
   const pending = corrections?.find((c) => c.status === 'pending')
+  // the delivery's weight complaint (#208): the banner shows it; a new one only when none is open
+  const complaintId = record?.mismatch?.complaintId ?? ''
+  const { data: complaint } = useQuery({
+    queryKey: ['complaint', complaintId],
+    queryFn: () => complaintsService.get(complaintId),
+    enabled: isComplaintId(complaintId),
+  })
+  const hasOpenComplaint = !!record?.mismatch && (!isComplaintId(complaintId) || !complaint || complaint.status !== 'resolved')
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['collection', id] })
@@ -112,6 +125,18 @@ export function CollectionDetailPage() {
       refresh()
     },
     onError: fail('Could not record the decision'),
+  })
+
+  const raiseMutation = useMutation({
+    mutationFn: (description: string) => complaintsService.raise(id!, description),
+    onSuccess: ({ created, complaint: c }) => {
+      setRaising(false)
+      toast(created ? `Weight complaint ${c.id} raised — the Managers are told` : `This delivery already has an open complaint: ${c.id}`)
+      refresh()
+      void queryClient.invalidateQueries({ queryKey: ['complaints'] })
+      navigate(`/collections/complaints/${c.id}`)
+    },
+    onError: fail('Could not raise the complaint'),
   })
 
   const resendMutation = useMutation({
@@ -167,6 +192,11 @@ export function CollectionDetailPage() {
                 <Flag className="size-4" /> Request correction
               </Button>
             )}
+            {canEdit && record.graded && !hasOpenComplaint && (
+              <Button variant="secondary" onClick={() => setRaising(true)}>
+                <MessageSquareWarning className="size-4" /> Raise a weight complaint
+              </Button>
+            )}
             {!locked && canEdit && (
               <Button variant="secondary" onClick={() => navigate(`/collections/${record.id}/edit`)}>
                 <Pencil className="size-4" /> Edit
@@ -219,17 +249,7 @@ export function CollectionDetailPage() {
           </div>
         )}
 
-        {record.mismatch && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-[var(--radius-md)] border border-danger-fg/20 bg-danger-bg/60 p-3.5">
-            <Flag className="mt-0.5 size-4 shrink-0 text-danger-fg" />
-            <p className="text-sm text-text">
-              <strong className="text-danger-fg">Weight mismatch complaint</strong> — {record.mismatch.note}{' '}
-              <Link to="/notifications" className="font-medium text-primary underline-offset-2 hover:underline">
-                {record.mismatch.complaintId}
-              </Link>
-            </p>
-          </div>
-        )}
+        {record.mismatch && <ComplaintBanner complaintId={record.mismatch.complaintId} note={record.mismatch.note} />}
 
         {pending && (
           <PendingCorrection
@@ -334,6 +354,14 @@ export function CollectionDetailPage() {
           onSubmit={(lines, reason) => gradeMutation.mutate({ lines, reason })}
         />
       )}
+
+      <RaiseComplaintModal
+        open={raising}
+        deliveryId={record.id}
+        sending={raiseMutation.isPending}
+        onClose={() => setRaising(false)}
+        onSubmit={(description) => raiseMutation.mutate(description)}
+      />
 
       <LightConfirmModal
         open={finalizing}

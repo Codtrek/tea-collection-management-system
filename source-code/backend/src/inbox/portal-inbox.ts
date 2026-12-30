@@ -152,3 +152,26 @@ export async function toHolders(
   }
   return sent;
 }
+
+/** An event, to the active Managers of the actor's factory, never to the person who acted. */
+export async function toFactoryManagers(
+  m: EntityManager,
+  actor: InboxActor,
+  item: InboxItem,
+): Promise<number> {
+  const staff = await m
+    .getRepository(FactoryEmployee)
+    .find({ where: { factory_id: actor.factoryId } });
+  let sent = 0;
+  for (const s of staff) {
+    if (s.user_id === actor.sub) continue;
+    const user = await m
+      .getRepository(User)
+      .findOne({ where: { id: s.user_id } });
+    if (!user || user.status !== 'active' || user.role !== 'factory_manager')
+      continue;
+    await write(m, user.id, actor.factoryId, item);
+    sent += 1;
+  }
+  return sent;
+}

@@ -51,6 +51,7 @@ import {
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
 import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
+import { seedComplaint, staffId, type ComplaintSeed } from './seed-complaints';
 import { seededFactoryId, stampSeededRows } from './stamp-factory';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 import { defaultRouteCode } from '../route-management/route-code';
@@ -627,6 +628,76 @@ export async function seed(db: Client): Promise<void> {
           });
         }
       }
+    }
+  }
+
+  // 5b. weight complaints (#208): grading's own on the three latest weight outliers (open,
+  // acknowledged, resolved) and one an Officer raised by hand; every step is in the audit log
+  {
+    const officerId = await staffId(db, { role: 'factory_officer' });
+    const adminId = await staffId(db, { role: 'factory_admin' });
+    const visited = plan.collections
+      .filter((c) => c.visited)
+      .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+    const outliers = visited.filter((c) => c.outlier).slice(0, 3);
+    const byHand = visited.find((c) => !c.outlier);
+    const record = (t: string, row: Record<string, unknown>) =>
+      insert(db, t, row);
+    const gap = (c: (typeof visited)[number]) => {
+      const factoryKg = (c.superKg ?? 0) + (c.normalKg ?? 0);
+      const pct = ((c.estateKg - factoryKg) / c.estateKg) * 100;
+      return `Estate weight ${c.estateKg} kg vs factory graded total ${Math.round(factoryKg * 100) / 100} kg (${pct.toFixed(1)}% apart).`;
+    };
+    const steps: NonNullable<ComplaintSeed['steps']>[] = [
+      [],
+      [
+        {
+          kind: 'acknowledged',
+          userId: adminId,
+          at: at(outliers[1]?.date ?? '2026-10-01', '16:00'),
+        },
+      ],
+      [
+        {
+          kind: 'acknowledged',
+          userId: adminId,
+          at: at(outliers[2]?.date ?? '2026-10-01', '16:00'),
+        },
+        {
+          kind: 'resolved',
+          userId: adminId,
+          at: at(addDays(outliers[2]?.date ?? '2026-10-01', 1), '10:00'),
+          note: 'Leaf was wet after the rain: the loss is moisture. The owner agreed; weights stay as graded.',
+        },
+      ],
+    ];
+    for (const [i, c] of outliers.entries()) {
+      await seedComplaint(
+        db,
+        factory.id,
+        {
+          deliveryId: c.id,
+          description: gap(c),
+          raisedBy: { userId: officerId, byGrading: true },
+          raisedAt: at(c.date, '12:00'),
+          steps: steps[i],
+        },
+        record,
+      );
+    }
+    if (byHand) {
+      await seedComplaint(
+        db,
+        factory.id,
+        {
+          deliveryId: byHand.id,
+          description:
+            'Owner says their own scale read 4 kg more at pickup. Please check the agent scale.',
+          raisedBy: { userId: officerId },
+          raisedAt: at(byHand.date, '15:00'),
+        },
+        record,
+      );
     }
   }
 

@@ -1,4 +1,6 @@
 import { RolePermissionEntity } from '../../admin/role-permission.entity';
+import { AuditLogEntity } from '../../audit/audit-log.entity';
+import type { AuditRecordInput } from '../../audit/audit.service';
 import { DispatchAccessService } from '../../dispatch/dispatch-access.service';
 import { DispatchNotifier } from '../../dispatch/dispatch-notifier.service';
 import { NotificationEntity } from '../../dispatch/notification.entity';
@@ -169,7 +171,12 @@ export function buildGradingHarness() {
     GradingNotificationEntity,
     new FakeRepo<GradingNotificationEntity>(),
   );
-  const complaints = reg(ComplaintEntity, new FakeRepo<ComplaintEntity>());
+  const complaints = reg(
+    ComplaintEntity,
+    new FakeRepo<ComplaintEntity>('id', true),
+  );
+  // the audit log: complaint steps read it (who raised a complaint, who graded a delivery)
+  const auditRows = reg(AuditLogEntity, new FakeRepo<AuditLogEntity>());
   const estates = reg(EstateEntity, new FakeRepo<EstateEntity>());
   const owners = reg(EstateOwnerEntity, new FakeRepo<EstateOwnerEntity>());
   const notifications = reg(
@@ -208,7 +215,48 @@ export function buildGradingHarness() {
   } as EstateEntity);
   owners.seed({ id: 10, userId: 77, name: 'K. Perera' } as EstateOwnerEntity);
 
-  const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  // the audit log, kept in `auditRows` so the complaint steps can read it back
+  const writeAudit = (
+    actor: { name: string; role: string; sub?: number | null },
+    input: AuditRecordInput,
+  ) => {
+    auditRows.rows.push({
+      id: `AUD-${auditRows.rows.length + 1}`,
+      userId: actor.sub ?? null,
+      userName: actor.name,
+      role: actor.role,
+      action: input.action,
+      module: input.module,
+      record: input.record ?? null,
+      recordHref: input.recordHref ?? null,
+      details: input.details ?? null,
+      before: null,
+      after: null,
+      reason: input.reason ?? null,
+      createdAt: new Date(),
+      factoryId: 1,
+    });
+    return Promise.resolve();
+  };
+  const audit = {
+    record: jest.fn(writeAudit),
+    recordOrThrow: jest.fn(writeAudit),
+    forRecord: (href: string) =>
+      Promise.resolve(
+        auditRows.rows
+          .filter((r) => r.recordHref === href)
+          .map((r) => ({
+            id: r.id,
+            timestamp: r.createdAt.toISOString(),
+            user: r.userName,
+            role: r.role,
+            action: r.action,
+            module: r.module,
+            details: r.details ?? undefined,
+            reason: r.reason ?? undefined,
+          })),
+      ),
+  };
   const access = new DispatchAccessService(perms as never);
   const settings = new CollectionSettingsService(settingRows as never);
   const notifier = new DispatchNotifier(
@@ -248,6 +296,7 @@ export function buildGradingHarness() {
     settlements,
     outbox,
     complaints,
+    auditRows,
     estates,
     owners,
     notifications,

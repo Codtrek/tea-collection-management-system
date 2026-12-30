@@ -2,6 +2,7 @@ import type { EntityManager } from 'typeorm';
 import { ForbiddenException } from '@nestjs/common';
 import {
   inboxActor,
+  toFactoryManagers,
   toHolders,
   toRequester,
   type InboxItem,
@@ -109,5 +110,37 @@ describe('portal inbox — who gets an item', () => {
       ),
     ).toBe(0);
     expect(sent()).toEqual([]);
+  });
+});
+
+describe('portal inbox — a new weight complaint (#208)', () => {
+  const complaint: InboxItem = {
+    type: 'complaint',
+    title: 'New weight complaint C-4',
+    body: 'Green Valley Estate, delivery GV-2026-0001',
+    refType: 'complaint',
+    refKey: 'C-4',
+  };
+
+  it('toFactoryManagers: only the active Managers of the actor’s factory, never the actor', async () => {
+    const w = inboxWorld({
+      people: [
+        { id: 1, role: 'factory_admin', factoryId: 1 },
+        { id: 2, role: 'factory_officer', factoryId: 1 },
+        { id: 3, role: 'factory_manager', factoryId: 1 },
+        { id: 4, role: 'factory_manager', factoryId: 1, status: 'inactive' },
+        { id: 5, role: 'factory_manager', factoryId: 2 },
+        { id: 7, role: 'factory_manager', factoryId: 1 },
+        { id: 80, role: 'estate_owner', factoryId: null },
+      ],
+      grants: [],
+    });
+    const m = attachTx(w.entries) as unknown as EntityManager;
+    expect(
+      await toFactoryManagers(m, { sub: 7, factoryId: 1 }, complaint),
+    ).toBe(1);
+    expect(
+      w.notifications.rows.map((n) => [n.userId, n.factoryId, n.type]),
+    ).toEqual([[3, 1, 'complaint']]);
   });
 });

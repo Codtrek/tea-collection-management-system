@@ -288,6 +288,7 @@ function build(
         { requestedAt: '2026-11-12T04:00:00.000Z' },
       ]),
     },
+    complaints: { openCount: spy('complaints', 2) },
     audit: {
       list: opts.failAudit
         ? () => Promise.reject(new Error('audit down'))
@@ -318,6 +319,7 @@ function build(
     s.transport,
     s.audit,
     s.memberships,
+    s.complaints,
   );
   const actor: DashboardActor = { name: 'T', role, sub: 1, factoryId: 7 };
   return { service, actor, calls, services };
@@ -373,6 +375,9 @@ describe('DashboardService.summary', () => {
       waitingHref:
         '/collections?grade=Ungraded&status=Collected&date=2026-11-17',
       overTolerance: 2,
+      // weight complaints still open in this factory (#208)
+      openComplaints: 2,
+      complaintsHref: '/collections/complaints?status=unresolved',
     });
     expect(s.todayView?.agents).toMatchObject({
       onRoute: 1,
@@ -420,6 +425,7 @@ describe('DashboardService.summary', () => {
         '/fertilizer/requests?status=Requested',
       ],
       ['toDecide', 'estateRequests', 2, '/estates/memberships?status=pending'],
+      // no openComplaints: resolving a weight complaint needs Collections approve (#208)
     ]);
     const reason = (k: string) => s.actions.find((a) => a.key === k)?.reason;
     expect(reason('estatesNoBank')).toBe('Blocks 1 of 3 pending settlements');
@@ -483,6 +489,8 @@ describe('DashboardService.summary', () => {
       ['gradingCorrections', 3],
       ['estateRequests', 2],
     ]);
+    // the Manager sees the open-complaints figure (Today) but can't resolve them (view only)
+    expect(s.todayView?.grading?.openComplaints).toBe(2);
     expect(s.primaryAction?.key).toBe('fertilizerManager');
     expect(s.toDecide).toBe(3);
     expect(s.actions[0].reason).toBe('Oldest requested 15 Nov 2026');
@@ -502,6 +510,13 @@ describe('DashboardService.summary', () => {
       href: '/employees/payroll?month=2026-10&issues=noBank',
     });
     expect(keys).not.toContain('gradingCorrections');
+    // weight complaints (#208): Collections approve resolves them, this factory's open ones
+    expect(s.actions.find((a) => a.key === 'openComplaints')).toMatchObject({
+      group: 'toDecide',
+      count: 2,
+      href: '/collections/complaints?status=unresolved',
+      label: '2 weight complaints to resolve',
+    });
   });
 
   it("estate requests: this factory's pending requests; the Administrator only views them", async () => {

@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import type { PublicCollection } from '../collections/collection-map';
 import { CollectionsService } from '../collections/collections.service';
+import { ComplaintsService } from '../collections/complaints.service';
 import { GradingService } from '../collections/grading.service';
 import {
   DispatchAccessService,
@@ -135,6 +136,9 @@ export interface DashboardSummary {
       overTolerance: number;
       tolerancePct: number;
       mismatchHref: string;
+      /** weight complaints open or acknowledged, any day (#208) */
+      openComplaints: number;
+      complaintsHref: string;
     };
     agents?: AgentCounts & { href: string };
     fertilizer?: FertilizerToday & { href: string };
@@ -236,6 +240,7 @@ export class DashboardService {
     private readonly transport: TransportStatusService,
     private readonly audit: AuditService,
     private readonly memberships: EstateMembershipService,
+    private readonly complaints: ComplaintsService,
   ) {}
 
   async perms(who: PermissionHolder): Promise<Perms> {
@@ -468,12 +473,15 @@ export class DashboardService {
         href: `/reports/collection?${q({ from: today, to: today })}`,
       };
       if (collections && showsFigure(perms, 'grading')) {
+        const openComplaints = await this.complaints.openCount(factoryId);
         view.grading = {
           waiting: ungradedOn(collections, today),
           waitingHref: `/collections?${q({ grade: 'Ungraded', status: 'Collected', date: today })}`,
           overTolerance: todayReport.cards.weightDiff.overTolerance.length,
           tolerancePct: todayReport.tolerancePct,
           mismatchHref: `/reports/collection?${q({ from: today, to: today })}#weight-differences`,
+          openComplaints,
+          complaintsHref: `/collections/complaints?${q({ status: 'unresolved' })}`,
         };
       }
     }
@@ -611,6 +619,7 @@ export class DashboardService {
       alerts,
       corrections,
       estateRequests,
+      openComplaints,
     ] = await Promise.all([
       can('payrollDue') && factoryId !== undefined
         ? this.payroll.month({ month: lastMonth, limit: 1 }, factoryId, now)
@@ -660,6 +669,9 @@ export class DashboardService {
             'pending',
             now,
           )
+        : null,
+      can('openComplaints') && factoryId !== undefined
+        ? this.complaints.openCount(factoryId)
         : null,
     ]);
 
@@ -777,6 +789,15 @@ export class DashboardService {
         label: `${plural(n, 'grading correction')} to approve`,
         reason: 'Each one is decided on its delivery',
         href: `/collections?${q({ corrections: 'pending' })}`,
+      });
+    }
+    if (openComplaints !== null) {
+      out.push({
+        key: 'openComplaints',
+        count: openComplaints,
+        label: `${plural(openComplaints, 'weight complaint')} to resolve`,
+        reason: 'Open or acknowledged',
+        href: `/collections/complaints?${q({ status: 'unresolved' })}`,
       });
     }
     if (payChanges) {

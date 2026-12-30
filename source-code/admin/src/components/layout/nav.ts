@@ -1,6 +1,7 @@
 import {
   LayoutDashboard,
   Leaf,
+  MessageSquareWarning,
   Radar,
   Waypoints,
   Sprout,
@@ -49,6 +50,8 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Operations',
     items: [
       { label: 'Tea Leaf Collection', to: '/collections', icon: Leaf, module: 'collection' },
+      // Weight complaints (#208): Collections permissions
+      { label: 'Weight Complaints', to: '/collections/complaints', icon: MessageSquareWarning, module: 'collection' },
       // Agent Dispatch (COL-05) — its own page, gated by the data-driven `dispatch` module
       { label: 'Agent Dispatch', to: '/collections/dispatch', icon: Radar, module: 'dispatch' },
       // Collection routes (Routes-Addendum): the factory's own routes, stops and primary agents
