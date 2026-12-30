@@ -42,8 +42,17 @@ An ssh tunnel on 5432/5433 makes the hosted database answer on `localhost`, wher
 createdb -h localhost -p 5433 tea_dev
 npm run migration:run   # dev's Baseline + every migration in src/migrations/
 npm run seed            # staff, estates, deliveries, settlements …
-npm run seed:demo       # optional: a few months of realistic demo data
+npm run seed:holidays   # Sri Lanka's 2026 Poya and public holidays, from a saved file (no internet)
+npm run seed:demo       # optional: a few months of realistic demo data (needs seed:holidays)
 ```
+
+**Demo** — one command rebuilds the separate demo database `tea_demo` from nothing (drop, create, then the six steps `migration:run → seed → seed:holidays → seed:demo → seed:demo:today → seed:demo:settle`; the last one processes the August–October 2026 settlements with their owners' bank files and leaves November to do live). Run it before every practice and before a real presentation:
+
+```bash
+DEMO_DATABASE_URL="postgresql://tea@localhost:5433/tea_demo?host=::1" npm run demo:rebuild
+```
+
+It only ever rebuilds `tea_demo` and takes no options. Without `DEMO_DATABASE_URL` it uses `DATABASE_URL` with the name swapped for `tea_demo`. It refuses any other database name, a host that isn't this machine, port 15432, and a server that answers from elsewhere (an ssh tunnel). The demo data includes clearly fake bank details (`DEMO BANK`), a monthly transport charge from August 2026 and the bank-file start month. To run the backend on it without changing `.env`, put `DATABASE_URL` and `DATABASE_URL_DIRECT` for `tea_demo` on the command line. Once the app has been used on the demo (a settlement prepared, payroll processed), `seed:demo:reset` refuses on purpose: rebuild instead.
 
 Both seeds refuse any database that isn't on this machine: they check the URL and the server's own address (`src/local-db-guard.ts`). Never run migrations or seeds against the hosted database; the team's pipeline does that.
 
