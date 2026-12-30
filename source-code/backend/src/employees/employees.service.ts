@@ -98,32 +98,42 @@ export class EmployeesService {
     private readonly payRates: PayRatesService,
   ) {}
 
-  async findAll(): Promise<PublicEmployee[]> {
-    const employees = await this.employeeRepo.find({ order: { name: 'ASC' } });
+  /** The caller's factory's employees only (F5). */
+  async findAll(factoryId: number): Promise<PublicEmployee[]> {
+    const employees = await this.employeeRepo.find({
+      where: { factoryId },
+      order: { name: 'ASC' },
+    });
     return employees.map((e) => this.toPublic(e));
   }
 
-  async findById(id: string): Promise<PublicEmployee> {
-    return this.toPublic(await this.findEntity(id));
+  async findById(id: string, factoryId: number): Promise<PublicEmployee> {
+    return this.toPublic(await this.findEntity(id, factoryId));
   }
 
   /** An employee's pay history (Administration-Addendum §6) — `payRates: view`. */
   async payHistory(id: string, actor: Actor): Promise<PublicEmployeePay> {
+    const factoryId = actorFactoryId(actor);
     await this.payRates.assertCanView(actor.role);
-    return this.payRates.forEmployee(await this.findEntity(id));
+    return this.payRates.forEmployee(await this.findEntity(id, factoryId));
   }
 
   /** EMP-02 — Administrator only (portal: `employees: 'approve'`, Officer is view-only on the roster). */
   async create(dto: CreateEmployeeDto, actor: Actor): Promise<PublicEmployee> {
     this.assertAge18(dto.dob);
     this.assertHireDateNotFuture(dto.hireDate);
+    const factoryId = actorFactoryId(actor);
 
+    // NICs are unique across all factories until per-factory HR records (plan §20): a NIC
+    // registered at another factory is refused with its own message, naming no factory
     const existing = await this.employeeRepo.findOne({
       where: { nic: dto.nic },
     });
     if (existing) {
       throw new ConflictException(
-        `An employee with NIC "${dto.nic}" already exists.`,
+        existing.factoryId === factoryId
+          ? `An employee with NIC "${dto.nic}" already exists.`
+          : `NIC "${dto.nic}" is already registered at another factory. For now one person can have an HR record at only one factory.`,
       );
     }
 
@@ -132,13 +142,14 @@ export class EmployeesService {
     // their mobile login and puts them on the dispatch board (see AgentProvisioningService).
     const becomesAgent = isAgentRole(dto.role);
     // the agent joins the acting user's own factory; checked BEFORE anything is saved
-    const agentFactoryId = becomesAgent ? actorFactoryId(actor) : null;
+    const agentFactoryId = becomesAgent ? factoryId : null;
     if (agentFactoryId !== null) {
       // fail BEFORE saving if the contact number already has a login
       await this.agentProvisioning.assertContactFree(dto.contact);
     }
     const employee = this.employeeRepo.create({
       userId: null,
+      factoryId,
       name: dto.name,
       nic: dto.nic,
       dob: dto.dob,
@@ -213,13 +224,25 @@ export class EmployeesService {
   ): Promise<PublicEmployee> {
     this.assertAge18(dto.dob);
     this.assertHireDateNotFuture(dto.hireDate);
-    const employee = await this.findEntity(id);
+    const factoryId = actorFactoryId(actor);
+    const employee = await this.findEntity(id, factoryId);
+    if (dto.nic !== employee.nic) {
+      const other = await this.employeeRepo.findOne({
+        where: { nic: dto.nic },
+      });
+      if (other && other.id !== employee.id) {
+        throw new ConflictException(
+          other.factoryId === factoryId
+            ? `An employee with NIC "${dto.nic}" already exists.`
+            : `NIC "${dto.nic}" is already registered at another factory. For now one person can have an HR record at only one factory.`,
+        );
+      }
+    }
 
     const wasAgent = isAgentRole(employee.role) && employee.status === 'Active';
     const becomesAgent = isAgentRole(dto.role);
     // becoming an agent: they join the acting user's own factory (checked before saving)
-    const agentFactoryId =
-      !wasAgent && becomesAgent ? actorFactoryId(actor) : null;
+    const agentFactoryId = !wasAgent && becomesAgent ? factoryId : null;
     if (agentFactoryId !== null && employee.userId === null) {
       await this.agentProvisioning.assertContactFree(dto.contact);
     }
@@ -269,7 +292,7 @@ export class EmployeesService {
         ({ initialPassword, initialPasswordExpiresAt } =
           await this.agentProvisioning.provision(
             saved,
-            agentFactoryId ?? actorFactoryId(actor),
+            agentFactoryId ?? factoryId,
           ));
         details = 'Now a Tea Collecting Agent — on the dispatch board';
       } else {
@@ -299,7 +322,7 @@ export class EmployeesService {
 
   /** Administrator only (portal: `employees: 'approve'`). */
   async deactivate(id: string, actor: Actor): Promise<PublicEmployee> {
-    const employee = await this.findEntity(id);
+    const employee = await this.findEntity(id, actorFactoryId(actor));
     const wasAgent = isAgentRole(employee.role);
     employee.status = 'Inactive';
     // their payroll for this month is the final one (outstanding advances flagged there)
@@ -324,11 +347,12 @@ export class EmployeesService {
   }
 
   async listAttendance(
+    factoryId: number,
     employeeId?: string,
     month?: string,
   ): Promise<PublicAttendance[]> {
-    const all = await this.attendanceRepo.find();
-    const employees = await this.employeeRepo.find();
+    const all = await this.attendanceRepo.find({ where: { factoryId } });
+    const employees = await this.employeeRepo.find({ where: { factoryId } });
     const empFilter = employeeId ? parseEmployeeId(employeeId) : null;
     const filtered = all.filter((a) => {
       if (empFilter !== null && a.employeeId !== empFilter) return false;
@@ -358,7 +382,12 @@ export class EmployeesService {
    */
   async salaryLimitVerdict(
     employeeId: number,
-    opts: { amountRs?: number; excludeAdvanceId?: string } = {},
+    opts: {
+      amountRs?: number;
+      excludeAdvanceId?: string;
+      /** F5: only this factory's employee (another factory's is 404) */
+      factoryId?: number;
+    } = {},
     m?: EntityManager,
   ): Promise<AdvanceLimitVerdict> {
     const repo = <E extends ObjectLiteral>(
@@ -370,7 +399,10 @@ export class EmployeesService {
     const advancesRepo = repo(SalaryAdvanceEntity, this.advanceRepo);
     const recoveriesRepo = repo(AdvanceRecoveryEntity, this.recoveryRepo);
     const employee = await employees.findOne({
-      where: { id: employeeId },
+      where:
+        opts.factoryId === undefined
+          ? { id: employeeId }
+          : { id: employeeId, factoryId: opts.factoryId },
     });
     if (!employee) {
       throw new NotFoundException(

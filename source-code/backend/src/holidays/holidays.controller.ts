@@ -15,7 +15,8 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
+import { actorFactoryId } from '../auth/session-check';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { parseEmployeeId } from '../employees/employee-map';
 import { UsersService } from '../users/users.service';
@@ -33,7 +34,7 @@ import { type HolidayActor, HolidayService } from './holiday.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 /**
  * The holiday calendar (Attendance-Leave-Addendum §4). Reading needs `holidayCalendar: view`;
@@ -86,7 +87,7 @@ export class HolidaysController {
   @Get('requests')
   async requests(@Req() req: AuthedRequest) {
     await this.view(req);
-    return this.holidays.listRequests();
+    return this.holidays.listRequests(actorFactoryId(req.user));
   }
 
   @ServiceChecked(
@@ -215,7 +216,7 @@ export class HolidaysController {
       'declare a holiday',
       'holidayCalendar',
     );
-    return this.holidays.declarePreview(dto);
+    return this.holidays.declarePreview(dto, actorFactoryId(req.user));
   }
 
   @ServiceChecked(
@@ -257,6 +258,7 @@ export class HolidaysController {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
       sub: Number(req.user.sub),
+      factoryId: req.user.factoryId,
     };
   }
 }

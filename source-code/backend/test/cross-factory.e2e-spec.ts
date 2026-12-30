@@ -27,6 +27,7 @@ import { CloudinaryService } from '../src/cloudinary/cloudinary.service';
 import { SCOPE_ENFORCED } from '../src/auth/factory-scope';
 import { PORTAL_INBOX_TYPES } from '../src/inbox/inbox-types';
 import { readDevPassword } from '../src/demo/dev-password';
+import { localDate } from '../src/dispatch/dispatch-map';
 import {
   SECOND_FACTORY_NAME,
   SECOND_FACTORY_USERS,
@@ -79,11 +80,34 @@ const GUARDED_TABLES = [
   'fertilizer_requests',
   'fertilizer_charges',
   'fertilizer_payments',
+  // people, fertilizer and holidays (F5): rows that hang on an employee, a batch or a request
+  'employee_rest_days',
+  'performance_notes',
+  'fertilizer_allocations',
+  'fertilizer_request_events',
+  'fertilizer_notifications',
+  'holidays',
+  'holiday_requests',
   'bank_payment_files',
   'bank_payment_file_lines',
   'bank_payment_choices',
   'bank_file_settings',
 ];
+
+/**
+ * Routes of a switched-on area the sweep doesn't call, with the reason. Public holidays and
+ * holiday types are shared by every factory: they aren't a factory's records.
+ */
+const SHARED_CALENDAR =
+  'public holidays and holiday types are shared by every factory';
+const NOT_SWEPT: Record<string, string> = {
+  'GET /holidays/import/google': `${SHARED_CALENDAR} (and it reads the public feed)`,
+  'GET /holidays/import/resync': SHARED_CALENDAR,
+  'PATCH /holidays/types/:type': SHARED_CALENDAR,
+};
+
+/** Routes whose param is not a record (a date): checked like a list, for what they show. */
+const PARAM_NOT_A_RECORD = new Set(['GET /holidays/day/:date']);
 
 type Caller = 'factory' | 'officer' | 'manager' | 'agent';
 
@@ -255,6 +279,113 @@ const STRICT_404: Partial<
       body: { amount: 100, paidOn: '2026-08-10', method: 'cash' },
     },
   },
+  // F5: B's Administrator manages people and the calendar; B's Officer runs fertilizer stock
+  // and requests (the default permissions)
+  people: {
+    'GET /employees/:id': { as: 'factory' },
+    'GET /employees/:id/pay': { as: 'factory' },
+    'GET /employees/:id/advances': { as: 'factory' },
+    'GET /employees/:id/advance-limit': { as: 'officer' },
+    'GET /employees/:id/collections': { as: 'factory' },
+    'GET /employees/:id/fertilizer-deliveries': { as: 'factory' },
+    'PUT /employees/:id': {
+      as: 'factory',
+      body: {
+        name: 'Sweep Name',
+        nic: '199912345678',
+        dob: '1990-01-01',
+        contact: '0770000001',
+        address: 'Sweep',
+        role: 'Machine Operator',
+        department: 'Factory Floor',
+        hireDate: '2024-01-01',
+        employmentType: 'Permanent',
+        bank: 'Sweep Bank',
+        branch: 'Sweep',
+        account: '123',
+        hasLogin: false,
+      },
+    },
+    'PATCH /employees/:id/deactivate': { as: 'factory' },
+    'GET /performance/employees/:id': { as: 'factory' },
+    'GET /performance/employees/:id/drill/:measure': { as: 'factory' },
+    'POST /performance/employees/:id/notes': {
+      as: 'factory',
+      body: { note: 'sweep' },
+    },
+    'PATCH /admin/users/:id': { as: 'factory', body: { name: 'Sweep Name' } },
+    'POST /admin/users/:id/deactivate': {
+      as: 'factory',
+      body: { reason: 'sweep' },
+    },
+    'POST /admin/users/:id/suspend': {
+      as: 'factory',
+      body: { reason: 'sweep' },
+    },
+    'POST /admin/users/:id/reactivate': { as: 'factory' },
+    'POST /admin/users/:id/reset-password': { as: 'factory' },
+    'POST /admin/users/:id/unlock': { as: 'factory' },
+    'POST /admin/users/:id/link': { as: 'factory', body: { employeeId: 1 } },
+    'DELETE /admin/users/:id/link': { as: 'factory' },
+  },
+  fertilizer: {
+    'GET /fertilizer/batches/:id': { as: 'factory' },
+    'POST /fertilizer/batches/:id/write-off': {
+      as: 'officer',
+      body: { reason: 'damaged', quantityKg: 1 },
+    },
+    'GET /fertilizer/requests/:id': { as: 'factory' },
+    'PATCH /fertilizer/requests/:id/decide': {
+      as: 'officer',
+      body: { decision: 'reject', reason: 'sweep' },
+    },
+    'POST /fertilizer/requests/:id/ready': { as: 'officer' },
+    'POST /fertilizer/requests/:id/move-to-live': { as: 'officer' },
+    'PATCH /fertilizer/requests/:id/delivery-date': {
+      as: 'officer',
+      body: { date: '2099-03-02', reason: 'sweep' },
+    },
+    'POST /fertilizer/requests/:id/handover': {
+      as: 'officer',
+      body: { qtyKg: 1 },
+    },
+    'POST /fertilizer/requests/:id/check-in': {
+      as: 'officer',
+      body: { qtyKg: 1 },
+    },
+    'POST /fertilizer/requests/:id/retry': { as: 'officer', body: {} },
+    'POST /fertilizer/requests/:id/release-shortfall': {
+      as: 'officer',
+      body: { reason: 'sweep' },
+    },
+    'POST /fertilizer/requests/:id/cancel': {
+      as: 'officer',
+      body: { reason: 'sweep' },
+    },
+  },
+  holidays: {
+    'PUT /holidays/:id': {
+      as: 'factory',
+      body: { date: '2099-02-02', name: 'Sweep', type: 'public' },
+    },
+    'DELETE /holidays/:id': { as: 'factory', body: { reason: 'sweep' } },
+    'DELETE /holidays/declared/:group': {
+      as: 'factory',
+      body: { reason: 'sweep' },
+    },
+    'POST /holidays/requests/:id/approve': {
+      as: 'factory',
+      body: { reason: 'sweep' },
+    },
+    'POST /holidays/requests/:id/reject': {
+      as: 'factory',
+      body: { reason: 'sweep' },
+    },
+    'POST /holidays/rest-days/:employeeId': {
+      as: 'factory',
+      body: { weekday: 0, effectiveFrom: '2099-01-05' },
+    },
+  },
 };
 
 /** Rows hashed with a filter: B's own inbox may change (read-all), A's rows may not. */
@@ -276,6 +407,18 @@ const GUARDED_QUERIES: Record<string, string> = {
          WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
     ]),
   ),
+  // people and fertilizer (F5)
+  ...Object.fromEntries(
+    ['fertilizer_batches', 'stock_movements', 'factory_employees'].map((t) => [
+      `${t} (all but factory B's)`,
+      `SELECT n FROM ${t} n
+         WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
+    ]),
+  ),
+  // logins of every factory's staff and agents but B's
+  'users (staff of all but factory B)': `SELECT n FROM users n
+     WHERE n.id IN (SELECT fe.user_id FROM factory_employees fe
+                     WHERE fe.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1))`,
 };
 
 /** No request in this test is throttled (it makes a few hundred in seconds). */
@@ -307,7 +450,8 @@ const fakeCloudinary = {
 const sweep = loadRoutes().filter(
   (r) =>
     (r.decl?.kind === 'factory' || r.decl?.kind === 'agent') &&
-    SCOPE_ENFORCED.has(r.decl.area!),
+    SCOPE_ENFORCED.has(r.decl.area!) &&
+    !Object.hasOwn(NOT_SWEPT, r.route),
 );
 
 describe('cross-factory sweep: factory B never sees or changes factory A', () => {
@@ -481,6 +625,40 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
           [factoryA, SWEEP_TAG],
         );
       }
+    }
+    // holidays (F5): a declared closure and a pending holiday request of A's (the seed has
+    // neither), far in the future so nothing about them is "past"
+    const closure = await firstOf(
+      `SELECT id FROM holidays WHERE factory_id = $1 AND reason = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (closure === undefined) {
+      await db.query(
+        `INSERT INTO holidays
+           (date, name, type, paid, work_allowed, applies_to, collection_stops,
+            declare_group, reason, created_by, created_by_user_id, factory_id)
+         SELECT '2099-02-02', 'Sweep closure', 'closure', false, false, 'all', false,
+                '5eeb0000-0000-4000-8000-00000000a001', $2, 'sweep', fe.user_id, $1
+           FROM factory_employees fe WHERE fe.factory_id = $1
+          ORDER BY fe.user_id LIMIT 1`,
+        [factoryA, SWEEP_TAG],
+      );
+    }
+    const holidayRequest = await firstOf(
+      `SELECT id FROM holiday_requests WHERE factory_id = $1 AND requested_by = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (holidayRequest === undefined) {
+      await db.query(
+        `INSERT INTO holiday_requests
+           (kind, status, payload, date_from, date_to, requested_by, requested_by_user_id,
+            factory_id)
+         SELECT 'closure', 'pending', '{"name":"Sweep closure request"}', '2099-02-03',
+                '2099-02-03', $2, fe.user_id, $1
+           FROM factory_employees fe WHERE fe.factory_id = $1
+          ORDER BY fe.user_id LIMIT 1`,
+        [factoryA, SWEEP_TAG],
+      );
     }
     const change = await firstOf(
       `SELECT id FROM pay_adjustments WHERE factory_id = $1 AND reason = $2`,
@@ -694,7 +872,7 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
   /** The strict-404 setup for this route, if its area has one. */
   const strictFor = (r: RouteInfo) => {
     const area = STRICT_404[r.decl!.area!];
-    if (!area) return undefined;
+    if (!area || PARAM_NOT_A_RECORD.has(r.route)) return undefined;
     const rule = area[r.route];
     // every route of the area that takes an id needs one; lists are checked by their content
     if (!rule && paramsOf(r.path).length > 0) {
@@ -739,6 +917,11 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       .map((r) => [r.route, r] as const),
   )("%s with factory A's id is refused", async (_name, r) => {
     const res = await call(r, await urlFor(r));
+    if (PARAM_NOT_A_RECORD.has(r.route)) {
+      expect(res.status).toBeLessThan(500);
+      expect(leaked(res.body)).toEqual([]);
+      return;
+    }
     if (strictFor(r)) {
       expect({ status: res.status, leaked: leaked(res.body) }).toEqual({
         status: 404,
@@ -757,6 +940,15 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
     const routes = new Set(sweep.map((r) => r.route));
     const named = Object.values(STRICT_404).flatMap((m) => Object.keys(m!));
     expect(named.filter((n) => !routes.has(n))).toEqual([]);
+  });
+
+  it('NOT_SWEPT and PARAM_NOT_A_RECORD name only routes that exist', () => {
+    const all = new Set(loadRoutes().map((r) => r.route));
+    expect(
+      [...Object.keys(NOT_SWEPT), ...PARAM_NOT_A_RECORD].filter(
+        (n) => !all.has(n),
+      ),
+    ).toEqual([]);
   });
 
   describe('collections (F2)', () => {
@@ -1347,6 +1539,153 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
 
     it('GET /uploads/link refuses a file outside the upload folder (400)', async () => {
       await link(tokens.factory, 'harboost/other/x').expect(400);
+    });
+  });
+
+  /** People, fertilizer and holidays (F5): ids in a body, and lists that must leave out A's
+   *  rows (A's employee and login ids aren't name markers, so they're checked here). */
+  describe('people, fertilizer and holidays (F5)', () => {
+    const idsOfA = async (sql: string) =>
+      (await db.query<{ id: string }>(sql, [factoryA])).rows.map((r) => r.id);
+    const firstOfA = async (sql: string) => (await idsOfA(sql))[0];
+    const get = (kind: Caller, url: string) =>
+      request(app.getHttpServer())
+        .get(url)
+        .set('Authorization', `Bearer ${tokens[kind]}`);
+    const post = (kind: Caller, url: string, body: object) =>
+      request(app.getHttpServer())
+        .post(url)
+        .set('Authorization', `Bearer ${tokens[kind]}`)
+        .send(body);
+    const message = (body: unknown) =>
+      String((body as { message?: unknown }).message);
+    const EMPLOYEE_IDS = `SELECT 'EMP-' || lpad(id::text, 4, '0') AS id FROM employees
+                           WHERE factory_id = $1 ORDER BY id`;
+
+    it("POST /employees/attendance with factory A's employee is refused like a missing one", async () => {
+      const employee = await firstOfA(EMPLOYEE_IDS);
+      const body = (employeeId: string) => ({
+        date: localDate(new Date()),
+        records: [{ employeeId, status: 'Present' }],
+      });
+      const ofA = await post(
+        'officer',
+        '/employees/attendance',
+        body(employee),
+      );
+      const missing = await post(
+        'officer',
+        '/employees/attendance',
+        body('EMP-9999'),
+      );
+      expect(ofA.status).toBeGreaterThanOrEqual(400);
+      expect(ofA.status).toBe(missing.status);
+      expect(message(ofA.body)).toBe(
+        message(missing.body).replace('EMP-9999', employee),
+      );
+    });
+
+    it("POST /admin/users and POST /admin/users/:id/link with factory A's employee answer 404", async () => {
+      const employee = Number(
+        await firstOfA(
+          `SELECT id::text AS id FROM employees
+            WHERE factory_id = $1 AND user_id IS NULL ORDER BY id`,
+        ),
+      );
+      await post('factory', '/admin/users', {
+        employeeId: employee,
+        role: 'Officer',
+      }).expect(404);
+      const ownUser = (
+        await db.query<{ id: string }>(
+          `SELECT 'USR-' || lpad(user_id::text, 4, '0') AS id FROM factory_employees
+            WHERE factory_id = (SELECT id FROM factories WHERE name = $1)
+              AND role = 'factory_officer' ORDER BY user_id LIMIT 1`,
+          [SECOND_FACTORY_NAME],
+        )
+      ).rows[0].id;
+      await post('factory', `/admin/users/${ownUser}/link`, {
+        employeeId: employee,
+      }).expect(404);
+    });
+
+    it("POST /fertilizer/requests for factory A's estate answers 404", async () => {
+      await post('officer', '/fertilizer/requests', {
+        estateId: `EST-${String(estateA).padStart(4, '0')}`,
+        items: [{ item: 'Urea Fertilizer', quantityKg: 10 }],
+        paymentMethod: 'cash',
+      }).expect(404);
+    });
+
+    it("POST /fertilizer/movements restocking factory A's batch answers 404", async () => {
+      const batch = await firstOfA(
+        `SELECT 'FB-' || lpad(id::text, 4, '0') AS id FROM fertilizer_batches
+          WHERE factory_id = $1 ORDER BY id`,
+      );
+      await post('officer', '/fertilizer/movements', {
+        type: 'Incoming',
+        batchId: batch,
+        quantityKg: 1,
+        date: '2026-08-10',
+        unitCost: 80,
+      }).expect(404);
+    });
+
+    it("POST /holidays/declare/preview shows none of factory A's routes", async () => {
+      const res = await post('factory', '/holidays/declare/preview', {
+        from: '2099-03-02',
+        to: '2099-03-03',
+        name: 'Sweep closure',
+        reason: 'sweep',
+        paid: false,
+        appliesTo: 'all',
+        collectionStops: true,
+      });
+      expect(res.status).toBeLessThan(300);
+      expect(leaked(res.body)).toEqual([]);
+    });
+
+    it.each([
+      ['GET /employees', '/employees', EMPLOYEE_IDS],
+      [
+        'GET /admin/users',
+        '/admin/users',
+        `SELECT 'USR-' || lpad(user_id::text, 4, '0') AS id FROM factory_employees
+          WHERE factory_id = $1 ORDER BY user_id`,
+      ],
+      [
+        'GET /fertilizer/batches',
+        '/fertilizer/batches',
+        `SELECT 'FB-' || lpad(id::text, 4, '0') AS id FROM fertilizer_batches
+          WHERE factory_id = $1 ORDER BY id`,
+      ],
+      [
+        'GET /fertilizer/requests',
+        '/fertilizer/requests',
+        `SELECT 'FR-' || extract(year FROM created_at)::int || '-' || lpad(id::text, 4, '0') AS id
+           FROM fertilizer_requests WHERE factory_id = $1 ORDER BY id`,
+      ],
+      [
+        'GET /holidays/requests',
+        '/holidays/requests',
+        `SELECT id::text AS id FROM holiday_requests WHERE factory_id = $1 ORDER BY id`,
+      ],
+      [
+        'GET /holidays?year=2099',
+        '/holidays?year=2099',
+        `SELECT id::text AS id FROM holidays WHERE factory_id = $1 ORDER BY id`,
+      ],
+    ])("%s lists none of factory A's ids", async (_name, url, sql) => {
+      const ofA = await idsOfA(sql);
+      expect(ofA.length).toBeGreaterThan(0);
+      const res = await get('factory', url).expect(200);
+      // the year view also lists shared weekly rules, whose ids aren't holidays
+      const year = res.body as { holidays?: unknown; suspicious?: unknown };
+      const shown = url.startsWith('/holidays?')
+        ? [...idsIn(year.holidays), ...idsIn(year.suspicious)]
+        : idsIn(res.body);
+      const listed = new Set(shown.map(String));
+      expect(ofA.filter((id) => listed.has(id))).toEqual([]);
     });
   });
 

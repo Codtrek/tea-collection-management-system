@@ -13,6 +13,7 @@ import { type AuditRecordInput, AuditService } from '../audit/audit.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { EstateEntity } from '../estates/estate.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { parseEstateId } from '../estates/estate-map';
 import { fertilizerOutstanding } from './fertilizer-balance';
 import { FertilizerChargeEntity } from './fertilizer-charge.entity';
@@ -81,6 +82,8 @@ export class FertilizerRequestService {
     private readonly charges: Repository<FertilizerChargeEntity>,
     @InjectRepository(FertilizerPaymentEntity)
     private readonly payments: Repository<FertilizerPaymentEntity>,
+    @InjectRepository(EstateMembershipEntity)
+    private readonly memberships: Repository<EstateMembershipEntity>,
     private readonly ledger: FertilizerStockLedger,
     private readonly settings: FertilizerSettingsService,
     private readonly access: DispatchAccessService,
@@ -115,10 +118,19 @@ export class FertilizerRequestService {
         : /^\d+$/.test(input.estateId)
           ? Number(input.estateId)
           : parseEstateId(input.estateId);
+    const factoryId = actorFactoryId(actor);
     const estate = Number.isInteger(estateId)
       ? await this.estates.findOne({ where: { id: estateId } })
       : null;
-    if (!estate) throw new NotFoundException(`No estate "${input.estateId}".`);
+    // Only an estate that supplies this factory: any other is 404, like a missing one.
+    const supplier =
+      estate &&
+      (await this.memberships.findOne({
+        where: { estateId: estate.id, factoryId, status: 'approved' },
+      }));
+    if (!estate || !supplier) {
+      throw new NotFoundException(`No estate "${input.estateId}".`);
+    }
     if (estate.status !== 'active') {
       throw new BadRequestException(`${estate.name} is not active.`);
     }
@@ -149,7 +161,7 @@ export class FertilizerRequestService {
             item: line.item.trim(),
             quantityKg: String(round2(line.quantityKg)),
             justification: input.reason?.trim() || null,
-            factoryId: null,
+            factoryId,
             origin,
             status: 'Requested',
             approvedQtyKg: null,
@@ -224,7 +236,8 @@ export class FertilizerRequestService {
       'decide a fertilizer request',
       'fertilizerApproval',
     );
-    const request = await this.view.find(formattedId);
+    const factoryId = actorFactoryId(actor);
+    const request = await this.view.findOwned(formattedId, factoryId);
     if (request.status !== 'Requested') {
       throw new ConflictException(ALREADY_DECIDED(request.status));
     }
@@ -233,7 +246,13 @@ export class FertilizerRequestService {
     if (input.decision === 'reject') {
       const reason = requireText(input.reason, 'A reason for the rejection');
       await this.requests.manager.transaction(async (em) => {
-        await this.lockStatus(em, request, 'Requested', ALREADY_DECIDED);
+        await this.lockStatus(
+          em,
+          request,
+          'Requested',
+          ALREADY_DECIDED,
+          factoryId,
+        );
         request.decisionReason = reason;
         request.decidedBy = actor.name;
         request.decidedOn = now;
@@ -279,7 +298,13 @@ export class FertilizerRequestService {
     // the same moment can't both commit stock; the audit row is the last write and a failure
     // cancels the decision.
     await this.requests.manager.transaction(async (em) => {
-      await this.lockStatus(em, request, 'Requested', ALREADY_DECIDED);
+      await this.lockStatus(
+        em,
+        request,
+        'Requested',
+        ALREADY_DECIDED,
+        factoryId,
+      );
       await this.ledger.allocate(em, request, qty, now);
       request.approvedQtyKg = String(qty);
       request.ratePerKg = price.ratePerKg;
@@ -456,7 +481,10 @@ export class FertilizerRequestService {
       'fertilizer',
     );
     const reason = requireText(reasonText, 'A reason');
-    const request = await this.view.find(formattedId);
+    const request = await this.view.findOwned(
+      formattedId,
+      actorFactoryId(actor),
+    );
     if (!CANCELLABLE.includes(request.status)) {
       throw new ConflictException(
         request.status === 'Picked up' || request.status === 'Out for delivery'

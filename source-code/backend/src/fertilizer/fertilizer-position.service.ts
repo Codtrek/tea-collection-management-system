@@ -140,14 +140,20 @@ export class FertilizerPositionService {
     private readonly settings: FertilizerSettingsService,
   ) {}
 
-  async snapshot(now: Date = new Date()): Promise<StockSnapshot> {
+  /** One factory's stock: its batches, its requests and what's promised from its batches. */
+  async snapshot(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<StockSnapshot> {
     const today = localDate(now);
-    const [batches, requests, active, settings] = await Promise.all([
-      this.batches.find(),
-      this.requests.find(),
+    const [batches, requests, allActive, settings] = await Promise.all([
+      this.batches.find({ where: { factoryId } }),
+      this.requests.find({ where: { factoryId } }),
       this.allocations.find({ where: { state: 'active' } }),
       this.settings.get(),
     ]);
+    const ownBatchIds = new Set(batches.map((b) => b.id));
+    const active = allActive.filter((a) => ownBatchIds.has(a.batchId));
     const windowDays = settings.expiringSoonDays;
     const activeByBatch = new Map<number, number>();
     for (const a of active) {
@@ -249,8 +255,11 @@ export class FertilizerPositionService {
       }));
   }
 
-  async listPositions(now: Date = new Date()): Promise<PublicItemPosition[]> {
-    return [...(await this.snapshot(now)).positions.values()];
+  async listPositions(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicItemPosition[]> {
+    return [...(await this.snapshot(factoryId, now)).positions.values()];
   }
 
   /** A batch's state on the factory calendar, with what's still free of it. */
