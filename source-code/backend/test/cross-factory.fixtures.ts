@@ -56,6 +56,10 @@ export const LOOKUPS = {
   correction: {
     sql: `SELECT id::text AS id FROM grade_correction_requests WHERE delivery_id IN (${records}) ORDER BY id LIMIT 1`,
   },
+  // weight complaints (#208), as the route takes them: 'C-<id>'
+  complaint: {
+    sql: `SELECT 'C-' || id AS id FROM complaints WHERE factory_id = $1 AND type = 'weight_mismatch' ORDER BY id LIMIT 1`,
+  },
   coverRequest: {
     sql: `SELECT id::text AS id FROM route_assignments WHERE factory_id = $1 AND type = 'COVER' ORDER BY id LIMIT 1`,
   },
@@ -185,6 +189,11 @@ export const PARAM_RULES: ParamRule[] = [
     path: /^\/collections\/corrections\/:requestId/,
     param: 'requestId',
     lookup: 'correction',
+  },
+  {
+    path: /^\/collections\/complaints\/:complaintId/,
+    param: 'complaintId',
+    lookup: 'complaint',
   },
   { path: /^\/collections\/:id/, param: 'id', lookup: 'collection' },
   {

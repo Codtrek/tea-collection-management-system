@@ -288,6 +288,7 @@ function build(
         { requestedAt: '2026-11-12T04:00:00.000Z' },
       ]),
     },
+    complaints: { openCount: spy('complaints', 2) },
     audit: {
       list: opts.failAudit
         ? () => Promise.reject(new Error('audit down'))
@@ -318,6 +319,7 @@ function build(
     s.transport,
     s.audit,
     s.memberships,
+    s.complaints,
   );
   const actor: DashboardActor = { name: 'T', role, sub: 1, factoryId: 7 };
   return { service, actor, calls, services };
@@ -373,6 +375,9 @@ describe('DashboardService.summary', () => {
       waitingHref:
         '/collections?grade=Ungraded&status=Collected&date=2026-11-17',
       overTolerance: 2,
+      // weight complaints still open in this factory (#208)
+      openComplaints: 2,
+      complaintsHref: '/collections/complaints?status=unresolved',
     });
     expect(s.todayView?.agents).toMatchObject({
       onRoute: 1,
@@ -420,6 +425,13 @@ describe('DashboardService.summary', () => {
         '/fertilizer/requests?status=Requested',
       ],
       ['toDecide', 'estateRequests', 2, '/estates/memberships?status=pending'],
+      // weight complaints (#208): Collections edit, this factory's open ones
+      [
+        'toDecide',
+        'openComplaints',
+        2,
+        '/collections/complaints?status=unresolved',
+      ],
     ]);
     const reason = (k: string) => s.actions.find((a) => a.key === k)?.reason;
     expect(reason('estatesNoBank')).toBe('Blocks 1 of 3 pending settlements');
@@ -437,7 +449,7 @@ describe('DashboardService.summary', () => {
       href: '/estates/settlements?month=all&status=Pending&bank=missing',
       key: 'estatesNoBank',
     });
-    expect(s.toDecide).toBe(3);
+    expect(s.toDecide).toBe(4);
     // nothing decides money on the dashboard
     expect(s.actions.find((a) => a.key === 'salaryAdvances')?.action).toBe(
       'Review',
@@ -483,6 +495,8 @@ describe('DashboardService.summary', () => {
       ['gradingCorrections', 3],
       ['estateRequests', 2],
     ]);
+    // the Manager sees the open-complaints figure (Today) but can't resolve them (view only)
+    expect(s.todayView?.grading?.openComplaints).toBe(2);
     expect(s.primaryAction?.key).toBe('fertilizerManager');
     expect(s.toDecide).toBe(3);
     expect(s.actions[0].reason).toBe('Oldest requested 15 Nov 2026');

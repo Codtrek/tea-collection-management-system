@@ -11,7 +11,11 @@ export class FakeRepo<T extends object> {
   private seq = 1;
   manager!: FakeManager;
 
-  constructor(private readonly idKey: keyof T | null = 'id' as keyof T) {}
+  constructor(
+    private readonly idKey: keyof T | null = 'id' as keyof T,
+    /** fill `createdAt` on insert, as a `DEFAULT now()` column does */
+    private readonly stampCreatedAt = false,
+  ) {}
 
   seed(...items: T[]): this {
     for (const item of items) void this.save(item);
@@ -30,6 +34,12 @@ export class FakeRepo<T extends object> {
   find(opts?: { where?: Partial<T> }): Promise<T[]> {
     return Promise.resolve(
       this.rows.filter((r) => this.matches(r, opts?.where)),
+    );
+  }
+
+  count(opts?: { where?: Partial<T> }): Promise<number> {
+    return Promise.resolve(
+      this.rows.filter((r) => this.matches(r, opts?.where)).length,
     );
   }
 
@@ -58,6 +68,8 @@ export class FakeRepo<T extends object> {
           this.seq++;
         rec[key] = this.seq++;
       }
+      if (this.stampCreatedAt && rec['createdAt' as keyof T] === undefined)
+        rec['createdAt' as keyof T] = new Date();
       if (!this.rows.includes(item)) this.rows.push(item);
     }
     return Promise.resolve(entity);
@@ -98,5 +110,10 @@ export class FakeManager {
 
   transaction<T>(fn: (m: FakeManager) => Promise<T>): Promise<T> {
     return fn(this);
+  }
+
+  /** Raw SQL (row locks): nothing to lock in memory. */
+  query(): Promise<unknown[]> {
+    return Promise.resolve([]);
   }
 }

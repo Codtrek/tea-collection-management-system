@@ -145,6 +145,17 @@ const STRICT_404: Partial<
       body: { note: 'sweep' },
     },
     'POST /collections/:id/notification/resend': { as: 'officer' },
+    // weight complaints (#208): Collections view to read, edit for the steps
+    'GET /collections/complaints/:complaintId': { as: 'factory' },
+    'POST /collections/complaints/:complaintId/acknowledge': { as: 'officer' },
+    'POST /collections/complaints/:complaintId/resolve': {
+      as: 'officer',
+      body: { note: 'sweep' },
+    },
+    'POST /collections/:id/complaints': {
+      as: 'officer',
+      body: { description: 'sweep' },
+    },
   },
   // F3: the portal's dispatch board (B's Administrator may do all of it) and the agent app
   dispatch: {
@@ -825,7 +836,8 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
               WHERE m.factory_id = $1
        UNION SELECT 'EST-' || lpad(m.estate_id::text, 4, '0') FROM estate_factory_memberships m
               WHERE m.factory_id = $1
-       UNION SELECT name FROM factories WHERE id = $1`,
+       UNION SELECT name FROM factories WHERE id = $1
+       UNION SELECT 'C-' || id FROM complaints WHERE factory_id = $1`,
       [factoryA],
     );
     markersA = names.rows.map((r) => JSON.stringify(r.v));
