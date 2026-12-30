@@ -94,9 +94,9 @@ export const router = createBrowserRouter([
       { path: 'routes/new', element: <AccessGuard module={'routes'} level="edit"><RouteEditorPage /></AccessGuard> },
       { path: 'routes/:id', element: <AccessGuard module={'routes'}><RouteDetailPage /></AccessGuard> },
       { path: 'routes/:id/edit', element: <AccessGuard module={'routes'} level="edit"><RouteEditorPage /></AccessGuard> },
-      // Weight complaints (#208) — static path, before collections/:id
-      { path: 'collections/complaints', element: <AccessGuard module={'collection'}><ComplaintListPage /></AccessGuard> },
-      { path: 'collections/complaints/:id', element: <AccessGuard module={'collection'}><ComplaintDetailPage /></AccessGuard> },
+      // Complaints (#208), weight and fertilizer — static path, before collections/:id
+      { path: 'collections/complaints', element: <AccessGuard module={['collection', 'fertilizer']}><ComplaintListPage /></AccessGuard> },
+      { path: 'collections/complaints/:id', element: <AccessGuard module={['collection', 'fertilizer']}><ComplaintDetailPage /></AccessGuard> },
       { path: 'collections/:id', element: <AccessGuard module={'collection'}><CollectionDetailPage /></AccessGuard> },
       { path: 'collections/:id/edit', element: <AccessGuard module={'collection'}><CollectionEditPage /></AccessGuard> },
 

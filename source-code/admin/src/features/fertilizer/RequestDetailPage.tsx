@@ -27,6 +27,7 @@ import { LightConfirmModal } from '@/components/patterns/LightConfirmModal'
 import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
+import { RequestComplaintBanner } from '@/features/collections/complaints/ComplaintBanner'
 import { factoryToday } from '@/features/dispatch/status'
 import * as dispatchService from '@/services/dispatch'
 import * as estatesService from '@/services/estates'
@@ -178,6 +179,9 @@ export function RequestDetailPage() {
           { label: r.id },
         ]}
       />
+
+      {/* complaints (#208): the page already needs Fertilizer view, which is what fertilizer complaints need */}
+      {r.complaints && <RequestComplaintBanner complaints={r.complaints} />}
 
       {decidedId === r.id && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-brand-soft/50 px-4 py-3">

@@ -233,6 +233,8 @@ export interface FertilizerRequestDetail extends FertilizerRequest {
   notices: Array<{ kind: string; status: NoticeStatus; createdAt: string; sentAt: string | null }>
   maxAttempts: number
   managerApprovalAboveKg: number
+  /** complaints on this request (#208), newest first */
+  complaints?: Array<{ id: string; status: 'open' | 'acknowledged' | 'resolved' }>
 }
 
 /** Item Prices (Administration-Addendum §5) — one version of an item's selling price. */

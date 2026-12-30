@@ -3,12 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ComplaintDetailPage } from './ComplaintDetailPage'
-import type { Complaint } from './types'
+import type { Complaint, FertilizerComplaint, WeightComplaint } from './types'
 
 vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('@/services/complaints', () => ({ get: vi.fn(() => new Promise(() => undefined)) }))
 
-const complaint: Complaint = {
+const complaint: WeightComplaint = {
+  kind: 'weight',
   id: 'C-4',
   status: 'open',
   raisedAt: '2026-12-29T06:30:00.000Z',
@@ -126,5 +127,82 @@ describe('weight complaint page', () => {
     expect(text).toContain('“Wet leaf; weights stay.”')
     expect(text).not.toContain('Acknowledge')
     expect(text).not.toContain('You can’t resolve')
+  })
+})
+
+const part = {
+  attemptNo: 2,
+  scheduledDate: '2026-12-28',
+  outcome: 'delivered' as const,
+  deliveredKg: 30,
+  recordedAt: '2026-12-28T05:00:00.000Z',
+  agentName: 'N. Perera',
+  handoverBy: 'K. Silva',
+  handoverAt: '2026-12-28T02:00:00.000Z',
+  handoverKg: 30,
+  ownerName: 'Sandaru',
+  ownerConfirmedAt: '2026-12-28T05:00:00.000Z',
+}
+
+const fertilizer: FertilizerComplaint = {
+  kind: 'fertilizer',
+  id: 'C-9',
+  status: 'open',
+  raisedAt: '2026-12-29T03:00:00.000Z',
+  raisedBy: 'person',
+  raisedByName: 'Sandaru',
+  estate: { id: 1, name: 'Sandaru Tea Estate' },
+  request: {
+    id: 'FR-2026-0014',
+    item: 'Urea Fertilizer',
+    deliveredKg: 50,
+    deliveredOn: '2026-12-28',
+    status: 'Delivered',
+    quantityKg: 50,
+    approvedKg: 50,
+    ratePerKg: 90,
+    chargedRs: 4500,
+    paymentMethod: 'deduct',
+  },
+  description: 'Two bags were wet and caked.',
+  part,
+  parts: [{ ...part, attemptNo: 1, scheduledDate: '2026-12-27', outcome: 'partial', deliveredKg: 20 }, part],
+  history: [{ at: '2026-12-29T03:00:00.000Z', kind: 'raised-person', by: 'Sandaru', role: 'Estate Owner', note: null }],
+  canAcknowledge: true,
+  canResolve: { allowed: true, reason: null, who: ['A. Bandara'] },
+}
+
+describe('fertilizer complaint page', () => {
+  it('shows the request, the delivered part, the agent, the handover and the owner confirmation', () => {
+    const text = render(fertilizer)
+    expect(text).toContain('Fertilizer complaint C-9')
+    expect(text).toContain('Item Urea Fertilizer')
+    expect(text).toContain('Approved 50')
+    expect(text).toContain('Delivered 50')
+    expect(text).toContain('Deduct from tea payment')
+    expect(text).toContain('FR-2026-0014')
+    expect(text).toContain('Agent N. Perera')
+    expect(text).toContain('Handed over by K. Silva')
+    expect(text).toContain('Owner confirmed Sandaru')
+    expect(text).toContain('Attempt 1')
+    expect(text).toContain('Partly delivered')
+    expect(text).toContain('fix it on the request')
+    expect(text).toContain('Resolving changes no stock, charge or payment.')
+    expect(text).not.toContain('Estate weight')
+    expect(text).not.toContain('Photos')
+  })
+
+  it('says why the agent can’t resolve it and names the Fertilizer permission', () => {
+    const text = render({
+      ...fertilizer,
+      canResolve: { allowed: false, reason: 'You delivered this fertilizer, so someone else must resolve it.', who: [] },
+    })
+    expect(text).toContain('You can’t resolve this complaint. You delivered this fertilizer, so someone else must resolve it.')
+    expect(text).toContain('an Administrator can give a role Fertilizer approve in Users & Roles.')
+  })
+
+  it('without a delivered part it says so', () => {
+    const text = render({ ...fertilizer, part: null, parts: [] })
+    expect(text).toContain('No delivered part is recorded.')
   })
 })

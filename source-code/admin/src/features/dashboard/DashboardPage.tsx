@@ -548,7 +548,7 @@ function TodayPanel({ view, today }: { view: TodayView; today: string }) {
           value={formatNumber(grading.openComplaints)}
           tone={grading.openComplaints > 0 ? 'danger' : 'default'}
           detail={grading.openComplaints === 0 ? 'None waiting' : 'Open or acknowledged, any day'}
-          rule="Weight complaints of this factory that are open or acknowledged (the Weight Complaints list, not resolved)."
+          rule="Weight complaints of this factory that are open or acknowledged (the Complaints list, weight, not resolved)."
           href={grading.complaintsHref}
           openLabel="Open the weight complaints"
         />
