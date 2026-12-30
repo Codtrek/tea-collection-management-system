@@ -82,10 +82,10 @@ export function historyLabel(e: ComplaintHistoryEntry): string {
   }
 }
 
-/** "by S. Fernando (Officer)"; grading's own entry names whose grading raised it. */
+/** "by S. Fernando (Officer)"; grading's own entry names who graded the delivery. */
 export function historyBy(e: ComplaintHistoryEntry): string {
   const who = e.role ? `${e.by} (${e.role})` : e.by
-  return e.kind === 'raised-system' ? `from ${who}'s grading` : `by ${who}`
+  return e.kind === 'raised-system' ? `· graded by ${who}` : `by ${who}`
 }
 
 /** "+2.5 kg" / "−12 kg": factory minus estate. */

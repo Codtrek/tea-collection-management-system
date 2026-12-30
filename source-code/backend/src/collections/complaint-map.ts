@@ -55,7 +55,7 @@ export interface ComplaintHistoryEntry {
   /** who acted; for a complaint raised by grading, the person whose grading raised it */
   by: string;
   role: string;
-  /** the resolve note, or what was written when it was raised */
+  /** the resolve note */
   note: string | null;
 }
 
@@ -72,7 +72,7 @@ const KIND_OF: Record<string, ComplaintHistoryEntry['kind']> = {
  * raised by grading (the only way then), so that entry is rebuilt from the row itself.
  */
 export function buildHistory(
-  complaint: Pick<ComplaintEntity, 'createdAt' | 'description'>,
+  complaint: Pick<ComplaintEntity, 'createdAt'>,
   raisedByName: string,
   entries: PublicAuditEntry[],
 ): ComplaintHistoryEntry[] {
@@ -84,7 +84,10 @@ export function buildHistory(
         kind: KIND_OF[e.action],
         by: e.user,
         role: e.role,
-        note: e.reason ?? e.details ?? null,
+        // what was raised is the complaint's own description, shown above the history
+        note: KIND_OF[e.action].startsWith('raised')
+          ? null
+          : (e.reason ?? null),
       }),
     )
     .sort((a, b) => a.at.localeCompare(b.at));
@@ -94,7 +97,7 @@ export function buildHistory(
       kind: 'raised-system',
       by: raisedByName,
       role: '',
-      note: complaint.description,
+      note: null,
     });
   }
   return steps;

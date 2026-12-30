@@ -45,7 +45,7 @@ describe('history and figures', () => {
   it('says whether grading or a person raised it, and who', () => {
     const system = { at, kind: 'raised-system' as const, by: 'S. Fernando', role: 'Officer', note: null }
     const person = { at, kind: 'raised-person' as const, by: 'S. Fernando', role: 'Officer', note: null }
-    expect([historyLabel(system), historyBy(system)]).toEqual(['Raised by grading', "from S. Fernando (Officer)'s grading"])
+    expect([historyLabel(system), historyBy(system)]).toEqual(['Raised by grading', '· graded by S. Fernando (Officer)'])
     expect([historyLabel(person), historyBy(person)]).toEqual(['Raised', 'by S. Fernando (Officer)'])
     expect(historyLabel({ ...person, kind: 'closed-regrade' })).toBe('Closed by regrading')
   })

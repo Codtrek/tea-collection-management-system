@@ -15,7 +15,7 @@ import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { holderIds } from '../inbox/portal-inbox';
 import { User } from '../users/user.entity';
-import { gradedTotalKg, gradingState } from './collection-map';
+import { gradedTotalKg, gradingState, toAppStatus } from './collection-map';
 import { CollectionRecordEntity } from './collection-record.entity';
 import { CollectionSettingsService } from './collection-settings.service';
 import { type Actor } from './collections.service';
@@ -343,7 +343,7 @@ export class ComplaintsService {
       photos: record.photos ?? [],
       delivery: {
         ...row.delivery,
-        status: record.status,
+        status: toAppStatus(record.status),
         graded: gradingState(record) !== null,
       },
       history,

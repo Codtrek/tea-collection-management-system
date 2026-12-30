@@ -63,7 +63,9 @@ Both thresholds, and the window length, come from `system_settings.collection` (
 ```
 
 The weight-mismatch complaint now follows the *current* grading: refreshed by an open edit/correction,
-and marked `resolved` when a fix brings the total back within tolerance.
+and marked `resolved` when a fix brings the total back within tolerance. Since #208 that applies only to
+an **open** complaint that grading raised itself: one a person raised, or one already acknowledged,
+stays for a person to resolve on the Weight Complaints page (with a required note).
 
 ## 4. Corrections after locking
 
@@ -201,6 +203,7 @@ Migration `database/migrations/2026-10-16-grading-corrections.sql` (idempotent):
 
 - A settlement generator (and a structured settlement period) — see §5 gap.
 - Owner login, device registration, notification preferences and an owner-facing inbox.
-- A resolve/close workflow for weight-mismatch complaints (a fix inside the window or an approved
-  correction auto-resolves the complaint; nothing else closes one).
+- ~~A resolve/close workflow for weight-mismatch complaints~~ — built in #208: Collections →
+  Weight Complaints (acknowledge, then resolve with a note; never the grader or the raiser). A fix in
+  the window or an approved correction still closes grading's own open complaint.
 - Per-factory settings: `system_settings` is global (the system is single-factory today).

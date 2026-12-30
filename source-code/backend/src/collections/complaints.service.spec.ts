@@ -251,7 +251,7 @@ describe('weight complaints (#208)', () => {
         reason: 'This complaint is resolved.',
       });
       expect(c.history.map((e) => [e.kind, e.note])).toEqual([
-        ['raised-system', expect.stringContaining('Estate weight 150 kg')],
+        ['raised-system', null],
         ['resolved', 'Scale at the estate re-checked: it reads 25 kg high'],
       ]);
 
@@ -452,7 +452,7 @@ describe('weight complaints (#208)', () => {
         kind: 'raised-system',
         by: officer.name,
         role: '',
-        note: 'Estate weight 150 kg vs factory graded total 120 kg',
+        note: null,
       },
     ]);
   });
