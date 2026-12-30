@@ -481,6 +481,9 @@ export const StopCard = ({
               {isAccepted &&
                 `Accepted at ${stop.acceptedAt || "—"}`}
 
+              {isRejected &&
+                `Rejected at ${stop.rejectedAt || "—"}`}
+
               {isCancelled &&
                 (stop.cancelledAt
                   ? `Cancelled at ${stop.cancelledAt}`

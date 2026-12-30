@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { revenueTrendOf } from './estate-revenue-trend';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { AuditLogEntity } from '../audit/audit-log.entity';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import {
@@ -48,7 +48,9 @@ import type {
   TimelinePage,
 } from './estate-lifetime-map';
 import { EstateDocumentEntity } from './estate-document.entity';
+import { EstateMembershipEntity } from './estate-membership.entity';
 import { EstateEntity } from './estate.entity';
+import { visibleDocuments } from './estate-documents';
 import { EstateOwnerEntity } from './estate-owner.entity';
 import { SettlementEntity } from './settlement.entity';
 import { factorySees } from '../fertilizer/fertilizer-owner-step';
@@ -193,6 +195,9 @@ export class EstateLifetimeService {
     // Estate advance repayments — the advance half of Outstanding (estate-advance-balance.ts).
     @InjectRepository(EstateAdvanceRecoveryEntity)
     private readonly recoveryRepo: Repository<EstateAdvanceRecoveryEntity>,
+    // The factory's suppliers: the "factory average" divides by these, not every estate.
+    @InjectRepository(EstateMembershipEntity)
+    private readonly membershipRepo: Repository<EstateMembershipEntity>,
   ) {}
 
   // ── §3 — the shared lifetime selector ───────────────────────────
@@ -201,25 +206,28 @@ export class EstateLifetimeService {
   // (same rule RPT-01 uses); earnings count processed settlements only,
   // as gross revenue (same rule + figure RPT-02 uses as "totalRevenue").
 
-  async lifetime(formattedId: string): Promise<EstateLifetimeMetrics> {
+  async lifetime(
+    formattedId: string,
+    factoryId: number,
+  ): Promise<EstateLifetimeMetrics> {
     const estate = await this.findEstate(formattedId);
     const now = new Date();
 
     const [confirmed, processed, advances, requests, charges, payments] =
       await Promise.all([
         this.collectionRepo.find({
-          where: { estateId: estate.id, status: 'confirmed' },
+          where: { estateId: estate.id, status: 'confirmed', factoryId },
         }),
         this.settlementRepo.find({
-          where: { estateId: estate.id, status: 'processed' },
+          where: { estateId: estate.id, status: 'processed', factoryId },
         }),
-        this.advanceRepo.find({ where: { estateId: estate.id } }),
+        this.advanceRepo.find({ where: { estateId: estate.id, factoryId } }),
         // a request still waiting for the estate's owner isn't the factory's yet (#222)
         this.requestRepo
-          .find({ where: { estateId: estate.id } })
+          .find({ where: { estateId: estate.id, factoryId } })
           .then((rs) => rs.filter(factorySees)),
-        this.chargeRepo.find({ where: { estateId: estate.id } }),
-        this.paymentRepo.find({ where: { estateId: estate.id } }),
+        this.chargeRepo.find({ where: { estateId: estate.id, factoryId } }),
+        this.paymentRepo.find({ where: { estateId: estate.id, factoryId } }),
       ]);
 
     const deliveredKg = confirmed.reduce(
@@ -260,7 +268,7 @@ export class EstateLifetimeService {
       : null;
 
     const { deliveredVsAvgPct, qualityVsAvgPct } =
-      await this.compareToFactoryAverage(estate.id);
+      await this.compareToFactoryAverage(estate.id, factoryId);
 
     // Dispute rollup (addendum §11 item 33) — this codebase has no dispute
     // *resolution* tracking (`mismatch` is a flag with no resolved state, and
@@ -318,6 +326,7 @@ export class EstateLifetimeService {
 
   async timeline(
     formattedId: string,
+    factoryId: number,
     filters: {
       type?: string;
       from?: string;
@@ -340,19 +349,19 @@ export class EstateLifetimeService {
       batches,
       auditEntries,
     ] = await Promise.all([
-      this.collectionRepo.find({ where: { estateId: estate.id } }),
-      this.settlementRepo.find({ where: { estateId: estate.id } }),
-      this.advanceRepo.find({ where: { estateId: estate.id } }),
-      this.chargeRepo.find({ where: { estateId: estate.id } }),
+      this.collectionRepo.find({ where: { estateId: estate.id, factoryId } }),
+      this.settlementRepo.find({ where: { estateId: estate.id, factoryId } }),
+      this.advanceRepo.find({ where: { estateId: estate.id, factoryId } }),
+      this.chargeRepo.find({ where: { estateId: estate.id, factoryId } }),
       // Same estate scope a charge's stock_movement carries — resolves a
       // Fertilizer entry's recordHref without querying per charge.
-      this.movementRepo.find({ where: { estateId: estate.id } }),
+      this.movementRepo.find({ where: { estateId: estate.id, factoryId } }),
       // a request still waiting for the estate's owner isn't the factory's yet (#222)
       this.requestRepo
-        .find({ where: { estateId: estate.id } })
+        .find({ where: { estateId: estate.id, factoryId } })
         .then((rs) => rs.filter(factorySees)),
-      this.batchRepo.find(),
-      this.auditRepo.find({ where: { module: 'Estate Owner' } }),
+      this.batchRepo.find({ where: { factoryId } }),
+      this.auditRepo.find({ where: { module: 'Estate Owner', factoryId } }),
     ]);
     const movementById = new Map(movements.map((m) => [m.id, m]));
     const requestById = new Map(requests.map((r) => [r.id, r]));
@@ -496,10 +505,13 @@ export class EstateLifetimeService {
 
   // ── §9 — EST-09 pre-scoped analytics ────────────────────────────
 
-  async analytics(formattedId: string): Promise<EstateAnalytics> {
+  async analytics(
+    formattedId: string,
+    factoryId: number,
+  ): Promise<EstateAnalytics> {
     const estate = await this.findEstate(formattedId);
     const confirmed = await this.collectionRepo.find({
-      where: { estateId: estate.id, status: 'confirmed' },
+      where: { estateId: estate.id, status: 'confirmed', factoryId },
     });
 
     const byMonth = new Map<string, number>();
@@ -508,7 +520,7 @@ export class EstateLifetimeService {
       byMonth.set(key, (byMonth.get(key) ?? 0) + Number(c.weightKg));
     }
     const processed = await this.settlementRepo.find({
-      where: { estateId: estate.id, status: 'processed' },
+      where: { estateId: estate.id, status: 'processed', factoryId },
     });
     const revenueByPeriod = new Map<string, number>();
     for (const s of processed) {
@@ -528,10 +540,13 @@ export class EstateLifetimeService {
     );
     const superPct = totalKg > 0 ? Math.round((superKg / totalKg) * 100) : 0;
 
-    const { deliveredVsAvgPct } = await this.compareToFactoryAverage(estate.id);
+    const { deliveredVsAvgPct } = await this.compareToFactoryAverage(
+      estate.id,
+      factoryId,
+    );
     const monthCount = Math.max(1, byMonth.size);
     const avgMonthlyKg = round1(totalKg / monthCount);
-    const factoryAvg = await this.factoryAverages();
+    const factoryAvg = await this.factoryAverages(factoryId);
 
     return {
       estateId: formatEstateId(estate.id),
@@ -552,7 +567,7 @@ export class EstateLifetimeService {
   // screens use for lightweight id+name lookups) — this one does real
   // aggregation and shouldn't slow those down.
 
-  async directory(): Promise<EstateDirectoryRow[]> {
+  async directory(factoryId: number): Promise<EstateDirectoryRow[]> {
     const [
       estates,
       owners,
@@ -566,12 +581,12 @@ export class EstateLifetimeService {
     ] = await Promise.all([
       this.estateRepo.find(),
       this.ownerRepo.find(),
-      this.collectionRepo.find({ where: { status: 'confirmed' } }),
-      this.settlementRepo.find({ where: { status: 'processed' } }),
-      this.chargeRepo.find(),
+      this.collectionRepo.find({ where: { status: 'confirmed', factoryId } }),
+      this.settlementRepo.find({ where: { status: 'processed', factoryId } }),
+      this.chargeRepo.find({ where: { factoryId } }),
       this.documentRepo.find(),
-      this.paymentRepo.find(),
-      this.advanceRepo.find(),
+      this.paymentRepo.find({ where: { factoryId } }),
+      this.advanceRepo.find({ where: { factoryId } }),
       this.recoveryRepo.find(),
     ]);
     const advanceOwed = estateAdvanceOutstanding(advances, recoveries);
@@ -664,7 +679,9 @@ export class EstateLifetimeService {
         lifetimeDeliveredKg: round1(deliveredKg),
         superPct: deliveredKg > 0 ? round1((superKg / deliveredKg) * 100) : 0,
         qualityTrend,
-        documentCount: documents.filter((d) => d.estateId === estate.id).length,
+        documentCount: visibleDocuments(documents, factoryId).filter(
+          (d) => d.estateId === estate.id,
+        ).length,
       };
     });
   }
@@ -677,11 +694,12 @@ export class EstateLifetimeService {
 
   async deliveries(
     formattedId: string,
+    factoryId: number,
     q: DateRangeQuery,
   ): Promise<PaginatedResult<PublicCollection>> {
     const estate = await this.findEstate(formattedId);
     const all = await this.collectionRepo.find({
-      where: { estateId: estate.id },
+      where: { estateId: estate.id, factoryId },
     });
     const paged = this.paginate(all, q, (r) => r.collectionDate);
     return { ...paged, rows: paged.rows.map((r) => toPublicCollection(r)) };
@@ -689,11 +707,12 @@ export class EstateLifetimeService {
 
   async payments(
     formattedId: string,
+    factoryId: number,
     q: DateRangeQuery,
   ): Promise<PaginatedResult<PublicSettlement>> {
     const estate = await this.findEstate(formattedId);
     const all = await this.settlementRepo.find({
-      where: { estateId: estate.id },
+      where: { estateId: estate.id, factoryId },
     });
     const paged = this.paginate(all, q, (r) =>
       r.processedOn
@@ -705,10 +724,13 @@ export class EstateLifetimeService {
 
   async advancesFor(
     formattedId: string,
+    factoryId: number,
     q: DateRangeQuery,
   ): Promise<PaginatedResult<PublicAdvance>> {
     const estate = await this.findEstate(formattedId);
-    const all = await this.advanceRepo.find({ where: { estateId: estate.id } });
+    const all = await this.advanceRepo.find({
+      where: { estateId: estate.id, factoryId },
+    });
     const paged = this.paginate(all, q, (r) => r.dateIssued);
     return { ...paged, rows: paged.rows.map((r) => toPublicAdvance(r)) };
   }
@@ -720,17 +742,18 @@ export class EstateLifetimeService {
    */
   async fertilizerFor(
     formattedId: string,
+    factoryId: number,
     q: DateRangeQuery,
   ): Promise<PaginatedResult<EstateFertilizerRecord>> {
     const estate = await this.findEstate(formattedId);
     const [charges, movements, requests, batches] = await Promise.all([
-      this.chargeRepo.find({ where: { estateId: estate.id } }),
-      this.movementRepo.find({ where: { estateId: estate.id } }),
+      this.chargeRepo.find({ where: { estateId: estate.id, factoryId } }),
+      this.movementRepo.find({ where: { estateId: estate.id, factoryId } }),
       // a request still waiting for the estate's owner isn't the factory's yet (#222)
       this.requestRepo
-        .find({ where: { estateId: estate.id } })
+        .find({ where: { estateId: estate.id, factoryId } })
         .then((rs) => rs.filter(factorySees)),
-      this.batchRepo.find(),
+      this.batchRepo.find({ where: { factoryId } }),
     ]);
     const movementById = new Map(movements.map((m) => [m.id, m]));
     const requestById = new Map(requests.map((r) => [r.id, r]));
@@ -805,17 +828,19 @@ export class EstateLifetimeService {
    * doing lately vs the factory" is more useful than dragging in 2019 data
    * for every comparison.
    */
-  private async factoryAverages(): Promise<{
+  private async factoryAverages(factoryId: number): Promise<{
     avgMonthlyKg: number;
     avgSuperPct: number;
   }> {
-    const estates = await this.estateRepo.find();
+    const estates = await this.membershipRepo.find({
+      where: { factoryId, status: In(['approved', 'suspended']) },
+    });
     const cutoff = new Date();
     cutoff.setMonth(cutoff.getMonth() - 6);
     const cutoffStr = cutoff.toISOString().slice(0, 10);
 
     const all = await this.collectionRepo.find({
-      where: { status: 'confirmed' },
+      where: { status: 'confirmed', factoryId },
     });
     const recent = all.filter((c) => c.collectionDate >= cutoffStr);
     const totalKg = recent.reduce((s, c) => s + weightSummary(c).weightKg, 0);
@@ -828,7 +853,10 @@ export class EstateLifetimeService {
     };
   }
 
-  private async compareToFactoryAverage(estateId: number): Promise<{
+  private async compareToFactoryAverage(
+    estateId: number,
+    factoryId: number,
+  ): Promise<{
     deliveredVsAvgPct: number | null;
     qualityVsAvgPct: number | null;
   }> {
@@ -837,7 +865,7 @@ export class EstateLifetimeService {
     const cutoffStr = cutoff.toISOString().slice(0, 10);
 
     const own = await this.collectionRepo.find({
-      where: { estateId, status: 'confirmed' },
+      where: { estateId, status: 'confirmed', factoryId },
     });
     const recentOwn = own.filter((c) => c.collectionDate >= cutoffStr);
     const ownRecentKg = recentOwn.reduce(
@@ -850,7 +878,7 @@ export class EstateLifetimeService {
       ? round1((ownSuperKg / ownRecentKg) * 100)
       : null;
 
-    const factoryAvg = await this.factoryAverages();
+    const factoryAvg = await this.factoryAverages(factoryId);
 
     const deliveredVsAvgPct =
       factoryAvg.avgMonthlyKg > 0

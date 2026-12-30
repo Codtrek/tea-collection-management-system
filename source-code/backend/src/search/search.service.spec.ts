@@ -88,16 +88,19 @@ describe('global search — service', () => {
       { ...LEVELS, employees: 'none' },
       { employees: [{ id: 1, name: 'K. Perera', total: '1' }] },
     );
-    const res = await svc.search('Officer', 'Perera');
+    const res = await svc.search('Officer', 'Perera', 1);
     expect(res.groups.map((g) => g.key)).not.toContain('employees');
     expect(res.hidden).toEqual(['employees']);
-    expect(query).not.toHaveBeenCalledWith(GROUP_SQL.employees, ['%Perera%']);
+    expect(query).not.toHaveBeenCalledWith(GROUP_SQL.employees, [
+      '%Perera%',
+      1,
+    ]);
   });
 
   it('a NIC typed in the box matches nothing: no group searches a NIC column', async () => {
     // the database would only return rows whose name / ID / reference contains the term
     const { svc, query } = setup();
-    const res = await svc.search('Officer', '199012345678');
+    const res = await svc.search('Officer', '199012345678', 1);
     expect(res.groups.every((g) => g.total === 0 && g.items.length === 0)).toBe(
       true,
     );
@@ -146,7 +149,7 @@ describe('global search — service', () => {
         },
       ],
     });
-    const res = await svc.search('Officer', 'per a');
+    const res = await svc.search('Officer', 'per a', 1);
     const byKey = Object.fromEntries(res.groups.map((g) => [g.key, g]));
     expect(byKey.employees).toMatchObject({
       total: 7,
@@ -176,9 +179,24 @@ describe('global search — service', () => {
     });
   });
 
+  it('every group is limited to the caller’s factory ($2), estates through its supplier links (F6)', async () => {
+    for (const sql of Object.values(GROUP_SQL)) {
+      expect(sql).toMatch(/factory_id = \$2/);
+    }
+    expect(GROUP_SQL.estates).toMatch(
+      /estate_factory_memberships m[\s\S]*m\.status IN \('approved', 'suspended'\)/,
+    );
+    const { svc, query } = setup();
+    await svc.search('Officer', 'Perera', 7);
+    expect(query.mock.calls.length).toBe(4);
+    for (const call of query.mock.calls as unknown as [string, unknown[]][]) {
+      expect(call[1]).toEqual(['%Perera%', 7]);
+    }
+  });
+
   it('refuses a term under 2 characters with 400', async () => {
     const { svc } = setup();
-    await expect(svc.search('Officer', 'a')).rejects.toBeInstanceOf(
+    await expect(svc.search('Officer', 'a', 1)).rejects.toBeInstanceOf(
       BadRequestException,
     );
   });

@@ -43,6 +43,8 @@ export interface AuditRecordInput {
 }
 
 export interface AuditListFilters {
+  /** whose log: only the rows of actions taken by this factory's staff */
+  factoryId: number;
   module?: string;
   user?: string;
   search?: string;
@@ -154,9 +156,12 @@ export class AuditService {
     }
   }
 
-  /** ADM-04 — newest first, optionally filtered. Small table; filtered in memory. */
-  async list(filters: AuditListFilters = {}): Promise<PublicAuditEntry[]> {
-    const rows = await this.auditRepo.find({ order: { createdAt: 'DESC' } });
+  /** ADM-04 — one factory's log, newest first, optionally filtered. Small table; filtered in memory. */
+  async list(filters: AuditListFilters): Promise<PublicAuditEntry[]> {
+    const rows = await this.auditRepo.find({
+      where: { factoryId: filters.factoryId },
+      order: { createdAt: 'DESC' },
+    });
     const q = filters.search?.toLowerCase().trim();
     return rows
       .filter((r) => !filters.module || r.module === filters.module)
