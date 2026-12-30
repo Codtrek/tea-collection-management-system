@@ -7,6 +7,7 @@ import { EstateEntity } from '../estates/estate.entity';
 import { EstateEmployee } from '../users/estate-employee.entity';
 import { EstateManager } from '../users/estate-manager.entity';
 import { DailyPluckingRecordEntity } from './daily-plucking-record.entity';
+import { EstateWorkerAttendanceEntity } from './estate-worker-attendance.entity';
 import { PluckingCompletionReportEntity } from './plucking-completion-report.entity';
 import { PluckingEmployeeEntity } from './plucking-employee.entity';
 import { PluckingRecordRevisionEntity } from './plucking-record-revision.entity';
@@ -21,6 +22,7 @@ import { PluckingReportsService } from './plucking-reports.service';
   imports: [
     TypeOrmModule.forFeature([
       DailyPluckingRecordEntity,
+      EstateWorkerAttendanceEntity,
       PluckingCompletionReportEntity,
       PluckingEmployeeEntity,
       PluckingRecordRevisionEntity,

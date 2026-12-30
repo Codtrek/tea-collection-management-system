@@ -1,10 +1,14 @@
 import { apiFetch } from '@/lib/api'
-import type { Complaint, ComplaintRow } from '@/features/collections/complaints/types'
+import type { Complaint, ComplaintRow, WeightComplaint } from '@/features/collections/complaints/types'
 
-/* Weight complaints (#208): read with Collections view; raise, acknowledge and resolve with edit. */
+/*
+  Complaints (#208). Weight complaints use the Collections permissions, fertilizer complaints the
+  Fertilizer ones: view reads, edit acknowledges, approve resolves. Staff raise weight complaints only.
+*/
 
 export interface ComplaintQuery {
   status?: string
+  type?: string
   estateId?: string
   from?: string
   to?: string
@@ -21,7 +25,7 @@ export function get(id: string): Promise<Complaint> {
 }
 
 /** An open complaint on the delivery is returned instead of a new one (created: false). */
-export function raise(deliveryId: string, description: string): Promise<{ created: boolean; complaint: Complaint }> {
+export function raise(deliveryId: string, description: string): Promise<{ created: boolean; complaint: WeightComplaint }> {
   return apiFetch(`/collections/${encodeURIComponent(deliveryId)}/complaints`, {
     method: 'POST',
     body: JSON.stringify({ description }),
