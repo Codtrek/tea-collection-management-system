@@ -43,6 +43,11 @@ import {
   mulberry32,
 } from './demo-plan';
 import { loadFacts, loadRows } from './demo-db';
+import {
+  DEMO_FERTILIZER_ITEM,
+  demoPriceSnapshot,
+  loadDemoPrices,
+} from './demo-price';
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
 import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
@@ -281,6 +286,8 @@ export async function seed(db: Client): Promise<void> {
   const factory = await one<{ id: number }>(
     'SELECT id FROM factories ORDER BY id LIMIT 1',
   );
+  // the price each demo request was approved at (a delivery is charged from it)
+  const prices = await loadDemoPrices(db);
 
   // the holiday calendar must already cover the period — never invented here
   const facts = await loadFacts(db);
@@ -666,7 +673,9 @@ export async function seed(db: Client): Promise<void> {
     const req = await insert(db, 'fertilizer_requests', {
       estate_id: f.estateId,
       owner_id: owner.owner_id,
+      item: DEMO_FERTILIZER_ITEM,
       quantity_kg: f.qtyKg,
+      ...demoPriceSnapshot(prices, DEMO_FERTILIZER_ITEM, f.requestedOn),
       justification: 'Demo seed',
       owner_status: 'approved',
       factory_id: factory.id,
