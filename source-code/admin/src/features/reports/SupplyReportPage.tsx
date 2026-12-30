@@ -309,6 +309,7 @@ function Notices({ report, noun }: { report: SupplyReport; noun: string }) {
         <Note tone="warning">
           {formatKg(t.workedOutKg)} received is worked out: those batches were registered before receipts were recorded, so their
           starting kg is today's kg + what went out + what was written off − what came back. They are marked "Worked out".
+          A worked-out kg can be wrong if the batch was corrected by hand before movements were recorded.
         </Note>
       )}
       {t.unknownBatches > 0 && (
