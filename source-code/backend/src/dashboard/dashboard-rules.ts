@@ -201,10 +201,10 @@ export const ACTION_RULES: Record<
     urgency: 36,
     action: 'Review',
   },
-  // weight complaints (#208): resolving needs Collections edit
+  // weight complaints (#208): resolving needs Collections approve
   openComplaints: {
     module: 'collection',
-    level: 'edit',
+    level: 'approve',
     group: 'toDecide',
     urgency: 37,
     action: 'Review',

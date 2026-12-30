@@ -27,8 +27,8 @@ import {
 type AuthedRequest = Request & { user: JwtPayload & { factoryId?: number } };
 
 /**
- * Weight complaints (#208), under Collections and its permissions: view to read, edit to raise,
- * acknowledge and resolve. Registered before CollectionsController, so `/collections/complaints`
+ * Weight complaints (#208), under Collections and its permissions: view to read, edit to raise
+ * and acknowledge, approve to resolve. Registered before CollectionsController, so `/collections/complaints`
  * is never read as a delivery id.
  */
 @Scope('factory', 'collections')
@@ -67,7 +67,7 @@ export class ComplaintsController {
     return this.complaints.acknowledge(id, await this.actor(req));
   }
 
-  @RequirePermissionLevel('edit', 'collection')
+  @RequirePermissionLevel('approve', 'collection')
   @Post('complaints/:complaintId/resolve')
   async resolve(
     @Param('complaintId') id: string,

@@ -83,6 +83,34 @@ describe('weight complaint page', () => {
     expect(text).not.toMatch(/ Resolve (?!this|d)/)
   })
 
+  it('Collections edit can acknowledge but not resolve; the page names the approvers', () => {
+    const text = render({
+      ...complaint,
+      canAcknowledge: true,
+      canResolve: {
+        allowed: false,
+        reason: 'Resolving needs Collections approve permission.',
+        who: ['A. Bandara'],
+      },
+    })
+    expect(text).toContain('Acknowledge')
+    expect(text).toContain('You can’t resolve this complaint. Resolving needs Collections approve permission.')
+    expect(text).toContain('It can be resolved by: A. Bandara.')
+    expect(text).not.toMatch(/ Resolve (?!this|d)/)
+  })
+
+  it('when nobody else can resolve it, it says which permission to give', () => {
+    const text = render({
+      ...complaint,
+      canResolve: {
+        allowed: false,
+        reason: 'You raised this complaint, so someone else must resolve it.',
+        who: [],
+      },
+    })
+    expect(text).toContain('an Administrator can give a role Collections approve in Users & Roles.')
+  })
+
   it('a resolved complaint has no actions and shows the note', () => {
     const text = render({
       ...complaint,

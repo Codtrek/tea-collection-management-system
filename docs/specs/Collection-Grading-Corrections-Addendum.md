@@ -204,6 +204,6 @@ Migration `database/migrations/2026-10-16-grading-corrections.sql` (idempotent):
 - A settlement generator (and a structured settlement period) — see §5 gap.
 - Owner login, device registration, notification preferences and an owner-facing inbox.
 - ~~A resolve/close workflow for weight-mismatch complaints~~ — built in #208: Collections →
-  Weight Complaints (acknowledge, then resolve with a note; never the grader or the raiser). A fix in
+  Weight Complaints (Collections edit acknowledges; only Collections approve resolves, with a note; never the grader or the raiser). A fix in
   the window or an approved correction still closes grading's own open complaint.
 - Per-factory settings: `system_settings` is global (the system is single-factory today).

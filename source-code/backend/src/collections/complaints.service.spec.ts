@@ -36,6 +36,14 @@ const officer2: Actor = {
   factoryId: 1,
 };
 
+/** A second Administrator (Collections approve) who never graded or raised anything. */
+const admin2: Actor = {
+  name: 'K. Herath',
+  role: 'Administrator',
+  sub: 12,
+  factoryId: 1,
+};
+
 function world() {
   const h = buildGradingHarness();
   // Collections defaults: Administrator approve, Officer edit, Manager view
@@ -51,11 +59,14 @@ function world() {
     status: 'active',
   } as User);
   h.staff.seed({ user_id: 11, factory_id: 1 } as FactoryEmployee);
+  h.users.seed({ id: 12, role: 'factory_admin', status: 'active' } as User);
+  h.staff.seed({ user_id: 12, factory_id: 1 } as FactoryEmployee);
   const names: Record<number, string> = {
     7: officer.name,
     8: manager.name,
     9: admin.name,
     11: officer2.name,
+    12: admin2.name,
   };
   for (const u of h.users.rows) u.name = names[u.id] ?? `User ${u.id}`;
   const service = new ComplaintsService(
@@ -194,8 +205,10 @@ describe('weight complaints (#208)', () => {
       const asGrader = await w.service.detail('C-1', officer);
       expect(asGrader.canResolve).toEqual({
         allowed: false,
-        reason: 'You graded this delivery, so someone else must resolve it.',
-        who: [admin.name, officer2.name],
+        // the grading Officer has only edit; the grader block itself is the next test (with approve)
+        reason: 'Resolving needs Collections approve permission.',
+        // only Collections approve resolves: Officer 2 (edit) isn't listed
+        who: [admin.name, admin2.name],
       });
       await expect(
         w.service.resolve('C-1', 'Checked the scale', officer),
@@ -208,10 +221,30 @@ describe('weight complaints (#208)', () => {
         w.service.resolve('C-1', 'Checked the scale', manager),
       ).rejects.toThrow(ForbiddenException);
 
-      await expect(w.service.resolve('C-1', '  ', officer2)).rejects.toThrow(
+      await expect(w.service.resolve('C-1', '  ', admin2)).rejects.toThrow(
         BadRequestException,
       );
       expect(w.h.complaints.rows[0].status).toBe('open');
+    });
+
+    it('Collections edit can acknowledge but not resolve; only approve resolves', async () => {
+      const asOfficer = await w.service.detail('C-1', officer2);
+      expect(asOfficer.canAcknowledge).toBe(true);
+      expect(asOfficer.canResolve).toEqual({
+        allowed: false,
+        reason: 'Resolving needs Collections approve permission.',
+        who: [admin.name, admin2.name],
+      });
+      await w.service.acknowledge('C-1', officer2);
+      await expect(
+        w.service.resolve('C-1', 'Checked the scale', officer2),
+      ).rejects.toThrow(
+        /approve permission\. It can be resolved by: A\. Bandara, K\. Herath\./,
+      );
+      expect(w.h.complaints.rows[0].status).toBe('acknowledged');
+
+      const c = await w.service.resolve('C-1', 'Checked the scale', admin2);
+      expect(c.status).toBe('resolved');
     });
 
     it('the person who graded can’t resolve it even with approve permission', async () => {
@@ -226,10 +259,10 @@ describe('weight complaints (#208)', () => {
       });
       const c = await w.service.detail('C-1', admin);
       expect(c.canResolve.allowed).toBe(false);
-      expect(c.canResolve.who).toEqual([officer2.name]);
+      expect(c.canResolve.who).toEqual([admin2.name]);
       await expect(
         w.service.resolve('C-1', 'Checked the scale', admin),
-      ).rejects.toThrow(/It can be resolved by: P\. Wickrama\./);
+      ).rejects.toThrow(/It can be resolved by: K\. Herath\./);
     });
 
     it('resolve: a note, audited, the owner told once; no weight and no payment changes', async () => {
@@ -243,7 +276,7 @@ describe('weight complaints (#208)', () => {
       const c = await w.service.resolve(
         'C-1',
         'Scale at the estate re-checked: it reads 25 kg high',
-        officer2,
+        admin2,
       );
       expect(c.status).toBe('resolved');
       expect(c.canResolve).toMatchObject({
@@ -309,8 +342,8 @@ describe('weight complaints (#208)', () => {
       await expect(
         w.service.resolve(complaint.id, 'Checked', admin),
       ).rejects.toThrow(ForbiddenException);
-      // the grader is blocked too, so only Officer 2 can
-      expect(complaint.canResolve.who).toEqual([officer2.name]);
+      // the raiser is blocked and Officers have only edit, so only the other Administrator can
+      expect(complaint.canResolve.who).toEqual([admin2.name]);
     });
 
     it('another factory’s complaint is a 404 for every step', async () => {
@@ -407,7 +440,7 @@ describe('weight complaints (#208)', () => {
         factoryId: 2,
         fertilizerRequestId: null,
       } as never);
-      await w.service.resolve('C-1', 'Checked and closed', officer2);
+      await w.service.resolve('C-1', 'Checked and closed', admin2);
     });
 
     it('only this factory, with the status, estate and date filters', async () => {

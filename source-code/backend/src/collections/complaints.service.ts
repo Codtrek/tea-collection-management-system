@@ -379,7 +379,7 @@ export class ComplaintsService {
     };
   }
 
-  /** Who may resolve, and who can (Collections edit or above, minus the blocked people). */
+  /** Who may resolve, and who can (Collections approve, minus the blocked people). */
   private async whoCanResolve(
     m: EntityManager,
     c: ComplaintEntity,
@@ -394,7 +394,7 @@ export class ComplaintsService {
           action: In(GRADER_ACTIONS),
         },
       }),
-      holderIds(m, factoryId, { module: 'collection', level: 'edit' }),
+      holderIds(m, factoryId, { module: 'collection', level: 'approve' }),
       this.access.levelFor(actor.role, 'collection'),
       m.getRepository(AuditLogEntity).findOne({
         where: {
@@ -409,7 +409,7 @@ export class ComplaintsService {
     return canResolve({
       status: c.status,
       actorId: actor.sub,
-      actorCanEdit: levelAtLeast(level, 'edit'),
+      actorCanApprove: levelAtLeast(level, 'approve'),
       graderIds: new Set(
         graders.map((g) => g.userId).filter((id): id is number => id !== null),
       ),

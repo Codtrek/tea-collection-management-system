@@ -147,7 +147,7 @@ export function ComplaintDetailPage() {
             {c.canResolve.who.length > 0 ? (
               <>It can be resolved by: {c.canResolve.who.join(', ')}.</>
             ) : (
-              <>Nobody else in this factory can resolve it yet: an Administrator can give a role Collections edit in Users &amp; Roles.</>
+              <>Nobody else in this factory can resolve it yet: an Administrator can give a role Collections approve in Users &amp; Roles.</>
             )}
           </p>
         </div>

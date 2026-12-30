@@ -145,11 +145,12 @@ const STRICT_404: Partial<
       body: { note: 'sweep' },
     },
     'POST /collections/:id/notification/resend': { as: 'officer' },
-    // weight complaints (#208): Collections view to read, edit for the steps
+    // weight complaints (#208): Collections view to read, edit to raise and acknowledge, approve
+    // to resolve (B's Administrator)
     'GET /collections/complaints/:complaintId': { as: 'factory' },
     'POST /collections/complaints/:complaintId/acknowledge': { as: 'officer' },
     'POST /collections/complaints/:complaintId/resolve': {
-      as: 'officer',
+      as: 'factory',
       body: { note: 'sweep' },
     },
     'POST /collections/:id/complaints': {

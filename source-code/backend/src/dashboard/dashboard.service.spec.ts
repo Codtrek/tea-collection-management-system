@@ -425,13 +425,7 @@ describe('DashboardService.summary', () => {
         '/fertilizer/requests?status=Requested',
       ],
       ['toDecide', 'estateRequests', 2, '/estates/memberships?status=pending'],
-      // weight complaints (#208): Collections edit, this factory's open ones
-      [
-        'toDecide',
-        'openComplaints',
-        2,
-        '/collections/complaints?status=unresolved',
-      ],
+      // no openComplaints: resolving a weight complaint needs Collections approve (#208)
     ]);
     const reason = (k: string) => s.actions.find((a) => a.key === k)?.reason;
     expect(reason('estatesNoBank')).toBe('Blocks 1 of 3 pending settlements');
@@ -449,7 +443,7 @@ describe('DashboardService.summary', () => {
       href: '/estates/settlements?month=all&status=Pending&bank=missing',
       key: 'estatesNoBank',
     });
-    expect(s.toDecide).toBe(4);
+    expect(s.toDecide).toBe(3);
     // nothing decides money on the dashboard
     expect(s.actions.find((a) => a.key === 'salaryAdvances')?.action).toBe(
       'Review',
@@ -516,6 +510,13 @@ describe('DashboardService.summary', () => {
       href: '/employees/payroll?month=2026-10&issues=noBank',
     });
     expect(keys).not.toContain('gradingCorrections');
+    // weight complaints (#208): Collections approve resolves them, this factory's open ones
+    expect(s.actions.find((a) => a.key === 'openComplaints')).toMatchObject({
+      group: 'toDecide',
+      count: 2,
+      href: '/collections/complaints?status=unresolved',
+      label: '2 weight complaints to resolve',
+    });
   });
 
   it("estate requests: this factory's pending requests; the Administrator only views them", async () => {

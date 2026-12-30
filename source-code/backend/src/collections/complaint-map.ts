@@ -118,17 +118,17 @@ export interface CanResolve {
 }
 
 /**
- * Who may resolve: Collections edit or above, and never the person who graded the delivery or
- * raised the complaint (even with approve).
+ * Who may resolve: Collections approve, and never the person who graded the delivery or
+ * raised the complaint (even with approve). Edit can raise and acknowledge only.
  */
 export function canResolve(input: {
   status: ComplaintStatus;
   actorId: number | null | undefined;
-  actorCanEdit: boolean;
+  actorCanApprove: boolean;
   graderIds: Set<number>;
   raisedById: number;
   raisedBy: 'system' | 'person';
-  /** holders of Collections edit or above in the factory: id → name */
+  /** holders of Collections approve in the factory: id → name */
   holders: Map<number, string>;
 }): CanResolve {
   const blocked = new Set(input.graderIds);
@@ -139,8 +139,8 @@ export function canResolve(input: {
     .sort((a, b) => a.localeCompare(b));
   const no = (reason: string): CanResolve => ({ allowed: false, reason, who });
   if (input.status === 'resolved') return no('This complaint is resolved.');
-  if (!input.actorCanEdit)
-    return no('Resolving needs Collections edit permission.');
+  if (!input.actorCanApprove)
+    return no('Resolving needs Collections approve permission.');
   const me = input.actorId ?? -1;
   if (input.graderIds.has(me))
     return no('You graded this delivery, so someone else must resolve it.');
