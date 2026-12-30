@@ -96,7 +96,7 @@ describe('FertilizerPositionService — one source for stock status', () => {
     await approve(h, 500); // takes the expiring batch (FEFO)
     const id = await h.request(30);
 
-    const row = (await h.view.list(NOW)).find((r) => r.id === id)!;
+    const row = (await h.view.list(1, NOW)).find((r) => r.id === id)!;
     expect(row.availability).toMatchObject({
       verdict: 'covered',
       expiringBatch: null,
@@ -111,7 +111,7 @@ describe('FertilizerPositionService — one source for stock status', () => {
     const h = buildFertilizerHarness();
     h.batch({ qty: 500, expiry: IN_20_DAYS });
     const id = await h.request(30);
-    const row = (await h.view.list(NOW)).find((r) => r.id === id)!;
+    const row = (await h.view.list(1, NOW)).find((r) => r.id === id)!;
     expect(row.availability).toMatchObject({
       verdict: 'covered-expiring',
       expiringBatch: { expiryDate: IN_20_DAYS, daysToExpiry: 20 },
@@ -123,14 +123,14 @@ describe('FertilizerPositionService — one source for stock status', () => {
     h.batch({ qty: 40, expiry: IN_70_DAYS });
     const partial = await h.request(100);
     expect(
-      (await h.view.list(NOW)).find((r) => r.id === partial)!.availability,
+      (await h.view.list(1, NOW)).find((r) => r.id === partial)!.availability,
     ).toMatchObject({ verdict: 'partial', available: 40 });
 
     const expired = buildFertilizerHarness();
     expired.batch({ qty: 300, expiry: LONG_AGO });
     const id = await expired.request(77);
     expect(
-      (await expired.view.list(NOW)).find((r) => r.id === id)!.availability!
+      (await expired.view.list(1, NOW)).find((r) => r.id === id)!.availability!
         .verdict,
     ).toBe('none-expired');
   });
@@ -142,8 +142,8 @@ describe('FertilizerPositionService — one source for stock status', () => {
     const id = await h.request(30);
 
     const position = await h.position();
-    const request = (await h.view.list(NOW)).find((r) => r.id === id)!;
-    const snap = await h.positions.snapshot(NOW);
+    const request = (await h.view.list(1, NOW)).find((r) => r.id === id)!;
+    const snap = await h.positions.snapshot(1, NOW);
     const batch = h.positions.batchView(b, snap);
 
     expect(request.availability!.available).toBe(position.available);
@@ -161,7 +161,7 @@ describe('FertilizerPositionService — one source for stock status', () => {
     h.batch({ qty: 500, expiry: IN_70_DAYS });
     const id = await approve(h, 100);
     expect(
-      (await h.view.list(NOW)).find((r) => r.id === id)!.availability,
+      (await h.view.list(1, NOW)).find((r) => r.id === id)!.availability,
     ).toBeNull();
   });
 });

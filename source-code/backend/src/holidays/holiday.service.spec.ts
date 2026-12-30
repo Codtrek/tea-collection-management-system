@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { PermissionLevel } from '../admin/admin-map';
@@ -45,9 +46,24 @@ function fake<T extends object>(rows: T[] = []) {
 }
 
 const NOW = new Date('2026-11-10T06:00:00Z'); // 10 Nov, factory time
-const admin = { name: 'A. Perera', role: 'Administrator' as const, sub: 1 };
-const manager = { name: 'M. Gunawardena', role: 'Manager' as const, sub: 3 };
-const officer = { name: 'S. Fernando', role: 'Officer' as const, sub: 2 };
+const admin = {
+  name: 'A. Perera',
+  role: 'Administrator' as const,
+  sub: 1,
+  factoryId: 1,
+};
+const manager = {
+  name: 'M. Gunawardena',
+  role: 'Manager' as const,
+  sub: 3,
+  factoryId: 1,
+};
+const officer = {
+  name: 'S. Fernando',
+  role: 'Officer' as const,
+  sub: 2,
+  factoryId: 1,
+};
 
 // the seeded role_permissions rows
 const LEVELS: Record<string, Record<string, PermissionLevel>> = {
@@ -72,10 +88,12 @@ function setup(opts: { attendanceDate?: string } = {}) {
     employeeId: number;
     period: string;
     status: string;
+    factoryId?: number;
   }>();
   const attendance = fake([
     {
       id: 1,
+      factoryId: 1,
       employeeId: 2,
       date,
       status: 'Present',
@@ -85,6 +103,7 @@ function setup(opts: { attendanceDate?: string } = {}) {
     },
     {
       id: 2,
+      factoryId: 1,
       employeeId: 3,
       date,
       status: 'Absent',
@@ -94,8 +113,8 @@ function setup(opts: { attendanceDate?: string } = {}) {
     },
   ]);
   const employees = fake([
-    { id: 2, name: 'N. Silva', category: 'factory' },
-    { id: 3, name: 'T. Rajapaksa', category: 'factory' },
+    { id: 2, factoryId: 1, name: 'N. Silva', category: 'factory' },
+    { id: 3, factoryId: 1, name: 'T. Rajapaksa', category: 'factory' },
   ]);
   const schedule = {
     scheduledRoutesOn: jest.fn().mockResolvedValue(new Set([3])),
@@ -145,7 +164,9 @@ function setup(opts: { attendanceDate?: string } = {}) {
     fake() as unknown as Repository<never>,
     attendance as unknown as Repository<never>,
     employees as unknown as Repository<never>,
-    fake([{ id: 3, name: 'Route 3' }]) as unknown as Repository<never>,
+    fake([
+      { id: 3, factoryId: 1, name: 'Route 3' },
+    ]) as unknown as Repository<never>,
     overrides as unknown as Repository<never>,
     access as unknown as DispatchAccessService,
     schedule as unknown as RouteScheduleService,
@@ -217,7 +238,7 @@ describe('HolidayService', () => {
 
   it('declaring over marked attendance asks keep or clear first', async () => {
     const { service } = setup();
-    const p = await service.declarePreview(flood);
+    const p = await service.declarePreview(flood, 1);
     expect(p.attendance.map((a) => a.status)).toEqual(['Present', 'Absent']);
     await expect(service.declare(flood, admin, NOW)).rejects.toThrow(
       ConflictException,
@@ -293,10 +314,10 @@ describe('HolidayService', () => {
 
       // nothing moved: no holiday for attendance / leave / payroll, no routes, attendance as it was
       expect(
-        (await service.facts('2026-11-12', '2026-11-12')).holidays,
+        (await service.facts('2026-11-12', '2026-11-12', 1)).holidays,
       ).toEqual([]);
       expect(
-        (await service.dayFor('2026-11-12', { id: 2, category: 'factory' }))
+        (await service.dayFor('2026-11-12', { id: 2, category: 'factory' }, 1))
           .type,
       ).toBe('working');
       expect(schedule.addOverride).not.toHaveBeenCalled();
@@ -337,7 +358,7 @@ describe('HolidayService', () => {
         NOW,
       );
       expect(
-        (await service.facts('2026-11-12', '2026-11-12')).holidays,
+        (await service.facts('2026-11-12', '2026-11-12', 1)).holidays,
       ).toHaveLength(1);
       expect(schedule.addOverride).toHaveBeenCalled();
       expect(attendance.rows[0]).toMatchObject({ holidayWorked: true });
@@ -441,7 +462,7 @@ describe('HolidayService', () => {
       // in force now: a holiday, attendance cleared, the route cancelled, the calendar told
       // (the review itself is on the Administrator's dashboard queue, not in the inbox)
       expect(
-        (await s.service.facts('2026-11-10', '2026-11-10')).holidays,
+        (await s.service.facts('2026-11-10', '2026-11-10', 1)).holidays,
       ).toHaveLength(1);
       expect(s.attendance.rows).toHaveLength(0);
       expect(s.schedule.addOverride).toHaveBeenCalledTimes(1);
@@ -460,7 +481,7 @@ describe('HolidayService', () => {
       );
 
       expect(
-        (await s.service.facts('2026-11-10', '2026-11-10')).holidays,
+        (await s.service.facts('2026-11-10', '2026-11-10', 1)).holidays,
       ).toEqual([]);
       expect(
         s.attendance.rows.map((a) => [a.id, a.status, a.holidayWorked]),
@@ -499,7 +520,7 @@ describe('HolidayService', () => {
       await s.service.decideRequest(id, 'approve', 'Right call', admin, NOW);
       expect(s.requests.rows[0]).toMatchObject({ status: 'kept' });
       expect(
-        (await s.service.facts('2026-11-10', '2026-11-10')).holidays,
+        (await s.service.facts('2026-11-10', '2026-11-10', 1)).holidays,
       ).toHaveLength(1);
     });
   });
@@ -532,6 +553,7 @@ describe('HolidayService', () => {
         employeeId: 2,
         period: 'November 2026',
         status: 'Processed',
+        factoryId: 1,
       });
       await service.declare(
         { ...staffDay, appliesTo: 'factory', attendance: 'clear' },
@@ -621,5 +643,95 @@ describe('HolidayService', () => {
         new Date('2026-11-12T06:00:00Z'),
       ),
     ).rejects.toThrow(/reason is required/);
+  });
+});
+
+describe('HolidayService — factory separation (F5)', () => {
+  const admin2 = {
+    name: 'B. Admin',
+    role: 'Administrator' as const,
+    sub: 50,
+    factoryId: 2,
+  };
+  const manager2 = {
+    name: 'B. Manager',
+    role: 'Manager' as const,
+    sub: 51,
+    factoryId: 2,
+  };
+
+  it('another factory’s closure touches none of this factory’s days, is invisible here and 404 to change', async () => {
+    const s = setup();
+    const res = await s.service.declare(
+      { ...flood, attendance: 'clear' },
+      admin2,
+      NOW,
+    );
+    // factory 1's attendance and route days are untouched
+    expect(s.attendance.rows.map((r) => r.status)).toEqual([
+      'Present',
+      'Absent',
+    ]);
+    expect(s.schedule.addOverride).not.toHaveBeenCalled();
+    const [row] = s.holidays.rows as { id: number; factoryId: number }[];
+    expect(row.factoryId).toBe(2);
+
+    expect((await s.service.year(2026, admin, NOW)).holidays).toEqual([]);
+    expect(
+      (await s.service.facts('2026-11-12', '2026-11-12', 1)).holidays,
+    ).toEqual([]);
+    expect(
+      (await s.service.facts('2026-11-12', '2026-11-12', 2)).holidays,
+    ).toHaveLength(1);
+
+    const before = JSON.stringify(s.holidays.rows);
+    await expect(
+      s.service.update(
+        row.id,
+        { date: '2026-11-13', name: 'Moved', type: 'closure' } as never,
+        admin,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      s.service.cancel(row.id, 'no', admin, NOW),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      s.service.cancelDeclared(res.group!, 'no', admin, NOW),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(JSON.stringify(s.holidays.rows)).toBe(before);
+  });
+
+  it('another factory’s holiday request is not listed and is 404 to decide', async () => {
+    const s = setup();
+    await s.service.declare({ ...flood, attendance: 'clear' }, manager2, NOW);
+    const [req] = s.requests.rows as { id: number; status: string }[];
+    expect(req.status).toBe('pending');
+    expect(await s.service.listRequests(1)).toEqual([]);
+    expect(await s.service.listRequests(2)).toHaveLength(1);
+    await expect(
+      s.service.decideRequest(req.id, 'approve', 'ok', admin, NOW),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(req.status).toBe('pending');
+    expect(s.holidays.rows).toHaveLength(0);
+  });
+
+  it('a public holiday is shared by every factory', async () => {
+    const s = setup();
+    await s.service.create(
+      { date: '2026-12-23', name: 'Unduvap Poya', type: 'poya' },
+      admin,
+    );
+    for (const f of [1, 2]) {
+      expect(
+        (await s.service.facts('2026-12-23', '2026-12-23', f)).holidays,
+      ).toHaveLength(1);
+    }
+  });
+
+  it('a rest day can’t be set for another factory’s employee', async () => {
+    const s = setup();
+    await expect(
+      s.service.setRestDay(2, { date: '2026-11-20' } as never, admin2),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });
