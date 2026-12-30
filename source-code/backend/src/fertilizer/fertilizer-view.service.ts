@@ -1,3 +1,5 @@
+import { complaintCode } from '../collections/complaint-map';
+import { ComplaintEntity } from '../collections/complaint.entity';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -12,7 +14,11 @@ import { fertilizerOutstanding } from './fertilizer-balance';
 import { FertilizerBatchEntity } from './fertilizer-batch.entity';
 import { FertilizerChargeEntity } from './fertilizer-charge.entity';
 import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
-import { attemptLabel, paymentStatus } from './fertilizer-flow';
+import {
+  attemptLabel,
+  paymentMethodLockReason,
+  paymentStatus,
+} from './fertilizer-flow';
 import {
   FAIL_REASON_LABEL,
   formatBatchId,
@@ -28,6 +34,7 @@ import { noticeStatusOf } from './fertilizer-notification.service';
 import { FertilizerPaymentEntity } from './fertilizer-payment.entity';
 import { FertilizerRequestEventEntity } from './fertilizer-request-event.entity';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
+import { factorySees } from './fertilizer-owner-step';
 import {
   FertilizerPositionService,
   type StockSnapshot,
@@ -82,14 +89,16 @@ export class FertilizerViewService {
     private readonly stock: FertilizerPositionService,
   ) {}
 
-  /** This factory's requests only. */
+  /** This factory's requests only; never one still waiting for its estate owner (#222). */
   async list(
     factoryId: number,
     now: Date = new Date(),
   ): Promise<PublicRequest[]> {
     const [rows, ctx, deliveries, allocations, charges, payments, notices] =
       await Promise.all([
-        this.requests.find({ where: { factoryId } }),
+        this.requests
+          .find({ where: { factoryId } })
+          .then((rs) => rs.filter(factorySees)),
         this.context(factoryId, now),
         this.deliveries.find({ where: { factoryId } }),
         this.allocations.find({ where: { state: 'active' } }),
@@ -120,16 +129,27 @@ export class FertilizerViewService {
   ): Promise<PublicRequestDetail> {
     const request = await this.find(formattedOrId);
     const id = request.id;
-    const [ctx, deliveries, allocations, charges, payments, notices, events] =
-      await Promise.all([
-        this.context(request.factoryId ?? 0, now),
-        this.deliveries.find({ where: { requestId: id } }),
-        this.allocations.find({ where: { requestId: id } }),
-        this.charges.find({ where: { fertilizerRequestId: id } }),
-        this.payments.find({ where: { requestId: id } }),
-        this.notices.find({ where: { requestId: id } }),
-        this.events.find({ where: { requestId: id } }),
-      ]);
+    const [
+      ctx,
+      deliveries,
+      allocations,
+      charges,
+      payments,
+      notices,
+      events,
+      complaints,
+    ] = await Promise.all([
+      this.context(request.factoryId ?? 0, now),
+      this.deliveries.find({ where: { requestId: id } }),
+      this.allocations.find({ where: { requestId: id } }),
+      this.charges.find({ where: { fertilizerRequestId: id } }),
+      this.payments.find({ where: { requestId: id } }),
+      this.notices.find({ where: { requestId: id } }),
+      this.events.find({ where: { requestId: id } }),
+      this.deliveries.manager.getRepository(ComplaintEntity).find({
+        where: { fertilizerRequestId: id, type: 'fertilizer_quality' },
+      }),
+    ]);
     const base = await this.toPublic(request, ctx, {
       deliveries,
       active: allocations.filter((a) => a.state === 'active'),
@@ -147,6 +167,13 @@ export class FertilizerViewService {
     }
     return {
       ...base,
+      complaints: [...complaints]
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+            b.id - a.id,
+        )
+        .map((c) => ({ id: complaintCode(c.id), status: c.status })),
       allocations: allocations
         .filter((a) => a.state !== 'released')
         .map((a) => ({
@@ -208,13 +235,16 @@ export class FertilizerViewService {
   }
 
   /** Look a request up by 'FR-2026-0001', a bare id, or a number. 404 when missing. */
-  /** The request, only if it is this factory's: another factory's is 404, like a missing one. */
+  /**
+   * The request, only if it is this factory's: another factory's is 404, like a missing one. So is
+   * a manager's request its owner hasn't approved yet (#222): the factory can't see or act on it.
+   */
   async findOwned(
     formattedOrId: string,
     factoryId: number,
   ): Promise<FertilizerRequestEntity> {
     const request = await this.find(formattedOrId);
-    if (request.factoryId !== factoryId) {
+    if (request.factoryId !== factoryId || !factorySees(request)) {
       throw new NotFoundException(`No fertilizer request "${formattedOrId}".`);
     }
     return request;
@@ -320,6 +350,7 @@ export class FertilizerViewService {
           paidRs: balance.paidRs,
         }),
       },
+      paymentMethodLock: paymentMethodLockReason(r, rel.charges.length),
       attempt: latest ? await this.attempt(latest, ctx) : null,
       attemptLabel: attemptLabel(r.status, r.cycleFailures, ctx.maxAttempts),
       pickupMismatch: rel.deliveries.some((d) => d.pickupMismatch),

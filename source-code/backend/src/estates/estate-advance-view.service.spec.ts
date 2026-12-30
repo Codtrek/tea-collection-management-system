@@ -234,15 +234,24 @@ describe('EstateAdvanceViewService', () => {
   });
 
   it('advance context: open balance and the average net of the last 3 processed settlements', async () => {
-    const c = await service.context('EST-0003');
+    const c = await service.context('EST-0003', 1);
     expect(c.outstandingAdvanceRs).toBe(0);
     expect(c.averagePeriods).toEqual(['June 2026', 'May 2026', 'April 2026']);
     expect(c.averageNetRs).toBe(Math.round((40000 + 40000 + 30000) / 3));
-    const g = await service.context('EST-0001');
+    const g = await service.context('EST-0001', 1);
     expect(g.active).toBe(false);
     expect(g.openAdvances).toEqual([
       { id: 'EADV-2026-0031', remaining: 45000, nextPeriod: 'August 2026' },
     ]);
+  });
+
+  it('advance context counts only the caller’s factory’s advances and settlements (F6)', async () => {
+    const c = await service.context('EST-0001', 2);
+    expect(c.openAdvances).toEqual([]);
+    expect(c.outstandingAdvanceRs).toBe(0);
+    const d = await service.context('EST-0003', 2);
+    expect(d.averageNetRs).toBeNull();
+    expect(d.averagePeriods).toEqual([]);
   });
 
   it('404s an unknown reference', async () => {

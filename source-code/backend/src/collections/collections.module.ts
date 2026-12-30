@@ -1,3 +1,8 @@
+import { ComplaintsController } from './complaints.controller';
+import { ComplaintsService } from './complaints.service';
+import { ComplaintsOwnerController } from './complaints-owner.controller';
+import { ComplaintsOwnerService } from './complaints-owner.service';
+import { PluckingAccessService } from '../plucking/plucking-access.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from '../audit/audit.module';
@@ -59,9 +64,12 @@ import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collec
     AuthModule,
   ],
   controllers: [
+    // before CollectionsController: `/collections/complaints` is not a delivery id
+    ComplaintsController,
     CollectionsController,
     CollectionRequestController,
     CollectionRequestAgentController,
+    ComplaintsOwnerController,
   ],
   providers: [
     CollectionsService,
@@ -71,7 +79,15 @@ import { TeaCollectionDiscrepancyEntity } from './collection-requests/tea-collec
     GradingService,
     GradingNotificationService,
     GradingNotificationTasks,
+    ComplaintsService,
+    ComplaintsOwnerService,
+    PluckingAccessService,
   ],
-  exports: [CollectionSettingsService, CollectionsService, GradingService],
+  exports: [
+    CollectionSettingsService,
+    CollectionsService,
+    GradingService,
+    ComplaintsService,
+  ],
 })
 export class CollectionsModule {}

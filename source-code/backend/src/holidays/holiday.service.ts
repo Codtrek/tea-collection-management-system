@@ -24,7 +24,7 @@ import { PayrollRunEntity } from '../employees/payroll-run.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { FertilizerDeliveryService } from '../fertilizer/fertilizer-delivery.service';
 import { keyToLabel } from '../reports/reports-map';
-import { toHolders, toRequester } from '../inbox/portal-inbox';
+import { toHolders, toRequester, inboxActor } from '../inbox/portal-inbox';
 import type {
   DeclareHolidayDto,
   HolidayDto,
@@ -935,7 +935,7 @@ export class HolidayService {
     // the decision and the requester's inbox item commit together (or neither does)
     await this.requests.manager.transaction(async (m) => {
       await m.getRepository(HolidayRequestEntity).save(req);
-      await toRequester(m, actor, requester.userId, {
+      await toRequester(m, inboxActor(actor), requester.userId, {
         type: 'holiday_request_decided',
         title: `${action} — ${pub.name}`,
         body: `${rangeText([req.dateFrom, req.dateTo])}: ${why}`,
@@ -1089,7 +1089,7 @@ export class HolidayService {
       }
       await toHolders(
         m,
-        actor,
+        inboxActor(actor),
         { module: 'holidayCalendar', level: 'view' },
         {
           type: 'holiday_changed',
@@ -1192,7 +1192,7 @@ export class HolidayService {
       if (rows.length === 0) return;
       await toHolders(
         m,
-        actor,
+        inboxActor(actor),
         { module: 'holidayCalendar', level: 'view' },
         {
           type: 'holiday_changed',

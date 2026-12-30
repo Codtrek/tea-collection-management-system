@@ -145,6 +145,18 @@ const STRICT_404: Partial<
       body: { note: 'sweep' },
     },
     'POST /collections/:id/notification/resend': { as: 'officer' },
+    // weight complaints (#208): Collections view to read, edit to raise and acknowledge, approve
+    // to resolve (B's Administrator)
+    'GET /collections/complaints/:complaintId': { as: 'factory' },
+    'POST /collections/complaints/:complaintId/acknowledge': { as: 'officer' },
+    'POST /collections/complaints/:complaintId/resolve': {
+      as: 'factory',
+      body: { note: 'sweep' },
+    },
+    'POST /collections/:id/complaints': {
+      as: 'officer',
+      body: { description: 'sweep' },
+    },
   },
   // F3: the portal's dispatch board (B's Administrator may do all of it) and the agent app
   dispatch: {
@@ -209,6 +221,14 @@ const STRICT_404: Partial<
     'POST /dispatch/me/collection-requests/:id/reject': {
       as: 'agent',
       body: { reason: 'sweep' },
+    },
+    'POST /dispatch/me/collection-requests/:id/collect': {
+      as: 'agent',
+      body: {
+        weightKg: 12.5,
+        ownerConfirmed: true,
+        photoUri: 'file:///cross-factory-sweep.jpg',
+      },
     },
   },
   // F4: B's Administrator approves advances and pay changes; B's Officer records; B's Manager
@@ -378,6 +398,24 @@ const STRICT_404: Partial<
       body: { weekday: 0, effectiveFrom: '2099-01-05' },
     },
   },
+  // F6: an estate's detail tabs, one expense entry, one inbox item
+  insight: {
+    'GET /estates/:id/advance-context': { as: 'factory' },
+    'GET /estates/:id/advance-limit': { as: 'officer' },
+    'GET /estates/:id/lifetime': { as: 'factory' },
+    'GET /estates/:id/timeline': { as: 'factory' },
+    'GET /estates/:id/analytics': { as: 'factory' },
+    'GET /estates/:id/deliveries': { as: 'factory' },
+    'GET /estates/:id/payments': { as: 'factory' },
+    'GET /estates/:id/advances': { as: 'factory' },
+    'GET /estates/:id/fertilizer': { as: 'factory' },
+    'GET /reports/expenses/:id': { as: 'factory' },
+    'PATCH /reports/expenses/:id': {
+      as: 'manager',
+      body: { amount: 1, reason: 'sweep' },
+    },
+    'POST /notifications/:id/read': { as: 'factory' },
+  },
 };
 
 /** Rows hashed with a filter: B's own inbox may change (read-all), A's rows may not. */
@@ -402,6 +440,14 @@ const GUARDED_QUERIES: Record<string, string> = {
   // people and fertilizer (F5)
   ...Object.fromEntries(
     ['fertilizer_batches', 'stock_movements', 'factory_employees'].map((t) => [
+      `${t} (all but factory B's)`,
+      `SELECT n FROM ${t} n
+         WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
+    ]),
+  ),
+  // insight (F6): B's own expense entries and audit rows may be written; A's may not change
+  ...Object.fromEntries(
+    ['expense_entries', 'audit_logs'].map((t) => [
       `${t} (all but factory B's)`,
       `SELECT n FROM ${t} n
          WHERE n.factory_id IS DISTINCT FROM (SELECT id FROM factories WHERE name = $1)`,
@@ -652,6 +698,23 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         [factoryA, SWEEP_TAG],
       );
     }
+    // insight (F6): an audit row of A's on one of its estates (the seed's rows have no factory)
+    const auditA = await firstOf(
+      `SELECT id FROM audit_logs WHERE factory_id = $1 AND reason = $2`,
+      [factoryA, SWEEP_TAG],
+    );
+    if (auditA === undefined) {
+      await db.query(
+        `INSERT INTO audit_logs
+           (id, user_id, user_name, role, action, module, record, record_href, reason, factory_id)
+         SELECT 'AUD-SWEEP-A', fe.user_id, 'Sweep', 'Administrator', 'Sweep audit row',
+                'Estate Owner', 'EST-' || lpad($3::text, 4, '0'),
+                '/estates/EST-' || lpad($3::text, 4, '0'), $2, $1
+           FROM factory_employees fe WHERE fe.factory_id = $1
+          ORDER BY fe.user_id LIMIT 1`,
+        [factoryA, SWEEP_TAG, estateA],
+      );
+    }
     const change = await firstOf(
       `SELECT id FROM pay_adjustments WHERE factory_id = $1 AND reason = $2`,
       [factoryA, SWEEP_TAG],
@@ -774,7 +837,8 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
               WHERE m.factory_id = $1
        UNION SELECT 'EST-' || lpad(m.estate_id::text, 4, '0') FROM estate_factory_memberships m
               WHERE m.factory_id = $1
-       UNION SELECT name FROM factories WHERE id = $1`,
+       UNION SELECT name FROM factories WHERE id = $1
+       UNION SELECT 'C-' || id FROM complaints WHERE factory_id = $1`,
       [factoryA],
     );
     markersA = names.rows.map((r) => JSON.stringify(r.v));
@@ -1678,6 +1742,97 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         : idsIn(res.body);
       const listed = new Set(shown.map(String));
       expect(ofA.filter((id) => listed.has(id))).toEqual([]);
+    });
+  });
+
+  describe('estate pages, reports, search, audit and dashboard (F6)', () => {
+    const idsOfA = async (sql: string, params: unknown[] = [factoryA]) =>
+      (await db.query<{ id: string }>(sql, params)).rows.map((r) => r.id);
+    const get = (kind: Caller, url: string) =>
+      request(app.getHttpServer())
+        .get(url)
+        .set('Authorization', `Bearer ${tokens[kind]}`);
+    const estateNameA = async () =>
+      (
+        await db.query<{ name: string }>(
+          `SELECT name FROM estates WHERE id = $1`,
+          [estateA],
+        )
+      ).rows[0].name;
+
+    it("GET /search with factory A's estate name, estate number and delivery id finds nothing of A's", async () => {
+      const deliveryA = (
+        await idsOfA(
+          `SELECT id FROM tea_collection_records WHERE factory_id = $1 ORDER BY id LIMIT 1`,
+        )
+      )[0];
+      for (const q of [
+        await estateNameA(),
+        `EST-${String(estateA).padStart(4, '0')}`,
+        deliveryA,
+      ]) {
+        const res = await get('factory', `/search?q=${encodeURIComponent(q)}`);
+        expect(res.status).toBe(200);
+        // the answer repeats the typed term in `query`; the groups must hold nothing of A's
+        const { groups } = res.body as {
+          groups: { total: number; items: unknown[] }[];
+        };
+        expect(groups.length).toBeGreaterThan(0);
+        expect(leaked(groups)).toEqual([]);
+        expect(groups.map((g) => [g.total, g.items.length])).toEqual(
+          groups.map(() => [0, 0]),
+        );
+      }
+    });
+
+    it("GET /audit lists none of factory A's entries", async () => {
+      const ofA = await idsOfA(
+        `SELECT id FROM audit_logs WHERE factory_id = $1 ORDER BY id`,
+      );
+      expect(ofA.length).toBeGreaterThan(0);
+      const res = await get('factory', '/audit').expect(200);
+      const listed = new Set(idsIn(res.body).map(String));
+      expect(ofA.filter((id) => listed.has(id))).toEqual([]);
+      const search = await get('factory', '/audit?search=Sweep%20audit').expect(
+        200,
+      );
+      expect(search.body).toEqual([]);
+    });
+
+    it("GET /reports/collection filtered to factory A's estate counts and lists nothing of A's", async () => {
+      const res = await get(
+        'factory',
+        `/reports/collection?from=2000-01-01&to=2099-12-31&estateId=${estateA}`,
+      ).expect(200);
+      expect(leaked(res.body)).toEqual([]);
+      const body = res.body as {
+        topEstates: unknown[];
+        table: { totals: { factoryKg: number; estateKg: number } };
+      };
+      expect(body.topEstates).toEqual([]);
+      expect([body.table.totals.factoryKg, body.table.totals.estateKg]).toEqual(
+        [0, 0],
+      );
+    });
+
+    it("GET /reports/expenses and the leaf-purchase report show none of factory A's entries or estates", async () => {
+      const entries = await idsOfA(
+        `SELECT id FROM expense_entries WHERE factory_id = $1 ORDER BY id`,
+      );
+      expect(entries.length).toBeGreaterThan(0);
+      const expenses = await get(
+        'factory',
+        '/reports/expenses?from=2000-01-01&to=2099-12-31&groupBy=entry',
+      ).expect(200);
+      const text = JSON.stringify(expenses.body);
+      expect(entries.filter((id) => text.includes(JSON.stringify(id)))).toEqual(
+        [],
+      );
+      const leaf = await get(
+        'factory',
+        '/reports/leaf-purchases?from=2000-01-01&to=2099-12-31',
+      ).expect(200);
+      expect(leaked(leaf.body)).toEqual([]);
     });
   });
 
