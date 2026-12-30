@@ -269,6 +269,8 @@ export interface PublicRequest {
   /** the part of `committedKg` sitting on a batch that has since expired or been discarded */
   staleCommittedKg: number;
   payment: PublicPaymentSummary;
+  /** why the payment method can't change now (read-only in the portal); null = it may change */
+  paymentMethodLock: string | null;
   /** the latest delivery attempt, if any */
   attempt: PublicAttempt | null;
   /** "Attempt 2 of 3" while a delivery is in play; null before dispatch / after it ends */
