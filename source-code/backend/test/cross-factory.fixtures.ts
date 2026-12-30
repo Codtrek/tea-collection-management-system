@@ -67,25 +67,26 @@ export const LOOKUPS = {
     sql: `SELECT o.id::text AS id FROM route_schedule_overrides o
           JOIN routes r ON r.id = o.route_id WHERE r.factory_id = $1 ORDER BY o.id LIMIT 1`,
   },
+  // money (F4): each of these rows carries its own factory_id since M1
   salaryAdvance: {
-    sql: `SELECT id FROM salary_advances WHERE employee_id IN (${employees}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id FROM salary_advances WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   salaryReschedule: {
     sql: `SELECT x.id::text AS id FROM advance_reschedules x
-          JOIN salary_advances a ON a.id = x.advance_id WHERE a.employee_id IN (${employees}) ORDER BY x.id LIMIT 1`,
+          JOIN salary_advances a ON a.id = x.advance_id WHERE a.factory_id = $1 ORDER BY x.id LIMIT 1`,
   },
   payAdjustment: {
-    sql: `SELECT id::text AS id FROM pay_adjustments WHERE requested_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id::text AS id FROM pay_adjustments WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   estateAdvance: {
-    sql: `SELECT id FROM estate_advances WHERE estate_id IN (${approvedEstates}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id FROM estate_advances WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   estateReschedule: {
     sql: `SELECT x.id::text AS id FROM estate_advance_reschedules x
-          JOIN estate_advances a ON a.id = x.advance_id WHERE a.estate_id IN (${approvedEstates}) ORDER BY x.id LIMIT 1`,
+          JOIN estate_advances a ON a.id = x.advance_id WHERE a.factory_id = $1 ORDER BY x.id LIMIT 1`,
   },
   settlement: {
-    sql: `SELECT id FROM settlements WHERE estate_id IN (${approvedEstates}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id FROM settlements WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   batch: {
     sql: `SELECT 'FB-' || ${pad('b.id')} AS id FROM fertilizer_batches b
@@ -128,6 +129,17 @@ export const LOOKUPS = {
   notification: {
     sql: `SELECT id::text AS id FROM notifications
           WHERE factory_id = $1 AND user_id IN (${staff}) ORDER BY id LIMIT 1`,
+  },
+  bankFile: {
+    sql: `SELECT id::text AS id FROM bank_payment_files WHERE factory_id = $1 ORDER BY id LIMIT 1`,
+  },
+  bankLeftOut: {
+    sql: `SELECT id::text AS id FROM bank_payment_choices
+          WHERE factory_id = $1 AND choice = 'left_out' AND undone_at IS NULL ORDER BY id LIMIT 1`,
+  },
+  bankAdded: {
+    sql: `SELECT id::text AS id FROM bank_payment_choices
+          WHERE factory_id = $1 AND choice = 'added' AND undone_at IS NULL ORDER BY id LIMIT 1`,
   },
   expenseCategory: {
     sql: `SELECT id::text AS id FROM expense_categories ORDER BY id LIMIT 1`,
@@ -254,6 +266,17 @@ export const PARAM_RULES: ParamRule[] = [
   },
   { path: /^\/reports\/expenses\/:id$/, param: 'id', lookup: 'expense' },
   { path: /^\/notifications\/:id\/read$/, param: 'id', lookup: 'notification' },
+  {
+    path: /^\/bank-files\/left-out\/:leftOutId/,
+    param: 'leftOutId',
+    lookup: 'bankLeftOut',
+  },
+  {
+    path: /^\/bank-files\/added\/:addedId/,
+    param: 'addedId',
+    lookup: 'bankAdded',
+  },
+  { path: /^\/bank-files\/:id/, param: 'id', lookup: 'bankFile' },
 ];
 
 /** The rule for one param of one route template, or undefined. */

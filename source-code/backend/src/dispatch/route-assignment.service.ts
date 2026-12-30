@@ -313,7 +313,7 @@ export class RouteAssignmentService {
   ): Promise<RouteAssignmentEntity> {
     this.assertSameFactory(route, target);
     const date = localDate(now);
-    await this.resolver.expireStale(now);
+    await this.resolver.expireStale(now, route.factoryId);
     await this.assertScheduledToday(route, date);
 
     const existing = (

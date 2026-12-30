@@ -9,6 +9,7 @@ import { AuditModule } from '../audit/audit.module';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { DeliveryGradeLineEntity } from '../collections/delivery-grade-line.entity';
 import { EmployeeEntity } from '../employees/employee.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { FactoryEmployee } from '../users/factory-employee.entity';
@@ -69,6 +70,8 @@ import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity
       EmployeeEntity,
       RouteEntity,
       EstateEntity,
+      // which estates a factory works with (DispatchService.routeAgentForEstate)
+      EstateMembershipEntity,
       CollectionRecordEntity,
       DeliveryGradeLineEntity,
       // the date's fertilizer stops on the board (DayStopsService)

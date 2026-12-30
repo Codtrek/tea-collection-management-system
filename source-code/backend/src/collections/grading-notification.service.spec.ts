@@ -1,5 +1,8 @@
-import { ConflictException } from '@nestjs/common';
-import { STALE_SENDING_MS } from './grading-notification.service';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  STALE_SENDING_MS,
+  SWEEP_BATCH_PER_FACTORY,
+} from './grading-notification.service';
 import {
   buildGradingHarness,
   freezeClock,
@@ -292,6 +295,85 @@ describe('owner notification outbox', () => {
         status: 'queued',
         sendAfter: minutes(T0, 30),
       });
+    });
+  });
+
+  describe('another factory (F2)', () => {
+    const otherOfficer = { ...officer, sub: 70, factoryId: 2 };
+
+    it('resend and the delivery check answer 404 for another factory’s delivery and change nothing', async () => {
+      h.owners.rows.length = 0;
+      setClock(minutes(T0, 31));
+      await h.outboxService.sweep();
+      expect(h.outbox.rows[0].status).toBe('failed');
+
+      await expect(h.outboxService.assertDelivery(ID, 2)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(h.outboxService.resend(ID, otherOfficer)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(h.outbox.rows[0].status).toBe('failed');
+      await expect(
+        h.outboxService.assertDelivery(ID, 1),
+      ).resolves.toBeUndefined();
+    });
+
+    it('sends each factory’s notifications as its own batch: one factory’s backlog doesn’t hold back another', async () => {
+      // factory 1 has more due notices than one batch; factory 2 has one, queued last
+      const due = minutes(T0, 31);
+      for (let i = 0; i < SWEEP_BATCH_PER_FACTORY + 5; i++) {
+        h.records.seed(
+          makeRecord({
+            id: `A-${i}`,
+            factoryId: 1,
+            gradeLines: [{ grade: 'super', weightKg: '10.00' } as never],
+          }),
+        );
+        h.outbox.seed({
+          deliveryId: `A-${i}`,
+          kind: 'graded',
+          status: 'queued',
+          sendAfter: due,
+          attempts: 0,
+          lastError: null,
+          sentAt: null,
+          payload: null,
+          dedupeKey: `graded:A-${i}`,
+          createdAt: T0,
+          updatedAt: T0,
+        } as never);
+      }
+      h.records.seed(
+        makeRecord({
+          id: 'B-1',
+          factoryId: 2,
+          gradeLines: [{ grade: 'super', weightKg: '10.00' } as never],
+        }),
+      );
+      h.outbox.seed({
+        deliveryId: 'B-1',
+        kind: 'graded',
+        status: 'queued',
+        sendAfter: due,
+        attempts: 0,
+        lastError: null,
+        sentAt: null,
+        payload: null,
+        dedupeKey: 'graded:B-1',
+        createdAt: T0,
+        updatedAt: T0,
+      } as never);
+
+      setClock(minutes(T0, 32));
+      await h.outboxService.sweep();
+      const status = (deliveryId: string) =>
+        h.outbox.rows.find((r) => r.deliveryId === deliveryId)?.status;
+      expect(status('B-1')).toBe('sent');
+      const factory1Sent = h.outbox.rows.filter(
+        (r) => r.deliveryId !== 'B-1' && r.status === 'sent',
+      );
+      expect(factory1Sent).toHaveLength(SWEEP_BATCH_PER_FACTORY);
     });
   });
 });

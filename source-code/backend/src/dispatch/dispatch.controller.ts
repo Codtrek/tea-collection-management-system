@@ -32,10 +32,15 @@ import { DispatchService, type DispatchActor } from './dispatch.service';
 import { RouteScheduleService } from './route-schedule.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: JwtPayload & { factoryId?: number } };
 
-/** Portal-facing dispatch API. Every route is gated by the data-driven `dispatch` level. */
+/**
+ * Portal-facing dispatch API. Every route is gated by the data-driven `dispatch` level, and
+ * works on the caller's factory only: another factory's route, agent, estate or schedule change
+ * answers 404, the same as a missing one.
+ */
 @Scope('factory', 'dispatch')
 @Controller('dispatch')
 @UseGuards(JwtAuthGuard)
@@ -59,14 +64,18 @@ export class DispatchController {
       throw new BadRequestException('date must be YYYY-MM-DD.');
     }
     const now = new Date();
-    return this.dispatch.board(now, date ?? localDate(now));
+    return this.dispatch.board(
+      actorFactoryId(req.user),
+      now,
+      date ?? localDate(now),
+    );
   }
 
   @RequirePermission('dispatch')
   @Get('alerts/missed-checkins')
   async missedCheckins(@Req() req: AuthedRequest) {
     await this.access.require(req.user.role, 'view', 'view dispatch alerts');
-    return this.dispatch.missedCheckins();
+    return this.dispatch.missedCheckins(actorFactoryId(req.user));
   }
 
   @RequirePermission('dispatch')
@@ -76,7 +85,7 @@ export class DispatchController {
     @Req() req: AuthedRequest,
   ) {
     await this.access.require(req.user.role, 'edit', 'look for cover');
-    return this.dispatch.candidates(routeId);
+    return this.dispatch.candidates(routeId, actorFactoryId(req.user));
   }
 
   /** COL-02 helper: who handles a route on a date (cover wins). Needs only Collection view. */
@@ -100,6 +109,7 @@ export class DispatchController {
       (await this.dispatch.agentForRoute(
         routeId,
         date ?? localDate(new Date()),
+        actorFactoryId(req.user),
       )) ?? null
     );
   }
@@ -128,6 +138,7 @@ export class DispatchController {
     return this.dispatch.routeAgentForEstate(
       estateId,
       date ?? localDate(new Date()),
+      actorFactoryId(req.user),
     );
   }
 
@@ -200,6 +211,7 @@ export class DispatchController {
     @Req() req: AuthedRequest,
   ) {
     await this.access.require(req.user.role, 'view', 'view route schedules');
+    await this.ownRoute(req, routeId);
     return this.schedule.view(routeId);
   }
 
@@ -217,6 +229,7 @@ export class DispatchController {
       "change a route's collection days",
       'routes',
     );
+    await this.ownRoute(req, routeId);
     return this.schedule.setWeekdays(
       routeId,
       dto.weekdays,
@@ -238,6 +251,7 @@ export class DispatchController {
       'edit',
       'change a route collection date',
     );
+    await this.ownRoute(req, routeId);
     return this.schedule.addOverride(routeId, dto, await this.actor(req));
   }
 
@@ -255,6 +269,7 @@ export class DispatchController {
       'edit',
       'move a route collection date',
     );
+    await this.ownRoute(req, routeId);
     return this.schedule.moveDate(routeId, dto, await this.actor(req));
   }
 
@@ -272,6 +287,8 @@ export class DispatchController {
       'edit',
       'change a route collection date',
     );
+    // the override must also be this route's (RouteScheduleService.removeOverride)
+    await this.ownRoute(req, routeId);
     return this.schedule.removeOverride(
       routeId,
       overrideId,
@@ -280,11 +297,18 @@ export class DispatchController {
   }
 
   private async actor(req: AuthedRequest): Promise<DispatchActor> {
+    const factoryId = actorFactoryId(req.user);
     const profile = await this.users.getProfile(Number(req.user.sub));
     return {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
       sub: Number(req.user.sub),
+      factoryId,
     };
+  }
+
+  /** A schedule route's `:id` must be the caller's factory's route, else 404. */
+  private async ownRoute(req: AuthedRequest, routeId: number): Promise<void> {
+    await this.dispatch.requireRoute(routeId, actorFactoryId(req.user));
   }
 }

@@ -3,7 +3,11 @@ import {
   DEFAULT_ESTATE_ADVANCE_SETTINGS,
   type EstateAdvanceSettingsService,
 } from './estate-advance-settings.service';
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { CollectionRecordEntity } from '../collections/collection-record.entity';
 import type { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
@@ -127,7 +131,9 @@ describe('EstatesService', () => {
     role: 'Administrator',
     factoryId: 1,
   };
-  const officer: Actor = { name: 'S. Fernando', role: 'Officer' };
+  const officer: Actor = { name: 'S. Fernando', role: 'Officer', factoryId: 1 };
+  /** estate ids each factory works with (approved or suspended link) */
+  const linkedTo: Record<number, number[]> = { 1: [1, 2, 3], 2: [9] };
   // one monthly transport charge covering every month unless a test changes it
   const monthly = (o: Partial<TransportVersion> = {}): TransportVersion => ({
     id: 1,
@@ -185,6 +191,8 @@ describe('EstatesService', () => {
       {
         linkOnRegistration,
         suspendForInactiveEstate,
+        linkedEstateIds: (factoryId: number) =>
+          Promise.resolve(new Set(linkedTo[factoryId] ?? [])),
       } as unknown as EstateMembershipService,
     );
   });
@@ -514,6 +522,31 @@ describe('EstatesService', () => {
 
     it('rejects a malformed estate id', async () => {
       await expect(service.findById('nope')).rejects.toThrow();
+    });
+  });
+
+  describe('issueAdvance — separated by factory (F4)', () => {
+    it("an estate this factory doesn't work with is 404, before the limit is read; nothing saved", async () => {
+      estateRepo.seed(makeEstate());
+      const officerB: Actor = { ...officer, factoryId: 2 };
+      await expect(
+        service.issueAdvance(
+          { estateId: 'EST-0001', amount: 25000, reason: 'x' },
+          officerB,
+        ),
+      ).rejects.toThrow(new NotFoundException('No estate "EST-0001".'));
+      expect(await advanceRepo.find()).toEqual([]);
+      expect(estateAudit).not.toHaveBeenCalled();
+    });
+
+    it('a new advance carries the issuing factory', async () => {
+      estateRepo.seed(makeEstate());
+      await service.issueAdvance(
+        { estateId: 'EST-0001', amount: 25000, reason: 'x' },
+        officer,
+      );
+      const [saved] = await advanceRepo.find();
+      expect(saved.factoryId).toBe(1);
     });
   });
 

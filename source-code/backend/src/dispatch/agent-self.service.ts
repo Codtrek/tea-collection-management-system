@@ -303,7 +303,7 @@ export class AgentSelfService {
     now: Date = new Date(),
   ): Promise<PublicCoverRequest[]> {
     const agent = await this.me(userId);
-    await this.resolver.expireStale(now);
+    await this.resolver.expireStale(now, agent.factoryId);
     const date = localDate(now);
     const pending = (
       await this.assignments.find({
@@ -340,8 +340,11 @@ export class AgentSelfService {
     now: Date = new Date(),
   ): Promise<PublicAssignment> {
     const agent = await this.me(userId);
-    await this.resolver.expireStale(now);
-    const a = await this.assignments.findOne({ where: { id: assignmentId } });
+    await this.resolver.expireStale(now, agent.factoryId);
+    // another factory's cover (or someone else's) answers like a missing one
+    const a = await this.assignments.findOne({
+      where: { id: assignmentId, factoryId: agent.factoryId },
+    });
     if (!a || a.agentId !== agent.agentId || a.type !== 'COVER') {
       throw new NotFoundException('No such cover request for you.');
     }
@@ -400,7 +403,10 @@ export class AgentSelfService {
   async myStops(userId: number, now: Date = new Date()) {
     const agent = await this.me(userId);
     const date = localDate(now);
-    const routeRows = await this.routes.find();
+    // the agent's own factory's routes only
+    const routeRows = await this.routes.find({
+      where: { factoryId: agent.factoryId },
+    });
     const resolved = await this.resolver.getAgentsForRoutes(
       routeRows.map((r) => r.id),
       date,

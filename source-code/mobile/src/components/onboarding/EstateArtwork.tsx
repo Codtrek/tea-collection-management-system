@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { getOnboardingPalette } from "./onboardingTheme";
 
@@ -15,7 +16,8 @@ export default function EstateArtwork({ isDark = false }: ArtworkProps) {
       preserveAspectRatio="xMidYMid slice"
       width="100%"
       height="100%"
-      accessible
+      // Native only: on web, react-native-svg would write this onto the <svg> element.
+      accessible={Platform.OS === "web" ? undefined : true}
       accessibilityLabel="A tea picker with a basket walking through tea rows on rolling green hills"
     >
       <Defs>

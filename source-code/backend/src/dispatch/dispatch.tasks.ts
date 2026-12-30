@@ -18,15 +18,19 @@ export class DispatchTasks {
     private readonly pings: Repository<AgentLocationPingEntity>,
   ) {}
 
-  /** PENDING cover requests past their timeout → EXPIRED (the board then suggests the next candidate). */
+  /**
+   * PENDING cover requests past their timeout → EXPIRED (the board then suggests the next
+   * candidate). One factory at a time: a failure in one is logged and the others still run.
+   */
   @Cron('* * * * *')
   async sweepExpiredCovers(): Promise<void> {
     try {
-      const expired = await this.resolver.expireStale();
-      if (expired.length > 0) {
-        this.logger.log(
-          `Expired ${expired.length} unanswered cover request(s).`,
-        );
+      const expired = await this.resolver.expireStalePerFactory(
+        new Date(),
+        (message) => this.logger.warn(message),
+      );
+      if (expired > 0) {
+        this.logger.log(`Expired ${expired} unanswered cover request(s).`);
       }
     } catch (err) {
       this.logger.warn(`Cover sweep failed: ${(err as Error).message}`);

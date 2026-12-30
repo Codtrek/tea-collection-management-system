@@ -26,8 +26,13 @@ export class EmployeeRoutesService {
   ) {}
 
   /** every route, by name — the filter's options */
-  async routes(): Promise<RouteRef[]> {
-    return (await this.routeRepo.find())
+  /** With `factoryId`: only that factory's routes (a money list's filter options). */
+  async routes(factoryId?: number): Promise<RouteRef[]> {
+    return (
+      await this.routeRepo.find(
+        factoryId === undefined ? undefined : { where: { factoryId } },
+      )
+    )
       .map((r) => ({ id: r.id, name: r.name ?? `Route ${r.id}` }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -35,9 +40,10 @@ export class EmployeeRoutesService {
   /** HR employee id → the routes they're responsible for today */
   async routesByEmployee(
     now: Date = new Date(),
+    factoryId?: number,
   ): Promise<Map<number, RouteRef[]>> {
     const [routes, agents] = await Promise.all([
-      this.routes(),
+      this.routes(factoryId),
       this.agents.all(),
     ]);
     const responsible = await this.resolver.getAgentsForRoutes(
