@@ -314,7 +314,7 @@ async function build(db: Db, now: Date): Promise<string[]> {
   )[0];
   // today's requests were approved 2 days ago, at the price in force then
   const price = demoPriceSnapshot(
-    await loadDemoPrices(db),
+    await loadDemoPrices(db, factory.id),
     DEMO_FERTILIZER_ITEM,
     addDays(today, -2),
   );

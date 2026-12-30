@@ -287,7 +287,7 @@ export async function seed(db: Client): Promise<void> {
     'SELECT id FROM factories ORDER BY id LIMIT 1',
   );
   // the price each demo request was approved at (a delivery is charged from it)
-  const prices = await loadDemoPrices(db);
+  const prices = await loadDemoPrices(db, factory.id);
 
   // the holiday calendar must already cover the period — never invented here
   const facts = await loadFacts(db);
@@ -757,12 +757,15 @@ async function seedMoneySetup(
 
   // a monthly transport charge per estate from August 2026 (the shape Factory Setup saves)
   const live = await db.query(
-    `SELECT 1 FROM transport_rates WHERE basis = 'fixed_month' AND cancelled_at IS NULL LIMIT 1`,
+    `SELECT 1 FROM transport_rates
+      WHERE factory_id = $1 AND basis = 'fixed_month' AND cancelled_at IS NULL LIMIT 1`,
+    [factoryId],
   );
   if (live.rowCount) {
     said.push('Transport: a monthly charge is already set — left as it is');
   } else {
     await insert(db, 'transport_rates', {
+      factory_id: factoryId,
       effective_date: TRANSPORT_FROM,
       basis: 'fixed_month',
       rate: TRANSPORT_CHARGE,
