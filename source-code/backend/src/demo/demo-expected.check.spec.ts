@@ -13,7 +13,7 @@ import { expectedReport, REPORT } from './seed-demo';
 
     createdb -h ::1 -p 5433 -U tea <fresh>
     npm run migration:run && npm run seed       (DATABASE_URL[_DIRECT] pointing at <fresh>)
-    pg_dump --data-only -t holidays tea_dev | psql <fresh>
+    npm run seed:holidays                       (the saved 2026 calendar, no internet)
     npm run seed:demo
     DEMO_EXPECTED_CHECK_URL=postgresql://tea@localhost:5433/<fresh> npx jest demo-expected.check
     dropdb -h ::1 -p 5433 -U tea <fresh>
