@@ -19,7 +19,6 @@ export function getAgentRouteAssignments(): Promise<AgentRouteAssignments> {
     "/dispatch/me/route-assignment",
   );
 }
-
 export interface AgentCollectionRequest {
   id: number;
   requestId: number;
@@ -37,10 +36,20 @@ export interface AgentCollectionRequest {
   notes: string | null;
   requestDate: string;
   createdAt: string;
-  status: "pending" | "accepted" | "rejected" | "cancelled";
+  status:
+    | "pending"
+    | "accepted"
+    | "rejected"
+    | "collected"
+    | "delivered"
+    | "cancelled";
   acceptedAt?: string;
   rejectedAt?: string;
   rejectionReason?: string | null;
+  collectedAt?: string;
+  collectedWeightKg?: string;
+  deliveredAt?: string;
+  receivedWeightKg?: string;
   cancelledAt?: string;
   cancellationReason?: string | null;
 }
@@ -48,11 +57,26 @@ export interface AgentCollectionRequest {
 export interface AgentCollectionRequestDecision {
   requestId: number;
   assignmentId: number;
-  requestStatus: "open" | "accepted";
-  assignmentStatus: "accepted" | "rejected";
+  requestStatus: "open" | "accepted" | "collected";
+  assignmentStatus: "accepted" | "rejected" | "collected";
   acceptedAt?: string;
   rejectedAt?: string;
   rejectionReason?: string | null;
+}
+
+export interface AgentCollectionCapture {
+  weightKg: number;
+  ownerConfirmed: true;
+  photoUri: string;
+}
+
+export interface AgentCollectionResult {
+  requestId: number;
+  assignmentId: number;
+  requestStatus: "collected";
+  assignmentStatus: "collected";
+  collectedAt: string;
+  collectedWeightKg: string;
 }
 
 const COLLECTION_REQUESTS_ENDPOINT = "/dispatch/me/collection-requests";
@@ -81,6 +105,19 @@ export function rejectAgentCollectionRequest(
     {
       method: "POST",
       body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+export function collectAgentCollectionRequest(
+  requestId: number,
+  capture: AgentCollectionCapture,
+): Promise<AgentCollectionResult> {
+  return agentApiRequest<AgentCollectionResult>(
+    `${COLLECTION_REQUESTS_ENDPOINT}/${requestId}/collect`,
+    {
+      method: "POST",
+      body: JSON.stringify(capture),
     },
   );
 }
