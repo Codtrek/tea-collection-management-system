@@ -11,6 +11,7 @@ import { CollectionSettingsService } from './collection-settings.service';
 import type { Actor } from './collections.service';
 import { complaintCode } from './complaint-map';
 import { ComplaintsService } from './complaints.service';
+import type { PublicComplaint, PublicWeightComplaint } from './complaint-map';
 import {
   admin,
   buildGradingHarness,
@@ -44,6 +45,13 @@ const admin2: Actor = {
   sub: 12,
   factoryId: 1,
 };
+
+/** A weight complaint's page (the detail answers both kinds). */
+function weight(c: PublicComplaint): PublicWeightComplaint {
+  if (c.kind !== 'weight')
+    throw new Error(`expected a weight complaint, got ${c.kind}`);
+  return c;
+}
 
 function world() {
   const h = buildGradingHarness();
@@ -176,7 +184,7 @@ describe('weight complaints (#208)', () => {
     it('grading raises it once, audited as raised by grading, and tells the Managers once', async () => {
       expect(w.h.complaints.rows).toHaveLength(1);
       expect(w.inbox()).toEqual([[8, 1]]);
-      const c = await w.service.detail('C-1', admin);
+      const c = weight(await w.service.detail('C-1', admin));
       expect(c.raisedBy).toBe('system');
       expect(c.history.map((e) => [e.kind, e.by])).toEqual([
         ['raised-system', officer.name],
@@ -291,7 +299,7 @@ describe('weight complaints (#208)', () => {
         ['resolved', 'Scale at the estate re-checked: it reads 25 kg high'],
       ]);
 
-      // the estate owner (user 77): one row, no factory, linked to the estate
+      // the estate owner (user 77): one row, no factory, linked to the complaint
       const owner = w.h.notifications.rows.filter((n) => n.userId === 77);
       expect(
         owner
@@ -305,7 +313,7 @@ describe('weight complaints (#208)', () => {
       ).toEqual([
         {
           factoryId: null,
-          referenceType: 'estate',
+          referenceType: 'complaint',
           referenceId: 1,
           dedupeKey: 'complaint-resolved:1',
         },

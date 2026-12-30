@@ -35,6 +35,10 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export class ListComplaintsDto {
   @IsOptional()
+  @IsIn(['weight', 'fertilizer'])
+  type?: 'weight' | 'fertilizer';
+
+  @IsOptional()
   @IsIn(['open', 'acknowledged', 'resolved', 'unresolved'])
   status?: 'open' | 'acknowledged' | 'resolved' | 'unresolved';
 

@@ -14,7 +14,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   // Permission-aware: whole group hides when no child is permitted (§4 — hidden, never greyed).
   const groups = NAV_GROUPS.map((g) => ({
     ...g,
-    items: g.items.filter((i) => can(i.module, 'view')),
+    items: g.items.filter((i) => (Array.isArray(i.module) ? i.module : [i.module]).some((m) => can(m, 'view'))),
   })).filter((g) => g.items.length > 0)
   // Only the most specific match lights (/estates/advances/new → Estate Owner Advances, not Estate Owners).
   const litTo = activeNavTo(

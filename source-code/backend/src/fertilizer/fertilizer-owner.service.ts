@@ -43,6 +43,12 @@ import { FertilizerRequestEventEntity } from './fertilizer-request-event.entity'
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
 import { pickPrice, writeOrder } from './fertilizer-request.service';
 import { round2 } from './fertilizer-stock-ledger.service';
+import { complaintCode, UNRESOLVED } from '../collections/complaint-map';
+import {
+  fertilizerClosed,
+  fertilizerDeadline,
+} from '../collections/complaint-windows';
+import { ComplaintEntity } from '../collections/complaint.entity';
 
 /** One item's price as the estate app shows it before asking. */
 export interface OwnerPrice {
@@ -108,6 +114,18 @@ export interface OwnerRequestView {
   deliveryDate: string | null;
   requestedAt: string;
   timeline: { at: string; action: string; by: string }[];
+  /** the request's latest complaint (an unresolved one first), or null (#208) */
+  complaint: {
+    id: string;
+    status: 'open' | 'acknowledged' | 'resolved';
+  } | null;
+  /**
+   * when a fertilizer complaint can no longer be raised: 48 hours after the last delivered part
+   * reached the server (ISO); null before anything is delivered. Decided by the server.
+   */
+  complaintDeadline: string | null;
+  /** true when the owner can raise a complaint now (delivered, in time, none unresolved) */
+  canComplain: boolean;
 }
 
 export interface OwnerCharge {
@@ -798,12 +816,26 @@ export class FertilizerOwnerService {
     r: FertilizerRequestEntity,
     now: Date,
   ): Promise<OwnerRequestView> {
-    const [estate, events, deliveries, charges] = await Promise.all([
-      this.estates.findOne({ where: { id: r.estateId } }),
-      this.events.find({ where: { requestId: r.id } }),
-      this.deliveries.find({ where: { requestId: r.id } }),
-      this.charges.find({ where: { fertilizerRequestId: r.id } }),
-    ]);
+    const [estate, events, deliveries, charges, complaints] = await Promise.all(
+      [
+        this.estates.findOne({ where: { id: r.estateId } }),
+        this.events.find({ where: { requestId: r.id } }),
+        this.deliveries.find({ where: { requestId: r.id } }),
+        this.charges.find({ where: { fertilizerRequestId: r.id } }),
+        this.requests.manager.getRepository(ComplaintEntity).find({
+          where: { fertilizerRequestId: r.id, type: 'fertilizer_quality' },
+        }),
+      ],
+    );
+    const complaint =
+      [...complaints].sort(
+        (a, b) =>
+          Number(UNRESOLVED.includes(b.status)) -
+            Number(UNRESOLVED.includes(a.status)) ||
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+          b.id - a.id,
+      )[0] ?? null;
+    const deadline = fertilizerDeadline(deliveries);
     const open = deliveries
       .filter((d) => d.outcome === null && d.cancelledAt === null)
       .sort((a, b) => b.attemptNo - a.attemptNo)[0];
@@ -876,6 +908,14 @@ export class FertilizerOwnerService {
                 ? e.actor
                 : 'Collection agent',
         })),
+      complaint: complaint
+        ? { id: complaintCode(complaint.id), status: complaint.status }
+        : null,
+      complaintDeadline: deadline ? deadline.toISOString() : null,
+      canComplain:
+        actor.role === 'Estate Owner' &&
+        fertilizerClosed(deliveries, now) === null &&
+        !(complaint && UNRESOLVED.includes(complaint.status)),
     };
   }
 
