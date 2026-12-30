@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, Repository } from 'typeorm';
+import { Between, In, Repository } from 'typeorm';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { CollectionSettingsService } from '../collections/collection-settings.service';
 import { localDate } from '../dispatch/dispatch-map';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import {
   buildCollectionReport,
@@ -32,6 +33,9 @@ const GROUPS: GroupBy[] = ['estate', 'route', 'agent', 'day'];
  * RPT-01 — loads the deliveries a report needs (the period, the previous period and the same
  * period last year) and hands them to `buildCollectionReport`, which owns every rule. The page,
  * its totals and the CSV export all read this one response.
+ *
+ * Every figure is one factory's: its deliveries, and the estates it works with (an approved or
+ * suspended supplier link) for "N of M active estates" and the estate picker.
  */
 @Injectable()
 export class CollectionReportService {
@@ -41,10 +45,13 @@ export class CollectionReportService {
     @InjectRepository(EstateEntity)
     private readonly estates: Repository<EstateEntity>,
     private readonly settings: CollectionSettingsService,
+    @InjectRepository(EstateMembershipEntity)
+    private readonly memberships: Repository<EstateMembershipEntity>,
   ) {}
 
   async report(
     q: CollectionReportQuery,
+    factoryId: number,
     now: Date = new Date(),
   ): Promise<CollectionReport> {
     const today = localDate(now);
@@ -60,13 +67,13 @@ export class CollectionReportService {
       picks,
     ] = await Promise.all([
       this.demoIds(),
-      this.load(period),
-      this.load(period.previous),
-      this.load(period.lastYear),
-      this.estates.find({ where: { status: 'active' } }),
+      this.load(period, factoryId),
+      this.load(period.previous, factoryId),
+      this.load(period.lastYear, factoryId),
+      this.linkedEstates(factoryId),
       this.settings.get(),
-      this.monthsWithData(),
-      this.pickers(),
+      this.monthsWithData(factoryId),
+      this.pickers(factoryId),
     ]);
     const facts = (rows: CollectionRecordEntity[]) =>
       rows.map((r) => toFact(r, demo.records.has(r.id)));
@@ -85,37 +92,49 @@ export class CollectionReportService {
       current: facts(current),
       previous: facts(previous),
       lastYear: facts(lastYear),
-      activeEstates: estates.map((e) => ({
-        id: e.id,
-        name: e.name,
-        routeId: e.routeId,
-        routeName: e.routeName,
-        demo: demo.estates.has(e.id),
-      })),
+      activeEstates: estates
+        .filter((e) => e.status === 'active')
+        .map((e) => ({
+          id: e.id,
+          name: e.name,
+          routeId: e.routeId,
+          routeName: e.routeName,
+          demo: demo.estates.has(e.id),
+        })),
       monthsWithData: monthsWithData.filter((m) => m <= monthOf(today)),
       options: {
         ...picks,
-        estates: (await this.estates.find({ order: { name: 'ASC' } })).map(
-          (e) => ({
-            id: e.id,
-            name: e.name,
-            routeName: e.routeName,
-            demo: demo.estates.has(e.id),
-          }),
-        ),
+        estates: estates.map((e) => ({
+          id: e.id,
+          name: e.name,
+          routeName: e.routeName,
+          demo: demo.estates.has(e.id),
+        })),
       },
     });
   }
 
-  /** Deliveries dated in the range (with grade lines). Shared with the Leaf Purchase report. */
-  load(r: DateRange): Promise<CollectionRecordEntity[]> {
+  /** One factory's deliveries dated in the range (with grade lines). Shared with the Leaf Purchase report. */
+  load(r: DateRange, factoryId: number): Promise<CollectionRecordEntity[]> {
     return this.records.find({
-      where: { collectionDate: Between(r.from, r.to) },
+      where: { collectionDate: Between(r.from, r.to), factoryId },
     });
   }
 
-  /** Routes and agents that have delivered leaf — the filter pickers (latest name wins). */
-  async pickers(): Promise<{
+  /** The estates a factory works with (approved or suspended link), by name. */
+  async linkedEstates(factoryId: number): Promise<EstateEntity[]> {
+    const links = await this.memberships.find({
+      where: { factoryId, status: In(['approved', 'suspended']) },
+    });
+    if (links.length === 0) return [];
+    return this.estates.find({
+      where: { id: In(links.map((l) => l.estateId)) },
+      order: { name: 'ASC' },
+    });
+  }
+
+  /** Routes and agents that have delivered this factory's leaf — the filter pickers (latest name wins). */
+  async pickers(factoryId: number): Promise<{
     routes: { id: number; name: string }[];
     agents: { id: number; name: string }[];
   }> {
@@ -125,20 +144,23 @@ export class CollectionReportService {
            SELECT DISTINCT ON (${col}_id) ${col}_id AS id, ${col}_name AS name
              FROM tea_collection_records
             WHERE ${col}_id IS NOT NULL AND status IN ('collected', 'confirmed')
+              AND factory_id = $1
             ORDER BY ${col}_id, collection_date DESC
          ) x ORDER BY name`,
+        [factoryId],
       );
     const [routes, agents] = await Promise.all([pick('route'), pick('agent')]);
     return { routes, agents };
   }
 
-  /** Months that have any delivered leaf, newest first — the month picker's options. */
-  async monthsWithData(): Promise<string[]> {
+  /** Months that have any of this factory's delivered leaf, newest first — the month picker's options. */
+  async monthsWithData(factoryId: number): Promise<string[]> {
     const rows = await this.records.manager.query<{ month: string }[]>(
       `SELECT DISTINCT to_char(collection_date, 'YYYY-MM') AS month
          FROM tea_collection_records
-        WHERE status IN ('collected', 'confirmed')
+        WHERE status IN ('collected', 'confirmed') AND factory_id = $1
         ORDER BY 1 DESC`,
+      [factoryId],
     );
     return rows.map((r) => r.month);
   }

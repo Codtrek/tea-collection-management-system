@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { MODULE_KEYS } from '../admin/admin-map';
 import type { PublicAuditEntry } from '../audit/audit-map';
 import { AuditService } from '../audit/audit.service';
+import { actorFactoryId } from '../auth/session-check';
 import type { PublicCollection } from '../collections/collection-map';
 import { CollectionsService } from '../collections/collections.service';
 import { GradingService } from '../collections/grading.service';
@@ -275,8 +276,8 @@ export class DashboardService {
       canAct(perms, 'estatesNoBank') ||
       (showsSection(actor.role, 'month') &&
         (perms.estateOwners ?? 'none') !== 'none');
-    // collections are limited to the caller's factory (F2); the rest of the dashboard follows in F6
-    const factoryId = actor.factoryId;
+    // every figure is the caller's factory's (a login with no factory is refused before this)
+    const factoryId = actorFactoryId(actor);
     const collectionsP =
       needCollections && factoryId !== undefined
         ? shared(() => this.collections.findAll(factoryId))
@@ -287,7 +288,9 @@ export class DashboardService {
         : none;
     const reportP =
       (showsSection(actor.role, 'month') && has('intake')) || has('charts')
-        ? shared(() => this.collectionReport.report({ thisMonth: true }, now))
+        ? shared(() =>
+            this.collectionReport.report({ thisMonth: true }, factoryId, now),
+          )
         : none;
     const settlementsP =
       needSettlements && factoryId !== undefined
@@ -333,7 +336,7 @@ export class DashboardService {
           ? guard(
               'charts',
               errors,
-              async () => this.charts(await reportP, lastMonth, now),
+              async () => this.charts(await reportP, lastMonth, factoryId, now),
               null,
             )
           : null,
@@ -357,7 +360,9 @@ export class DashboardService {
           'activity',
           errors,
           () =>
-            this.audit.list().then((all) => visibleActivity(all, perms, 10)),
+            this.audit
+              .list({ factoryId })
+              .then((all) => visibleActivity(all, perms, 10)),
           [],
         ),
       ],
@@ -418,17 +423,25 @@ export class DashboardService {
     now: Date,
     collections: PublicCollection[] | null,
     requests: PublicRequest[] | null,
-    factoryId: number | undefined,
+    factoryId: number,
   ): Promise<NonNullable<DashboardSummary['todayView']>> {
     const lastWeek = addDays(today, -7);
     const view: NonNullable<DashboardSummary['todayView']> = {};
     const leafOrGrading = showsFigure(perms, 'leafToday');
     const [todayReport, lastWeekReport, board] = await Promise.all([
       leafOrGrading
-        ? this.collectionReport.report({ from: today, to: today }, now)
+        ? this.collectionReport.report(
+            { from: today, to: today },
+            factoryId,
+            now,
+          )
         : null,
       leafOrGrading
-        ? this.collectionReport.report({ from: lastWeek, to: lastWeek }, now)
+        ? this.collectionReport.report(
+            { from: lastWeek, to: lastWeek },
+            factoryId,
+            now,
+          )
         : null,
       // the agents figure counts the caller's factory's board only
       showsFigure(perms, 'agents') && factoryId !== undefined
@@ -480,17 +493,17 @@ export class DashboardService {
     now: Date,
     report: CollectionReport | null,
     settlementState: SettlementState | null,
-    factoryId: number | undefined,
+    factoryId: number,
   ): Promise<NonNullable<DashboardSummary['monthView']>> {
     const view: NonNullable<DashboardSummary['monthView']> = {
       label: report?.period.label ?? `${monthName(month)} so far`,
     };
     const [leaf, expenses, payrollNow, payrollLast] = await Promise.all([
       showsFigure(perms, 'leafPurchase')
-        ? this.leafPurchase.report({ thisMonth: true }, now)
+        ? this.leafPurchase.report({ thisMonth: true }, factoryId, now)
         : null,
       showsFigure(perms, 'expenses')
-        ? this.finance.expenseReport({ thisMonth: true }, now)
+        ? this.finance.expenseReport({ thisMonth: true }, factoryId, now)
         : null,
       showsFigure(perms, 'payroll') && factoryId !== undefined
         ? this.payroll.month({ month, limit: 1 }, factoryId, now)
@@ -546,10 +559,15 @@ export class DashboardService {
   private async charts(
     report: CollectionReport | null,
     lastMonth: string,
+    factoryId: number,
     now: Date,
   ): Promise<NonNullable<DashboardSummary['charts']>> {
     if (!report) throw new Error('no collection report');
-    const prev = await this.collectionReport.report({ month: lastMonth }, now);
+    const prev = await this.collectionReport.report(
+      { month: lastMonth },
+      factoryId,
+      now,
+    );
     return {
       // last month aligned by day of the month (1st with 1st)
       daily: report.trend.points.map((p, i) => ({

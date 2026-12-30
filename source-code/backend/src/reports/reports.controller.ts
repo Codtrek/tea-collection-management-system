@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { UsersService } from '../users/users.service';
 import {
   CreateExpenseDto,
@@ -35,8 +35,9 @@ import type { PublicExpenseCategory, PublicExpenseEntry } from './reports-map';
 import { type Actor, ReportsService } from './reports.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 @Scope('factory', 'insight')
 @Controller('reports')
@@ -59,20 +60,25 @@ export class ReportsController {
   @Get('collection')
   collectionReport(
     @Query() q: Record<string, string | undefined>,
+    @Req() req: AuthedRequest,
   ): Promise<CollectionReport> {
     const int = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
-    return this.collectionReports.report({
-      month: q.month,
-      from: q.from,
-      to: q.to,
-      thisMonth: q.thisMonth === '1',
-      routeId: int(q.routeId),
-      agentId: int(q.agentId),
-      estateId: int(q.estateId),
-      grade: q.grade === 'super' || q.grade === 'normal' ? q.grade : undefined,
-      includeDemo: q.demo !== '0',
-      groupBy: q.groupBy as CollectionReportQuery['groupBy'],
-    });
+    return this.collectionReports.report(
+      {
+        month: q.month,
+        from: q.from,
+        to: q.to,
+        thisMonth: q.thisMonth === '1',
+        routeId: int(q.routeId),
+        agentId: int(q.agentId),
+        estateId: int(q.estateId),
+        grade:
+          q.grade === 'super' || q.grade === 'normal' ? q.grade : undefined,
+        includeDemo: q.demo !== '0',
+        groupBy: q.groupBy as CollectionReportQuery['groupBy'],
+      },
+      actorFactoryId(req.user),
+    );
   }
 
   /**
@@ -84,19 +90,24 @@ export class ReportsController {
   @Get('leaf-purchases')
   leafPurchaseReport(
     @Query() q: Record<string, string | undefined>,
+    @Req() req: AuthedRequest,
   ): Promise<LeafPurchaseReport> {
     const int = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
-    return this.leafPurchases.report({
-      month: q.month,
-      from: q.from,
-      to: q.to,
-      thisMonth: q.thisMonth === '1',
-      routeId: int(q.routeId),
-      estateId: int(q.estateId),
-      grade: q.grade === 'super' || q.grade === 'normal' ? q.grade : undefined,
-      includeDemo: q.demo !== '0',
-      groupBy: q.groupBy as LeafPurchaseQuery['groupBy'],
-    });
+    return this.leafPurchases.report(
+      {
+        month: q.month,
+        from: q.from,
+        to: q.to,
+        thisMonth: q.thisMonth === '1',
+        routeId: int(q.routeId),
+        estateId: int(q.estateId),
+        grade:
+          q.grade === 'super' || q.grade === 'normal' ? q.grade : undefined,
+        includeDemo: q.demo !== '0',
+        groupBy: q.groupBy as LeafPurchaseQuery['groupBy'],
+      },
+      actorFactoryId(req.user),
+    );
   }
 
   /**
@@ -107,21 +118,29 @@ export class ReportsController {
   @Get('expenses')
   expenseReport(
     @Query() q: Record<string, string | undefined>,
+    @Req() req: AuthedRequest,
   ): Promise<ExpenseReport> {
-    return this.finance.expenseReport({
-      month: q.month,
-      from: q.from,
-      to: q.to,
-      thisMonth: q.thisMonth === '1',
-      groupBy: q.groupBy as ExpenseReportQuery['groupBy'],
-      category: q.category,
-    });
+    return this.finance.expenseReport(
+      {
+        month: q.month,
+        from: q.from,
+        to: q.to,
+        thisMonth: q.thisMonth === '1',
+        groupBy: q.groupBy as ExpenseReportQuery['groupBy'],
+        category: q.category,
+      },
+      actorFactoryId(req.user),
+    );
   }
 
   /* ── RPT-04 daily expense entries (Finance-Reports-Addendum §6–7) ── */
 
-  /** The category list (inactive ones included, for old entries and ADM-01). */
+  /**
+   * The category list (inactive ones included, for old entries and ADM-01). Categories are a
+   * setting shared by every factory for now (area `settings`, per factory in F8a).
+   */
   @RequirePermission('expenses', 'reports')
+  @Scope('factory', 'settings')
   @Get('expense-categories')
   listCategories(): Promise<PublicExpenseCategory[]> {
     return this.reportsService.listCategories();
@@ -129,6 +148,7 @@ export class ReportsController {
 
   /** ADM-01 — add a category. `administration: edit`. */
   @ServiceChecked('expenses key + edit window (ReportsService)')
+  @Scope('factory', 'settings')
   @Post('expense-categories')
   async createCategory(
     @Body() dto: ExpenseCategoryDto,
@@ -142,6 +162,7 @@ export class ReportsController {
 
   /** ADM-01 — rename / reorder / deactivate a category. `administration: edit`. */
   @ServiceChecked('expenses key + edit window (ReportsService)')
+  @Scope('factory', 'settings')
   @Patch('expense-categories/:id')
   async updateCategory(
     @Param('id', ParseIntPipe) id: number,
@@ -198,6 +219,7 @@ export class ReportsController {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
       sub: Number.isFinite(sub) ? sub : null,
+      factoryId: req.user.factoryId,
     };
   }
 }

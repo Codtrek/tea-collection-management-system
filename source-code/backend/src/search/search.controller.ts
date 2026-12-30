@@ -1,7 +1,8 @@
 import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
+import { actorFactoryId } from '../auth/session-check';
 import { PortalOnly } from '../auth/permissions';
 import type { SearchResponse } from './search-rules';
 import { SearchService } from './search.service';
@@ -15,14 +16,15 @@ export class SearchController {
 
   /**
    * The header's global search. Any signed-in portal user may search; each result group is shown
-   * only when the caller's role can view that module (filtered in SearchService, per group).
+   * only when the caller's role can view that module (filtered in SearchService, per group), and
+   * finds only the caller's factory's records.
    */
   @PortalOnly()
   @Get()
   find(
-    @Req() req: Request & { user: JwtPayload },
+    @Req() req: Request & { user: PortalPrincipal },
     @Query('q') q?: string,
   ): Promise<SearchResponse> {
-    return this.search.search(req.user.role, q);
+    return this.search.search(req.user.role, q, actorFactoryId(req.user));
   }
 }

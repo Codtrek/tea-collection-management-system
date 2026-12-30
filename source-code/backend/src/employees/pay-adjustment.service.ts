@@ -10,7 +10,7 @@ import { EntityManager, Repository } from 'typeorm';
 import { actorFactoryId } from '../auth/session-check';
 import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
 import { AuditService } from '../audit/audit.service';
-import { toRequester } from '../inbox/portal-inbox';
+import { toRequester, inboxActor } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { labelToKey } from '../reports/reports-map';
@@ -355,7 +355,7 @@ export class PayAdjustmentService {
     body: string,
   ): Promise<void> {
     await m.getRepository(PayAdjustmentEntity).save(adj);
-    await toRequester(m, actor, adj.requestedByUserId, {
+    await toRequester(m, inboxActor(actor), adj.requestedByUserId, {
       type: 'pay_change_decided',
       title: `Pay change #${adj.id} ${adj.status}`,
       body,
