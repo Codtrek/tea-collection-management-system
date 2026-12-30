@@ -253,9 +253,14 @@ export async function seed(db: Client): Promise<void> {
   const all = async <T>(sql: string, args: unknown[] = []) =>
     (await db.query(sql, args)).rows as T[];
 
-  // who is who
+  // who is who — in the demo's factory only (the oldest one, the one `npm run seed` made). Another
+  // factory (seed:second-factory) has its own route, agent, staff and owner: the demo leaves them be.
+  const factory = await one<{ id: number }>(
+    'SELECT id FROM factories ORDER BY id LIMIT 1',
+  );
   const agents = await all<{ id: number; employeeId: number; name: string }>(
-    `SELECT ca.id, e.id AS "employeeId", e.name FROM collection_agents ca JOIN employees e ON e.id = ca.hr_employee_id WHERE e.status = 'Active' ORDER BY ca.id`,
+    `SELECT ca.id, e.id AS "employeeId", e.name FROM collection_agents ca JOIN employees e ON e.id = ca.hr_employee_id WHERE e.status = 'Active' AND ca.factory_id = $1 ORDER BY ca.id`,
+    [factory.id],
   );
   const byName = (n: string) => {
     const a = agents.find((x) => x.name === n);
@@ -271,7 +276,8 @@ export async function seed(db: Client): Promise<void> {
     role: string;
     category: 'factory' | 'office';
   }>(
-    `SELECT e.id, e.name, e.role, e.category FROM employees e WHERE e.status = 'Active' AND NOT EXISTS (SELECT 1 FROM collection_agents ca WHERE ca.hr_employee_id = e.id) ORDER BY e.id`,
+    `SELECT e.id, e.name, e.role, e.category FROM employees e WHERE e.status = 'Active' AND (e.factory_id = $1 OR e.factory_id IS NULL) AND NOT EXISTS (SELECT 1 FROM collection_agents ca WHERE ca.hr_employee_id = e.id) ORDER BY e.id`,
+    [factory.id],
   );
   const staffBy = (
     pred: (s: (typeof staff)[number]) => boolean,
@@ -281,11 +287,19 @@ export async function seed(db: Client): Promise<void> {
     if (!s) throw new Error(`No ${what} among the staff.`);
     return s.id;
   };
-  const owners = await all<{ id: number; name: string }>(
-    'SELECT id, name FROM tea_estate_owners ORDER BY id',
-  );
-  const factory = await one<{ id: number }>(
-    'SELECT id FROM factories ORDER BY id LIMIT 1',
+  // every owner except one whose estates are all on another factory's routes
+  const owners = await all<{
+    id: number;
+    name: string;
+    user_id: number | null;
+  }>(
+    `SELECT o.id, o.name, o.user_id FROM tea_estate_owners o
+      WHERE NOT (
+        EXISTS (SELECT 1 FROM estates es JOIN routes r ON r.id = es.route_id WHERE es.owner_id = o.id AND r.factory_id <> $1)
+        AND NOT EXISTS (SELECT 1 FROM estates es JOIN routes r ON r.id = es.route_id WHERE es.owner_id = o.id AND r.factory_id = $1)
+      )
+      ORDER BY o.id`,
+    [factory.id],
   );
   // the price each demo request was approved at (a delivery is charged from it)
   const prices = await loadDemoPrices(db);
@@ -362,8 +376,13 @@ export async function seed(db: Client): Promise<void> {
 
   // 2. about 6 demo estates on every route, owned by the existing owners
   const routes = await all<{ id: number; name: string; factory_id: number }>(
-    'SELECT id, name, factory_id FROM routes ORDER BY id',
+    'SELECT id, name, factory_id FROM routes WHERE factory_id = $1 ORDER BY id',
+    [factory.id],
   );
+  if (routes.length * 6 > ESTATE_NAMES.length)
+    throw new Error(
+      `The demo has names for ${ESTATE_NAMES.length} estates (6 a route), but the factory has ${routes.length} routes. Add names to ESTATE_NAMES in seed-demo.ts.`,
+    );
   const estates: DemoContext['estates'] = [];
   let n = 0;
   for (const r of routes) {
@@ -416,9 +435,7 @@ export async function seed(db: Client): Promise<void> {
 
   // 2b. three estates owners added in the app, asking to join (the portal's Estate Requests):
   // no route until approved; two waiting, one rejected and still inside its waiting period
-  const ownerUsers = await all<{ id: number; user_id: number | null }>(
-    'SELECT id, user_id FROM tea_estate_owners ORDER BY id',
-  );
+  const ownerUsers = owners;
   const DAY = 86_400_000;
   const now = Date.now();
   const asking: {
@@ -506,7 +523,8 @@ export async function seed(db: Client): Promise<void> {
   ))
     schedules.get(o.route_id)?.overrides.push({ date: o.date, kind: o.kind });
   const assignments = await all<Assignment>(
-    `SELECT id, route_id AS "routeId", agent_id AS "agentId", type, status, to_char(valid_from,'YYYY-MM-DD') AS "validFrom", to_char(valid_to,'YYYY-MM-DD') AS "validTo" FROM route_assignments WHERE type = 'PERMANENT'`,
+    `SELECT id, route_id AS "routeId", agent_id AS "agentId", type, status, to_char(valid_from,'YYYY-MM-DD') AS "validFrom", to_char(valid_to,'YYYY-MM-DD') AS "validTo" FROM route_assignments WHERE type = 'PERMANENT' AND factory_id = $1`,
+    [factory.id],
   );
   const existing = await all<{ k: string }>(
     `SELECT employee_id || ':' || to_char(date,'YYYY-MM-DD') AS k FROM employee_attendance`,
