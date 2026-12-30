@@ -309,15 +309,15 @@ export function buildGradingHarness() {
     outboxService,
     notifyService,
     notifier,
-    setSetting: (value: Record<string, unknown>) => {
-      // factory 1's own `collection` setting (M2)
+    setSetting: (value: Record<string, unknown>, factoryId = 1) => {
+      // that factory's own `collection` setting (M2); factory 1 unless said
       const existing = settingRows.rows.find(
-        (r) => r.factoryId === 1 && r.key === 'collection',
+        (r) => r.factoryId === factoryId && r.key === 'collection',
       );
       if (existing) existing.value = value;
       else
         settingRows.seed({
-          factoryId: 1,
+          factoryId,
           key: 'collection',
           value,
         } as FactorySettingEntity);

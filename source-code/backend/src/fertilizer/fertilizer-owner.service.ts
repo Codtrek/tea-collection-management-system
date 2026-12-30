@@ -155,13 +155,15 @@ const notFound = (id: string | number) =>
   new NotFoundException(`No fertilizer request "${id}".`);
 
 /**
- * The estate app's fertilizer API (#222): prices, asking, the owner's approval of a manager's
- * request, the estate's requests and what the owner owes. Owners reach only their own estates and
- * managers only the estate they manage (`PluckingAccessService`); anything else is 404.
+ * The estate app's fertilizer API (#222): today's prices (the asking factory's own, F8a), asking,
+ * the owner's approval or rejection of a manager's request, the owner's choice of payment method
+ * (when asking or when approving a manager's request; none = deduct from the tea payment; the
+ * factory may change it until pickup), the estate's requests and what the owner owes. Owners reach
+ * only their own estates and managers only the estate they manage (`PluckingAccessService`);
+ * anything else is 404.
  *
- * Not here yet (waiting for decisions): an owner-side delivery confirmation, owner pickup at the
- * store, and the owner choosing the payment method. App requests use the default (deduction from
- * the tea payment); the factory can change it as before.
+ * Decided for later (not built): an owner-side delivery confirmation (the agent's phone is the
+ * delivery record) and owner pickup at the store.
  */
 @Injectable()
 export class FertilizerOwnerService {
