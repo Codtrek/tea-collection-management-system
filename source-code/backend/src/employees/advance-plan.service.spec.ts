@@ -1,4 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
 import { inboxWorld } from '../inbox/testing/inbox-fakes';
@@ -22,9 +26,10 @@ class Fake<T extends { id: string | number }> {
   find(): Promise<T[]> {
     return Promise.resolve(this.rows.map((r) => ({ ...r })));
   }
+  /** Every field of `where` must match (the factory check included). */
   findOne({ where }: { where: Partial<T> }): Promise<T | null> {
-    const [k, v] = Object.entries(where)[0] as [keyof T, unknown];
-    const row = this.rows.find((r) => r[k] === v);
+    const entries = Object.entries(where) as [keyof T, unknown][];
+    const row = this.rows.find((r) => entries.every(([k, v]) => r[k] === v));
     return Promise.resolve(row ? { ...row } : null);
   }
   create(p: Partial<T>): T {
@@ -40,8 +45,21 @@ class Fake<T extends { id: string | number }> {
 }
 
 describe('AdvancePlanService — reschedule and early repayment', () => {
-  const officer: Actor = { name: 'S. Fernando', role: 'Officer', sub: 2 };
-  const admin: Actor = { name: 'A. Bandara', role: 'Administrator', sub: 1 };
+  const officer: Actor = {
+    name: 'S. Fernando',
+    role: 'Officer',
+    sub: 2,
+    factoryId: 1,
+  };
+  const admin: Actor = {
+    name: 'A. Bandara',
+    role: 'Administrator',
+    sub: 1,
+    factoryId: 1,
+  };
+  /** the same permissions, in another factory */
+  const officerB: Actor = { ...officer, sub: 22, factoryId: 2 };
+  const adminB: Actor = { ...admin, sub: 21, factoryId: 2 };
   let advances: Fake<SalaryAdvanceEntity>;
   let recoveries: Fake<AdvanceRecoveryEntity>;
   let reschedules: Fake<AdvanceRescheduleEntity>;
@@ -68,6 +86,7 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
     void employees.save({ id: 1, nic: '199012345678' } as EmployeeEntity);
     void advances.save({
       id: 'A1',
+      factoryId: 1,
       employeeId: 1,
       employeeName: 'K. Perera',
       amount: '20000',
@@ -262,7 +281,12 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
             'A1',
             r.id,
             { decision: 'reject', reason: 'Too long' },
-            { name: 'M. Jayasuriya', role: 'Administrator', sub: 3 },
+            {
+              name: 'M. Jayasuriya',
+              role: 'Administrator',
+              sub: 3,
+              factoryId: 1,
+            },
           ),
       );
       expect(won).toHaveLength(1);
@@ -324,6 +348,80 @@ describe('AdvancePlanService — reschedule and early repayment', () => {
       ).rejects.toThrow('audit table unavailable');
       expect(recoveries.rows.filter((x) => x.kind === 'cash')).toEqual([]);
       expect(advances.rows[0].deducted).toBe(false);
+    });
+  });
+
+  describe('separated by factory (F4)', () => {
+    it("another factory's advance is 404 for a reschedule request, and nothing is written", async () => {
+      await expect(
+        service.requestReschedule(
+          'A1',
+          { installmentAmount: 2500, startMonth: '2027-02', note: 'Hardship' },
+          officerB,
+        ),
+      ).rejects.toThrow(new NotFoundException('No advance request "A1".'));
+      expect(reschedules.rows).toEqual([]);
+      expect(audit).not.toHaveBeenCalled();
+    });
+
+    it("another factory's Approver gets 404 deciding a reschedule: still Pending, the plan unchanged", async () => {
+      const r = await service.requestReschedule(
+        'A1',
+        { installmentAmount: 2500, startMonth: '2027-02', note: 'Hardship' },
+        officer,
+      );
+      audit.mockClear();
+      for (const decision of ['approve', 'reject'] as const) {
+        await expect(
+          service.decideReschedule(
+            'A1',
+            r.id,
+            { decision, reason: 'not ours' },
+            adminB,
+          ),
+        ).rejects.toThrow(new NotFoundException('No advance request "A1".'));
+      }
+      expect(reschedules.rows[0].status).toBe('Pending');
+      expect(advances.rows[0].installmentAmount).toBe('5000');
+      expect(audit).not.toHaveBeenCalled();
+      expect(world.notifications.rows).toEqual([]);
+    });
+
+    it("another factory's cash repayment is 404: no recovery row, the balance unchanged", async () => {
+      const before = recoveries.rows.length;
+      await expect(
+        service.recordCashRepayment(
+          'A1',
+          { amount: 1000, paidOn: '2026-12-20', reference: 'RCPT-9' },
+          officerB,
+        ),
+      ).rejects.toThrow(new NotFoundException('No advance request "A1".'));
+      expect(recoveries.rows).toHaveLength(before);
+      expect(audit).not.toHaveBeenCalled();
+    });
+
+    it('the factory check is the locked read inside the transaction (one SELECT … FOR UPDATE)', async () => {
+      const findOne = jest.spyOn(advances, 'findOne');
+      await service.recordCashRepayment(
+        'A1',
+        { amount: 1000, paidOn: '2026-12-20', reference: 'RCPT-10' },
+        officer,
+      );
+      expect(findOne).toHaveBeenCalledWith({
+        where: { id: 'A1', factoryId: 1 },
+        lock: { mode: 'pessimistic_write' },
+      });
+    });
+
+    it('a login with no factory is refused (403) before anything is read', async () => {
+      const noFactory: Actor = { ...officer, factoryId: undefined };
+      await expect(
+        service.recordCashRepayment(
+          'A1',
+          { amount: 1000, paidOn: '2026-12-20', reference: 'RCPT-11' },
+          noFactory,
+        ),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

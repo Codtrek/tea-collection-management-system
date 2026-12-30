@@ -19,7 +19,7 @@ import { formatDateTime } from '@/lib/format'
   logs are exportable, never editable, or the trail loses its integrity. The
   endpoint is Administrator-only server-side too, matching this AdminGuard.
 */
-export function AuditLogsPage() {
+function AuditLogsContent() {
   const [search, setSearch] = useState('')
   const [module, setModule] = useState('')
   const [user, setUser] = useState('')
@@ -91,7 +91,7 @@ export function AuditLogsPage() {
   const users = useMemo(() => [...new Set((logs ?? []).map((l) => l.user))], [logs])
 
   return (
-    <AdminGuard>
+    <>
       <PageHeader
         title="Audit Logs"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Administration' }, { label: 'Audit Logs' }]}
@@ -135,6 +135,18 @@ export function AuditLogsPage() {
           />
         </>
       )}
+    </>
+  )
+}
+
+/*
+  The guard decides before anything loads: without Administration the content never mounts, so
+  its API reads (Administrator-only on the server) are never sent — no 403 for other roles.
+*/
+export function AuditLogsPage() {
+  return (
+    <AdminGuard>
+      <AuditLogsContent />
     </AdminGuard>
   )
 }
