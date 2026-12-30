@@ -117,6 +117,51 @@ test("the mobile login API sends every role through the shared endpoint", async 
   ]);
 });
 
+test("collector rejection uses the assignment rejection endpoint and reason payload", async () => {
+  const calls = [];
+  const api = loadTypeScriptModule(
+    "src/app/services/api/agent-collection-request.api.ts",
+    {
+      "./client": {
+        agentApiRequest: async (...args) => {
+          calls.push(args);
+          return {
+            requestId: 101,
+            assignmentId: 701,
+            requestStatus: "open",
+            assignmentStatus: "rejected",
+            rejectedAt: "2026-12-22T04:00:00.000Z",
+            rejectionReason: "Road blocked",
+          };
+        },
+      },
+    },
+  );
+
+  await api.rejectAgentCollectionRequest(101, "Road blocked");
+
+  assert.deepEqual(calls, [
+    [
+      "/dispatch/me/collection-requests/101/reject",
+      {
+        method: "POST",
+        body: JSON.stringify({ reason: "Road blocked" }),
+      },
+    ],
+  ]);
+  assert.equal("cancelAgentCollectionRequest" in api, false);
+});
+
+test("mock collection stops stay local while backend stops use the API path", () => {
+  const { isBackendCollectionStop } = loadTypeScriptModule(
+    "src/app/teacollector/collection-request-source.ts",
+  );
+
+  assert.equal(isBackendCollectionStop({ source: "dummy" }), false);
+  assert.equal(isBackendCollectionStop({ source: "backend" }), true);
+  assert.equal(isBackendCollectionStop(undefined), false);
+});
+
 test("password recovery uses the mobile API client for request, verify, and confirm", async (t) => {
   const requests = [];
   const originalFetch = global.fetch;

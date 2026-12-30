@@ -12,6 +12,7 @@ import type { Request } from 'express';
 import { AgentJwtGuard } from '../../auth/agent-jwt.guard';
 import type { AgentJwtPayload } from '../../auth/jwt-payload.interface';
 import { RejectCollectionRequestDto } from './dto/reject-collection-request.dto';
+import { CollectCollectionRequestDto } from './dto/collect-collection-request.dto';
 import { CollectionRequestAgentService } from './collection-request-agent.service';
 import { Scope } from '../../auth/factory-scope';
 
@@ -44,5 +45,14 @@ export class CollectionRequestAgentController {
     @Req() req: AgentRequest,
   ) {
     return this.requests.reject(this.uid(req), id, body?.reason ?? '');
+  }
+
+  @Post(':id/collect')
+  collect(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: CollectCollectionRequestDto,
+    @Req() req: AgentRequest,
+  ) {
+    return this.requests.collect(this.uid(req), id, body);
   }
 }
