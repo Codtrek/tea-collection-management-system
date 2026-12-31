@@ -114,7 +114,7 @@ export default function Reports() {
             title="Your Estate Name"
             description="Estate Manager"
             onNotificationPress={() =>
-              router.push("/estatemanager/Notification")
+              router.push("/estate-manager/Notification")
             }
           />
 

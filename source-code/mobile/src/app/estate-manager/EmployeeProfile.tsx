@@ -147,7 +147,7 @@ export default function EmployeeProfile() {
           title="Tea Estates"
           description="Estate Manager"
           onNotificationPress={() =>
-            router.push("/estatemanager/Notification")
+            router.push("/estate-manager/Notification")
           }
         />
 

@@ -198,7 +198,7 @@ async function launchApp({
     "auth/change-temporary-password": "app/auth/change-temporary-password.tsx",
     "teacollector/teacollectorMobile": "app/teacollector/_layout.tsx",
     "(estate-owner)/profile": "app/(estate-owner)/profile.tsx",
-    "estatemanager/EmployeeProfile": "app/estatemanager/EmployeeProfile.tsx",
+    "estate-manager/EmployeeProfile": "app/estate-manager/EmployeeProfile.tsx",
   };
   const router = {
     replace(href) {

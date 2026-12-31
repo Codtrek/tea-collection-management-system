@@ -1,3 +1,4 @@
+/* global __dirname */
 /**
  * What signing in, restarting and signing out do for each mobile role.
  *
@@ -5,6 +6,8 @@
  * this way, so changing them would sign people out.
  */
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 
 const { launchApp, makeToken } = require("./helpers/app-harness.cjs");
@@ -157,13 +160,30 @@ test("manager: a restart goes to onboarding although the session is still saved"
   assert.deepEqual(app.storage, storage);
 });
 
+test("manager: every manager screen is inside the guarded folder", () => {
+  const appDir = path.resolve(__dirname, "../src/app");
+  assert.ok(fs.existsSync(path.join(appDir, "estate-manager/_layout.tsx")));
+  // Expo Router opens any folder the root layout doesn't list to everyone.
+  const layout = fs.readFileSync(path.join(appDir, "_layout.tsx"), "utf8");
+  const roles = fs
+    .readdirSync(path.resolve(__dirname, "../src/auth/roles"))
+    .map((file) => fs.readFileSync(path.resolve(__dirname, "../src/auth/roles", file), "utf8"))
+    .join("\n");
+  const unguarded = fs
+    .readdirSync(appDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !["auth", "services"].includes(entry.name))
+    .map((entry) => entry.name)
+    .filter((name) => !layout.includes(`"${name}"`) && !roles.includes(`area: "${name}"`));
+  assert.deepEqual(unguarded, []);
+});
+
 test("manager: signing out clears the session", async (t) => {
   const app = await launch(t, {
     path: "auth/login",
     api: { [LOGIN]: ok(estateLogin("Estate Manager")) },
   });
   await signIn(app);
-  await app.goTo("estatemanager/EmployeeProfile");
+  await app.goTo("estate-manager/EmployeeProfile");
   await app.press("Log Out");
 
   assert.equal(app.destination, "auth/login");
