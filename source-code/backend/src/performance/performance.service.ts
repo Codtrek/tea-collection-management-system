@@ -166,12 +166,7 @@ export class PerformanceService {
   ) {}
 
   async requireView(actor: Actor): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'view',
-      'see performance',
-      'performance',
-    );
+    await this.access.require(actor, 'view', 'see performance', 'performance');
   }
 
   /**
@@ -315,7 +310,8 @@ export class PerformanceService {
   async definitions(actor: Actor) {
     await this.requireView(actor);
     return {
-      tolerancePct: (await this.collectionSettings.get()).mismatchTolerancePct,
+      tolerancePct: (await this.collectionSettings.get(actorFactoryId(actor)))
+        .mismatchTolerancePct,
       minimums: {
         workingDays: MIN_WORKING_DAYS,
         routeDays: MIN_ROUTE_DAYS,
@@ -512,7 +508,7 @@ export class PerformanceService {
     now: Date = new Date(),
   ): Promise<PublicNote> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'add performance notes',
       'performance',
@@ -595,7 +591,7 @@ export class PerformanceService {
       this.deliveries.find({ where: { factoryId } }),
       this.attendance.find({ where: { factoryId } }),
       this.routes.find({ where: { factoryId } }),
-      this.collectionSettings.get(),
+      this.collectionSettings.get(factoryId),
     ]);
     return {
       facts,

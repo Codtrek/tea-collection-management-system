@@ -372,7 +372,7 @@ export class ComplaintsService {
   }
 
   private levelOf(actor: Actor, kind: ComplaintKind) {
-    return this.access.levelFor(actor.role, MODULE_OF[kind]);
+    return this.access.levelFor(actor, MODULE_OF[kind]);
   }
 
   /** The complaint in this factory, of a kind the caller may view; 404 otherwise. */
@@ -442,8 +442,9 @@ export class ComplaintsService {
     const [people, entries, settings, level, who] = await Promise.all([
       this.peopleOf([c]),
       this.audit.forRecord(complaintHref(c.id)),
-      this.settings.get(),
-      this.access.levelFor(actor.role, 'collection'),
+      // the complaint's own factory's tolerance (F8a); it is the caller's, or recordOf was a 404
+      this.settings.get(c.factoryId ?? factoryId),
+      this.access.levelFor(actor, 'collection'),
       this.whoCanResolve(m, c, record, actor),
     ]);
     const raiserName = people.get(c.raisedByUserId) ?? 'Unknown';
@@ -510,7 +511,7 @@ export class ComplaintsService {
         },
       }),
       holderIds(m, factoryId, { module: 'collection', level: 'approve' }),
-      this.access.levelFor(actor.role, 'collection'),
+      this.access.levelFor(actor, 'collection'),
       m.getRepository(AuditLogEntity).findOne({
         where: {
           recordHref: complaintHref(c.id),

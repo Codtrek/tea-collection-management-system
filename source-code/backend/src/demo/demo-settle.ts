@@ -34,7 +34,7 @@ import { SettlementGeneratorService } from '../estates/settlement-generator.serv
 import { SettlementEntity } from '../estates/settlement.entity';
 import { TransportStatusService } from '../estates/transport-status.service';
 import { TransportRateEntity } from '../admin/transport-rate.entity';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
 import { FertilizerChargeEntity } from '../fertilizer/fertilizer-charge.entity';
 import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
@@ -174,7 +174,7 @@ export function realDeps(ds: DataSource, actor: Actor): SettleDeps {
     r(EstateAdvanceRecoveryEntity),
     r(GradeRateEntity),
     new TransportStatusService(r(TransportRateEntity)),
-    new EstateAdvanceSettingsService(r(SystemSettingEntity)),
+    new EstateAdvanceSettingsService(r(FactorySettingEntity)),
     audit,
   );
   const users = new UsersService(

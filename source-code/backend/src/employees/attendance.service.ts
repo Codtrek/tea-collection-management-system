@@ -6,7 +6,8 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 import { AuditService } from '../audit/audit.service';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
@@ -140,8 +141,8 @@ export class AttendanceService {
     private readonly employees: Repository<EmployeeEntity>,
     @InjectRepository(PayrollRunEntity)
     private readonly payroll: Repository<PayrollRunEntity>,
-    @InjectRepository(SystemSettingEntity)
-    private readonly settings: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly settings: Repository<FactorySettingEntity>,
     private readonly holidays: HolidayService,
     private readonly dispatch: DispatchService,
     private readonly employeeRoutes: EmployeeRoutesService,
@@ -149,9 +150,14 @@ export class AttendanceService {
     private readonly audit: AuditService,
   ) {}
 
-  async editWindowDays(): Promise<number> {
-    const row = await this.settings.findOne({ where: { key: 'attendance' } });
-    const n = (row?.value as { editWindowDays?: unknown } | undefined)
+  /** The factory's own `attendance.editWindowDays` (`factory_settings`, M2); else 3. */
+  async editWindowDays(factoryId: number): Promise<number> {
+    const stored = await readFactorySetting(
+      this.settings,
+      factoryId,
+      'attendance',
+    );
+    const n = (stored as { editWindowDays?: unknown } | undefined)
       ?.editWindowDays;
     return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 60
       ? n
@@ -267,7 +273,7 @@ export class AttendanceService {
         this.holidays.facts(date, date, factoryId),
         this.employeeRoutes.routesByEmployee(now, factoryId),
         this.payrollLocks(factoryId),
-        this.editWindowDays(),
+        this.editWindowDays(factoryId),
       ]);
     const list = employees
       .filter(
@@ -332,8 +338,8 @@ export class AttendanceService {
     now: Date = new Date(),
   ): Promise<void> {
     const today = localDate(now);
-    const level = await this.access.levelFor(actor.role, 'attendance');
-    const windowDays = await this.editWindowDays();
+    const level = await this.access.levelFor(actor, 'attendance');
+    const windowDays = await this.editWindowDays(actorFactoryId(actor));
     const why = editWindowError(dto.date, today, windowDays, level, dto.reason);
     if (why) {
       throw dto.date > today || why.includes('reason')

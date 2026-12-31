@@ -301,7 +301,10 @@ export class DispatchService {
       agents: boardAgents,
       routes: boardRoutes,
       coverRequests,
-      mapCentre: await this.mapCentre(routeRows.map((r) => r.id)),
+      mapCentre: await this.mapCentre(
+        factoryId,
+        routeRows.map((r) => r.id),
+      ),
       missedCheckins: isToday
         ? await this.missedCheckins(factoryId, now, {
             agents,
@@ -337,7 +340,7 @@ export class DispatchService {
       routeName: Map<number, string>;
     },
   ): Promise<PublicMissedCheckin[]> {
-    const { shiftStartTime } = await this.settings.get();
+    const { shiftStartTime } = await this.settings.get(factoryId);
     if (localTime(now) <= shiftStartTime) return [];
     const date = localDate(now);
 
@@ -389,9 +392,10 @@ export class DispatchService {
    * on the factory's routes.
    */
   private async mapCentre(
+    factoryId: number,
     routeIds: number[],
   ): Promise<PublicBoard['mapCentre']> {
-    const factory = await this.settings.factoryLocation();
+    const factory = await this.settings.factoryLocation(factoryId);
     if (factory) return { ...factory, source: 'factory' };
     if (routeIds.length === 0) return null;
     const centre = centreOf(

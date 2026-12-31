@@ -174,7 +174,7 @@ export class EstateAdvanceViewService {
       this.advanceRepo.find({ where: { estateId: id, factoryId } }),
       this.recoveryRepo.find(),
       this.settlementRepo.find({ where: { estateId: id, factoryId } }),
-      this.settings.get(),
+      this.settings.get(factoryId),
     ]);
     const open = advances
       .filter((a) => a.estateId === id && a.factoryId === factoryId)

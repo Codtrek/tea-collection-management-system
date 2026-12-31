@@ -87,7 +87,9 @@ export class EstateAdvancePlanService {
         'A reschedule is already waiting for approval.',
       );
     }
-    const { maxInstallmentMonths } = await this.settings.get();
+    const { maxInstallmentMonths } = await this.settings.get(
+      actorFactoryId(actor),
+    );
     const error = rescheduleError(
       remainingOf(advance, recoveries),
       dto.installmentAmount,

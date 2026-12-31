@@ -185,8 +185,8 @@ function setup(role = 'Manager', historyDays = 5) {
     types: DEFAULT_TYPES,
   };
   const access = {
-    require: jest.fn((r: string) =>
-      r === 'Officer'
+    require: jest.fn((who: { role: string }) =>
+      who.role === 'Officer'
         ? Promise.reject(
             new ForbiddenException('Your role may not see performance.'),
           )

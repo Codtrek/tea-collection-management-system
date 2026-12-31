@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { PermissionLevel } from '../admin/admin-map';
-import type { SystemSettingEntity } from '../admin/system-setting.entity';
+import type { FactorySettingEntity } from '../admin/factory-setting.entity';
 import type { AuditService } from '../audit/audit.service';
 import type { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import type { ExpenseCategoryEntity } from './expense-category.entity';
@@ -54,15 +54,15 @@ const ORDER: PermissionLevel[] = ['none', 'view', 'edit', 'approve'];
 const levelOf = (role: string, module: string): PermissionLevel =>
   LEVELS[role]?.[module] ?? 'none';
 const access = {
-  levelFor: (role: string, module: string) =>
-    Promise.resolve(levelOf(role, module)),
+  levelFor: (who: { role: string }, module: string) =>
+    Promise.resolve(levelOf(who.role, module)),
   require: (
-    role: string,
+    who: { role: string },
     needed: PermissionLevel,
     what: string,
     module: string,
   ) =>
-    ORDER.indexOf(levelOf(role, module)) < ORDER.indexOf(needed)
+    ORDER.indexOf(levelOf(who.role, module)) < ORDER.indexOf(needed)
       ? Promise.reject(new ForbiddenException(`Your role may not ${what}.`))
       : Promise.resolve(),
 };
@@ -106,19 +106,23 @@ describe('ReportsService — daily expense entries', () => {
     entries = new FakeRepo<ExpenseEntryEntity>('id');
     categories = new FakeRepo<ExpenseCategoryEntity>('id');
     categories.rows = [
-      { id: 1, name: 'Electricity', active: true, sortOrder: 2 },
-      { id: 2, name: 'Water', active: true, sortOrder: 3 },
-      { id: 3, name: 'Utilities', active: false, sortOrder: 99 },
+      { id: 1, factoryId: 1, name: 'Electricity', active: true, sortOrder: 2 },
+      { id: 2, factoryId: 1, name: 'Water', active: true, sortOrder: 3 },
+      { id: 3, factoryId: 1, name: 'Utilities', active: false, sortOrder: 99 },
     ] as ExpenseCategoryEntity[];
-    const settings = new FakeRepo<SystemSettingEntity>('key');
+    const settings = new FakeRepo<FactorySettingEntity>('key');
     settings.rows = [
-      { key: 'expenses', value: { editWindowDays: 7 } } as SystemSettingEntity,
+      {
+        factoryId: 1,
+        key: 'expenses',
+        value: { editWindowDays: 7 },
+      } as FactorySettingEntity,
     ];
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     service = new ReportsService(
       entries as unknown as Repository<ExpenseEntryEntity>,
       categories as unknown as Repository<ExpenseCategoryEntity>,
-      settings as unknown as Repository<SystemSettingEntity>,
+      settings as unknown as Repository<FactorySettingEntity>,
       access as unknown as DispatchAccessService,
       audit as unknown as AuditService,
     );

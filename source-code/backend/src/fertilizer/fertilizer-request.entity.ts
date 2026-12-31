@@ -184,7 +184,7 @@ export class FertilizerRequestEntity {
   })
   deliveredQtyKg: string;
 
-  /** failed attempts since the last review — Needs review at system_settings.fertilizer.maxDeliveryAttempts */
+  /** failed attempts since the last review — Needs review at the factory's fertilizer setting maxDeliveryAttempts */
   @Column({ name: 'cycle_failures', type: 'int', default: 0 })
   cycleFailures: number;
 

@@ -14,7 +14,7 @@ import { FertilizerChargeEntity } from '../fertilizer/fertilizer-charge.entity';
 import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity';
 import { StockMovementEntity } from '../fertilizer/stock-movement.entity';
 import { UsersModule } from '../users/users.module';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { EstateAdvancePlanService } from './estate-advance-plan.service';
 import { EstateAdvanceRecoveryEntity } from './estate-advance-recovery.entity';
 import { EstateAdvanceRescheduleEntity } from './estate-advance-reschedule.entity';
@@ -53,7 +53,7 @@ import { OwnerMembershipController } from './owner-membership.controller';
       EstateAdvanceEntity,
       EstateAdvanceRecoveryEntity,
       EstateAdvanceRescheduleEntity,
-      SystemSettingEntity,
+      FactorySettingEntity,
       SettlementEntity,
       SettlementDeliveryExclusionEntity,
       GradeRateEntity,

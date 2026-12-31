@@ -189,3 +189,19 @@ describe('Fertilizer — factory separation (F5)', () => {
     );
   });
 });
+
+describe('Fertilizer — each factory its own item prices (F8a)', () => {
+  it('an item priced only at another factory is refused with the price message; nothing is allocated', async () => {
+    const h = buildFertilizerHarness();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.request(50);
+    // the only Urea price belongs to factory 2: factory 1 never uses it
+    for (const p of h.prices.rows) p.factoryId = 2;
+    const before = JSON.stringify(h.requests.rows);
+    await expect(
+      h.requestService.decide(id, { decision: 'approve' }, officer, NOW),
+    ).rejects.toThrow(/No price is set for Urea Fertilizer/);
+    expect(h.allocations.rows).toHaveLength(0);
+    expect(JSON.stringify(h.requests.rows)).toBe(before);
+  });
+});

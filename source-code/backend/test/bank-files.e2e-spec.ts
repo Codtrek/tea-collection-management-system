@@ -594,8 +594,8 @@ describe('bank payment files (real database)', () => {
         reason: 'test',
       }).expect(200);
       await db.query(
-        `INSERT INTO transport_rates (effective_date, basis, rate, basis_confirmed, set_by)
-         VALUES ('2026-07-01', 'fixed_month', 500, true, 'bank-files test')`,
+        `INSERT INTO transport_rates (effective_date, basis, rate, basis_confirmed, set_by, factory_id)
+         VALUES ('2026-07-01', 'fixed_month', 500, true, 'bank-files test', 1)`,
       );
       const prepared = await call(
         'admin',
@@ -1132,11 +1132,11 @@ describe('bank payment files (real database)', () => {
 
       // even with the permission, the person who asked is refused
       await db.query(
-        `UPDATE role_permissions SET level = 'approve' WHERE role = 'Administrator' AND module = 'bankFilesCancel'`,
+        `UPDATE role_permissions SET level = 'approve' WHERE factory_id = 1 AND role = 'Administrator' AND module = 'bankFilesCancel'`,
       );
       const self = await confirm('admin');
       await db.query(
-        `UPDATE role_permissions SET level = 'view' WHERE role = 'Administrator' AND module = 'bankFilesCancel'`,
+        `UPDATE role_permissions SET level = 'view' WHERE factory_id = 1 AND role = 'Administrator' AND module = 'bankFilesCancel'`,
       );
       expect(self.status).toBe(403);
       expect(self.text).toMatch(/someone else has to decide/);

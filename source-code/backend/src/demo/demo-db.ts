@@ -25,7 +25,10 @@ export async function loadFacts(db: Client): Promise<CalendarFacts> {
     label: string;
     paid: boolean;
     work_allowed: boolean;
-  }>('SELECT type, label, paid, work_allowed FROM holiday_types');
+  }>(
+    // the demo factory's own types and weekly rules (M2: per factory)
+    `SELECT type, label, paid, work_allowed FROM holiday_types WHERE factory_id = (SELECT min(id) FROM factories)`,
+  );
   const w = await db.query<{
     id: number;
     category: 'factory' | 'office';
@@ -33,7 +36,7 @@ export async function loadFacts(db: Client): Promise<CalendarFacts> {
     half_day_weekday: number | null;
     ef: string;
   }>(
-    `SELECT id, category, weekdays, half_day_weekday, to_char(effective_from,'YYYY-MM-DD') ef FROM weekly_holiday_rules`,
+    `SELECT id, category, weekdays, half_day_weekday, to_char(effective_from,'YYYY-MM-DD') ef FROM weekly_holiday_rules WHERE factory_id = (SELECT min(id) FROM factories)`,
   );
   const r = await db.query<{
     id: number;
@@ -121,7 +124,7 @@ export async function loadRows(db: Client, today: string): Promise<Rows> {
     `SELECT attempt_no AS "attemptNo", pickup_agent_id AS "agentId", outcome, fail_reason AS "failReason", to_char(scheduled_date,'YYYY-MM-DD') date, cancelled_at IS NOT NULL AS cancelled FROM fertilizer_deliveries`,
   );
   const settings = await q<{ value: { mismatchTolerancePct?: number } }>(
-    `SELECT value FROM system_settings WHERE key = 'collection'`,
+    `SELECT value FROM factory_settings WHERE key = 'collection' AND factory_id = (SELECT min(id) FROM factories)`,
   );
   return {
     facts: await loadFacts(db),
