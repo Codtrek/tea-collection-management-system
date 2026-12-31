@@ -139,7 +139,7 @@ export function ExpenseReportPage() {
         filtersClassName="flex flex-1 flex-col gap-3 print:hidden"
         summaryClassName="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
         actions={{
-          onExportExcel: () => downloadCsv(expenseCsvName(report), expenseCsv(report)),
+          onExportCsv: () => downloadCsv(expenseCsvName(report), expenseCsv(report)),
           onPrint: print,
         }}
         filters={

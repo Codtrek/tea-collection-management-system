@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button'
 
 export interface ReportActions {
   /** downloads the report's table (current filters, every row) as a spreadsheet file */
-  onExportExcel: () => void
+  onExportCsv: () => void
   /** opens the browser's print dialog on the print layout */
   onPrint: () => void
 }
@@ -18,12 +18,12 @@ export interface ReportActions {
  * The report actions: only ones that work. Nothing is shown for an action that isn't built
  * (never a disabled placeholder).
  */
-export function ReportActionsBar({ onExportExcel, onPrint }: ReportActions) {
+export function ReportActionsBar({ onExportCsv, onPrint }: ReportActions) {
   return (
     <div className="flex flex-wrap items-center gap-2 print:hidden">
-      <Button size="sm" variant="secondary" onClick={onExportExcel}>
+      <Button size="sm" variant="secondary" onClick={onExportCsv}>
         <FileSpreadsheet className="size-4" />
-        Export Excel
+        Export CSV
       </Button>
       <Button size="sm" variant="secondary" onClick={onPrint}>
         <Printer className="size-4" />
@@ -41,7 +41,7 @@ export interface ReportViewerProps {
   /** override the filter / summary grids (defaults: three columns) */
   filtersClassName?: string
   summaryClassName?: string
-  /** the report's actions (Export Excel and Print) */
+  /** the report's actions (Export CSV and Print) */
   actions: ReportActions
 }
 

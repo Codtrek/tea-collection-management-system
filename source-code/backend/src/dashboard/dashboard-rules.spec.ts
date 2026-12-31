@@ -244,7 +244,7 @@ describe('counts read off existing lists', () => {
     expect(ungradedOn(rows, '2026-11-17')).toBe(1);
   });
 
-  it('ungraded for more than 7 days = dated on or before today − 7', () => {
+  it('ungraded for 7 or more days = dated on or before today − 7', () => {
     expect(ungradedOlderThan(rows, '2026-11-17', 7)).toBe(1);
   });
 

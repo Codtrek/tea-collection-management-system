@@ -857,7 +857,7 @@ export class DashboardService {
       out.push({
         key: 'ungradedOld',
         count: n,
-        label: `${plural(n, 'delivery', 'deliveries')} ungraded for more than ${OLD_UNGRADED_DAYS} days`,
+        label: `${plural(n, 'delivery', 'deliveries')} ungraded for ${OLD_UNGRADED_DAYS} or more days`,
         reason: d
           ? `Oldest delivered ${formatDay(d)}; ungraded leaf can't be settled`
           : null,

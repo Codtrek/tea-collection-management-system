@@ -10,6 +10,7 @@ import * as estatesService from '@/services/estates'
 import { currentMonth, periodOf, readMonth, shiftMonth } from '@/lib/month'
 import type { UnsettledOwner } from './types'
 import { formatWeight } from '@/lib/format'
+import { loadErrorMessage } from '@/lib/api'
 
 /*
   "Not yet prepared" (Settlement-Period-View-Addendum §2, Settlement-Addendum): estates with
@@ -23,7 +24,7 @@ export function UnsettledOwnersPage() {
   const month = readMonth(searchParams.get('month'), thisMonth, shiftMonth(thisMonth, -1))
   const period = periodOf(month)
 
-  const { data, isPending, isError, refetch } = useQuery({
+  const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: ['estates', 'settlements', 'unsettled', month],
     queryFn: () => estatesService.listUnsettledOwners(month),
   })
@@ -36,7 +37,7 @@ export function UnsettledOwnersPage() {
     )
   }
   if (isError) {
-    return <ErrorState title="Couldn't load owners" description="Something went wrong." onRetry={() => void refetch()} />
+    return <ErrorState title="Couldn't load owners" description={loadErrorMessage(error, 'Something went wrong.')} onRetry={() => void refetch()} />
   }
 
   const columns: Column<UnsettledOwner>[] = [

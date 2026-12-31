@@ -889,6 +889,48 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
     expect(await service.getSettings(1)).toEqual(saved);
   });
 
+  it('says which advance limits a System Settings save has confirmed: unset or invalid ones are still placeholders (#288 #22)', async () => {
+    const { service, factorySettingRepo } = build();
+    expect((await service.getSettings(1)).advanceLimitsConfirmed).toEqual({
+      salaryAmount: false,
+      salaryPct: false,
+      estateAmount: false,
+    });
+    factorySettingRepo.seed({
+      factoryId: 1,
+      key: 'payroll',
+      value: { advanceMaxAmount: 40000, advanceDeductionCapPct: 40 },
+    } as FactorySettingEntity);
+    factorySettingRepo.seed({
+      factoryId: 1,
+      key: 'estateAdvances',
+      value: { deductionCapPct: 40, maxAmount: 'lots' },
+    } as FactorySettingEntity);
+    expect((await service.getSettings(1)).advanceLimitsConfirmed).toEqual({
+      salaryAmount: true,
+      salaryPct: false,
+      estateAmount: false,
+    });
+    const saved = await service.updateSettings(
+      {
+        settings: {
+          estateAdvances: { deductionCapPct: 40, maxAmount: 75000 },
+          payroll: {
+            advanceDeductionCapPct: 40,
+            advanceMaxAmount: 40000,
+            advanceMaxPctOfGross: 30,
+          },
+        },
+      },
+      admin,
+    );
+    expect(saved.advanceLimitsConfirmed).toEqual({
+      salaryAmount: true,
+      salaryPct: true,
+      estateAmount: true,
+    });
+  });
+
   it('reads the advance limits back as the server applies them (placeholders where unset), other fields as stored', async () => {
     const { service, factorySettingRepo } = build();
     factorySettingRepo.seed({

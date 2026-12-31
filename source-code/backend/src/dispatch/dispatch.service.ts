@@ -57,6 +57,7 @@ import {
   nextScheduledDate,
   RouteScheduleService,
 } from './route-schedule.service';
+import { formatDay } from '../dashboard/dashboard-rules';
 
 export interface DispatchActor {
   name: string;
@@ -771,7 +772,7 @@ export class DispatchService {
     if (await this.schedule.isScheduled(route.id, today)) return;
     const next = await this.schedule.nextCollectionDay(route.id, today);
     throw new ConflictException(
-      `${route.name ?? `Route ${route.id}`} isn't scheduled today${next ? ` (next collection day: ${next})` : ''}, so it needs no cover or reassignment today.`,
+      `${route.name ?? `Route ${route.id}`} isn't scheduled today${next ? ` (next collection day: ${formatDay(next)})` : ''}, so it needs no cover or reassignment today.`,
     );
   }
 

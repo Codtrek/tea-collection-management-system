@@ -3,6 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, Colu
 import { Checkbox } from '@/components/ui/Checkbox'
 import { Popover } from '@/components/ui/Popover'
 import { cn } from '@/lib/cn'
+import { sortStep, type SortDirection } from './table-sort'
 
 export interface Column<T> {
   key: string
@@ -23,7 +24,6 @@ export interface Column<T> {
   headerExtra?: ReactNode
 }
 
-type SortDirection = 'asc' | 'desc' | null
 
 export interface DataTableProps<T> {
   columns: Column<T>[]
@@ -147,11 +147,11 @@ export function DataTable<T>({
   }
 
   const cycleSort = (key: string) => {
-    const next: { key: string; direction: SortDirection } =
-      sort.key !== key ? { key, direction: 'asc' } : sort.direction === 'asc' ? { key, direction: 'desc' } : { key: '', direction: null }
-    if (serverSort) serverSort.onSortChange(next.key, next.direction)
-    else setLocalSort(next)
-    setPage(0)
+    const step = sortStep(sort, key, { serverSort: !!serverSort, serverPage: !!serverPage })
+    if (serverSort) serverSort.onSortChange(step.next.key, step.next.direction)
+    else setLocalSort(step.next)
+    if (step.resetLocalPage) setLocalPage(0)
+    if (step.callPageChange) setPage(0)
   }
 
   const toggleColumn = (key: string) => {

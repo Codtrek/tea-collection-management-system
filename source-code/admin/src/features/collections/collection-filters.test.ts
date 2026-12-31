@@ -26,7 +26,7 @@ describe('COL-01 filters in the URL (Dashboard links)', () => {
     expect(filterCollections(rows, read('grade=Ungraded&status=Collected&date=2026-11-17'), '2026-11-17').map((r) => r.id)).toEqual(['A'])
   })
 
-  it('ungraded for more than 7 days = dated on or before today − 7', () => {
+  it('ungraded for 7 or more days = dated on or before today − 7', () => {
     expect(filterCollections(rows, read('grade=Ungraded&status=Collected&olderThan=7'), '2026-11-17').map((r) => r.id)).toEqual(['C'])
   })
 

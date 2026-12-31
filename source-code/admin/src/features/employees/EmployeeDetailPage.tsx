@@ -118,7 +118,8 @@ export function EmployeeDetailPage() {
         </div>
       </div>
       {canManage && (
-        <div className="flex gap-2">
+        // wraps on a narrow screen instead of pushing Deactivate out of the card (#288 #14)
+        <div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" onClick={() => navigate(`/employees/${employee.id}/edit`)}>
             <Pencil className="size-4" /> Edit
           </Button>
