@@ -3,10 +3,15 @@ import {
   IsArray,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import {
+  PERIOD_LABEL_MESSAGE,
+  PERIOD_LABEL_PATTERN,
+} from '../../reports/reports-map';
 
 /** A bank-paid employee with no bank details, left out of this run — the reason is required. */
 export class PayrollExclusionDto {
@@ -27,9 +32,10 @@ export class PayrollExclusionDto {
  * bank details blocks the run unless they're listed in `exclusions` with a reason.
  */
 export class ProcessPayrollDto {
+  /** 'November 2026'; left out = every Pending row. Any other spelling is a 400. */
   @IsOptional()
   @IsString()
-  @MinLength(1)
+  @Matches(PERIOD_LABEL_PATTERN, { message: PERIOD_LABEL_MESSAGE })
   period?: string;
 
   @IsOptional()
