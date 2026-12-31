@@ -66,10 +66,14 @@ export interface EmployeeDirectory {
   availableEstates: Pick<OwnedEstate, "id" | "name">[];
 }
 
-async function ownerEmployeeRequest<T>(path: string, method = "GET") {
+async function ownerEmployeeRequest<T>(path: string, method = "GET", body?: unknown) {
   const token = await readSessionValue("accessToken");
   if (!token) throw new Error("Sign in to manage employees.");
-  return apiRequest<T>(path, { method, headers: { Authorization: `Bearer ${token}` } });
+  return apiRequest<T>(path, {
+    method,
+    headers: { Authorization: `Bearer ${token}` },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 }
 
 export function getOwnerEmployees() {
@@ -78,6 +82,21 @@ export function getOwnerEmployees() {
 
 export function changeManagerAssignment(employeeId: number, estateId: number, assign: boolean) {
   return ownerEmployeeRequest<{ ok: boolean }>(`/mobile/estates/${estateId}/managers/${employeeId}`, assign ? "PUT" : "DELETE");
+}
+
+export interface EstateWorkerRecord {
+  id: number;
+  name: string;
+  contactNumber: string | null;
+  isActive: boolean;
+}
+
+export function fetchEstateWorkers(estateId: string) {
+  return ownerEmployeeRequest<EstateWorkerRecord[]>(`/mobile/estates/${estateId}/workers`);
+}
+
+export function createEstateWorker(estateId: string, details: { name: string; contactNumber: string }) {
+  return ownerEmployeeRequest<EstateWorkerRecord>(`/mobile/estates/${estateId}/workers`, "POST", details);
 }
 
 export async function registerEstateManager(details: ManagerRegistration) {

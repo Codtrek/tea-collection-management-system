@@ -11,6 +11,7 @@ import {
 } from 'typeorm';
 
 import { EstateEntity } from '../../estates/estate.entity';
+import { PluckingCompletionReportEntity } from '../../plucking/plucking-completion-report.entity';
 import { Factory } from '../../users/factory.entity';
 import { User } from '../../users/user.entity';
 import { CollectionRequestAssignmentEntity } from './tea-collection-request-assignment.entity';
@@ -32,6 +33,7 @@ export type CollectionRequestStatus =
 })
 @Index('idx_collection_requests_requested_by', ['requestedByUserId'])
 @Index('idx_collection_requests_factory_created', ['factoryId', 'createdAt'])
+@Index('idx_collection_requests_plucking_report', ['pluckingReportId'])
 @Check(
   'chk_collection_requests_tea_weight_kg',
   `"tea_weight_kg" > 0 AND "tea_weight_kg" <> 'NaN'::numeric`,
@@ -89,6 +91,21 @@ export class CollectionRequestEntity {
     foreignKeyConstraintName: 'fk_collection_requests_factory',
   })
   factory!: Factory | null;
+
+  // The plucking completion report this request was made for; empty when there is none
+  @Column({ name: 'plucking_report_id', type: 'integer', nullable: true })
+  pluckingReportId!: number | null;
+
+  @ManyToOne(() => PluckingCompletionReportEntity, {
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({
+    name: 'plucking_report_id',
+    referencedColumnName: 'id',
+    foreignKeyConstraintName: 'fk_collection_requests_plucking_report',
+  })
+  pluckingReport!: PluckingCompletionReportEntity | null;
 
   // Request creator: estate owner or manager
   @Column({
