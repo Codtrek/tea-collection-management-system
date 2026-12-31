@@ -1107,6 +1107,49 @@ describe('EmployeesService', () => {
   });
 
   describe('installments — plan, approval changes, no self-approval (§10)', () => {
+    // the start months below are fixed dates, and a repayment may not start in a month that has
+    // passed (#288 PR B): pin "today" to 20 Nov 2026 (only Date; timers stay real)
+    beforeEach(() => {
+      jest.useFakeTimers({
+        now: new Date('2026-11-20T04:00:00Z'),
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'clearImmediate',
+          'setInterval',
+          'clearInterval',
+          'setTimeout',
+          'clearTimeout',
+          'queueMicrotask',
+          'hrtime',
+          'performance',
+        ],
+      });
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('refuses a repayment that starts in a month that has passed; this month is fine (#288 #8)', async () => {
+      employeeRepo.seed(makeEmployee());
+      const req = (startMonth: string) =>
+        service.requestAdvance(
+          {
+            employeeId: 'EMP-0001',
+            amount: 6000,
+            reason: 'x',
+            repayment: 'installments',
+            installmentAmount: 3000,
+            startMonth,
+          },
+          officer,
+        );
+      await expect(req('2026-10')).rejects.toThrow(
+        'The repayment can’t start in a month that has already passed.',
+      );
+      expect(await advanceRepo.find()).toEqual([]);
+      const ok = await req('2026-11');
+      expect(ok.plan.startPeriod).toBe('November 2026');
+    });
+
     const asUser = (
       a: Actor,
       sub: number,
