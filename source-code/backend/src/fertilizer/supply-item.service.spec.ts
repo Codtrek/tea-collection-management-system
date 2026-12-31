@@ -93,6 +93,28 @@ describe('supply items (#192)', () => {
       ).rejects.toThrow(ConflictException);
     });
 
+    it('refuses a name of only spaces, on add and on rename (400), and saves nothing', async () => {
+      const h = buildFertilizerHarness();
+      const count = h.supplyItems.rows.length;
+      await expect(
+        h.supplyItemService.create(
+          { name: '   ', kind: 'Fertilizer', unit: 'kg' },
+          officer,
+        ),
+      ).rejects.toThrow('Name the item.');
+      const fresh = await h.supplyItemService.create(
+        { name: 'Dhal', kind: 'Beneficiary', category: 'Food', unit: 'kg' },
+        officer,
+      );
+      await expect(
+        h.supplyItemService.update(fresh.id, { name: '  ' }, officer),
+      ).rejects.toThrow(BadRequestException);
+      expect(h.supplyItems.rows).toHaveLength(count + 1);
+      expect(h.supplyItems.rows.find((r) => r.id === fresh.id)?.name).toBe(
+        'Dhal',
+      );
+    });
+
     it('another factory may have an item with the same name', async () => {
       const h = buildFertilizerHarness();
       await h.supplyItemService.create(
