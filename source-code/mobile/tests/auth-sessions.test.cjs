@@ -149,15 +149,12 @@ test("manager: signing in saves the session and opens the manager home", async (
   });
 });
 
-// KNOWN BUG, kept as it is by the refactor: the saved session is still valid, but only owners and
-// collectors are restored. fix/manager-session-restore should change this to "estate-manager".
-test("manager: a restart goes to onboarding although the session is still saved", async (t) => {
-  const storage = savedEstateSession("Estate Manager");
-  const app = await launch(t, { storage: { ...storage } });
+test("manager: a restart opens the manager home without the network", async (t) => {
+  const app = await launch(t, { storage: savedEstateSession("Estate Manager") });
 
-  assert.equal(app.destination, "(onboarding)");
-  assertOnlyOpen(app, null);
-  assert.deepEqual(app.storage, storage);
+  assert.equal(app.destination, "estate-manager");
+  assertOnlyOpen(app, "estate-manager");
+  assert.deepEqual(app.requests, []);
 });
 
 test("manager: every manager screen is inside the guarded folder", () => {
