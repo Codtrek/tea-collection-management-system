@@ -257,18 +257,38 @@ export function levelAt(m: Matrix | null | undefined, role: Role, key: ModuleKey
   return m?.[role]?.[key] ?? 'none'
 }
 
-/** Editable cells whose draft differs from the saved matrix, in catalog then role order. */
-export function diffMatrix(saved: Matrix, draft: Matrix): MatrixChange[] {
+/**
+ * Editable cells whose draft differs from the saved matrix, in catalog then role order. A missing
+ * cell reads as None. `includePinned` (Restore defaults) also lists the Administrator's pinned
+ * cells, so a dropped one is shown and repaired to Approve.
+ */
+export function diffMatrix(saved: Matrix, draft: Matrix, opts: { includePinned?: boolean } = {}): MatrixChange[] {
   const out: MatrixChange[] = []
   for (const info of PERMISSION_CATALOG) {
     for (const role of ROLES) {
-      if (cellLock(role, info.key) === 'pinned') continue
+      if (!opts.includePinned && cellLock(role, info.key) === 'pinned') continue
       const from = levelAt(saved, role, info.key)
       const to = levelAt(draft, role, info.key)
       if (from !== to) out.push({ role, key: info.key, from, to })
     }
   }
   return out
+}
+
+/** The reason Restore defaults pre-fills (editable). */
+export const RESTORE_REASON = 'Restored the default permissions'
+
+/**
+ * Restore defaults (#190): the draft becomes the server's default list. Every cell that differs is
+ * a change (pinned repairs and never-had keys included); none → the matrix is already the defaults.
+ */
+export function restoreDraft(
+  saved: Matrix,
+  defaults: Matrix,
+): { kind: 'already' } | { kind: 'restore'; draft: Matrix; changes: MatrixChange[] } {
+  const changes = diffMatrix(saved, defaults, { includePinned: true })
+  if (changes.length === 0) return { kind: 'already' }
+  return { kind: 'restore', draft: structuredClone(defaults), changes }
 }
 
 /** A reason is required when any change touches an approval level or a finance key. */
