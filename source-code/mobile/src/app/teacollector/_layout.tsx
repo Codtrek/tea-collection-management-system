@@ -1,24 +1,22 @@
 import { useEffect } from "react";
 import { Stack, useRouter } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
-import {
-  CollectorAuthNotice,
-  useCollectorAuth,
-} from "@/context/CollectorAuthContext";
+import { landingScreen, useAuth } from "@/auth/AuthContext";
+import AuthUnavailableNotice from "@/components/auth/AuthUnavailableNotice";
 
 export default function CollectorLayout() {
   const router = useRouter();
-  const { status, restoreSession } = useCollectorAuth();
+  const { state, restoreSession } = useAuth();
 
   useEffect(() => {
-    if (status === "unauthenticated") {
+    if (state.status === "signed-out") {
       router.replace("/auth/login");
-    } else if (status === "password-change") {
-      router.replace("/auth/collector-change-password");
+    } else if (state.status === "password-change") {
+      router.replace(landingScreen(state) ?? "/auth/login");
     }
-  }, [router, status]);
+  }, [router, state]);
 
-  if (status === "authenticated") {
+  if (state.status === "signed-in") {
     return (
       <Stack
         initialRouteName="teacollectorMobile"
@@ -30,10 +28,9 @@ export default function CollectorLayout() {
     );
   }
 
-  if (status === "unavailable") {
+  if (state.status === "unavailable") {
     return (
-      <CollectorAuthNotice
-        message="Your saved sign-in was kept, but the server could not be reached. Connect and try again."
+      <AuthUnavailableNotice
         onRetry={() => void restoreSession()}
         onSignIn={() => router.replace("/auth/login")}
       />

@@ -94,12 +94,12 @@ export default function Employees() {
 
   // Open employee registration.
   const openEmployeeRegistration = () => {
-    router.push("/estatemanager/EmployeeRegistration");
+    router.push("/estate-manager/EmployeeRegistration");
   };
 
   // Open notifications.
   const openNotifications = () => {
-    router.push("/estatemanager/Notification");
+    router.push("/estate-manager/Notification");
   };
 
   return (

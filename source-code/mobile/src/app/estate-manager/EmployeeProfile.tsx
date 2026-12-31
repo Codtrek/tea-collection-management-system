@@ -17,7 +17,7 @@ import { useRouter } from "expo-router";
 
 import AppText from "@/components/ui/AppText";
 import GeneralHeader from "@/components/ui/GeneralHeader";
-import { useCollectorAuth } from "@/context/CollectorAuthContext";
+import { useAuth } from "@/auth/AuthContext";
 
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
@@ -63,7 +63,7 @@ const MenuItem = ({
 export default function EmployeeProfile() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { logout } = useCollectorAuth();
+  const { logout } = useAuth();
 
   // Replace these sample values with the logged-in user's data.
   const user = {
@@ -147,7 +147,7 @@ export default function EmployeeProfile() {
           title="Tea Estates"
           description="Estate Manager"
           onNotificationPress={() =>
-            router.push("/estatemanager/Notification")
+            router.push("/estate-manager/Notification")
           }
         />
 

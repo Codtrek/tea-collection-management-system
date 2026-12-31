@@ -86,7 +86,7 @@ export default function DailyPlucking() {
             <Pressable
               style={styles.headerNotification}
               onPress={() =>
-                router.push("/estatemanager/Notification")
+                router.push("/estate-manager/Notification")
               }
               hitSlop={8}
             >

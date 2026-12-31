@@ -50,6 +50,40 @@ export function getErrorMessages(error: unknown, fallback: string): string[] {
   return [fallback];
 }
 
+/** What the server says about a token while answering a request made with it. */
+interface TokenListener {
+  /** The session goes on under a new token; the old one runs out on its own date. */
+  renewed?(token: string, newToken: string): Promise<void>;
+  /** The session is over: expired, ended or suspended. */
+  refused?(token: string): Promise<void>;
+}
+const tokenListeners = new Set<TokenListener>();
+
+/** Tells `listener` about every token, so it must check that the token is its own. */
+export function watchTokens(listener: TokenListener): () => void {
+  tokenListeners.add(listener);
+  return () => {
+    tokenListeners.delete(listener);
+  };
+}
+
+async function notifyTokenListeners(
+  notify: (listener: TokenListener) => Promise<void> | undefined,
+): Promise<void> {
+  for (const listener of tokenListeners) {
+    try {
+      await notify(listener);
+    } catch {
+      // The request has its own answer; a storage problem here must not replace it.
+    }
+  }
+}
+
+/** For requests that don't go through `apiRequest`; it reports its own. */
+export function reportRefusedToken(token: string): Promise<void> {
+  return notifyTokenListeners((listener) => listener.refused?.(token));
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -63,6 +97,16 @@ export async function apiRequest<T>(
     ...options,
     headers,
   });
+
+  const token = headers.get("Authorization")?.replace(/^Bearer /, "");
+  if (token) {
+    const newToken = response.headers.get("X-Session-Token");
+    if (response.status === 401) {
+      await reportRefusedToken(token);
+    } else if (response.ok && newToken) {
+      await notifyTokenListeners((listener) => listener.renewed?.(token, newToken));
+    }
+  }
 
   const responseText = await response.text();
   let data: unknown;

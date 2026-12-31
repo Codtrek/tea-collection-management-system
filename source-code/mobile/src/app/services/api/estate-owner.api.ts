@@ -1,5 +1,4 @@
-import * as SecureStore from "expo-secure-store";
-import { Platform } from "react-native";
+import { getStoredValue } from "@/utils/deviceStorage";
 import { apiRequest } from "./client";
 
 export interface OwnedEstate {
@@ -25,9 +24,7 @@ export async function getOwnedEstates() {
 }
 
 export function readSessionValue(key: string) {
-  return Platform.OS === "web"
-    ? localStorage.getItem(key)
-    : SecureStore.getItemAsync(key);
+  return getStoredValue(key);
 }
 
 export interface CreateEstateInMobile {
