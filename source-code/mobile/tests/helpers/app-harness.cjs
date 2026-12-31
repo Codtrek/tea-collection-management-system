@@ -323,7 +323,9 @@ async function launchApp({
 
   // ---- loading the app's own files ----------------------------------------------------------
 
-  function load(file) {
+  function load(sourceFile) {
+    // one spelling per file: on Windows a path can mix "\" and "/"
+    const file = path.normalize(sourceFile);
     if (modules.has(file)) return modules.get(file).exports;
     const loaded = { exports: {} };
     modules.set(file, loaded);
