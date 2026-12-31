@@ -377,3 +377,124 @@ describe('owner notification outbox', () => {
     });
   });
 });
+
+describe('"Delivery finalized" to the factory\'s Officers (#175)', () => {
+  let h: ReturnType<typeof buildGradingHarness>;
+  /** Portal inbox rows of this kind (the owner's notice of the same type has no factory). */
+  const officerRows = () =>
+    h.notifications.rows.filter(
+      (n) => n.type === 'delivery_graded' && n.factoryId != null,
+    );
+
+  beforeEach(async () => {
+    freezeClock(T0);
+    h = buildGradingHarness();
+    // another factory's Officer, and an inactive Officer of factory 1: neither is told
+    h.users.seed({
+      id: 21,
+      role: 'factory_officer',
+      status: 'active',
+    } as never);
+    h.staff.seed({ user_id: 21, factory_id: 2 } as never);
+    h.users.seed({
+      id: 22,
+      role: 'factory_officer',
+      status: 'inactive',
+    } as never);
+    h.staff.seed({ user_id: 22, factory_id: 1 } as never);
+    h.records.seed(makeRecord());
+    await h.grading.setGradeLines(ID, { lines: LINES }, officer);
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("tells each active Officer of the delivery's factory once, at Finalize, with a link to the delivery", async () => {
+    setClock(minutes(T0, 3));
+    expect(officerRows()).toHaveLength(0); // nothing while it can still be edited
+    await h.grading.finalize(ID, officer);
+    await h.outboxService.sweep();
+
+    expect(officerRows()).toHaveLength(1);
+    expect(officerRows()[0]).toMatchObject({
+      userId: 7,
+      factoryId: 1,
+      type: 'delivery_graded',
+      title: `Delivery finalized: Green Valley Estate (${ID})`,
+      referenceType: 'delivery',
+      referenceKey: ID,
+      dedupeKey: `delivery-finalized:${ID}:7`,
+      isRead: false,
+    });
+    expect(officerRows()[0].body).toBe(
+      `Delivery ${ID} from Green Valley Estate on 2026-08-10 is final: 150 kg (100 kg Super, 50 kg Normal). ` +
+        'The owner is sent the graded figures.',
+    );
+    // Managers, Administrators, the inactive Officer and factory 2's Officer get none
+    const told = h.notifications.rows
+      .filter((n) => n.factoryId != null)
+      .map((n) => n.userId);
+    expect(told).toEqual([7]);
+  });
+
+  it('also when the correction window simply ends', async () => {
+    setClock(minutes(T0, 29));
+    await h.outboxService.sweep();
+    expect(officerRows()).toHaveLength(0);
+    setClock(minutes(T0, 30));
+    await h.outboxService.sweep();
+    expect(officerRows().map((n) => n.userId)).toEqual([7]);
+  });
+
+  it('is told even when the owner cannot be reached, and never again on a resend', async () => {
+    h.owners.rows.length = 0;
+    setClock(minutes(T0, 31));
+    await h.outboxService.sweep();
+    expect(h.outbox.rows[0].status).toBe('failed');
+    expect(officerRows()).toHaveLength(1);
+
+    h.owners.seed({ id: 10, userId: 77, name: 'K. Perera' } as never);
+    await h.outboxService.resend(ID, officer);
+    await h.outboxService.sweep();
+    expect(h.outbox.rows[0].status).toBe('sent');
+    expect(officerRows()).toHaveLength(1);
+  });
+
+  it('a correction sent later tells the owner, not the Officers again', async () => {
+    setClock(minutes(T0, 31));
+    await h.outboxService.sweep();
+    const { id } = await h.grading.requestCorrection(
+      ID,
+      {
+        lines: [
+          { grade: 'Super', weightKg: 120 },
+          { grade: 'Normal', weightKg: 30 },
+        ],
+        reason: 'Wrong split',
+      },
+      officer,
+    );
+    await h.grading.approveCorrection(id, {}, manager);
+    expect(await h.outboxService.sweep()).toBe(1); // the owner's correction notice
+    expect(officerRows()).toHaveLength(1);
+  });
+
+  it('a cancelled notice, or a delivery graded to nothing, tells nobody', async () => {
+    await h.grading.cancelOwnerNotification(ID);
+    h.records.seed(makeRecord({ id: 'EMPTY' }));
+    h.outbox.seed({
+      deliveryId: 'EMPTY',
+      kind: 'graded',
+      status: 'queued',
+      sendAfter: T0,
+      attempts: 0,
+      lastError: null,
+      sentAt: null,
+      payload: null,
+      dedupeKey: 'graded:EMPTY',
+      createdAt: T0,
+      updatedAt: T0,
+    } as never);
+    setClock(minutes(T0, 31));
+    await h.outboxService.sweep();
+    expect(officerRows()).toHaveLength(0);
+  });
+});

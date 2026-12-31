@@ -1947,3 +1947,29 @@ Portal → **Complaints** (`/collections/complaints`, `/collections/complaints/C
 - **Not built (decided for later):** photos on complaints (uploads aren't kept apart per factory yet); a complaint tied to one earlier part of a request.
 - **Tests:** `complaints.service.spec.ts`, `complaints-fertilizer.spec.ts` and `complaints-owner.service.spec.ts` (harness `collections/testing/complaints-harness.ts`), portal `features/collections/complaints/*.test.ts(x)`, and `test/cross-factory-complaints-owner.e2e-spec.ts` (real DB: owner A / owner B / the manager / factory B, two taps at once, the windows, the whole fertilizer story; its own rows `E2E-CO-*`, removed before and after).
 - **Factory:** area `collections`; every portal complaint route is in the cross-factory sweep's `STRICT_404` (fixture `complaint`, `C-<id>`); the estate-app routes are in `cross-factory-complaints-owner`.
+
+## Batch expiry notices (#175, 2026-12-30, `feat/expiry-notices`, no migration)
+
+- **What:** each active Manager of a factory gets one portal inbox item for every fertilizer or beneficiary batch of that factory that comes close to expiry.
+  - "Close to expiry" is exactly Fertilizer → Alerts' rule (`expiryBucketOf`): "use first" (≤ 7 days) or "expiring soon" (≤ the factory's `expiringSoonDays`).
+  - Expired, empty and discarded batches get none.
+- **Never repeated:** `dedupe_key = batch-expiry:<batchId>:<expiryDate>:<userId>`, written with `ON CONFLICT DO NOTHING` (`writeOnce` in `inbox/portal-inbox.ts`).
+  - A second sweep, or a second server, adds nothing.
+  - A corrected expiry date gets one new notice.
+  - A Manager who joins later gets the notices still due.
+- **Code:**
+  - `fertilizer/expiry-notice-rules.ts` (pure), `expiry-notice.service.ts` (`sweep()`: active factories → Managers → `FertilizerPositionService.snapshot`);
+  - `expiry-notice.tasks.ts` (hourly at :15; kept apart from the service, like the other `*.tasks.ts`);
+  - `factoryStaffIds(m, factoryId, role)` is now the one definition of "the factory's Managers / Officers" (`factoryManagerIds`, `toFactoryManagers` and the Officers' notice use it).
+- **Inbox:** type `fertilizer_update` (already allowed by the DB CHECK), ref `fertilizer_batch` / `FB-0010`. The portal links to `/fertilizer/FB-0010` (needs Fertilizer view) and shows a sprout icon.
+  - The owner app also writes `fertilizer_update`, always with no factory, so the portal inbox never shows or purges those rows.
+- **Limit:** the inbox keeps 90 days. If a factory ever sets its window above 90 days, a still-unused batch could get one more notice after the clean-up.
+- **Tests:** `expiry-notice-rules.spec.ts`, `test/cross-factory-expiry-notices.e2e-spec.ts` (per Manager, once, other factory, inbox link, corrected date, emptied batch).
+
+### "Delivery finalized" to the Officers (#175, same PR, no migration)
+
+- **What:** when a delivery's grading becomes final (Finalize, or the correction window ends), each active Officer of the delivery's factory gets one portal inbox item: "Delivery finalized: <estate> (<id>)", with the kg and grades, linking to `/collections/<id>`.
+- **Where:** `GradingNotificationService.sendOne` (`tellOfficers`), for `kind = 'graded'` only, before the owner lookup, so Officers are told even if the owner can't be reached. Corrections, cancelled notices and deliveries graded to nothing tell nobody.
+- **Once:** `dedupe_key = delivery-finalized:<deliveryId>:<userId>` via `writeOnce`; a resend or a second sweep adds nothing.
+- **Inbox:** type `delivery_graded` (already allowed by the DB CHECK; the owner's notice of that type has no factory, so the inbox never shows or purges it), ref `delivery`.
+- **Tests:** `grading-notification.service.spec.ts` ("Delivery finalized" block; the in-memory `FakeManager.query` plays `writeOnce`'s insert), `test/cross-factory-delivery-finalized.e2e-spec.ts`.

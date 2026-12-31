@@ -1,4 +1,5 @@
 import { FindOperator } from 'typeorm';
+import { NotificationEntity } from '../../dispatch/notification.entity';
 
 /**
  * In-memory stand-in for the slice of TypeORM's Repository the grading code uses:
@@ -112,8 +113,46 @@ export class FakeManager {
     return fn(this);
   }
 
-  /** Raw SQL (row locks): nothing to lock in memory. */
-  query(): Promise<unknown[]> {
-    return Promise.resolve([]);
+  /**
+   * Raw SQL. Row locks: nothing to lock in memory. The one write it plays is the inbox's
+   * write-once insert (`writeOnce` in inbox/portal-inbox.ts): skipped when a row already has the
+   * dedupe key, as `ON CONFLICT (dedupe_key) DO NOTHING` does.
+   */
+  async query(sql = '', params: unknown[] = []): Promise<unknown[]> {
+    if (
+      !/^\s*INSERT INTO notifications\b[\s\S]*ON CONFLICT \(dedupe_key\)/.test(
+        sql,
+      )
+    )
+      return [];
+    const repo = this.repos.get(NotificationEntity) as
+      | FakeRepo<NotificationEntity>
+      | undefined;
+    if (!repo) return [];
+    const [userId, factoryId, type, title, body, refType, refKey, dedupeKey] =
+      params as [
+        number,
+        number,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+    if (repo.rows.some((r) => r.dedupeKey === dedupeKey)) return [];
+    const saved = await repo.save({
+      userId,
+      factoryId,
+      type,
+      title,
+      body,
+      isRead: false,
+      referenceType: refType,
+      referenceKey: refKey,
+      dedupeKey,
+      createdAt: new Date(),
+    } as unknown as NotificationEntity);
+    return [{ id: (saved as { id: number }).id }];
   }
 }

@@ -41,6 +41,8 @@ const TARGETS: Record<string, Target> = {
   bank_file: { modules: ['bankFiles'], href: (k) => `/bank-files/${encodeURIComponent(k)}` },
   delivery: { modules: ['collection'], href: (k) => `/collections/${encodeURIComponent(k)}` },
   complaint: { modules: ['collection', 'fertilizer'], href: (k) => `/collections/complaints/${encodeURIComponent(k)}` },
+  // #175: a batch close to expiry — its batch page
+  fertilizer_batch: { modules: ['fertilizer'], href: (k) => `/fertilizer/${encodeURIComponent(k)}` },
 }
 
 export function inboxLink(ref: { type: string; key: string } | null, can: Can): string | null {

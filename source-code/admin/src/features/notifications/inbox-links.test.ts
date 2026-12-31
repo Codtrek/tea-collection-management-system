@@ -21,6 +21,7 @@ describe('inboxLink', () => {
     expect(inboxLink({ type: 'delivery', key: 'COL-0042' }, canAll)).toBe('/collections/COL-0042')
     expect(inboxLink({ type: 'bank_file', key: '12' }, canAll)).toBe('/bank-files/12')
     expect(inboxLink({ type: 'complaint', key: 'C-4' }, canAll)).toBe('/collections/complaints/C-4')
+    expect(inboxLink({ type: 'fertilizer_batch', key: 'FB-0010' }, canAll)).toBe('/fertilizer/FB-0010')
   })
 
   it('escapes keys that go into a path', () => {
@@ -30,6 +31,7 @@ describe('inboxLink', () => {
   it('gives no link without view permission on the target', () => {
     expect(inboxLink({ type: 'salary_advance', key: 'X' }, canOnly('payroll'))).toBeNull()
     expect(inboxLink({ type: 'settlement_month', key: '2026-11' }, canOnly('estateAdvances'))).toBeNull()
+    expect(inboxLink({ type: 'fertilizer_batch', key: 'FB-0010' }, canOnly('collection'))).toBeNull()
   })
 
   it('accepts any one of the holiday modules', () => {

@@ -9,6 +9,7 @@ import { In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import { DispatchNotifier } from '../dispatch/dispatch-notifier.service';
+import { factoryStaffIds, writeOnce } from '../inbox/portal-inbox';
 import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import {
@@ -301,6 +302,10 @@ export class GradingNotificationService {
         return false;
       }
 
+      // The delivery is final now (Finalize, or the correction window ended): its factory's
+      // Officers are told once, even if the owner can't be reached below (#175).
+      if (row.kind === 'graded') await this.tellOfficers(record);
+
       const estate =
         record.estateId === null
           ? null
@@ -328,6 +333,41 @@ export class GradingNotificationService {
       return true;
     } catch (err) {
       return fail((err as Error).message);
+    }
+  }
+
+  /**
+   * "Delivery finalized" to each active Officer of the delivery's factory, in the portal inbox.
+   * At most once per Officer and delivery (the dedupe key), so a resend or a second server
+   * never repeats it. A delivery without a factory has no Officers to tell.
+   */
+  private async tellOfficers(record: CollectionRecordEntity): Promise<void> {
+    const factoryId = record.factoryId;
+    if (!factoryId) return;
+    const m = this.records.manager;
+    const summary = weightSummary(record);
+    const item = {
+      type: 'delivery_graded' as const,
+      title: `Delivery finalized: ${record.estateName} (${record.id})`,
+      body:
+        `Delivery ${record.id} from ${record.estateName} on ${record.collectionDate} is final: ` +
+        `${kg(summary.weightKg)} (${describeLines(summary.gradeLines)}). ` +
+        `The owner is sent the graded figures.`,
+      refType: 'delivery' as const,
+      refKey: record.id,
+    };
+    for (const userId of await factoryStaffIds(
+      m,
+      factoryId,
+      'factory_officer',
+    )) {
+      await writeOnce(
+        m,
+        userId,
+        factoryId,
+        item,
+        `delivery-finalized:${record.id}:${userId}`,
+      );
     }
   }
 
