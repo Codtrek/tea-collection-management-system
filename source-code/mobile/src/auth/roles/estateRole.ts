@@ -1,11 +1,13 @@
 import type { Href } from "expo-router";
 
 import type { LoginResult, MobileLoginResult } from "@/app/services/api/auth.api";
+import { watchTokens } from "@/app/services/api/client";
 import type { RoleAuth } from "@/auth/types";
 import { getActiveMobileRole } from "@/utils/collectorSession";
 import {
   clearEstateSession,
   hasSavedEstateSession,
+  isSavedEstateToken,
   saveEstateSession,
 } from "@/utils/estateSession";
 
@@ -42,5 +44,13 @@ export function createEstateRole({
       }
     },
     signOut: clearEstateSession,
+    watch: (onChange) =>
+      watchTokens({
+        async refused(token) {
+          if (!(await isSavedEstateToken(role, token))) return;
+          await clearEstateSession();
+          onChange(undefined);
+        },
+      }),
   };
 }

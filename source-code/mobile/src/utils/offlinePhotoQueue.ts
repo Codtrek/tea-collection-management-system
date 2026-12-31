@@ -1,6 +1,6 @@
 import { Directory, File, Paths } from "expo-file-system";
 import * as SQLite from "expo-sqlite";
-import { API_URL, ApiError } from "@/app/services/api/client";
+import { API_URL, ApiError, reportRefusedToken } from "@/app/services/api/client";
 import { readSessionValue } from "@/app/services/api/estate-owner.api";
 import { getCollectorSession } from "@/utils/collectorSession";
 
@@ -365,6 +365,7 @@ export async function uploadPhotoToServer(
       }
     }
 
+    if (response.status === 401) await reportRefusedToken(token);
     if (!response.ok) {
       const serverMessage =
         typeof payload === "object" &&

@@ -39,6 +39,13 @@ export async function hasSavedEstateSession(role: string, now = Date.now()): Pro
   }
 }
 
+/** Whether `token` belongs to the session this role has saved. */
+export async function isSavedEstateToken(role: string, token: string): Promise<boolean> {
+  return (
+    (await getStoredValue(ACTIVE_ROLE_KEY)) === role && (await getStoredValue(TOKEN_KEY)) === token
+  );
+}
+
 export async function clearEstateSession(): Promise<void> {
   await Promise.all([
     removeStoredValue(TOKEN_KEY),

@@ -15,7 +15,7 @@ import type { RoleAuth, RoleSession, UserProfile } from "@/auth/types";
 /** The app's one answer to "who is signed in?", whatever their role. */
 export type AuthState =
   | { status: "checking" }
-  /** `loggedOut`: the user chose to sign out, so show sign-in rather than onboarding. */
+  /** `loggedOut`: they were signed in until now, so show sign-in rather than onboarding. */
   | { status: "signed-out"; loggedOut: boolean }
   | (RoleSession & { role: RoleAuth });
 
@@ -94,7 +94,7 @@ export function AuthProvider({
         setState((current) => {
           // a late answer about a role that is no longer the one signed in
           if (!("role" in current) || current.role !== role) return current;
-          return session ? { ...session, role } : { status: "signed-out", loggedOut: false };
+          return session ? { ...session, role } : { status: "signed-out", loggedOut: true };
         }),
       ),
     );

@@ -54,6 +54,8 @@ export function getErrorMessages(error: unknown, fallback: string): string[] {
 interface TokenListener {
   /** The session goes on under a new token; the old one runs out on its own date. */
   renewed?(token: string, newToken: string): Promise<void>;
+  /** The session is over: expired, ended or suspended. */
+  refused?(token: string): Promise<void>;
 }
 const tokenListeners = new Set<TokenListener>();
 
@@ -77,6 +79,11 @@ async function notifyTokenListeners(
   }
 }
 
+/** For requests that don't go through `apiRequest`; it reports its own. */
+export function reportRefusedToken(token: string): Promise<void> {
+  return notifyTokenListeners((listener) => listener.refused?.(token));
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -94,7 +101,9 @@ export async function apiRequest<T>(
   const token = headers.get("Authorization")?.replace(/^Bearer /, "");
   if (token) {
     const newToken = response.headers.get("X-Session-Token");
-    if (response.ok && newToken) {
+    if (response.status === 401) {
+      await reportRefusedToken(token);
+    } else if (response.ok && newToken) {
       await notifyTokenListeners((listener) => listener.renewed?.(token, newToken));
     }
   }

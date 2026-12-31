@@ -188,6 +188,33 @@ test("manager: signing out clears the session", async (t) => {
   assert.deepEqual(app.storage, {});
 });
 
+for (const [role, area] of [
+  ["Estate Owner", "(estate-owner)"],
+  ["Estate Manager", "estate-manager"],
+]) {
+  test(`${role}: a session that ends while the app is open goes to sign-in`, async (t) => {
+    const storage = savedEstateSession(role);
+    const headers = { Authorization: `Bearer ${storage.accessToken}` };
+    const api = { "GET /mobile/data": refused(403, "Not allowed.") };
+    const app = await launch(t, { storage, api });
+    const ask = (options) =>
+      app.call("app/services/api/client.ts", "apiRequest", "/mobile/data", options);
+
+    await ask({ headers });
+    assertOnlyOpen(app, area); // 403 is about one request, not the session
+
+    api["GET /mobile/data"] = refused(401, "Your session has ended; please sign in again.");
+    await ask({ headers: { Authorization: "Bearer an-older-token" } });
+    assertOnlyOpen(app, area);
+
+    await ask({ headers });
+    assertOnlyOpen(app, null);
+    assert.deepEqual(app.storage, {});
+    await app.goTo("index"); // where Expo Router falls back to when a guard closes
+    assert.equal(app.destination, "auth/login");
+  });
+}
+
 // ---- tea collector ----------------------------------------------------------------------------
 
 test("collector: signing in saves the session and opens the collector home", async (t) => {
