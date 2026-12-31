@@ -15,6 +15,7 @@ const { launchApp, makeToken } = require("./helpers/app-harness.cjs");
 const LOGIN = "POST /auth/mobile/login";
 const REGISTER = "POST /auth/mobile/register";
 const AGENT_SESSION = "GET /auth/agent/session";
+const AGENT_LOGOUT = "POST /auth/agent/logout";
 const AGENT_PASSWORD = "POST /auth/agent/change-password";
 
 const AGENT = { id: 7, name: "R. Senanayake", phone: "0771234567", role: "Tea Collecting Agent" };
@@ -418,6 +419,32 @@ test("collector: a late renewal of another session's token is ignored", async (t
   });
   assert.deepEqual(app.storage, saved);
 });
+
+for (const [name, answer] of [
+  ["ends the session on the server too", ok({ ok: true })],
+  ["works with no signal", offline],
+]) {
+  test(`collector: signing out ${name}`, async (t) => {
+    const storage = savedCollectorSession();
+    const token = JSON.parse(storage.collectorSession).accessToken;
+    const app = await launch(t, {
+      storage,
+      api: {
+        [AGENT_SESSION]: ok({ agent: AGENT, mustChangePassword: false }),
+        [AGENT_LOGOUT]: answer,
+      },
+    });
+    await app.goTo("(estate-owner)/profile"); // any screen with a sign-out button
+    await app.press("Sign out");
+
+    const { method, endpoint, authorization } = app.requests.at(-1);
+    assert.equal(`${method} ${endpoint}`, AGENT_LOGOUT);
+    assert.equal(authorization, `Bearer ${token}`);
+    assert.equal(app.destination, "auth/login");
+    assertOnlyOpen(app, null);
+    assert.deepEqual(app.storage, {});
+  });
+}
 
 // ---- every role -------------------------------------------------------------------------------
 

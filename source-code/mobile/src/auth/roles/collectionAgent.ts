@@ -1,5 +1,6 @@
 import {
   changeAgentPassword,
+  logoutAgent,
   validateAgentSession,
   type AgentLoginResult,
   type AgentProfile,
@@ -97,6 +98,12 @@ export const collectionAgent: RoleAuth = {
 
   async signOut() {
     ended = true;
+    const session = (await getCollectorSession()) ?? (await getPendingCollectorSession());
+    if (session) {
+      // Clearing the phone alone would leave the token working. With no signal it still signs
+      // out here, and the token runs out on its own date.
+      await logoutAgent(session.accessToken).catch(() => undefined);
+    }
     await clearCollectorSession();
   },
 

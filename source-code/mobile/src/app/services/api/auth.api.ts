@@ -118,6 +118,21 @@ export async function changeAgentPassword(
   });
 }
 
+/** Ends the agent's session on the server, on every device. Gives up after a few seconds. */
+export async function logoutAgent(accessToken: string): Promise<void> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    await apiRequest<{ ok: true }>("/auth/agent/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function register(
   name: string,
   phoneNumber: string,
