@@ -266,7 +266,7 @@ async function launchApp({
     });
     const answer = api[`${method} ${endpoint}`];
     if (answer === undefined) throw new Error(`No answer set up for ${method} ${endpoint}`);
-    const { status = 200, body, headers } = await (typeof answer === "function" ? answer() : answer);
+    const { status = 200, body, headers } = await (typeof answer === "function" ? answer(options) : answer);
     return new Response(JSON.stringify(body), { status, headers });
   };
 
@@ -405,6 +405,15 @@ async function launchApp({
     fieldError: (label) => find("field", label).error,
     type: (label, value) => act(() => find("field", label).type(value)),
     press: (label) => act(() => find("button", label).press()),
+    /** Lets `ms` of the test's mocked time pass. */
+    wait: (timers, ms) => act(() => timers.tick(ms)),
+    /** Presses a button whose work waits, then lets that time pass. */
+    pressThenWait: (label, timers, ms) =>
+      act(async () => {
+        void find("button", label).press();
+        await settle();
+        timers.tick(ms);
+      }),
     goTo: (route) => act(() => navigate(route)),
     /** Runs a call the app's screens would make, against this running app's own modules. */
     call: (file, name, ...args) => act(() => load(path.join(SRC, file))[name](...args).catch(() => {})),

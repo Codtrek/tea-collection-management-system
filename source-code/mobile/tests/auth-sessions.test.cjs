@@ -48,6 +48,12 @@ function savedCollectorSession(token = makeToken("CollectionAgent")) {
   };
 }
 
+/** A server that never answers: the request ends only when the app gives up on it. */
+const silent = ({ signal } = {}) =>
+  new Promise((_resolve, reject) => {
+    signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+  });
+
 async function signIn(app) {
   await app.type("Phone number", "077 123 4567");
   await app.type("Password", "Password123!");
@@ -352,6 +358,34 @@ test("collector: a restart with no signal keeps the session and can be retried",
   api[AGENT_SESSION] = ok({ agent: AGENT, mustChangePassword: false });
   await app.press("Try again");
   assert.equal(app.destination, "teacollector/teacollectorMobile");
+});
+
+test("collector: a restart stops waiting for a server that never answers", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const storage = savedCollectorSession();
+  const app = await launch(t, { storage: { ...storage }, api: { [AGENT_SESSION]: silent } });
+  assert.ok(!app.sees("Unable to verify your sign-in"));
+
+  await app.wait(t.mock.timers, 10_000);
+  assert.ok(app.sees("Unable to verify your sign-in"));
+  assert.ok(app.splashHidden);
+  assert.deepEqual(app.storage, storage);
+});
+
+test("collector: signing out stops waiting for a server that never answers", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const app = await launch(t, {
+    storage: savedCollectorSession(),
+    api: {
+      [AGENT_SESSION]: ok({ agent: AGENT, mustChangePassword: false }),
+      [AGENT_LOGOUT]: silent,
+    },
+  });
+  await app.goTo("(estate-owner)/profile"); // any screen with a sign-out button
+  await app.pressThenWait("Sign out", t.mock.timers, 5_000);
+
+  assert.equal(app.destination, "auth/login");
+  assert.deepEqual(app.storage, {});
 });
 
 test("collector: a restart with a revoked session signs out", async (t) => {
