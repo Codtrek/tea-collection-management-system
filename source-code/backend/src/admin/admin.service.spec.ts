@@ -12,6 +12,9 @@ import type { GradeRateEntity } from './grade-rate.entity';
 import type { RolePermissionEntity } from './role-permission.entity';
 import type { SystemSettingEntity } from './system-setting.entity';
 import { FactorySettingEntity } from './factory-setting.entity';
+import { defaultMatrix } from '../auth/default-permissions';
+import { MODULE_KEYS, PORTAL_ROLES, SEPARATED_KEYS } from './admin-map';
+import { restorePlan } from './permission-restore';
 
 /** Flexible in-memory Repository stand-in, keyed by a caller-supplied function. */
 class FakeRepository<T extends object> {
@@ -613,6 +616,247 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
       service.updatePermissions(
         { entries: [{ role: 'Officer', module: 'reports', level: 'view' }] },
         officer,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+describe('AdminService — Restore defaults (#190)', () => {
+  const manager: Actor = { ...officer, name: 'K. Silva', role: 'Manager' };
+
+  /** factory 1 at its defaults, factory 2 too (the control). */
+  function seeded() {
+    const b = build();
+    const d = defaultMatrix();
+    for (const factoryId of [1, 2]) {
+      for (const role of PORTAL_ROLES) {
+        for (const module of MODULE_KEYS) {
+          b.permRepo.seed({ factoryId, role, module, level: d[role][module] });
+        }
+      }
+    }
+    return b;
+  }
+  const rowsOf = async (
+    permRepo: ReturnType<typeof build>['permRepo'],
+    factoryId: number,
+  ) => (await permRepo.find()).filter((r) => r.factoryId === factoryId);
+  /** What the portal sends: every change of the plan, as entries. */
+  const entriesFor = async (
+    permRepo: ReturnType<typeof build>['permRepo'],
+    factoryId = 1,
+  ) =>
+    restorePlan(await rowsOf(permRepo, factoryId)).changes.map((c) => ({
+      role: c.role,
+      module: c.module,
+      level: c.to,
+    }));
+
+  it('gives the default list to an Administrator only', () => {
+    const { service } = build();
+    expect(service.getPermissionDefaults(admin)).toEqual(defaultMatrix());
+    expect(() => service.getPermissionDefaults(officer)).toThrow(
+      ForbiddenException,
+    );
+    expect(() => service.getPermissionDefaults(manager)).toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('restores customised and never-had cells, for this factory only, with one audit row', async () => {
+    const { service, permRepo, audit } = seeded();
+    // factory 1: two customised cells, a dropped row with a default above None, a dropped None row
+    const d = defaultMatrix();
+    const noneKey = MODULE_KEYS.find((k) => d.Officer[k] === 'none')!;
+    permRepo.seed({
+      factoryId: 1,
+      role: 'Officer',
+      module: 'routes',
+      level: 'approve',
+    });
+    permRepo.seed({
+      factoryId: 1,
+      role: 'Manager',
+      module: 'payroll',
+      level: 'none',
+    });
+    permRepo.store.delete('1:Officer:collection');
+    permRepo.store.delete(`1:Officer:${noneKey}`);
+    const before2 = JSON.stringify(await rowsOf(permRepo, 2));
+
+    const entries = await entriesFor(permRepo);
+    expect(entries).toHaveLength(3);
+    const matrix = await service.updatePermissions(
+      {
+        entries,
+        reason: 'Restored the default permissions',
+        restoredDefaults: true,
+      },
+      admin,
+    );
+
+    expect(matrix).toEqual(d);
+    expect(await rowsOf(permRepo, 1)).toHaveLength(
+      PORTAL_ROLES.length * MODULE_KEYS.length,
+    );
+    expect(JSON.stringify(await rowsOf(permRepo, 2))).toBe(before2);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    const [, entry] = audit.record.mock.calls[0] as [
+      unknown,
+      Record<string, unknown>,
+    ];
+    expect(entry.action).toBe('Restored default role permissions');
+    expect(entry.reason).toBe('Restored the default permissions');
+    expect(entry.details).toContain('Officer · routes: approve → view');
+    expect(entry.details).toContain('1 missing cell written as none');
+    expect(entry.before).toMatchObject({ 'Officer · collection': 'none' });
+  });
+
+  it('refuses a partial or stale list with 409 and writes nothing', async () => {
+    const { service, permRepo, audit } = seeded();
+    permRepo.seed({
+      factoryId: 1,
+      role: 'Officer',
+      module: 'routes',
+      level: 'approve',
+    });
+    permRepo.seed({
+      factoryId: 1,
+      role: 'Manager',
+      module: 'payroll',
+      level: 'none',
+    });
+    const entries = await entriesFor(permRepo);
+    const snapshot = JSON.stringify(await permRepo.find());
+
+    await expect(
+      service.updatePermissions(
+        { entries: entries.slice(1), reason: 'r', restoredDefaults: true },
+        admin,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    // someone else changed a cell after the review was opened
+    permRepo.seed({
+      factoryId: 1,
+      role: 'Officer',
+      module: 'reports',
+      level: 'approve',
+    });
+    const stale = JSON.stringify(await permRepo.find());
+    await expect(
+      service.updatePermissions(
+        { entries, reason: 'r', restoredDefaults: true },
+        admin,
+      ),
+    ).rejects.toThrow('Press it again to see the new list');
+    expect(JSON.stringify(await permRepo.find())).toBe(stale);
+    expect(stale).not.toBe(snapshot);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('needs a reason when a change touches approve or a finance key', async () => {
+    const { service, permRepo } = seeded();
+    permRepo.seed({
+      factoryId: 1,
+      role: 'Manager',
+      module: 'payroll',
+      level: 'approve',
+    });
+    const entries = await entriesFor(permRepo);
+    await expect(
+      service.updatePermissions({ entries, restoredDefaults: true }, admin),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('accepts a locked Administrator cell only at its default level', async () => {
+    const { service, permRepo } = seeded();
+    permRepo.seed({
+      factoryId: 1,
+      role: 'Administrator',
+      module: 'dashboard',
+      level: 'none',
+    });
+    await expect(
+      service.updatePermissions(
+        {
+          entries: [
+            { role: 'Administrator', module: 'dashboard', level: 'edit' },
+          ],
+          reason: 'r',
+          restoredDefaults: true,
+        },
+        admin,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.updatePermissions(
+        {
+          entries: [
+            { role: 'Administrator', module: 'expenses', level: 'approve' },
+          ],
+          reason: 'r',
+          restoredDefaults: true,
+        },
+        admin,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('can never lock the Administrator out: a factory whose Administrator lost every cell gets Approve back', async () => {
+    const { service, permRepo } = seeded();
+    for (const module of MODULE_KEYS) {
+      permRepo.seed({
+        factoryId: 1,
+        role: 'Administrator',
+        module,
+        level: 'none',
+      });
+    }
+    permRepo.store.delete('1:Administrator:administration');
+    permRepo.store.delete('1:Administrator:dashboard');
+
+    const matrix = await service.updatePermissions(
+      {
+        entries: await entriesFor(permRepo),
+        reason: 'r',
+        restoredDefaults: true,
+      },
+      admin,
+    );
+    for (const module of MODULE_KEYS) {
+      if (SEPARATED_KEYS.includes(module)) {
+        expect(['none', 'view']).toContain(matrix.Administrator[module]);
+      } else {
+        expect(matrix.Administrator[module]).toBe('approve');
+      }
+    }
+    expect(matrix.Administrator.administration).toBe('approve');
+    // and the next normal save still works
+    await service.updatePermissions(
+      {
+        entries: [{ role: 'Officer', module: 'reports', level: 'view' }],
+        reason: 'r',
+      },
+      admin,
+    );
+  });
+
+  it('refuses a non-Administrator restore', async () => {
+    const { service, permRepo } = seeded();
+    permRepo.seed({
+      factoryId: 1,
+      role: 'Officer',
+      module: 'routes',
+      level: 'approve',
+    });
+    await expect(
+      service.updatePermissions(
+        {
+          entries: await entriesFor(permRepo),
+          reason: 'r',
+          restoredDefaults: true,
+        },
+        manager,
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });

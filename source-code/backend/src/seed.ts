@@ -19,6 +19,7 @@ import { stampSeededRows } from './demo/stamp-factory';
 import { seedSupplyItemsFromNames } from './fertilizer/supply-item-seed';
 import { isPlatformSettingKey } from './admin/factory-settings';
 import { provisionFactory } from './platform/factory-defaults';
+import { DEFAULT_PERMISSIONS } from './auth/default-permissions';
 
 const DEV_PASSWORD = 'Password123!';
 
@@ -2545,103 +2546,10 @@ const EXPENSE_ENTRY_SEEDS: SeedExpenseEntry[] = [
 ];
 
 // ── Administration (ADM-01..04) ──
-// role_permissions is seeded from the portal's DEFAULT_PERMISSIONS (src/context/
-// permissions.ts) — the backend is now the source of truth and the client
-// constant is only a fallback. grade_rates mirror the ADM-01 fixture's version
-// history; a settings baseline and a few audit rows so the pages aren't empty.
-
-const PERMISSION_MATRIX: Record<
-  'Administrator' | 'Officer' | 'Manager',
-  Record<string, string>
-> = {
-  Administrator: {
-    dashboard: 'approve',
-    collection: 'approve',
-    fertilizer: 'approve',
-    estateOwners: 'approve',
-    payroll: 'approve',
-    advances: 'approve',
-    estateAdvances: 'approve',
-    holidayCalendar: 'approve',
-    holidayStatutory: 'approve',
-    employees: 'approve',
-    attendance: 'approve',
-    performance: 'approve',
-    reports: 'approve',
-    administration: 'approve',
-    dispatch: 'approve',
-    expenses: 'view',
-    itemPrices: 'approve',
-    payRates: 'approve',
-    bankFiles: 'approve',
-    bankFilesCancel: 'view',
-    grading: 'view',
-    gradingApproval: 'view',
-    fertilizerApproval: 'view',
-    fertilizerManagerApproval: 'view',
-    estateMemberships: 'view',
-
-    routes: 'approve',
-  },
-  Officer: {
-    dashboard: 'view',
-    collection: 'edit',
-    fertilizer: 'edit',
-    estateOwners: 'edit',
-    payroll: 'edit',
-    advances: 'approve',
-    estateAdvances: 'edit',
-    holidayCalendar: 'view',
-    holidayStatutory: 'view',
-    employees: 'view',
-    attendance: 'edit',
-    performance: 'none',
-    reports: 'edit',
-    administration: 'none',
-    dispatch: 'edit',
-    expenses: 'edit',
-    itemPrices: 'view',
-    payRates: 'none',
-    bankFiles: 'none',
-    bankFilesCancel: 'none',
-    grading: 'edit',
-    gradingApproval: 'view',
-    fertilizerApproval: 'approve',
-    fertilizerManagerApproval: 'view',
-    estateMemberships: 'approve',
-
-    routes: 'view',
-  },
-  Manager: {
-    dashboard: 'view',
-    collection: 'view',
-    fertilizer: 'view',
-    estateOwners: 'view',
-    payroll: 'view',
-    advances: 'view',
-    estateAdvances: 'view',
-    holidayCalendar: 'edit',
-    holidayStatutory: 'view',
-    employees: 'view',
-    attendance: 'approve',
-    performance: 'edit',
-    reports: 'view',
-    administration: 'none',
-    dispatch: 'approve',
-    expenses: 'approve',
-    itemPrices: 'view',
-    payRates: 'edit',
-    bankFiles: 'view',
-    bankFilesCancel: 'approve',
-    grading: 'view',
-    gradingApproval: 'approve',
-    fertilizerApproval: 'view',
-    fertilizerManagerApproval: 'approve',
-    estateMemberships: 'approve',
-
-    routes: 'approve',
-  },
-};
+// role_permissions is seeded from DEFAULT_PERMISSIONS (backend/src/auth/default-permissions.ts) —
+// the one default list, the same a new factory gets (provisionFactory) and Restore defaults uses.
+// grade_rates mirror the ADM-01 fixture's version history; a settings baseline and a few audit
+// rows so the pages aren't empty.
 
 const GRADE_RATE_SEEDS = [
   {
@@ -4001,7 +3909,7 @@ async function seed() {
     // ── Administration (ADM-01..04) ──
 
     let permCount = 0;
-    for (const [role, mods] of Object.entries(PERMISSION_MATRIX)) {
+    for (const [role, mods] of Object.entries(DEFAULT_PERMISSIONS)) {
       for (const [module, level] of Object.entries(mods)) {
         await client.query(
           // DO NOTHING: re-seeding never overwrites a factory's own choices (Users-Roles-Addendum §4)

@@ -1,10 +1,16 @@
-import type { PermissionLevel } from '../admin/admin-map';
+import {
+  MODULE_KEYS,
+  PORTAL_ROLES,
+  type PermissionLevel,
+  type PermissionMatrix,
+} from '../admin/admin-map';
 
 /**
- * The permission matrix a factory starts with (Users-Roles-Addendum §4). Each factory then
- * edits its own copy (`role_permissions`, per factory since M2). The portal keeps the same
- * constant as its fallback (`source-code/admin/src/context/permissions.ts`);
- * `default-permissions.spec.ts` fails if the two ever differ.
+ * The permission matrix a factory starts with (Users-Roles-Addendum §4) — the ONE default list in
+ * the code (#190): a new factory gets it (`provisionFactory`), `seed.ts` writes it, and Admin →
+ * Users & Roles → Restore defaults puts it back (`GET /admin/permissions/defaults`). Each factory
+ * then edits its own copy (`role_permissions`, per factory since M2). The portal keeps no copy;
+ * `default-permissions.spec.ts` fails if one appears.
  */
 export const DEFAULT_PERMISSIONS: Record<
   'Administrator' | 'Officer' | 'Manager',
@@ -119,3 +125,15 @@ export const DEFAULT_PERMISSIONS: Record<
     administration: 'none',
   },
 };
+
+/** The default list as a full matrix: every role × every permission key (a missing one is None). */
+export function defaultMatrix(): PermissionMatrix {
+  const out = {} as PermissionMatrix;
+  for (const role of PORTAL_ROLES) {
+    out[role] = {} as PermissionMatrix[typeof role];
+    for (const key of MODULE_KEYS) {
+      out[role][key] = DEFAULT_PERMISSIONS[role][key] ?? 'none';
+    }
+  }
+  return out;
+}

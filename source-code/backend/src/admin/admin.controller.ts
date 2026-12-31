@@ -202,6 +202,27 @@ export class AdminController {
     return this.adminService.getPermissionMatrix(actorFactoryId(req.user));
   }
 
+  /**
+   * Restore defaults (#190): the default list a new factory gets. Administrators only — the
+   * guard needs view on Administration, and the service refuses any other role even if a
+   * Manager or Officer was given view on it.
+   */
+  @RequirePermission('administration')
+  @Get('permissions/defaults')
+  async getPermissionDefaults(
+    @Req() req: AuthedRequest,
+  ): Promise<PermissionMatrix> {
+    await this.access.require(
+      req.user,
+      'view',
+      'see the default permissions',
+      'administration',
+    );
+    return this.adminService.getPermissionDefaults(
+      await this.resolveActor(req),
+    );
+  }
+
   @ServiceChecked(
     'Users & Roles rules (user-rules.ts) or the administration key; Administrator-only by design',
   )

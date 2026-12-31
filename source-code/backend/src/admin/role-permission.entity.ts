@@ -2,9 +2,9 @@ import { Check, Column, Entity, ForeignKey, PrimaryColumn } from 'typeorm';
 import { Factory } from '../users/factory.entity';
 
 /**
- * ADM-02 — one row per (role, module) cell of the permission matrix. Seeded
- * from the portal's DEFAULT_PERMISSIONS; the backend is now the source of
- * truth for `useAuth().can()`.
+ * ADM-02 — one row per (role, module) cell of a factory's permission matrix. Filled from
+ * DEFAULT_PERMISSIONS (`auth/default-permissions.ts`, the one default list); the only source of
+ * `useAuth().can()` in the portal.
  */
 @Entity('role_permissions')
 @Check(

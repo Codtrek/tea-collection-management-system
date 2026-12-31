@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsIn,
   IsOptional,
   IsString,
@@ -37,4 +38,13 @@ export class UpdatePermissionsDto {
   @IsString()
   @MaxLength(500)
   reason?: string;
+
+  /**
+   * Restore defaults (#190): the entries are every change that puts this factory's matrix back
+   * to the default list. The server checks them against its own plan (409 if they differ) and
+   * audits "Restored default role permissions".
+   */
+  @IsOptional()
+  @IsBoolean()
+  restoredDefaults?: boolean;
 }
