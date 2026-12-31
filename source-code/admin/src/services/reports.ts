@@ -9,6 +9,9 @@ import type {
   LeafPurchaseQuery,
   LeafPurchaseReport,
   PaidVia,
+  SupplyKind,
+  SupplyReport,
+  SupplyReportQuery,
 } from '@/features/reports/types'
 
 export interface CreateExpenseInput {
@@ -126,4 +129,21 @@ export function updateExpense(id: string, input: UpdateExpenseInput): Promise<Ex
     method: 'PATCH',
     body: JSON.stringify(input),
   })
+}
+
+/**
+ * RPT-05 (#174) — fertilizer or beneficiary items: received, delivered, issued, written off,
+ * requested, and today's stock (Fertilizer → Stock's own figures). Own factory only.
+ */
+export function getSupplyReport(kind: SupplyKind, q: SupplyReportQuery = {}): Promise<SupplyReport> {
+  const p = new URLSearchParams({ kind })
+  if (q.thisMonth) p.set('thisMonth', '1')
+  else if (q.from && q.to) {
+    p.set('from', q.from)
+    p.set('to', q.to)
+  } else if (q.month) p.set('month', q.month)
+  if (q.item) p.set('item', q.item)
+  if (q.routeId !== undefined) p.set('routeId', String(q.routeId))
+  if (q.estateId !== undefined) p.set('estateId', String(q.estateId))
+  return apiFetch<SupplyReport>(`/reports/supply?${p.toString()}`)
 }

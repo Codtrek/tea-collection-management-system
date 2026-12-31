@@ -99,6 +99,12 @@ export function parseBatchId(formatted: string): number {
   return Number(formatted.replace(/^FB-/, ''));
 }
 
+/**
+ * The note on the Incoming movement "Register batch" writes with its starting kg (#174). Batches
+ * registered before that have no such movement; the supply report works their kg out.
+ */
+export const REGISTERED_BATCH_NOTE = 'Registered batch';
+
 /** 'MV-0001' — formatted from stock_movements.id. */
 export function formatMovementId(id: number): string {
   return `MV-${String(id).padStart(4, '0')}`;
