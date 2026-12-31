@@ -1,11 +1,12 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 
 import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-owner/EstatePage";
 import { AppInput, AppText, Avatar } from "@/components/ui";
-import { addEstateWorker, useSavedEstateWorkers } from "@/data/estateWorkers";
+import { addEstateWorker, useSavedEstateWorkers, workerFormErrors } from "@/data/estateWorkers";
+import { useLoadEstateWorkers, workerErrorMessage } from "@/hooks/useLoadEstateWorkers";
 import { useEstateStore } from "@/store/estateStore";
 import { colors } from "@/theme";
 import { getOwnedEstates, type OwnedEstate } from "@/app/services/api/estate-owner.api";
@@ -30,11 +31,14 @@ export default function EstateWorkers() {
   }, [estateId]));
   const estate = localEstate ?? backendEstate;
   const workers = useSavedEstateWorkers(estateId);
+  const workersLoad = useLoadEstateWorkers(estateId);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
   const search = query.trim().toLowerCase();
   const phoneSearch = /^[+\d ()-]+$/.test(search) ? search.replace(/\D/g, "") : "";
   const matches = workers?.filter((worker) =>
@@ -50,20 +54,30 @@ export default function EstateWorkers() {
     setAdding(true);
   }
 
-  function saveWorker() {
-    const workerName = name.trim();
-    const number = contact.trim();
-    if (!workerName || !number) {
-      setError("Enter the worker's name and contact number.");
+  function closeAddWorker() {
+    if (!submitting.current) setAdding(false);
+  }
+
+  async function saveWorker() {
+    if (submitting.current) return;
+    const invalid = workerFormErrors(name, contact);
+    if (invalid.name || invalid.contact) {
+      setError([invalid.name, invalid.contact].filter(Boolean).join("\n"));
       return;
     }
-    if (!/^\+?[\d ()-]+$/.test(number) || !/\d/.test(number)) {
-      setError("Enter a valid contact number.");
-      return;
+    submitting.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      await addEstateWorker(estateId, name.trim(), contact.trim());
+      setQuery("");
+      setAdding(false);
+    } catch (cause) {
+      setError(workerErrorMessage(cause, "Could not add the worker."));
+    } finally {
+      submitting.current = false;
+      setSaving(false);
     }
-    addEstateWorker(estateId, workerName, number);
-    setQuery("");
-    setAdding(false);
   }
 
   function callWorker(number: string) {
@@ -85,7 +99,13 @@ export default function EstateWorkers() {
             <Ionicons name="add" size={25} color={colors.text.inverse} />
           </Pressable>
         </View>
-        <AppText variant="caption" style={ui.muted}>{matches.length} {matches.length === 1 ? "worker" : "workers"}</AppText>
+        {workers && <AppText variant="caption" style={ui.muted}>{matches.length} {matches.length === 1 ? "worker" : "workers"}</AppText>}
+        {!!workersLoad.error && <>
+          <AppText accessibilityRole="alert" variant="bodySmall" style={styles.error}>{workersLoad.error}</AppText>
+          <Pressable accessibilityRole="button" style={[ui.action, ui.outline]} onPress={workersLoad.retry}>
+            <AppText variant="bodySmall" style={ui.bold}>Retry</AppText>
+          </Pressable>
+        </>}
         {matches.length ? matches.map((worker) => (
           <View key={worker.id} style={[ui.card, ui.row]}>
             <Avatar name={worker.name} size={42} />
@@ -93,12 +113,14 @@ export default function EstateWorkers() {
               <AppText variant="bodySmall" style={ui.bold}>{worker.name}</AppText>
               <AppText variant="caption" style={ui.muted}>{worker.contactNumber}</AppText>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Call ${worker.name}`}
+            {!!worker.contactNumber && <Pressable accessibilityRole="button" accessibilityLabel={`Call ${worker.name}`}
               style={styles.callButton} onPress={() => callWorker(worker.contactNumber)}>
               <EstateIcon name="call-outline" size={20} />
-            </Pressable>
+            </Pressable>}
           </View>
-        )) : (
+        )) : !workers && workersLoad.loading ? (
+          <AppText variant="bodySmall" style={ui.muted}>Loading workers…</AppText>
+        ) : !workers && workersLoad.error ? null : (
           <View style={[ui.card, styles.empty]}>
             <EstateIcon name="people-outline" size={26} />
             <AppText variant="bodySmall" style={ui.muted}>{workers?.length ? "No workers match your search." : "No workers added yet."}</AppText>
@@ -106,20 +128,20 @@ export default function EstateWorkers() {
         )}
 
         {adding && (
-          <Modal visible transparent animationType="fade" onRequestClose={() => setAdding(false)}>
+          <Modal visible transparent animationType="fade" onRequestClose={closeAddWorker}>
             <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.backdrop}>
               <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalContent}>
                 <View accessibilityViewIsModal style={[ui.card, styles.form]}>
                   <AppText variant="subHeading" style={ui.bold}>Add worker</AppText>
-                  <AppInput label="Name" accessibilityLabel="Worker name" value={name} onChangeText={setName} autoCapitalize="words" />
-                  <AppInput label="Contact number" accessibilityLabel="Contact number" value={contact} onChangeText={setContact} keyboardType="phone-pad" />
+                  <AppInput label="Name" accessibilityLabel="Worker name" value={name} editable={!saving} onChangeText={setName} autoCapitalize="words" />
+                  <AppInput label="Contact number" accessibilityLabel="Contact number" value={contact} editable={!saving} onChangeText={setContact} keyboardType="phone-pad" />
                   {!!error && <AppText accessibilityRole="alert" variant="bodySmall" style={styles.error}>{error}</AppText>}
                   <View style={ui.row}>
-                    <Pressable accessibilityRole="button" style={[ui.action, ui.outline, ui.grow]} onPress={() => setAdding(false)}>
+                    <Pressable accessibilityRole="button" disabled={saving} style={[ui.action, ui.outline, ui.grow]} onPress={closeAddWorker}>
                       <AppText variant="bodySmall" style={ui.bold}>Cancel</AppText>
                     </Pressable>
-                    <Pressable accessibilityRole="button" style={[ui.action, ui.grow]} onPress={saveWorker}>
-                      <AppText variant="bodySmall" style={ui.white}>Add worker</AppText>
+                    <Pressable accessibilityRole="button" accessibilityState={{ disabled: saving, busy: saving }} disabled={saving} style={[ui.action, ui.grow]} onPress={saveWorker}>
+                      <AppText variant="bodySmall" style={ui.white}>{saving ? "Saving…" : "Add worker"}</AppText>
                     </Pressable>
                   </View>
                 </View>

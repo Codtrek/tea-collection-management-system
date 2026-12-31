@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { AppButton, AppInput, AppText, Dropdown, GeneralHeader, PasswordInput, Screen } from "@/components/ui";
-import { addEstateWorker, getEstateWorkers, useSavedEstateWorkers } from "@/data/estateWorkers";
+import { addEstateWorker, useSavedEstateWorkers, workerFormErrors } from "@/data/estateWorkers";
+import { useLoadEstateWorkers, workerErrorMessage } from "@/hooks/useLoadEstateWorkers";
 import { colors } from "@/theme";
 import { changeManagerAssignment, getOwnedEstates, getOwnerEmployees, registerEstateManager, type EmployeeDirectory, type OwnerEmployee, type OwnedEstate } from "../services/api/estate-owner.api";
 import { getErrorMessages } from "../services/api/client";
@@ -34,11 +35,14 @@ export default function Employees() {
   const [addingWorker, setAddingWorker] = useState(false);
   const [workerName, setWorkerName] = useState("");
   const [workerContact, setWorkerContact] = useState("");
-  const [workerErrors, setWorkerErrors] = useState<{ name?: string; contact?: string }>({});
+  const [workerErrors, setWorkerErrors] = useState<{ name?: string; contact?: string; save?: string }>({});
+  const [savingWorker, setSavingWorker] = useState(false);
+  const submittingWorker = useRef(false);
   const estates = directory.availableEstates;
   const estateOptions = ownedEstates.map(({ id, name }) => ({ id, name }));
   const activeEstate = estateOptions.find(estate => String(estate.id) === estateId);
   const workers = useSavedEstateWorkers(estateId);
+  const workersLoad = useLoadEstateWorkers(estateId);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -102,20 +106,30 @@ export default function Employees() {
     finally { setSaving(false); }
   }
 
-  function saveWorker() {
-    const name = workerName.trim();
-    const contact = workerContact.trim();
-    const nextErrors: { name?: string; contact?: string } = {};
-    if (!name) nextErrors.name = "Enter the worker's name.";
-    if (!contact) nextErrors.contact = "Enter a contact number.";
-    else if (!/^\+?[\d ()-]+$/.test(contact) || !/\d/.test(contact)) nextErrors.contact = "Enter a valid contact number.";
-    if (Object.keys(nextErrors).length) { setWorkerErrors(nextErrors); return; }
-    addEstateWorker(estateId, name, contact);
-    setWorkerName(""); setWorkerContact(""); setWorkerErrors({}); setAddingWorker(false);
+  function closeAddWorker() {
+    if (!submittingWorker.current) setAddingWorker(false);
+  }
+
+  async function saveWorker() {
+    if (submittingWorker.current) return;
+    const nextErrors = workerFormErrors(workerName, workerContact);
+    setWorkerErrors(nextErrors);
+    if (Object.keys(nextErrors).length) return;
+    submittingWorker.current = true;
+    setSavingWorker(true);
+    try {
+      await addEstateWorker(estateId, workerName.trim(), workerContact.trim());
+      setWorkerName(""); setWorkerContact(""); setAddingWorker(false);
+    } catch (cause) {
+      setWorkerErrors({ save: workerErrorMessage(cause, "Could not add the worker.") });
+    } finally {
+      submittingWorker.current = false;
+      setSavingWorker(false);
+    }
   }
 
   const estateManagers = useMemo(() => directory.employees.filter(employee => employee.estateId === Number(estateId)), [directory.employees, estateId]);
-  const visibleWorkers = workers ?? getEstateWorkers(estateId);
+  const visibleWorkers = workers ?? [];
 
   return (
     <Screen
@@ -159,16 +173,18 @@ export default function Employees() {
           <AppButton title="Add Manager" loading={saving} onPress={submit} />
         </View>}
       </> : <>
-        <View style={styles.sectionHeading}><View><AppText style={styles.sectionTitle}>Estate Workers</AppText><AppText style={styles.count}>{visibleWorkers.length} {visibleWorkers.length === 1 ? "worker" : "workers"}</AppText></View>
-          {estates.length > 0 && <Pressable style={styles.addButton} onPress={() => { setWorkerName(""); setWorkerContact(""); setWorkerErrors({}); setAddingWorker(true); }}><Ionicons name="add" size={20} color={colors.white} /><AppText style={styles.addText}>Add Worker</AppText></Pressable>}
+        <View style={styles.sectionHeading}><View><AppText style={styles.sectionTitle}>Estate Workers</AppText>{workers && <AppText style={styles.count}>{workers.length} {workers.length === 1 ? "worker" : "workers"}</AppText>}</View>
+          {activeEstate && <Pressable style={styles.addButton} onPress={() => { setWorkerName(""); setWorkerContact(""); setWorkerErrors({}); setAddingWorker(true); }}><Ionicons name="add" size={20} color={colors.white} /><AppText style={styles.addText}>Add Worker</AppText></Pressable>}
         </View>
-        {!visibleWorkers.length ? <EmployeeEmptyState message="No workers have been added for this estate yet." /> : visibleWorkers.map(worker => <View key={worker.id} style={styles.workerCard}><View style={[styles.avatar, styles.workerAvatar]}><AppText style={[styles.initials, { color: colors.brandDark }]}>{initials(worker.name)}</AppText></View><View style={styles.personCopy}><AppText style={styles.personName}>{worker.name}</AppText><AppText style={styles.phoneLine}><Ionicons name="call-outline" size={14} color={colors.text.secondary} />  {worker.contactNumber}</AppText></View></View>)}
-        <Modal visible={addingWorker} transparent animationType="fade" onRequestClose={() => setAddingWorker(false)}>
+        {!!workersLoad.error && <View style={styles.errorBlock}><AppText accessibilityRole="alert" style={styles.error}>{workersLoad.error}</AppText><AppButton title="Retry" onPress={workersLoad.retry} /></View>}
+        {!workers && workersLoad.loading ? <ActivityIndicator color={colors.brandDark} style={styles.loader} /> : !workers && workersLoad.error ? null : !visibleWorkers.length ? <EmployeeEmptyState message="No workers have been added for this estate yet." /> : visibleWorkers.map(worker => <View key={worker.id} style={styles.workerCard}><View style={[styles.avatar, styles.workerAvatar]}><AppText style={[styles.initials, { color: colors.brandDark }]}>{initials(worker.name)}</AppText></View><View style={styles.personCopy}><AppText style={styles.personName}>{worker.name}</AppText>{!!worker.contactNumber && <AppText style={styles.phoneLine}><Ionicons name="call-outline" size={14} color={colors.text.secondary} />  {worker.contactNumber}</AppText>}</View></View>)}
+        <Modal visible={addingWorker} transparent animationType="fade" onRequestClose={closeAddWorker}>
           <View style={styles.workerModalBackdrop}><View style={styles.workerForm}>
             <AppText style={styles.formTitle}>Add Worker</AppText>
-            <AppInput label="Name" accessibilityLabel="Worker name" value={workerName} error={workerErrors.name} onChangeText={value => { setWorkerName(value); setWorkerErrors(previous => ({ ...previous, name: undefined })); }} autoCapitalize="words" />
-            <AppInput label="Contact number" accessibilityLabel="Contact number" value={workerContact} error={workerErrors.contact} onChangeText={value => { setWorkerContact(value); setWorkerErrors(previous => ({ ...previous, contact: undefined })); }} keyboardType="phone-pad" />
-            <View style={styles.workerFormActions}><AppButton title="Cancel" variant="secondary" width="half" onPress={() => setAddingWorker(false)} /><AppButton title="Add Worker" width="half" onPress={saveWorker} /></View>
+            <AppInput label="Name" accessibilityLabel="Worker name" value={workerName} editable={!savingWorker} error={workerErrors.name} onChangeText={value => { setWorkerName(value); setWorkerErrors(previous => ({ ...previous, name: undefined })); }} autoCapitalize="words" />
+            <AppInput label="Contact number" accessibilityLabel="Contact number" value={workerContact} editable={!savingWorker} error={workerErrors.contact} onChangeText={value => { setWorkerContact(value); setWorkerErrors(previous => ({ ...previous, contact: undefined })); }} keyboardType="phone-pad" />
+            {!!workerErrors.save && <AppText accessibilityRole="alert" style={styles.error}>{workerErrors.save}</AppText>}
+            <View style={styles.workerFormActions}><AppButton title="Cancel" variant="secondary" width="half" disabled={savingWorker} onPress={closeAddWorker} /><AppButton title="Add Worker" width="half" loading={savingWorker} onPress={saveWorker} /></View>
           </View></View>
         </Modal>
       </>}

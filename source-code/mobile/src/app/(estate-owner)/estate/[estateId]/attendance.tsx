@@ -7,6 +7,7 @@ import { EstateIcon, EstatePage, estateStyles as ui } from "@/components/estate-
 import { FormCheckbox } from "@/components/forms";
 import { AppText, Avatar } from "@/components/ui";
 import { getAttendanceSavedAt, getEstateWorkers, saveEstateWorkers, useSavedEstateWorkers } from "@/data/estateWorkers";
+import { useLoadEstateWorkers } from "@/hooks/useLoadEstateWorkers";
 import { useEstateStore } from "@/store/estateStore";
 import { getOwnedEstates } from "@/app/services/api/estate-owner.api";
 
@@ -30,6 +31,7 @@ export default function EstateAttendance() {
   }, [estateId]));
   const estateExists = Boolean(localEstate || backendEstateExists);
   const workers = useSavedEstateWorkers(estateId);
+  const workersLoad = useLoadEstateWorkers(estateId);
   const savedAt = getAttendanceSavedAt(estateId);
   const savedToday = savedAt !== undefined && isToday(savedAt);
   const [changes, setChanges] = useState<Record<string, boolean>>({});
@@ -75,6 +77,13 @@ export default function EstateAttendance() {
           ))}
           <Pressable accessibilityRole="button" style={ui.action} onPress={saveAttendance}>
             <AppText variant="bodySmall" style={ui.white}>Save attendance</AppText>
+          </Pressable>
+        </> : !workers && workersLoad.loading ? (
+          <AppText variant="bodySmall" style={ui.muted}>Loading workers…</AppText>
+        ) : !workers && workersLoad.error ? <>
+          <AppText accessibilityRole="alert" variant="bodySmall">{workersLoad.error}</AppText>
+          <Pressable accessibilityRole="button" style={[ui.action, ui.outline]} onPress={workersLoad.retry}>
+            <AppText variant="bodySmall" style={ui.bold}>Retry</AppText>
           </Pressable>
         </> : <>
           <AppText variant="bodySmall" style={ui.muted}>Add workers to the estate before marking attendance.</AppText>

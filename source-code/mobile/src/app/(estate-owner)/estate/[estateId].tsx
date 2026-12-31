@@ -11,6 +11,7 @@ import { CollectionRequestDetailsModal } from "@/components/collection-request/C
 import { AppButton, AppInput, AppText, Avatar, OfflineBanner } from "@/components/ui";
 import { colors } from "@/theme";
 import { getAttendanceSavedAt, useSavedEstateWorkers } from "@/data/estateWorkers";
+import { useLoadEstateWorkers } from "@/hooks/useLoadEstateWorkers";
 import { useEstateStore } from "@/store/estateStore";
 import { useOwnerOverview } from "@/hooks/useOwnerOverview";
 import type { OwnerCollectionRequest } from "@/app/services/api/collection-request.api";
@@ -49,6 +50,7 @@ export default function EstateDetails() {
   const records = useEstateStore((state) => state.pluckingByEstate[estateId]);
   const updateEstate = useEstateStore((state) => state.updateEstate);
   const workers = useSavedEstateWorkers(estate?.id);
+  useLoadEstateWorkers(estateId);
   const [form, setForm] = useState<"edit" | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<OwnerCollectionRequest | null>(null);
   const [name, setName] = useState("");
@@ -192,7 +194,7 @@ export default function EstateDetails() {
           <EstateIcon name="people-outline" size={26} />
           <View style={ui.grow}>
             <AppText variant="bodySmall" style={ui.bold}>Estate workers</AppText>
-            <AppText variant="caption" style={ui.muted}>{workers?.length ?? 0} workers</AppText>
+            <AppText variant="caption" style={ui.muted}>{workers ? `${workers.length} ${workers.length === 1 ? "worker" : "workers"}` : "View and add workers"}</AppText>
           </View>
           <Ionicons name="chevron-forward" size={17} color={colors.text.secondary} />
         </Pressable>
