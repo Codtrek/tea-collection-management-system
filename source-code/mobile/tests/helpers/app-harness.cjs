@@ -266,8 +266,8 @@ async function launchApp({
     });
     const answer = api[`${method} ${endpoint}`];
     if (answer === undefined) throw new Error(`No answer set up for ${method} ${endpoint}`);
-    const { status = 200, body } = await (typeof answer === "function" ? answer() : answer);
-    return new Response(JSON.stringify(body), { status });
+    const { status = 200, body, headers } = await (typeof answer === "function" ? answer() : answer);
+    return new Response(JSON.stringify(body), { status, headers });
   };
 
   const fakes = {

@@ -5,7 +5,7 @@ import {
   type AgentProfile,
   type MobileLoginResult,
 } from "@/app/services/api/auth.api";
-import { ApiError, setAgentAuthFailureHandler } from "@/app/services/api/client";
+import { ApiError, setAgentAuthFailureHandler, watchTokens } from "@/app/services/api/client";
 import type { RoleAuth, RoleSession } from "@/auth/types";
 import {
   clearCollectorSession,
@@ -14,6 +14,7 @@ import {
   getActiveMobileRole,
   getCollectorSession,
   getPendingCollectorSession,
+  renewCollectorToken,
   storePendingCollectorSession,
 } from "@/utils/collectorSession";
 
@@ -54,14 +55,17 @@ export const collectionAgent: RoleAuth = {
       const isPending = activeRole === "CollectionAgentPending";
       if (activeRole !== "CollectionAgent" && !isPending) return undefined;
 
-      const saved = isPending ? await getPendingCollectorSession() : await getCollectorSession();
+      const readSaved = isPending ? getPendingCollectorSession : getCollectorSession;
+      const saved = await readSaved();
       if (!saved) {
         await clearCollectorSession();
         return undefined;
       }
 
       const { agent, mustChangePassword } = await validateAgentSession(saved.accessToken);
-      const session = { accessToken: saved.accessToken, agent };
+      // read again: the server may have renewed the token with that answer
+      const { accessToken } = (await readSaved()) ?? saved;
+      const session = { accessToken, agent };
       if (mustChangePassword) {
         await storePendingCollectorSession(session);
         await clearCompletedCollectorSession();
@@ -97,7 +101,8 @@ export const collectionAgent: RoleAuth = {
   },
 
   watch(onChange) {
-    return setAgentAuthFailureHandler(async (error) => {
+    const stopTokens = watchTokens({ renewed: renewCollectorToken });
+    const stopFailures = setAgentAuthFailureHandler(async (error) => {
       if (ended) return;
       ended = true;
 
@@ -114,5 +119,9 @@ export const collectionAgent: RoleAuth = {
       await clearCollectorSession();
       onChange(undefined);
     });
+    return () => {
+      stopTokens();
+      stopFailures();
+    };
   },
 };

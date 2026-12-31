@@ -354,6 +354,44 @@ test("collector: a session revoked while the app is open signs out", async (t) =
   assert.deepEqual(app.storage, {});
 });
 
+test("collector: a renewed token is saved and used from then on", async (t) => {
+  const storage = savedCollectorSession();
+  const old = JSON.parse(storage.collectorSession).accessToken;
+  const second = makeToken("CollectionAgent", { expiresInSeconds: 7200 });
+  const third = makeToken("CollectionAgent", { expiresInSeconds: 9000 });
+  const api = {
+    [AGENT_SESSION]: {
+      ...ok({ agent: AGENT, mustChangePassword: false }),
+      headers: { "X-Session-Token": second },
+    },
+    "GET /dispatch/me/stops": { ...ok([]), headers: { "X-Session-Token": third } },
+  };
+  const app = await launch(t, { storage, api });
+  assert.equal(app.requests[0].authorization, `Bearer ${old}`);
+  assert.deepEqual(app.storage, savedCollectorSession(second));
+
+  await app.call("app/services/api/client.ts", "agentApiRequest", "/dispatch/me/stops");
+  assert.equal(app.requests.at(-1).authorization, `Bearer ${second}`);
+  assert.deepEqual(app.storage, savedCollectorSession(third));
+});
+
+test("collector: a late renewal of another session's token is ignored", async (t) => {
+  const late = makeToken("CollectionAgent", { expiresInSeconds: 7200 });
+  const app = await launch(t, {
+    storage: savedCollectorSession(),
+    api: {
+      [AGENT_SESSION]: ok({ agent: AGENT, mustChangePassword: false }),
+      "GET /late": { ...ok([]), headers: { "X-Session-Token": late } },
+    },
+  });
+  const saved = { ...app.storage };
+
+  await app.call("app/services/api/client.ts", "apiRequest", "/late", {
+    headers: { Authorization: "Bearer an-older-token" },
+  });
+  assert.deepEqual(app.storage, saved);
+});
+
 // ---- every role -------------------------------------------------------------------------------
 
 test("a wrong password shows the message and saves nothing", async (t) => {

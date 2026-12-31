@@ -249,6 +249,16 @@ export async function completeCollectorSession(
   await removeStoredValue(PENDING_SESSION_KEY);
 }
 
+/** Keeps the session going under the new token, unless `token` is no longer the saved one. */
+export async function renewCollectorToken(token: string, newToken: string): Promise<void> {
+  const session = await getCollectorSession();
+  if (session?.accessToken !== token || !isCollectorTokenLocallyValid(newToken)) return;
+  await setStoredValue(
+    COLLECTOR_SESSION_KEY,
+    JSON.stringify({ ...session, accessToken: newToken }),
+  );
+}
+
 export async function getCollectorSession(): Promise<
   CollectorSession | undefined
 > {
