@@ -297,13 +297,15 @@ function Note({ tone, children }: { tone: 'info' | 'warning'; children: ReactNod
 }
 
 function Notices({ report, noun }: { report: SupplyReport; noun: string }) {
+  // "fertilizer" is uncountable, "beneficiary items" plural
+  const was = noun === 'fertilizer' ? 'was' : 'were'
   const t = report.totals
   return (
     <>
       {report.kind === 'beneficiary' && !report.everDistributed ? (
         <Note tone="info">{NO_BENEFICIARY_DISTRIBUTION}</Note>
       ) : (
-        report.noDistribution && <Note tone="info">No {noun} were delivered, issued or written off in this period.</Note>
+        report.noDistribution && <Note tone="info">No {noun} {was} delivered, issued or written off in this period.</Note>
       )}
       {t.workedOutKg > 0 && (
         <Note tone="warning">
