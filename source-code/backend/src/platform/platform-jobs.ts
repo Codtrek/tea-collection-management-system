@@ -15,6 +15,8 @@ import {
   phoneVariants,
   releasedPhone,
 } from './identity-rules';
+import { localDate } from '../dispatch/dispatch-map';
+import { provisionFactory, type ProvisionResult } from './factory-defaults';
 import { activationRefusal, type PlatformCommand } from './platform-rules';
 
 export const PLATFORM_ACTOR = 'Platform script';
@@ -102,16 +104,32 @@ export interface AddFactoryResult {
   factoryId: number;
   adminUserId: number;
   auditId: string;
+  /** the defaults (and any given rates) it starts with */
+  provisioned: ProvisionResult;
+}
+
+/** Which money rates a new factory was given; the rest are "not set". */
+function ratesGiven(cmd: AddFactory): string[] {
+  const r = cmd.rates ?? {};
+  return [
+    r.leafPrice ? 'leaf price' : '',
+    r.transport ? 'transport rate' : '',
+    r.itemPrices?.length ? `${r.itemPrices.length} item price(s)` : '',
+    r.rolePay?.length ? `${r.rolePay.length} role pay rate(s)` : '',
+  ].filter(Boolean);
 }
 
 /**
  * A new factory starts inactive and not accepting suppliers, with its first Administrator
  * (temporary password, change forced at first sign-in). The plain password never reaches here.
+ * It gets the default permissions, categories, holiday types, weekly holiday and settings in the
+ * same transaction (F8a); money rates only if `cmd.rates` gives them, dated today.
  */
 export async function addFactory(
   db: Queryable,
   cmd: AddFactory,
   passwordHash: string,
+  now: Date = new Date(),
 ): Promise<AddFactoryResult> {
   return inTransaction(db, async () => {
     // factories.name has no unique constraint: serialise concurrent adds for the name check
@@ -163,12 +181,19 @@ export async function addFactory(
        VALUES ($1, $2, $3, $4, 'factory_admin', true)`,
       [adminUserId, factoryId, cmd.adminName, cmd.adminNic],
     );
+    // never starts without permissions or settings; money rates only as given (else "not set")
+    const provisioned = await provisionFactory(db, factoryId, {
+      date: localDate(now),
+      by: PLATFORM_ACTOR,
+      rates: cmd.rates,
+    });
+    const given = ratesGiven(cmd);
 
     const auditId = await insertPlatformAudit(db, {
       action: 'Added a factory',
       record: `Factory #${factoryId} ${cmd.name}`,
       recordHref: null,
-      details: `Added ${cmd.name} (${cmd.area}), inactive and not accepting new suppliers, with its first Administrator ${cmd.adminName} (temporary password, change required at first sign-in)`,
+      details: `Added ${cmd.name} (${cmd.area}), inactive and not accepting new suppliers, with its first Administrator ${cmd.adminName} (temporary password, change required at first sign-in). Starting rates: ${given.length ? given.join(', ') : 'none (not set)'}`,
       before: null,
       after: {
         factory: cmd.name,
@@ -178,10 +203,11 @@ export async function addFactory(
         administrator: cmd.adminName,
         administratorPhone: maskPhone(cmd.adminPhone),
         administratorNic: maskNic(cmd.adminNic),
+        startingRates: cmd.rates ?? null,
       },
       reason: 'Platform job (npm run platform -- add-factory)',
     });
-    return { factoryId, adminUserId, auditId };
+    return { factoryId, adminUserId, auditId, provisioned };
   });
 }
 

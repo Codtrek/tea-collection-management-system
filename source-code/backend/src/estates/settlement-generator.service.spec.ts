@@ -1,4 +1,8 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import { GradeRateEntity } from '../admin/grade-rate.entity';
 import type { TransportVersion } from '../admin/transport-rules';
@@ -166,8 +170,10 @@ function build() {
       (write(...args) as Promise<void>).catch(() => undefined),
     recordOrThrow: write,
   };
+  // each factory's own versions (M2); factory 2 has its own copy of the same charge
   const transport = {
-    versions: () => Promise.resolve(versions),
+    versions: (factoryId: number) =>
+      Promise.resolve(factoryId === 1 ? versions : [TEST_TRANSPORT]),
     statusFrom: (v: TransportVersion[], m: string) => transportStatus(v, m),
   };
   const asRepo = <T extends object>(x: FakeRepo<T>) =>
@@ -201,6 +207,7 @@ function build() {
       superRate: '180',
       normalRate: '92',
       cancelledAt: null,
+      factoryId: 1,
     } as GradeRateEntity,
     {
       id: 'GR-3',
@@ -208,6 +215,7 @@ function build() {
       superRate: '185',
       normalRate: '95',
       cancelledAt: null,
+      factoryId: 1,
     } as GradeRateEntity,
   );
   r.estates.seed(
@@ -422,6 +430,7 @@ describe('SettlementGeneratorService — process', () => {
       superRate: '300',
       normalRate: '150',
       cancelledAt: null,
+      factoryId: 1,
     } as GradeRateEntity);
     await service.prepare(officer, '2026-07', NOW);
     expect(JSON.stringify(ht.calculation)).toBe(frozen);
@@ -430,7 +439,8 @@ describe('SettlementGeneratorService — process', () => {
 
   it('no transport version for the month blocks every estate that pays transport', async () => {
     const { service, r, setVersions } = build();
-    setVersions([]);
+    // the factory's only charge starts in August, so July isn't covered
+    setVersions([{ ...TEST_TRANSPORT, effectiveDate: '2026-08-01' }]);
     const run = await service.prepare(officer, '2026-07', NOW);
     expect(run.transport.configured).toBe(false);
     expect(
@@ -680,6 +690,15 @@ describe('SettlementGeneratorService — ungraded, excluded and OPEN deliveries 
 describe('SettlementGeneratorService — separated by factory (F4)', () => {
   it("another factory's run and prepare see none of these deliveries, drafts or advances", async () => {
     const { service, r } = build();
+    // factory 2's own leaf price (M2): never factory 1's
+    r.rates.seed({
+      id: 'GR-20',
+      effectiveDate: '2026-04-01',
+      superRate: '170',
+      normalRate: '90',
+      cancelledAt: null,
+      factoryId: 2,
+    } as GradeRateEntity);
     const run = await service.run('2026-07', 2, NOW);
     expect(run.rows).toEqual([]);
     expect(run.legacy).toEqual([]);
@@ -738,5 +757,42 @@ describe('SettlementGeneratorService — separated by factory (F4)', () => {
     ]);
     // and factory 1's list never shows factory 2's row
     expect(run.rows.map((x) => x.estateName)).not.toContain('Elsewhere Estate');
+  });
+});
+
+describe('SettlementGeneratorService — each factory its own leaf price (F8a)', () => {
+  it('a factory that never set its leaf price is refused with the message, and nothing is written', async () => {
+    const { service, r, audit } = build();
+    const before = r.settlements.rows.map((s) => ({ ...s }));
+    const refusal = new BadRequestException(
+      'Set the leaf price first (Factory Setup → Grade rates).',
+    );
+    // factory 2 has no grade rate of its own; factory 1's are never used for it
+    await expect(service.run('2026-07', 2, NOW)).rejects.toThrow(refusal);
+    await expect(service.prepare(officerB, '2026-07', NOW)).rejects.toThrow(
+      refusal,
+    );
+    expect(r.settlements.rows).toEqual(before);
+    expect(r.rates.rows.every((g) => g.factoryId === 1)).toBe(true);
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it("another factory's leaf price, even a newer one, never prices these deliveries", async () => {
+    const { service, r } = build();
+    const amounts = async () =>
+      (await service.run('2026-07', 1, NOW)).rows.map((x) => [
+        x.estateName,
+        x.calc,
+      ]);
+    const before = await amounts();
+    r.rates.seed({
+      id: 'GR-21',
+      effectiveDate: '2026-07-05',
+      superRate: '999',
+      normalRate: '999',
+      cancelledAt: null,
+      factoryId: 2,
+    } as GradeRateEntity);
+    expect(await amounts()).toEqual(before);
   });
 });

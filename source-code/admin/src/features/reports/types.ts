@@ -308,3 +308,110 @@ export interface ExpenseEntry {
   editWindowDays: number
 }
 
+
+/* ── RPT-05 Supply and distribution (#174): fertilizer, and beneficiary items ── */
+
+export type SupplyKind = 'fertilizer' | 'beneficiary'
+/** where a batch's supplied kg comes from: its receipt movement, worked out from its ledger, or not knowable */
+export type ReceiptSource = 'movement' | 'worked_out' | 'unknown'
+export type SupplyTab = 'item' | 'estate' | 'receipts' | 'deliveries'
+
+export interface SupplyReceiptRow {
+  date: string
+  batchRef: string
+  item: string
+  unit: string
+  supplier: string | null
+  lotNumber: string | null
+  /** null when unknown */
+  kg: number | null
+  source: ReceiptSource
+}
+
+export interface SupplyDeliveryRow {
+  date: string
+  requestRef: string
+  estateName: string
+  routeName: string | null
+  item: string
+  kg: number
+  outcome: 'delivered' | 'partial'
+  agentName: string | null
+  valueRs: number | null
+  /** attempt: a recorded delivery; request: kg the request shows delivered with no attempt (older data) */
+  source: 'attempt' | 'request'
+}
+
+export interface SupplyItemRow {
+  item: string
+  suppliedKg: number
+  workedOutKg: number
+  unknownBatches: number
+  deliveredKg: number
+  adHocKg: number
+  writtenOffKg: number
+  returnedKg: number
+  requests: number
+  requestedKg: number
+  approvedKg: number
+  /** Fertilizer → Stock's figures for today; null when the item has no batches */
+  today: { onHand: number; committed: number; available: number; expiredKg: number; status: string } | null
+}
+
+export interface SupplyEstateRow {
+  estateId: number
+  estateName: string
+  routeName: string | null
+  requests: number
+  requestedKg: number
+  approvedKg: number
+  deliveredKg: number
+  adHocKg: number
+  valueRs: number
+}
+
+export interface SupplyReport {
+  kind: SupplyKind
+  period: { kind: 'month' | 'custom' | 'thisMonth'; month: string | null; from: string; to: string; label: string; partial: boolean }
+  today: string
+  monthsWithData: string[]
+  filters: { item?: string; routeId?: number; estateId?: number }
+  items: string[]
+  totals: {
+    suppliedKg: number
+    workedOutKg: number
+    unknownBatches: number
+    deliveredKg: number
+    deliveries: number
+    undatedDeliveredKg: number
+    adHocKg: number
+    issuedToAgentsKg: number
+    returnedKg: number
+    writtenOffKg: number
+    requests: number
+    requestedKg: number
+    approvedKg: number
+    valueRs: number
+  }
+  byItem: SupplyItemRow[]
+  byEstate: SupplyEstateRow[]
+  receipts: SupplyReceiptRow[]
+  deliveries: SupplyDeliveryRow[]
+  noDistribution: boolean
+  everDistributed: boolean
+  supplyIsFactoryWide: boolean
+  options: {
+    routes: { id: number; name: string }[]
+    estates: { id: number; name: string; routeId: number | null; routeName: string | null }[]
+  }
+}
+
+export interface SupplyReportQuery {
+  month?: string
+  from?: string
+  to?: string
+  thisMonth?: boolean
+  item?: string
+  routeId?: number
+  estateId?: number
+}

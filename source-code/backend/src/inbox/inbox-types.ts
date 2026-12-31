@@ -1,8 +1,8 @@
 /**
- * The portal inbox's event types (System Settings Part 2, PR 3). They are written only for
- * factory-portal users and never for agents or estate owners, so the type alone tells a portal
- * inbox row from the agent app's and the owner app's rows in the same `notifications` table:
- * the inbox reads, and the 90-day clean-up deletes, only these types.
+ * The portal inbox's event types (System Settings Part 2, PR 3). The inbox reads, and the 90-day
+ * clean-up deletes, only these types, and only rows with a factory (`factory_id`), which only
+ * factory-portal users' rows have. 'complaint' is also the owner app's type for a resolved weight
+ * complaint: that row has no factory, so the recipient, never the text, tells the two apart.
  *
  * Nothing the dashboard's "Needs your action" queue already shows becomes an inbox item: the
  * queue is open work right now, the inbox is what happened to you (Administration-Addendum §11).
@@ -19,6 +19,14 @@ export const PORTAL_INBOX_TYPES = [
   'grade_correction_decided',
   'bank_file_cancel_requested',
   'bank_file_cancel_decided',
+  // a new weight complaint, to the factory's Managers (#208)
+  'complaint',
+  // a fertilizer or beneficiary batch close to expiry, to the factory's Managers (#175). The owner
+  // app also writes this type, always without a factory, so the inbox never shows or purges those.
+  'fertilizer_update',
+  // a delivery's grading is final, to the factory's Officers (#175). The owner's own notice of the
+  // same type is always written without a factory, so the inbox never shows or purges it.
+  'delivery_graded',
 ] as const;
 
 export type PortalInboxType = (typeof PORTAL_INBOX_TYPES)[number];
@@ -36,6 +44,8 @@ export const PORTAL_INBOX_REFS = [
   'settlement_month',
   'delivery',
   'bank_file',
+  'complaint',
+  'fertilizer_batch',
 ] as const;
 
 export type PortalInboxRef = (typeof PORTAL_INBOX_REFS)[number];

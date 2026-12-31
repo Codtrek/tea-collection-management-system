@@ -46,7 +46,7 @@ npm run seed:holidays   # Sri Lanka's 2026 Poya and public holidays, from a save
 npm run seed:demo       # optional: a few months of realistic demo data (needs seed:holidays)
 ```
 
-**Demo** — one command rebuilds the separate demo database `tea_demo` from nothing (drop, create, then the five steps `migration:run → seed → seed:holidays → seed:demo → seed:demo:today`). Run it before every practice and before a real presentation:
+**Demo** — one command rebuilds the separate demo database `tea_demo` from nothing (drop, create, then the six steps `migration:run → seed → seed:holidays → seed:demo → seed:demo:today → seed:demo:settle`; the last one processes the August–October 2026 settlements with their owners' bank files and leaves November to do live). Run it before every practice and before a real presentation:
 
 ```bash
 DEMO_DATABASE_URL="postgresql://tea@localhost:5433/tea_demo?host=::1" npm run demo:rebuild

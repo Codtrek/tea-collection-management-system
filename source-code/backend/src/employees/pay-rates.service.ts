@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import type { AppRole } from '../auth/role-map';
-import { DispatchAccessService } from '../dispatch/dispatch-access.service';
+import {
+  DispatchAccessService,
+  type PermissionHolder,
+} from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { EmployeeEntity } from './employee.entity';
 import { formatEmployeeId } from './employee-map';
@@ -74,20 +76,29 @@ export class PayRatesService {
     private readonly access: DispatchAccessService,
   ) {}
 
-  async versions(): Promise<PayVersion[]> {
-    return (await this.rates.find()).map(toPayVersion);
+  /**
+   * One factory's pay history (M2): its role rates and its employees' overrides. Never another
+   * factory's role rate; an employee with no factory has none.
+   */
+  async versions(factoryId: number | null | undefined): Promise<PayVersion[]> {
+    if (factoryId === null || factoryId === undefined) return [];
+    return (await this.rates.find({ where: { factoryId } })).map(toPayVersion);
   }
 
-  async assertCanView(role: AppRole): Promise<void> {
-    await this.access.require(role, 'view', 'view pay rates', 'payRates');
+  async assertCanView(who: PermissionHolder): Promise<void> {
+    await this.access.require(who, 'view', 'view pay rates', 'payRates');
   }
 
   /** The Pay Rates tab: every role with its rate in force today, the next change and its people. */
-  async roles(now: Date = new Date()): Promise<PublicRolePay[]> {
+  /** The caller's factory's role rates and people only. */
+  async roles(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicRolePay[]> {
     const today = localDate(now);
     const [versions, people] = await Promise.all([
-      this.versions(),
-      this.employees.find(),
+      this.versions(factoryId),
+      this.employees.find({ where: { factoryId } }),
     ]);
     const roles = [
       ...new Set([
@@ -136,7 +147,7 @@ export class PayRatesService {
     now: Date = new Date(),
   ): Promise<PublicEmployeePay> {
     const today = localDate(now);
-    const versions = await this.versions();
+    const versions = await this.versions(employee.factoryId);
     const pay = payOn(versions, employee, today);
     const next = nextChange(versions, employee, today);
     return {
@@ -166,7 +177,7 @@ export class PayRatesService {
     now: Date = new Date(),
   ): Promise<void> {
     const from = employee.hireDate ?? localDate(now);
-    const versions = await this.versions();
+    const versions = await this.versions(employee.factoryId);
     const role = latest(
       versions.filter((v) => v.scope === 'role' && v.role === employee.role),
       from,
@@ -194,6 +205,7 @@ export class PayRatesService {
         setBy: actorName,
         source: 'registration',
         adjustmentId: null,
+        factoryId: employee.factoryId,
       }),
     );
   }
@@ -204,14 +216,16 @@ export class PayRatesService {
     now: Date = new Date(),
   ): Promise<void> {
     const today = localDate(now);
-    const [versions, people] = await Promise.all([
-      this.versions(),
-      employeeIds
-        ? this.employees.find({ where: { id: In(employeeIds) } })
-        : this.employees.find(),
-    ]);
+    const people = employeeIds
+      ? await this.employees.find({ where: { id: In(employeeIds) } })
+      : await this.employees.find();
+    // each employee is priced at their own factory's rates
+    const byFactory = new Map<number | null | undefined, PayVersion[]>();
+    for (const f of new Set(people.map((e) => e.factoryId))) {
+      byFactory.set(f, await this.versions(f));
+    }
     for (const e of people) {
-      const pay = payOn(versions, e, today);
+      const pay = payOn(byFactory.get(e.factoryId) ?? [], e, today);
       if (!pay) continue;
       const r = pay.rates;
       if (

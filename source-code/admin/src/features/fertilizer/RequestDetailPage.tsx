@@ -27,6 +27,7 @@ import { LightConfirmModal } from '@/components/patterns/LightConfirmModal'
 import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
+import { RequestComplaintBanner } from '@/features/collections/complaints/ComplaintBanner'
 import { factoryToday } from '@/features/dispatch/status'
 import * as dispatchService from '@/services/dispatch'
 import * as estatesService from '@/services/estates'
@@ -178,6 +179,9 @@ export function RequestDetailPage() {
           { label: r.id },
         ]}
       />
+
+      {/* complaints (#208): the page already needs Fertilizer view, which is what fertilizer complaints need */}
+      {r.complaints && <RequestComplaintBanner complaints={r.complaints} />}
 
       {decidedId === r.id && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-brand-soft/50 px-4 py-3">
@@ -916,7 +920,7 @@ function TimelineCard({ r }: { r: FertilizerRequestDetail }) {
   )
 }
 
-function PaymentCard({
+export function PaymentCard({
   r,
   canEdit,
   onRecord,
@@ -929,7 +933,8 @@ function PaymentCard({
   onMethod: (m: PaymentMethod) => void
   busy: boolean
 }) {
-  const locked = ['Delivered', 'Rejected', 'Cancelled'].includes(r.status)
+  // the server's rule (locked from pickup on); the same reason it gives when a change is refused
+  const lock = r.paymentMethodLock ?? null
   return (
     <Card>
       <CardHeader>
@@ -937,7 +942,7 @@ function PaymentCard({
         <StatusBadge tone={PAYMENT_TONE[r.payment.status]}>{r.payment.status}</StatusBadge>
       </CardHeader>
       <div className="flex flex-col gap-4">
-        {canEdit && !locked ? (
+        {canEdit && !lock ? (
           <Select
             label="Payment method"
             value={r.payment.method}
@@ -946,7 +951,10 @@ function PaymentCard({
             options={(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map((m) => ({ value: m, label: PAYMENT_METHOD_LABEL[m] }))}
           />
         ) : (
-          <Field label="Payment method" value={PAYMENT_METHOD_LABEL[r.payment.method]} />
+          <div className="flex flex-col gap-1">
+            <Field label="Payment method" value={PAYMENT_METHOD_LABEL[r.payment.method]} />
+            {canEdit && lock && <p className="text-xs text-text-muted">{lock}</p>}
+          </div>
         )}
         <dl className="grid grid-cols-2 gap-3">
           <Field label="Amount owed" value={<span className="tabular">{formatCurrency(r.payment.amountOwedRs)}</span>} />

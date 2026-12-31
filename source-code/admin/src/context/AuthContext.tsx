@@ -13,7 +13,7 @@ import {
   writeSignoutNotice,
 } from '@/lib/idle-session'
 import type { ModuleKey, PermissionLevel, User } from '@/types'
-import { DEFAULT_PERMISSIONS, meets } from './permissions'
+import { meets } from './permissions'
 
 interface AuthContextValue {
   user: User | null
@@ -21,6 +21,13 @@ interface AuthContextValue {
   loading: boolean
   /** While the server answers 429 during hydration: when the next try happens (else null). */
   busyUntil: Date | null
+  /**
+   * The session restore gave up for a reason other than a refused session (server down after the
+   * retries). The token is kept; the shell shows an error with Try again instead of the sign-in page.
+   */
+  loadFailed: boolean
+  /** Restore the session again (/auth/me): after a failed restore, or when the permissions are missing. */
+  retry: () => void
   login: (phone: string, password: string) => Promise<User>
   logout: () => void
   /** Adopt a fresh session (e.g. after a password change returns a new token). */
@@ -63,6 +70,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(() => !!getToken())
   const [busyUntil, setBusyUntil] = useState<Date | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  // bumping it runs the session restore again (retry)
+  const [attempt, setAttempt] = useState(0)
 
   const fromServer = useCallback((u: User): User => {
     localStorage.removeItem(oldPhotoKey(u.id))
@@ -82,8 +92,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setUser(fromServer(u))
       })
       .catch((err: unknown) => {
+        if (cancelled) return
         // only a refused session clears the token; a server that's down keeps it for the next try
-        if (!cancelled && err instanceof ApiError && err.status === 401) setToken(null)
+        if (restoreFailure(err) === 'refused') setToken(null)
+        else setLoadFailed(true)
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -91,13 +103,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [fromServer])
+  }, [fromServer, attempt])
+
+  const retry = useCallback(() => {
+    if (!getToken()) return
+    setLoadFailed(false)
+    setLoading(true)
+    setAttempt((n) => n + 1)
+  }, [])
 
   /** Forget the session in this tab only. */
   const forget = useCallback(() => {
     setToken(null)
     clearLastActivity()
     setUser(null)
+    setLoadFailed(false)
   }, [])
 
   /**
@@ -222,9 +242,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const level = useCallback(
     (module: ModuleKey): PermissionLevel => {
       if (!user) return 'none'
-      // Server-driven (ADM-02) wins; DEFAULT_PERMISSIONS is the fallback when the
-      // backend didn't supply a map (older token, unseeded role_permissions).
-      return user.permissions?.[module] ?? DEFAULT_PERMISSIONS[user.role][module] ?? 'none'
+      // The server's map only (ADM-02). A missing key is None, exactly as the server reads a
+      // missing role_permissions row; there is no second default list in the portal. A user with
+      // no map at all never gets here with an empty menu: AppShell shows "permissions couldn't be
+      // loaded" instead (hasPermissionMap).
+      return user.permissions?.[module] ?? 'none'
     },
     [user],
   )
@@ -235,8 +257,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const value = useMemo(
-    () => ({ user, loading, busyUntil, login, logout, setSession, can, level }),
-    [user, loading, busyUntil, login, logout, setSession, can, level],
+    () => ({ user, loading, busyUntil, loadFailed, retry, login, logout, setSession, can, level }),
+    [user, loading, busyUntil, loadFailed, retry, login, logout, setSession, can, level],
   )
   return (
     <AuthContext.Provider value={value}>
@@ -251,6 +273,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       )}
     </AuthContext.Provider>
   )
+}
+
+/**
+ * Why a session restore gave up: `refused` (401: the session is over, go to sign-in) or
+ * `unreachable` (anything else: keep the session and show "Couldn't load your account").
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function restoreFailure(err: unknown): 'refused' | 'unreachable' {
+  return err instanceof ApiError && err.status === 401 ? 'refused' : 'unreachable'
+}
+
+/** True when the server sent this user's permission map (an empty or missing map means it didn't load). */
+// eslint-disable-next-line react-refresh/only-export-components
+export function hasPermissionMap(user: User): boolean {
+  return !!user.permissions && Object.keys(user.permissions).length > 0
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

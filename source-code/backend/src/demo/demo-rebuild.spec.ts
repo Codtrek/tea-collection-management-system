@@ -136,7 +136,7 @@ describe('recreate: only after the server says it is on this machine', () => {
 });
 
 describe('runSteps', () => {
-  it('runs the five steps in order', () => {
+  it('runs the six steps in order', () => {
     const ran: string[] = [];
     runSteps(
       STEPS,
@@ -149,6 +149,7 @@ describe('runSteps', () => {
       'seed:holidays',
       'seed:demo',
       'seed:demo:today',
+      'seed:demo:settle',
     ]);
   });
 

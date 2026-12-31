@@ -27,7 +27,8 @@ import {
 import { SettlementGeneratorService } from './settlement-generator.service';
 import type { SettlementCalculation } from './settlement-generator';
 import { SettlementEntity } from './settlement.entity';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 
 /** An estate with deliveries in the month and no settlement yet — and why. */
 export interface UnsettledOwner {
@@ -119,8 +120,8 @@ export class SettlementViewService {
     private readonly generator: SettlementGeneratorService,
     @InjectRepository(SettlementEntity)
     private readonly settlementRepo: Repository<SettlementEntity>,
-    @InjectRepository(SystemSettingEntity)
-    private readonly settingRepo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly settingRepo: Repository<FactorySettingEntity>,
   ) {}
 
   /** The caller's factory's settlements only (and its routes as filter options). */
@@ -276,7 +277,7 @@ export class SettlementViewService {
       fertilizerCharges: charges,
       advances,
       calculation: await this.calculationOf(id, settlement, factoryId),
-      statement: await this.parties(estateId),
+      statement: await this.parties(estateId, factoryId),
     };
   }
 
@@ -296,15 +297,19 @@ export class SettlementViewService {
     return (row?.calculation as SettlementCalculation) ?? null;
   }
 
-  private async parties(estateId: number): Promise<StatementParties> {
-    const [estate, profileRow] = await Promise.all([
+  /** The statement's header: the estate's owner and this factory's own profile (M2). */
+  private async parties(
+    estateId: number,
+    factoryId: number,
+  ): Promise<StatementParties> {
+    const [estate, profile] = await Promise.all([
       this.estateRepo.findOne({ where: { id: estateId } }),
-      this.settingRepo.findOne({ where: { key: 'factoryProfile' } }),
+      readFactorySetting(this.settingRepo, factoryId, 'factoryProfile'),
     ]);
     const owner = estate
       ? await this.ownerRepo.findOne({ where: { id: estate.ownerId } })
       : null;
-    const p = (profileRow?.value ?? {}) as Partial<
+    const p = (profile ?? {}) as Partial<
       Record<
         'name' | 'address' | 'contact' | 'email' | 'registrationNo',
         string

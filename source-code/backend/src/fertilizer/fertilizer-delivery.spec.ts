@@ -8,9 +8,13 @@ import { fertilizerOutstanding } from './fertilizer-balance';
 import {
   assertTransition,
   attemptLabel,
+  PAYMENT_LOCKED_AFTER_PICKUP,
+  PAYMENT_LOCKED_CHARGED,
+  paymentMethodLockReason,
   paymentStatus,
 } from './fertilizer-flow';
 import { planFefo } from './fertilizer-stock-ledger.service';
+import type { FertilizerViewService } from './fertilizer-view.service';
 import {
   admin,
   at,
@@ -705,7 +709,7 @@ describe('7–8. price snapshot and amount owed', () => {
       NOW,
     );
     expect(
-      (await h.requestService.currentPrice('Urea Fertilizer', TODAY))
+      (await h.requestService.currentPrice('Urea Fertilizer', TODAY, 1))
         ?.ratePerKg,
     ).toBe('120');
 
@@ -788,7 +792,8 @@ describe('7–8. price snapshot and amount owed', () => {
     await h.itemPrices.cancel(v.id, 'Supplier withdrew', admin, NOW);
     // the cancelled version never takes over: approval on D1 still snapshots Rs 90/kg
     expect(
-      (await h.requestService.currentPrice('Urea Fertilizer', D1))?.ratePerKg,
+      (await h.requestService.currentPrice('Urea Fertilizer', D1, 1))
+        ?.ratePerKg,
     ).toBe('90.00');
     expect(h.audit.write).toHaveBeenLastCalledWith(
       expect.anything(),
@@ -803,6 +808,7 @@ describe('7–8. price snapshot and amount owed', () => {
       {
         id: 901,
         batchId: b.id,
+        factoryId: 1,
         type: 'Incoming',
         quantityKg: '100',
         movementDate: TODAY,
@@ -811,6 +817,7 @@ describe('7–8. price snapshot and amount owed', () => {
       {
         id: 902,
         batchId: b.id,
+        factoryId: 1,
         type: 'Incoming',
         quantityKg: '300',
         movementDate: TODAY,
@@ -819,13 +826,14 @@ describe('7–8. price snapshot and amount owed', () => {
       {
         id: 903,
         batchId: b.id,
+        factoryId: 1,
         type: 'Incoming',
         quantityKg: '50',
         movementDate: TODAY,
         unitCost: null,
       } as never,
     );
-    const costs = await h.itemPrices.purchaseCosts(NOW);
+    const costs = await h.itemPrices.purchaseCosts(1, NOW);
     expect(costs.find((c) => c.item === 'Urea Fertilizer')).toMatchObject({
       avgCostPerKg: 95,
       stockIns: 2,
@@ -927,7 +935,7 @@ describe('7–8. price snapshot and amount owed', () => {
     expect(r.payment).toMatchObject({ outstandingRs: 0, status: 'Paid' });
   });
 
-  it('the payment method can change until delivery, not after', async () => {
+  it('the charge takes the method chosen before pickup', async () => {
     const h = scenario();
     h.batch({ qty: 500, expiry: '2027-01-01' });
     const id = await h.ready(100);
@@ -936,10 +944,217 @@ describe('7–8. price snapshot and amount owed', () => {
     await h.delivery.handover(id, 100, officer, at(D1));
     await h.delivered(1, (await h.openAttempt(id)).id, 100, at(D1));
     expect(h.charges.rows[0].paymentMethod).toBe('cash');
+  });
+});
+
+describe('decision 4: the payment method locks at pickup', () => {
+  const AFTER_PICKUP = /can't be changed after pickup/;
+  const CHARGED = /already delivered and charged/;
+  const methodChanges = (h: ReturnType<typeof scenario>) =>
+    (
+      h.audit.write.mock.calls as Array<
+        [unknown, { action: string; before?: unknown; after?: unknown }]
+      >
+    ).filter(
+      ([, input]) => input.action === 'Changed fertilizer payment method',
+    );
+
+  it('the rule: open before pickup, locked from pickup on, and once anything was delivered or charged', () => {
+    const open = [
+      'Requested',
+      'Awaiting manager approval',
+      'Approved',
+      'Partially approved',
+      'Ready for dispatch',
+      'Returned to factory',
+      'Rescheduled',
+      'Needs review',
+    ] as const;
+    for (const status of open) {
+      expect(
+        paymentMethodLockReason({ status, deliveredQtyKg: '0' }, 0),
+      ).toBeNull();
+    }
+    for (const status of [
+      'Picked up',
+      'Out for delivery',
+      'Failed',
+      'Partially delivered',
+      'Delivered',
+    ] as const) {
+      expect(paymentMethodLockReason({ status, deliveredQtyKg: '0' }, 0)).toBe(
+        PAYMENT_LOCKED_AFTER_PICKUP,
+      );
+    }
+    for (const status of ['Rejected', 'Cancelled'] as const) {
+      expect(
+        paymentMethodLockReason({ status, deliveredQtyKg: '0' }, 0),
+      ).toMatch(/can't change once a request is/);
+    }
+    // partly delivered, the rest back in the store: one request, one method
+    expect(
+      paymentMethodLockReason(
+        { status: 'Rescheduled', deliveredQtyKg: '250' },
+        0,
+      ),
+    ).toBe(PAYMENT_LOCKED_CHARGED);
+    expect(
+      paymentMethodLockReason(
+        { status: 'Rescheduled', deliveredQtyKg: '0' },
+        1,
+      ),
+    ).toBe(PAYMENT_LOCKED_CHARGED);
+  });
+
+  it('before pickup: the change is saved, written to the audit log, and the owner hears old and new', async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.ready(100);
+    expect((await h.view.detail(id)).paymentMethodLock).toBeNull();
+    const r = await h.requestService.setPaymentMethod(id, 'cash', officer, NOW);
+    expect(r.payment.method).toBe('cash');
+    expect(r.timeline.at(-1)).toMatchObject({
+      action: 'Payment method changed',
+    });
+    expect(methodChanges(h)).toHaveLength(1);
+    expect(methodChanges(h)[0][1]).toMatchObject({
+      before: { paymentMethod: 'deduct' },
+      after: { paymentMethod: 'cash' },
+    });
+    expect(h.inbox.rows).toHaveLength(1);
+    expect(h.inbox.rows[0]).toMatchObject({
+      userId: 501,
+      type: 'fertilizer_update',
+      title: 'Fertilizer payment method changed',
+    });
+    expect(h.inbox.rows[0].body).toContain('Deduct from tea payment → Cash');
+    // the same method again changes nothing and tells nobody
+    await h.requestService.setPaymentMethod(id, 'cash', officer, NOW);
+    expect(methodChanges(h)).toHaveLength(1);
+    expect(h.inbox.rows).toHaveLength(1);
+  });
+
+  it('after pickup: refused with the reason, nothing written, and the detail shows the reason', async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.ready(100);
+    await h.delivery.handover(id, 100, officer, at(D1));
+    await expect(
+      h.requestService.setPaymentMethod(id, 'cash', officer, at(D1)),
+    ).rejects.toThrow(AFTER_PICKUP);
+    await expect(
+      h.requestService.setPaymentMethod(id, 'cash', officer, at(D1)),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const r = await h.view.detail(id);
+    expect(r.payment.method).toBe('deduct');
+    expect(r.paymentMethodLock).toBe(PAYMENT_LOCKED_AFTER_PICKUP);
+    expect(methodChanges(h)).toHaveLength(0);
+    expect(h.inbox.rows).toHaveLength(0);
+  });
+
+  it('failed and checked back into the store: the method may change again', async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.ready(200);
+    const attempt = await h.openAttempt(id);
+    await h.delivery.handover(id, 200, officer, at(D1));
+    await h.failed(1, attempt.id, at(D1));
     await expect(
       h.requestService.setPaymentMethod(id, 'bank', officer, at(D1)),
-    ).rejects.toThrow(/can't change/);
+    ).rejects.toThrow(AFTER_PICKUP);
+    await h.delivery.checkIn(id, 200, officer, at(D1));
+    expect((await h.entity(id)).status).toBe('Rescheduled');
+    const r = await h.requestService.setPaymentMethod(
+      id,
+      'bank',
+      officer,
+      at(D1),
+    );
+    expect(r.payment.method).toBe('bank');
+    expect(r.paymentMethodLock).toBeNull();
   });
+
+  it('partly delivered, the rest returned and rescheduled: still locked, one request keeps one method', async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.ready(300);
+    await h.delivery.handover(id, 300, officer, at(D1));
+    await h.delivered(1, (await h.openAttempt(id)).id, 250, at(D1), {
+      shortfallReason: 'Owner has no storage for more',
+    });
+    await h.delivery.checkIn(id, 50, officer, at(D1));
+    expect((await h.entity(id)).status).toBe('Rescheduled');
+    await expect(
+      h.requestService.setPaymentMethod(id, 'cash', officer, at(D1)),
+    ).rejects.toThrow(CHARGED);
+    const r = await h.view.detail(id);
+    expect(r.paymentMethodLock).toBe(PAYMENT_LOCKED_CHARGED);
+    expect(new Set(h.charges.rows.map((c) => c.paymentMethod))).toEqual(
+      new Set(['deduct']),
+    );
+  });
+
+  it('the pickup lands between the early check and the lock: the check inside the lock refuses the change', async () => {
+    const h = scenario();
+    h.batch({ qty: 500, expiry: '2027-01-01' });
+    const id = await h.ready(100);
+    const view: FertilizerViewService = h.view;
+    const stale = await view.findOwned(id, 1); // still "Ready for dispatch"
+    jest.spyOn(view, 'findOwned').mockImplementationOnce(async () => {
+      await h.delivery.handover(id, 100, officer, at(D1));
+      return stale;
+    });
+    await expect(
+      h.requestService.setPaymentMethod(id, 'cash', officer, at(D1)),
+    ).rejects.toThrow(AFTER_PICKUP);
+    const final = await h.entity(id);
+    expect(final).toMatchObject({
+      status: 'Picked up',
+      paymentMethod: 'deduct',
+    });
+    expect(methodChanges(h)).toHaveLength(0);
+    expect(h.inbox.rows).toHaveLength(0);
+  });
+
+  for (const order of [
+    'pickup first in the list',
+    'change first in the list',
+  ]) {
+    it(`a change and a pickup at the same moment (${order}): never a change after pickup, never a lost change`, async () => {
+      const h = scenario();
+      h.batch({ qty: 500, expiry: '2027-01-01' });
+      const id = await h.ready(100);
+      const pickup = () =>
+        h.delivery.handover(id, 100, officer, at(D1)).then(() => 'pickup');
+      const change = () =>
+        h.requestService
+          .setPaymentMethod(id, 'cash', officer, at(D1))
+          .then(() => 'change');
+      const calls = order.startsWith('pickup')
+        ? [pickup, change]
+        : [change, pickup];
+      const { won, refused } = await atTheSameMoment(...calls);
+
+      expect(won).toContain('pickup');
+      const final = await h.entity(id);
+      expect(final.status).toBe('Picked up');
+      if (won.includes('change')) {
+        // the change ran first: the pickup carried it (not overwritten by an older copy)
+        expect(final.paymentMethod).toBe('cash');
+        const timeline = (await h.view.detail(id)).timeline;
+        expect(
+          timeline.findIndex((e) => e.action === 'Payment method changed'),
+        ).toBeLessThan(timeline.findIndex((e) => e.toStatus === 'Picked up'));
+        expect(methodChanges(h)).toHaveLength(1);
+      } else {
+        expect(refused).toHaveLength(1);
+        expect(String((refused[0] as Error).message)).toMatch(AFTER_PICKUP);
+        expect(final.paymentMethod).toBe('deduct');
+        expect(methodChanges(h)).toHaveLength(0);
+        expect(h.inbox.rows).toHaveLength(0);
+      }
+    });
+  }
 });
 
 describe('order, timeline and the agent’s stops', () => {

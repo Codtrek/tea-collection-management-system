@@ -43,9 +43,20 @@ import {
   mulberry32,
 } from './demo-plan';
 import { loadFacts, loadRows } from './demo-db';
+import {
+  DEMO_FERTILIZER_ITEM,
+  demoPriceSnapshot,
+  loadDemoPrices,
+} from './demo-price';
 import { demoEstatePoint } from './demo-estate-points';
 import { expectedFor, renderReport } from './demo-expected';
 import { SPARE_OWN_ROWS, spareRefusal } from './spare-cleanup';
+import {
+  seedComplaint,
+  seedFertilizerComplaint,
+  staffId,
+  type ComplaintSeed,
+} from './seed-complaints';
 import { seededFactoryId, stampSeededRows } from './stamp-factory';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 import { defaultRouteCode } from '../route-management/route-code';
@@ -247,9 +258,14 @@ export async function seed(db: Client): Promise<void> {
   const all = async <T>(sql: string, args: unknown[] = []) =>
     (await db.query(sql, args)).rows as T[];
 
-  // who is who
+  // who is who — in the demo's factory only (the oldest one, the one `npm run seed` made). Another
+  // factory (seed:second-factory) has its own route, agent, staff and owner: the demo leaves them be.
+  const factory = await one<{ id: number }>(
+    'SELECT id FROM factories ORDER BY id LIMIT 1',
+  );
   const agents = await all<{ id: number; employeeId: number; name: string }>(
-    `SELECT ca.id, e.id AS "employeeId", e.name FROM collection_agents ca JOIN employees e ON e.id = ca.hr_employee_id WHERE e.status = 'Active' ORDER BY ca.id`,
+    `SELECT ca.id, e.id AS "employeeId", e.name FROM collection_agents ca JOIN employees e ON e.id = ca.hr_employee_id WHERE e.status = 'Active' AND ca.factory_id = $1 ORDER BY ca.id`,
+    [factory.id],
   );
   const byName = (n: string) => {
     const a = agents.find((x) => x.name === n);
@@ -265,7 +281,8 @@ export async function seed(db: Client): Promise<void> {
     role: string;
     category: 'factory' | 'office';
   }>(
-    `SELECT e.id, e.name, e.role, e.category FROM employees e WHERE e.status = 'Active' AND NOT EXISTS (SELECT 1 FROM collection_agents ca WHERE ca.hr_employee_id = e.id) ORDER BY e.id`,
+    `SELECT e.id, e.name, e.role, e.category FROM employees e WHERE e.status = 'Active' AND (e.factory_id = $1 OR e.factory_id IS NULL) AND NOT EXISTS (SELECT 1 FROM collection_agents ca WHERE ca.hr_employee_id = e.id) ORDER BY e.id`,
+    [factory.id],
   );
   const staffBy = (
     pred: (s: (typeof staff)[number]) => boolean,
@@ -275,12 +292,22 @@ export async function seed(db: Client): Promise<void> {
     if (!s) throw new Error(`No ${what} among the staff.`);
     return s.id;
   };
-  const owners = await all<{ id: number; name: string }>(
-    'SELECT id, name FROM tea_estate_owners ORDER BY id',
+  // every owner except one whose estates are all on another factory's routes
+  const owners = await all<{
+    id: number;
+    name: string;
+    user_id: number | null;
+  }>(
+    `SELECT o.id, o.name, o.user_id FROM tea_estate_owners o
+      WHERE NOT (
+        EXISTS (SELECT 1 FROM estates es JOIN routes r ON r.id = es.route_id WHERE es.owner_id = o.id AND r.factory_id <> $1)
+        AND NOT EXISTS (SELECT 1 FROM estates es JOIN routes r ON r.id = es.route_id WHERE es.owner_id = o.id AND r.factory_id = $1)
+      )
+      ORDER BY o.id`,
+    [factory.id],
   );
-  const factory = await one<{ id: number }>(
-    'SELECT id FROM factories ORDER BY id LIMIT 1',
-  );
+  // the price each demo request was approved at (a delivery is charged from it)
+  const prices = await loadDemoPrices(db, factory.id);
 
   // the holiday calendar must already cover the period — never invented here
   const facts = await loadFacts(db);
@@ -354,8 +381,13 @@ export async function seed(db: Client): Promise<void> {
 
   // 2. about 6 demo estates on every route, owned by the existing owners
   const routes = await all<{ id: number; name: string; factory_id: number }>(
-    'SELECT id, name, factory_id FROM routes ORDER BY id',
+    'SELECT id, name, factory_id FROM routes WHERE factory_id = $1 ORDER BY id',
+    [factory.id],
   );
+  if (routes.length * 6 > ESTATE_NAMES.length)
+    throw new Error(
+      `The demo has names for ${ESTATE_NAMES.length} estates (6 a route), but the factory has ${routes.length} routes. Add names to ESTATE_NAMES in seed-demo.ts.`,
+    );
   const estates: DemoContext['estates'] = [];
   let n = 0;
   for (const r of routes) {
@@ -408,9 +440,7 @@ export async function seed(db: Client): Promise<void> {
 
   // 2b. three estates owners added in the app, asking to join (the portal's Estate Requests):
   // no route until approved; two waiting, one rejected and still inside its waiting period
-  const ownerUsers = await all<{ id: number; user_id: number | null }>(
-    'SELECT id, user_id FROM tea_estate_owners ORDER BY id',
-  );
+  const ownerUsers = owners;
   const DAY = 86_400_000;
   const now = Date.now();
   const asking: {
@@ -498,7 +528,8 @@ export async function seed(db: Client): Promise<void> {
   ))
     schedules.get(o.route_id)?.overrides.push({ date: o.date, kind: o.kind });
   const assignments = await all<Assignment>(
-    `SELECT id, route_id AS "routeId", agent_id AS "agentId", type, status, to_char(valid_from,'YYYY-MM-DD') AS "validFrom", to_char(valid_to,'YYYY-MM-DD') AS "validTo" FROM route_assignments WHERE type = 'PERMANENT'`,
+    `SELECT id, route_id AS "routeId", agent_id AS "agentId", type, status, to_char(valid_from,'YYYY-MM-DD') AS "validFrom", to_char(valid_to,'YYYY-MM-DD') AS "validTo" FROM route_assignments WHERE type = 'PERMANENT' AND factory_id = $1`,
+    [factory.id],
   );
   const existing = await all<{ k: string }>(
     `SELECT employee_id || ':' || to_char(date,'YYYY-MM-DD') AS k FROM employee_attendance`,
@@ -623,6 +654,76 @@ export async function seed(db: Client): Promise<void> {
     }
   }
 
+  // 5b. weight complaints (#208): grading's own on the three latest weight outliers (open,
+  // acknowledged, resolved) and one an Officer raised by hand; every step is in the audit log
+  {
+    const officerId = await staffId(db, { role: 'factory_officer' });
+    const adminId = await staffId(db, { role: 'factory_admin' });
+    const visited = plan.collections
+      .filter((c) => c.visited)
+      .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+    const outliers = visited.filter((c) => c.outlier).slice(0, 3);
+    const byHand = visited.find((c) => !c.outlier);
+    const record = (t: string, row: Record<string, unknown>) =>
+      insert(db, t, row);
+    const gap = (c: (typeof visited)[number]) => {
+      const factoryKg = (c.superKg ?? 0) + (c.normalKg ?? 0);
+      const pct = ((c.estateKg - factoryKg) / c.estateKg) * 100;
+      return `Estate weight ${c.estateKg} kg vs factory graded total ${Math.round(factoryKg * 100) / 100} kg (${pct.toFixed(1)}% apart).`;
+    };
+    const steps: NonNullable<ComplaintSeed['steps']>[] = [
+      [],
+      [
+        {
+          kind: 'acknowledged',
+          userId: adminId,
+          at: at(outliers[1]?.date ?? '2026-10-01', '16:00'),
+        },
+      ],
+      [
+        {
+          kind: 'acknowledged',
+          userId: adminId,
+          at: at(outliers[2]?.date ?? '2026-10-01', '16:00'),
+        },
+        {
+          kind: 'resolved',
+          userId: adminId,
+          at: at(addDays(outliers[2]?.date ?? '2026-10-01', 1), '10:00'),
+          note: 'Leaf was wet after the rain: the loss is moisture. The owner agreed; weights stay as graded.',
+        },
+      ],
+    ];
+    for (const [i, c] of outliers.entries()) {
+      await seedComplaint(
+        db,
+        factory.id,
+        {
+          deliveryId: c.id,
+          description: gap(c),
+          raisedBy: { userId: officerId, byGrading: true },
+          raisedAt: at(c.date, '12:00'),
+          steps: steps[i],
+        },
+        record,
+      );
+    }
+    if (byHand) {
+      await seedComplaint(
+        db,
+        factory.id,
+        {
+          deliveryId: byHand.id,
+          description:
+            'Owner says their own scale read 4 kg more at pickup. Please check the agent scale.',
+          raisedBy: { userId: officerId },
+          raisedAt: at(byHand.date, '15:00'),
+        },
+        record,
+      );
+    }
+  }
+
   // 6. attendance, and the dispatch board's view of agent absences (one record, two views)
   for (const a of plan.attendance) {
     await insert(db, 'employee_attendance', {
@@ -657,6 +758,12 @@ export async function seed(db: Client): Promise<void> {
   }
 
   // 7. fertilizer requests (final: Delivered — no committed stock) and their attempts
+  const delivered: {
+    id: number;
+    estateId: number;
+    ownerId: number;
+    on: string;
+  }[] = [];
   for (const f of plan.fertilizer) {
     const owner = await one<{ owner_id: number }>(
       'SELECT owner_id FROM estates WHERE id = $1',
@@ -666,7 +773,9 @@ export async function seed(db: Client): Promise<void> {
     const req = await insert(db, 'fertilizer_requests', {
       estate_id: f.estateId,
       owner_id: owner.owner_id,
+      item: DEMO_FERTILIZER_ITEM,
       quantity_kg: f.qtyKg,
+      ...demoPriceSnapshot(prices, DEMO_FERTILIZER_ITEM, f.requestedOn),
       justification: 'Demo seed',
       owner_status: 'approved',
       factory_id: factory.id,
@@ -683,6 +792,12 @@ export async function seed(db: Client): Promise<void> {
       route_id: f.routeId,
       payment_method: 'cash',
       cycle_failures: failures,
+    });
+    delivered.push({
+      id: Number(req.id),
+      estateId: f.estateId,
+      ownerId: owner.owner_id,
+      on: f.attempts.at(-1)!.date,
     });
     for (const [i, x] of f.attempts.entries()) {
       const ok = x.outcome === 'delivered';
@@ -710,6 +825,65 @@ export async function seed(db: Client): Promise<void> {
         checked_in_by: ok ? null : DEMO_ACTOR,
         checked_in_at: ok ? null : at(x.date, '16:00'),
       });
+    }
+  }
+
+  // 7b. fertilizer complaints (#208) on the three latest delivered requests, each raised by the
+  // estate's owner the day after delivery: one open, one acknowledged by an Officer, one resolved
+  // by the Administrator. Every step is in the audit log; nothing changes stock or a charge.
+  {
+    const officerId = await staffId(db, { role: 'factory_officer' });
+    const adminId = await staffId(db, { role: 'factory_admin' });
+    const latest = [...delivered]
+      .sort((a, b) => b.on.localeCompare(a.on) || b.id - a.id)
+      .slice(0, 3);
+    const texts = [
+      'Two of the bags were wet and the fertilizer had caked.',
+      'One bag was torn and about 5 kg was lost on the way.',
+      'The fertilizer looked darker than usual. Is it the right item?',
+    ];
+    for (const [i, r] of latest.entries()) {
+      const ownerUser = await one<{ user_id: number }>(
+        'SELECT user_id FROM tea_estate_owners WHERE id = $1',
+        [r.ownerId],
+      );
+      const raisedAt = at(addDays(r.on, 1), '08:30');
+      const steps: NonNullable<ComplaintSeed['steps']> =
+        i === 0
+          ? []
+          : i === 1
+            ? [
+                {
+                  kind: 'acknowledged',
+                  userId: officerId,
+                  at: at(addDays(r.on, 1), '11:00'),
+                },
+              ]
+            : [
+                {
+                  kind: 'acknowledged',
+                  userId: officerId,
+                  at: at(addDays(r.on, 1), '11:00'),
+                },
+                {
+                  kind: 'resolved',
+                  userId: adminId,
+                  at: at(addDays(r.on, 2), '10:00'),
+                  note: 'Checked the batch: it is the right item; the colour differs by supplier lot. Nothing to replace.',
+                },
+              ];
+      await seedFertilizerComplaint(
+        db,
+        factory.id,
+        {
+          requestId: r.id,
+          description: texts[i],
+          ownerUserId: ownerUser.user_id,
+          raisedAt,
+          steps,
+        },
+        (t, row) => insert(db, t, row),
+      );
     }
   }
 
@@ -748,12 +922,15 @@ async function seedMoneySetup(
 
   // a monthly transport charge per estate from August 2026 (the shape Factory Setup saves)
   const live = await db.query(
-    `SELECT 1 FROM transport_rates WHERE basis = 'fixed_month' AND cancelled_at IS NULL LIMIT 1`,
+    `SELECT 1 FROM transport_rates
+      WHERE factory_id = $1 AND basis = 'fixed_month' AND cancelled_at IS NULL LIMIT 1`,
+    [factoryId],
   );
   if (live.rowCount) {
     said.push('Transport: a monthly charge is already set — left as it is');
   } else {
     await insert(db, 'transport_rates', {
+      factory_id: factoryId,
       effective_date: TRANSPORT_FROM,
       basis: 'fixed_month',
       rate: TRANSPORT_CHARGE,

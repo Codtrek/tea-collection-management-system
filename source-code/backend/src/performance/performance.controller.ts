@@ -11,7 +11,7 @@ import {
 import { IsString, MaxLength, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { localDate } from '../dispatch/dispatch-map';
 import { parseEmployeeId } from '../employees/employee-map';
 import { UsersService } from '../users/users.service';
@@ -20,7 +20,7 @@ import { lastCompleteMonth, PerformanceService } from './performance.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 class NoteDto {
   @IsString()
@@ -66,7 +66,7 @@ export class PerformanceController {
       isMonth(month) ? month : lastCompleteMonth(localDate(new Date())),
       span === '3' ? 3 : 1,
       group === 'staff' ? 'staff' : 'agents',
-      { role: req.user.role },
+      { role: req.user.role, factoryId: req.user.factoryId },
     );
   }
 
@@ -74,7 +74,10 @@ export class PerformanceController {
   @RequirePermission('performance')
   @Get('definitions')
   definitions(@Req() req: AuthedRequest) {
-    return this.performance.definitions({ role: req.user.role });
+    return this.performance.definitions({
+      role: req.user.role,
+      factoryId: req.user.factoryId,
+    });
   }
 
   /** One employee, month by month (`months`, default 6) — the Performance tab. */
@@ -89,7 +92,7 @@ export class PerformanceController {
     return this.performance.employee(
       parseEmployeeId(id),
       Number.isInteger(n) && n >= 1 && n <= 12 ? n : 6,
-      { role: req.user.role },
+      { role: req.user.role, factoryId: req.user.factoryId },
     );
   }
 
@@ -108,7 +111,7 @@ export class PerformanceController {
         ? (measure as MeasureKey)
         : 'attendance',
       isMonth(month) ? month : lastCompleteMonth(localDate(new Date())),
-      { role: req.user.role },
+      { role: req.user.role, factoryId: req.user.factoryId },
     );
   }
 
@@ -125,6 +128,7 @@ export class PerformanceController {
       role: req.user.role,
       name: profile?.name ?? 'Unknown',
       sub: Number(req.user.sub),
+      factoryId: req.user.factoryId,
     });
   }
 }

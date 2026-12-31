@@ -14,7 +14,11 @@ import { Client } from 'pg';
 import { assertLocalDatabaseUrl, assertLocalServer } from './local-db-guard';
 import { AGENT_JOB_ROLE } from './employees/employee-roles';
 import { defaultRouteCode } from './route-management/route-code';
+import { seedComplaint, staffId } from './demo/seed-complaints';
 import { stampSeededRows } from './demo/stamp-factory';
+import { isPlatformSettingKey } from './admin/factory-settings';
+import { provisionFactory } from './platform/factory-defaults';
+import { DEFAULT_PERMISSIONS } from './auth/default-permissions';
 
 const DEV_PASSWORD = 'Password123!';
 
@@ -2183,8 +2187,10 @@ BEGIN
         need := need - take;
       END IF;
     END LOOP;
+    -- the request's factory's own price (F8a); seeded rows get their factory at the end
     SELECT id, rate_per_kg INTO price FROM fertilizer_item_prices
      WHERE item = r.item AND effective_date <= CURRENT_DATE
+       AND factory_id = COALESCE(r.factory_id, (SELECT min(id) FROM factories))
      ORDER BY effective_date DESC, id DESC LIMIT 1;
     UPDATE fertilizer_requests SET rate_per_kg = price.rate_per_kg, price_id = price.id
      WHERE id = r.id AND rate_per_kg IS NULL;
@@ -2539,103 +2545,10 @@ const EXPENSE_ENTRY_SEEDS: SeedExpenseEntry[] = [
 ];
 
 // ── Administration (ADM-01..04) ──
-// role_permissions is seeded from the portal's DEFAULT_PERMISSIONS (src/context/
-// permissions.ts) — the backend is now the source of truth and the client
-// constant is only a fallback. grade_rates mirror the ADM-01 fixture's version
-// history; a settings baseline and a few audit rows so the pages aren't empty.
-
-const PERMISSION_MATRIX: Record<
-  'Administrator' | 'Officer' | 'Manager',
-  Record<string, string>
-> = {
-  Administrator: {
-    dashboard: 'approve',
-    collection: 'approve',
-    fertilizer: 'approve',
-    estateOwners: 'approve',
-    payroll: 'approve',
-    advances: 'approve',
-    estateAdvances: 'approve',
-    holidayCalendar: 'approve',
-    holidayStatutory: 'approve',
-    employees: 'approve',
-    attendance: 'approve',
-    performance: 'approve',
-    reports: 'approve',
-    administration: 'approve',
-    dispatch: 'approve',
-    expenses: 'view',
-    itemPrices: 'approve',
-    payRates: 'approve',
-    bankFiles: 'approve',
-    bankFilesCancel: 'view',
-    grading: 'view',
-    gradingApproval: 'view',
-    fertilizerApproval: 'view',
-    fertilizerManagerApproval: 'view',
-    estateMemberships: 'view',
-
-    routes: 'approve',
-  },
-  Officer: {
-    dashboard: 'view',
-    collection: 'edit',
-    fertilizer: 'edit',
-    estateOwners: 'edit',
-    payroll: 'edit',
-    advances: 'approve',
-    estateAdvances: 'edit',
-    holidayCalendar: 'view',
-    holidayStatutory: 'view',
-    employees: 'view',
-    attendance: 'edit',
-    performance: 'none',
-    reports: 'edit',
-    administration: 'none',
-    dispatch: 'edit',
-    expenses: 'edit',
-    itemPrices: 'view',
-    payRates: 'none',
-    bankFiles: 'none',
-    bankFilesCancel: 'none',
-    grading: 'edit',
-    gradingApproval: 'view',
-    fertilizerApproval: 'approve',
-    fertilizerManagerApproval: 'view',
-    estateMemberships: 'approve',
-
-    routes: 'view',
-  },
-  Manager: {
-    dashboard: 'view',
-    collection: 'view',
-    fertilizer: 'view',
-    estateOwners: 'view',
-    payroll: 'view',
-    advances: 'view',
-    estateAdvances: 'view',
-    holidayCalendar: 'edit',
-    holidayStatutory: 'view',
-    employees: 'view',
-    attendance: 'approve',
-    performance: 'edit',
-    reports: 'view',
-    administration: 'none',
-    dispatch: 'approve',
-    expenses: 'approve',
-    itemPrices: 'view',
-    payRates: 'edit',
-    bankFiles: 'view',
-    bankFilesCancel: 'approve',
-    grading: 'view',
-    gradingApproval: 'approve',
-    fertilizerApproval: 'view',
-    fertilizerManagerApproval: 'approve',
-    estateMemberships: 'approve',
-
-    routes: 'approve',
-  },
-};
+// role_permissions is seeded from DEFAULT_PERMISSIONS (backend/src/auth/default-permissions.ts) —
+// the one default list, the same a new factory gets (provisionFactory) and Restore defaults uses.
+// grade_rates mirror the ADM-01 fixture's version history; a settings baseline and a few audit
+// rows so the pages aren't empty.
 
 const GRADE_RATE_SEEDS = [
   {
@@ -3048,6 +2961,29 @@ async function seed() {
       `INSERT INTO factories (name, location, status, accepting_new_suppliers) VALUES ($1, $2, 'active', true) RETURNING id`,
       [FACTORY_NAME, 'Nuwara Eliya'],
     );
+    // the demo factory's details, as the FactorySetup migration shipped them (only if none yet:
+    // re-seeding never overwrites what Factory Setup saved)
+    await client.query(
+      `INSERT INTO factory_settings (factory_id, key, value, updated_by)
+       VALUES ($1, 'factoryProfile', $2::jsonb, 'seed') ON CONFLICT DO NOTHING`,
+      [
+        factoryId,
+        JSON.stringify({
+          name: FACTORY_NAME,
+          registrationNo: 'REG-TF-1998-0042',
+          address: 'Kandapola Rd, Nuwara Eliya',
+          contact: '0522223344',
+          email: 'info@harboost.lk',
+          bank: { bank: '', branch: '', accountName: '', accountNumber: '' },
+        }),
+      ],
+    );
+    // the factory's own permissions, categories, holiday types, weekly holiday and settings
+    // (F8a); its demo rates are added below, never as defaults
+    await provisionFactory(client, factoryId, {
+      date: '2019-01-01',
+      by: 'seed',
+    });
 
     const passwordHash = await bcrypt.hash(DEV_PASSWORD, 10);
 
@@ -3784,10 +3720,10 @@ async function seed() {
 
     for (const p of FERTILIZER_PRICE_SEEDS) {
       await client.query(
-        `INSERT INTO fertilizer_item_prices (item, rate_per_kg, price_per_unit, unit, effective_date, set_by, reason)
-         VALUES ($1, $2, $2, 'kg', '2026-01-01', 'seed', 'Opening price')
-         ON CONFLICT (item, effective_date) WHERE cancelled_at IS NULL DO NOTHING`,
-        [p.item, p.ratePerKg],
+        `INSERT INTO fertilizer_item_prices (factory_id, item, rate_per_kg, price_per_unit, unit, effective_date, set_by, reason)
+         VALUES ($3, $1, $2, $2, 'kg', '2026-01-01', 'seed', 'Opening price')
+         ON CONFLICT (factory_id, item, effective_date) WHERE cancelled_at IS NULL DO NOTHING`,
+        [p.item, p.ratePerKg, factoryId],
       );
     }
 
@@ -3836,9 +3772,10 @@ async function seed() {
                 price_id = COALESCE(r.price_id, p.id)
            FROM (SELECT id, rate_per_kg FROM fertilizer_item_prices
                   WHERE item = 'Urea Fertilizer' AND effective_date <= CURRENT_DATE
+                    AND factory_id = $2
                   ORDER BY effective_date DESC, id DESC LIMIT 1) p
           WHERE r.id = $1`,
-        [demo],
+        [demo, factoryId],
       );
       await client.query(
         `INSERT INTO fertilizer_request_events (request_id, actor, actor_role, action, from_status, to_status, note)
@@ -3937,15 +3874,29 @@ async function seed() {
 
     // ── Reports (RPT-01..04) ──
 
+    // the retired category older demo entries use (the database shipped it, not in use)
+    await client.query(
+      `INSERT INTO expense_categories (factory_id, name, active, sort_order, updated_by)
+       VALUES ($1, 'Utilities', false, 99, 'seed') ON CONFLICT DO NOTHING`,
+      [factoryId],
+    );
     for (const e of EXPENSE_ENTRY_SEEDS) {
       await client.query(
         `INSERT INTO expense_entries (id, category_id, description, amount, entry_date, entered_by)
-         VALUES ($1, (SELECT id FROM expense_categories WHERE name = $2), $3, $4, $5, $6)
+         VALUES ($1, (SELECT id FROM expense_categories WHERE name = $2 AND factory_id = $7), $3, $4, $5, $6)
          ON CONFLICT (id) DO UPDATE SET
            category_id = EXCLUDED.category_id, description = EXCLUDED.description,
            amount = EXCLUDED.amount, entry_date = EXCLUDED.entry_date,
            entered_by = EXCLUDED.entered_by`,
-        [e.id, e.category, e.description, e.amount, e.date, e.enteredBy],
+        [
+          e.id,
+          e.category,
+          e.description,
+          e.amount,
+          e.date,
+          e.enteredBy,
+          factoryId,
+        ],
       );
     }
     // new entries take ids after the seeded ones
@@ -3957,42 +3908,57 @@ async function seed() {
     // ── Administration (ADM-01..04) ──
 
     let permCount = 0;
-    for (const [role, mods] of Object.entries(PERMISSION_MATRIX)) {
+    for (const [role, mods] of Object.entries(DEFAULT_PERMISSIONS)) {
       for (const [module, level] of Object.entries(mods)) {
         await client.query(
           // DO NOTHING: re-seeding never overwrites a factory's own choices (Users-Roles-Addendum §4)
-          `INSERT INTO role_permissions (role, module, level) VALUES ($1, $2, $3)
-           ON CONFLICT (role, module) DO NOTHING`,
-          [role, module, level],
+          `INSERT INTO role_permissions (factory_id, role, module, level) VALUES ($4, $1, $2, $3)
+           ON CONFLICT (factory_id, role, module) DO NOTHING`,
+          [role, module, level, factoryId],
         );
         permCount++;
       }
     }
     // Kept in data but disabled this round — the "agent hasn't arrived" flag is deferred.
     await client.query(
-      `INSERT INTO role_permissions (role, module, level) VALUES ('ReceivingOfficer', 'dispatch', 'none')
-       ON CONFLICT (role, module) DO UPDATE SET level = EXCLUDED.level`,
+      `INSERT INTO role_permissions (factory_id, role, module, level) VALUES ($1, 'ReceivingOfficer', 'dispatch', 'none')
+       ON CONFLICT (factory_id, role, module) DO UPDATE SET level = EXCLUDED.level`,
+      [factoryId],
     );
     console.log(`Seeded ${permCount} role-permission cells`);
 
     for (const g of GRADE_RATE_SEEDS) {
       await client.query(
-        `INSERT INTO grade_rates (id, super_rate, normal_rate, effective_date, set_by)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO grade_rates (id, super_rate, normal_rate, effective_date, set_by, factory_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (id) DO UPDATE SET
            super_rate = EXCLUDED.super_rate, normal_rate = EXCLUDED.normal_rate,
            effective_date = EXCLUDED.effective_date`,
-        [g.id, g.superRate, g.normalRate, g.effectiveDate, 'A. Bandara'],
+        [
+          g.id,
+          g.superRate,
+          g.normalRate,
+          g.effectiveDate,
+          'A. Bandara',
+          factoryId,
+        ],
       );
     }
     console.log(`Seeded ${GRADE_RATE_SEEDS.length} grade-rate versions`);
 
     for (const s of SETTING_SEEDS) {
+      // platform keys in system_settings; the rest are the factory's own (F8a)
       await client.query(
-        `INSERT INTO system_settings (key, value, updated_by)
-         VALUES ($1, $2::jsonb, $3)
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-        [s.key, JSON.stringify(s.value), 'A. Bandara'],
+        isPlatformSettingKey(s.key)
+          ? `INSERT INTO system_settings (key, value, updated_by)
+             VALUES ($1, $2::jsonb, $3)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
+          : `INSERT INTO factory_settings (factory_id, key, value, updated_by)
+             VALUES ($4, $1, $2::jsonb, $3)
+             ON CONFLICT (factory_id, key) DO UPDATE SET value = EXCLUDED.value`,
+        isPlatformSettingKey(s.key)
+          ? [s.key, JSON.stringify(s.value), 'A. Bandara']
+          : [s.key, JSON.stringify(s.value), 'A. Bandara', factoryId],
       );
     }
     console.log(`Seeded ${SETTING_SEEDS.length} system settings`);
@@ -4021,15 +3987,17 @@ async function seed() {
     // 2026-11-15-pay-rates.sql — each role's most common rate set is its default, and an employee
     // whose rates differ gets an override, all effective 2019-01-01. Idempotent.
     await client.query(
-      `INSERT INTO pay_rates (scope, role, effective_date, day_rate, day_ot_rate, night_rate, night_ot_rate, reason, set_by, source)
-       SELECT 'role', m.role, DATE '2019-01-01', m.day_rate, m.day_ot_rate, m.night_rate, m.night_ot_rate,
+      `INSERT INTO pay_rates (factory_id, scope, role, effective_date, day_rate, day_ot_rate, night_rate, night_ot_rate, reason, set_by, source)
+       SELECT $1, 'role', m.role, DATE '2019-01-01', m.day_rate, m.day_ot_rate, m.night_rate, m.night_ot_rate,
               'Rates on record when pay history started', 'seed', 'migration'
          FROM (SELECT role, day_rate, day_ot_rate, night_rate, night_ot_rate,
                       row_number() OVER (PARTITION BY role ORDER BY count(*) DESC, min(id)) AS rk
                  FROM employees
+                WHERE coalesce(factory_id, $1) = $1
                 GROUP BY role, day_rate, day_ot_rate, night_rate, night_ot_rate) m
         WHERE m.rk = 1
-          AND NOT EXISTS (SELECT 1 FROM pay_rates p WHERE p.scope = 'role' AND p.role = m.role)`,
+          AND NOT EXISTS (SELECT 1 FROM pay_rates p WHERE p.scope = 'role' AND p.role = m.role AND p.factory_id = $1)`,
+      [factoryId],
     );
     await client.query(
       `INSERT INTO pay_rates (scope, employee_id, effective_date, day_rate, day_ot_rate, night_rate, night_ot_rate, reason, set_by, source)
@@ -4037,11 +4005,45 @@ async function seed() {
               'Rates on record when pay history started (different from the role rate)', 'seed', 'migration'
          FROM employees e
          JOIN pay_rates r ON r.scope = 'role' AND r.role = e.role AND r.effective_date = DATE '2019-01-01'
-        WHERE (e.day_rate, e.day_ot_rate, e.night_rate, e.night_ot_rate)
+                         AND r.factory_id = $1
+        WHERE coalesce(e.factory_id, $1) = $1
+          AND (e.day_rate, e.day_ot_rate, e.night_rate, e.night_ot_rate)
               IS DISTINCT FROM (r.day_rate, r.day_ot_rate, r.night_rate, r.night_ot_rate)
           AND NOT EXISTS (SELECT 1 FROM pay_rates p WHERE p.scope = 'employee' AND p.employee_id = e.id)`,
+      [factoryId],
     );
     console.log("Seeded pay history from the employees' rates");
+
+    // Weight complaints (#208): the two seeded mismatch banners point at real complaints,
+    // raised by the Officer from the portal; the older one was resolved by the Administrator.
+    const officerId = await staffId(client, {
+      phone: SEED_USERS.find((u) => u.role === 'factory_officer')!.phone,
+    });
+    const adminId = await staffId(client, {
+      phone: SEED_USERS.find((u) => u.role === 'factory_admin')!.phone,
+    });
+    await seedComplaint(client, factoryId, {
+      deliveryId: 'HT-2026-0716',
+      description:
+        'Owner reported 152 kg at pickup; agent recorded 145 kg. Complaint open.',
+      raisedBy: { userId: officerId },
+      raisedAt: '2026-07-16T11:05:00+05:30',
+    });
+    await seedComplaint(client, factoryId, {
+      deliveryId: 'GV-2023-0912',
+      description: 'Owner reported 330 kg at pickup; agent recorded 320 kg.',
+      raisedBy: { userId: officerId },
+      raisedAt: '2023-09-12T12:00:00+05:30',
+      steps: [
+        {
+          kind: 'resolved',
+          userId: adminId,
+          at: '2023-09-14T10:00:00+05:30',
+          note: 'Checked with the owner: their home scale read 10 kg high. Weights stay as recorded.',
+        },
+      ],
+    });
+    console.log('Seeded 2 weight complaints');
     // plain SQL above doesn't pass through FactoryStampSubscriber
     await stampSeededRows(client, factoryId);
   } finally {

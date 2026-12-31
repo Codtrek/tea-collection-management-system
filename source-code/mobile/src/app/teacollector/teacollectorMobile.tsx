@@ -28,14 +28,16 @@ import DemoTeaCollectorCollect from '@/app/teacollector/demo-teacollector-collec
 import DemoTeaCollectorFertilizer from '@/app/teacollector/demo-teacollector-fertilizer';
 import DemoTeaCollectorAlerts from '@/app/teacollector/demo-teacollector-alerts';
 import DemoTeaCollectorProfile from '@/app/teacollector/demo-teacollector-profile';
-import { useCollectorAuth } from '@/context/CollectorAuthContext';
+import { useAuth } from '@/auth/AuthContext';
 import {
   FertilizerRequestFilter,
   RequestFilter,
 } from '@/components/ui/demo-teacollector-requestfilter';
 import { colors } from '@/theme/colors';
+import { isBackendCollectionStop } from './collection-request-source';
 import {
   acceptAgentCollectionRequest,
+  collectAgentCollectionRequest,
   getAgentCollectionRequests,
   rejectAgentCollectionRequest,
 } from '@/app/services/api/agent-collection-request.api';
@@ -64,6 +66,20 @@ const formatDecisionTime = (value?: string) => {
   return Number.isNaN(date.getTime())
     ? "—"
     : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+};
+
+const formatDecisionDateTime = (value?: string) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleString([], {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
 };
 
 const TITLES: Record<string, any> = {
@@ -111,9 +127,11 @@ type CollectionStop = {
   collectionNote?: string;
   factoryReceivedAt?: string;
   receivingOfficer?: string;
+  loadedAt?: string;
   dist?: number;
   status: string;
   acceptedAt?: string;
+  rejectedAt?: string;
   reason?: string;
   requestDate?: string;
   requestReason?: string;
@@ -241,7 +259,7 @@ const NOTIFICATIONS: React.ComponentProps<typeof DemoTeaCollectorAlerts>['notifi
 // ---------- Main App ----------
 export default function TeaCollectorMobile() {
   const router = useRouter();
-  const { profile: collectorProfile, logout } = useCollectorAuth();
+  const { profile: collectorProfile, logout } = useAuth();
   const [tab, setTab] = useState("home");
   const [filter, setFilter] = useState<RequestFilter>("all");
   const [fertilizerFilter, setFertilizerFilter] =
@@ -290,12 +308,20 @@ export default function TeaCollectorMobile() {
             address: request.address ?? undefined,
             notes: request.notes ?? undefined,
             estimatedWeight: request.estimatedWeight,
-            status: request.status,
+            actualWeight: request.collectedWeightKg
+              ? Number(request.collectedWeightKg)
+              : undefined,
+            loadedAt: request.collectedAt
+              ? formatDecisionTime(request.collectedAt)
+              : undefined,
+            status: request.status === 'collected' ? 'loaded' : request.status,
             requestDate: request.requestDate,
             acceptedAt: request.acceptedAt
               ? formatDecisionTime(request.acceptedAt)
               : undefined,
-            rejectedAt: request.rejectedAt,
+            rejectedAt: request.rejectedAt
+              ? formatDecisionDateTime(request.rejectedAt)
+              : undefined,
             cancelledAt: request.cancelledAt
               ? formatDecisionTime(request.cancelledAt)
               : undefined,
@@ -495,7 +521,7 @@ export default function TeaCollectorMobile() {
       return;
     }
     
-    if (activeStop.backendRequestId) {
+    if (isBackendCollectionStop(activeStop)) {
       if (requestActionBusy) return;
       setRequestActionBusy(true);
       const requestId = activeStop.backendRequestId;
@@ -548,7 +574,7 @@ export default function TeaCollectorMobile() {
       return;
     }
 
-    if (activeStop.backendRequestId) {
+    if (isBackendCollectionStop(activeStop)) {
       if (requestActionBusy) return;
       setRequestActionBusy(true);
       const requestId = activeStop.backendRequestId;
@@ -690,14 +716,43 @@ export default function TeaCollectorMobile() {
       console.warn("No active stop to submit collection");
       return;
     }
-    
-    const weight = parseFloat(collection.weight) || 0;
-    setCollectedWeight(weight);
-    updateStop(activeStop.id, { 
+    const normalizedWeight = collection.weight.trim();
+    if (!/^\d+(?:\.\d{1,2})?$/.test(normalizedWeight)) {
+      const message = 'Enter a valid tea weight with up to two decimal places.';
+      setLiveRequestsError(message);
+      Alert.alert('Invalid tea weight', message);
+      return;
+    }
+    const weight = Number(normalizedWeight);
+    if (!Number.isFinite(weight) || weight <= 0 || weight > 99999999.99) {
+      const message = 'Tea weight must be greater than zero and within the supported range.';
+      setLiveRequestsError(message);
+      Alert.alert('Invalid tea weight', message);
+      return;
+    }
+    if (activeStop.backendRequestId && !collection.photoUri?.trim()) {
+      const message = 'Take a tea-weight photo before recording this live collection.';
+      setLiveRequestsError(message);
+      Alert.alert('Photo required', message);
+      return;
+    }
+
+    const updatedStop = {
+      ...activeStop,
       actualWeight: weight,
       photoUri: collection.photoUri,
       collectionNote: collection.remark.trim(),
-    });
+    };
+    setCollectedWeight(weight);
+    setActiveStop(updatedStop);
+    if (!activeStop.backendRequestId) {
+      updateStop(activeStop.id, {
+        actualWeight: weight,
+        photoUri: collection.photoUri,
+        collectionNote: collection.remark.trim(),
+      });
+    }
+    setLiveRequestsError(null);
     setSheet("confirm");
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
@@ -707,7 +762,53 @@ export default function TeaCollectorMobile() {
       console.warn("No active stop to continue");
       return;
     }
-    
+
+    if (activeStop.backendRequestId) {
+      if (requestActionBusy) return;
+      if (!activeStop.actualWeight || !activeStop.photoUri) {
+        const message = 'A positive tea weight and photo are required.';
+        setLiveRequestsError(message);
+        Alert.alert('Collection details missing', message);
+        return;
+      }
+
+      const requestId = activeStop.backendRequestId;
+      setRequestActionBusy(true);
+      void collectAgentCollectionRequest(requestId, {
+        weightKg: activeStop.actualWeight,
+        ownerConfirmed: true,
+        photoUri: activeStop.photoUri,
+      })
+        .then((result) => {
+          setLiveStops((previousStops) =>
+            previousStops.map((stop) =>
+              stop.backendRequestId === requestId
+                ? {
+                    ...stop,
+                    status: 'loaded',
+                    actualWeight: Number(result.collectedWeightKg),
+                    loadedAt: formatDecisionTime(result.collectedAt),
+                  }
+                : stop,
+            ),
+          );
+          setSheet(null);
+          setLiveRequestsError(null);
+          setLiveRequestsAttempt((attempt) => attempt + 1);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        })
+        .catch((error: unknown) => {
+          const message = getErrorMessages(
+            error,
+            'Could not save this tea collection.',
+          ).join('\n');
+          setLiveRequestsError(message);
+          Alert.alert('Could not record collection', message);
+        })
+        .finally(() => setRequestActionBusy(false));
+      return;
+    }
+
     updateStop(activeStop.id, { 
       status: "loaded" 
     }); 
@@ -862,11 +963,11 @@ export default function TeaCollectorMobile() {
 
 
 
-  const loadedStops = stops.filter((s) => s.status === "loaded");
   const collectionStops = [
     ...stops.map((stop) => ({ ...stop, source: 'dummy' as const })),
     ...liveStops,
   ];
+  const loadedStops = collectionStops.filter((stop) => stop.status === "loaded");
   const notifications: React.ComponentProps<typeof DemoTeaCollectorAlerts>['notifications'] = [
     ...pickupCancellationNotifications,
     ...fertilizerCancellationNotifications,
@@ -1006,8 +1107,24 @@ export default function TeaCollectorMobile() {
           requestLabel="fertilizer request"
           confirmationMessage="This fertilizer request will be declined and the estate owner will be notified."
         />
-        <ArrivedSheet open={sheet === "arrived"} stop={activeStop} onClose={() => setSheet(null)} onStartCollection={startCollection} onCall={handleCall} onCancelPickup={() => setSheet("cancelPickup")} />
-        <CancelPickupSheet open={sheet === "cancelPickup"} onBack={() => setSheet("arrived")} onConfirm={confirmCancelPickup} />
+        <ArrivedSheet
+          open={sheet === "arrived"}
+          stop={activeStop}
+          onClose={() => setSheet(null)}
+          onStartCollection={startCollection}
+          onCall={handleCall}
+          onCancelPickup={() =>
+            setSheet(
+              isBackendCollectionStop(activeStop) ? "decline" : "cancelPickup",
+            )
+          }
+        />
+        <CancelPickupSheet
+          open={sheet === "cancelPickup"}
+          busy={requestActionBusy}
+          onBack={() => setSheet("arrived")}
+          onConfirm={confirmCancelPickup}
+        />
         <CancelPickupSheet
           open={sheet === "fertCancel"}
           onBack={() => setSheet("fertDetails")}
@@ -1028,7 +1145,14 @@ export default function TeaCollectorMobile() {
           onConfirm={cancelSelectedFertilizerRequests}
         />
         <CollectSheet open={sheet === "collect"} stop={activeStop} onClose={() => setSheet(null)} onBack={() => setSheet("arrived")} onSubmit={submitCollection} />
-        <ConfirmSheet open={sheet === "confirm"} stop={activeStop} weight={collectedWeight} onBack={() => setSheet("collect")} onClose={continueCollecting} />
+        <ConfirmSheet
+          open={sheet === "confirm"}
+          stop={activeStop}
+          weight={collectedWeight}
+          busy={requestActionBusy}
+          onBack={() => setSheet("collect")}
+          onClose={continueCollecting}
+        />
         
         <FactoryMapSheet
           open={sheet === "map"}

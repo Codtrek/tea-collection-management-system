@@ -285,7 +285,7 @@ export class EmployeeRoutesController {
     @Query() q: PageQuery,
   ): Promise<AgentRoutes> {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'see route assignments',
       'routes',

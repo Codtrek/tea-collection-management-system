@@ -2,6 +2,7 @@ import { DataSource } from 'typeorm';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import type { CollectionSettingsService } from '../collections/collection-settings.service';
 import { DeliveryGradeLineEntity } from '../collections/delivery-grade-line.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { CollectionReportService } from './collection-report.service';
 
@@ -13,6 +14,8 @@ import { CollectionReportService } from './collection-report.service';
 */
 const URL = process.env.REPORT_SQL_CHECK_URL;
 const MONTH = process.env.REPORT_SQL_CHECK_MONTH ?? '2026-10';
+// the direct SQL reads every factory: run it on a database with one factory
+const FACTORY = Number(process.env.REPORT_SQL_CHECK_FACTORY ?? 1);
 
 const SQL = `
 WITH lines AS (
@@ -46,7 +49,12 @@ SELECT count(*) FILTER (WHERE bucket = 'graded')                         AS grad
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [CollectionRecordEntity, DeliveryGradeLineEntity, EstateEntity],
+      entities: [
+        CollectionRecordEntity,
+        DeliveryGradeLineEntity,
+        EstateEntity,
+        EstateMembershipEntity,
+      ],
     });
     await ds.initialize();
   });
@@ -59,9 +67,10 @@ SELECT count(*) FILTER (WHERE bucket = 'graded')                         AS grad
       {
         get: () => Promise.resolve({ mismatchTolerancePct: 5 }),
       } as unknown as CollectionSettingsService,
+      ds.getRepository(EstateMembershipEntity),
     );
     const [sql] = await ds.query<Record<string, string>[]>(SQL, [MONTH]);
-    const page = await service.report({ month: MONTH });
+    const page = await service.report({ month: MONTH }, FACTORY);
     const num = (k: string) => Number(sql[k]);
 
     // printed so the comparison can be shown, not just asserted

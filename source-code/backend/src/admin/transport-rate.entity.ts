@@ -3,9 +3,11 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  ForeignKey,
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 
 /**
  * ADM-01 — one effective-dated transport version (Administration-Addendum §4). Inserted, never
@@ -22,7 +24,7 @@ import {
   `(minimum_charge >= (0)::numeric)`,
 )
 @Check('transport_rates_rate_check', `(rate >= (0)::numeric)`)
-@Index('transport_rates_live_effective_key', ['effectiveDate'], {
+@Index('transport_rates_live_effective_key', ['factoryId', 'effectiveDate'], {
   unique: true,
   where: `(cancelled_at IS NULL)`,
 })
@@ -77,4 +79,12 @@ export class TransportRateEntity {
 
   @Column({ name: 'cancel_reason', type: 'text', nullable: true })
   cancelReason: string | null;
+
+  /** The factory this belongs to (M2). Each factory keeps its own effective-dated history. */
+  @Column({ name: 'factory_id', type: 'int' })
+  @ForeignKey(() => Factory, {
+    name: 'transport_rates_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId: number;
 }

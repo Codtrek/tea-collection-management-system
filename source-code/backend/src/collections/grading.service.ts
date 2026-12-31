@@ -8,7 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
-import { toRequester } from '../inbox/portal-inbox';
+import { toRequester, inboxActor } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { SettlementEntity } from '../estates/settlement.entity';
 import {
@@ -25,6 +25,16 @@ import { CollectionRecordEntity } from './collection-record.entity';
 import { CollectionSettingsService } from './collection-settings.service';
 import { type Actor } from './collections.service';
 import { ComplaintEntity } from './complaint.entity';
+import {
+  COMPLAINT_ACTIONS,
+  complaintCode,
+  complaintHref,
+} from './complaint-map';
+import {
+  raisedByPerson,
+  tellManagers,
+  unresolvedComplaint,
+} from './complaint-steps';
 import { DeliveryGradeLineEntity } from './delivery-grade-line.entity';
 import { DeliveryGradeRevisionEntity } from './delivery-grade-revision.entity';
 import { DecideCorrectionDto } from './dto/decide-correction.dto';
@@ -89,12 +99,7 @@ export class GradingService {
   ) {}
 
   async requireGradingEdit(actor: Actor): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'resend notifications',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'resend notifications', 'grading');
   }
 
   /* ── Grade / edit while OPEN ─────────────────────────────────── */
@@ -104,12 +109,7 @@ export class GradingService {
     dto: SetGradeLinesDto,
     actor: Actor,
   ): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'grade deliveries',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'grade deliveries', 'grading');
     const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     const lines = this.normaliseLines(dto.lines);
@@ -138,7 +138,7 @@ export class GradingService {
       );
     }
 
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(actorFactoryId(actor));
     const before = weightSummary(record).gradeLines;
 
     await this.tx(async (m) => {
@@ -210,12 +210,7 @@ export class GradingService {
 
   /** Close the window early; the held owner notification is released at the same moment. */
   async finalize(id: string, actor: Actor): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'finalize grading',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'finalize grading', 'grading');
     const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     if (gradingState(record, now) !== 'open') {
@@ -257,7 +252,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<PublicCorrectionRequest> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'request grading corrections',
       'grading',
@@ -318,7 +313,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<string> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'approve grading corrections',
       'gradingApproval',
@@ -338,7 +333,7 @@ export class GradingService {
         'This delivery can no longer be corrected through a request.',
       );
     }
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(factoryId);
     const oldLines = weightSummary(record).gradeLines;
     const newLines = request.lines;
 
@@ -438,7 +433,7 @@ export class GradingService {
         { old: oldLines, new: newLines, reason: request.reason },
         now,
       );
-      await toRequester(m, actor, request.requestedByUserId, {
+      await toRequester(m, inboxActor(actor), request.requestedByUserId, {
         type: 'grade_correction_decided',
         title: `Grade correction approved — ${record.id}`,
         body: `${describe(oldLines)} → ${describe(newLines)}, approved by ${actor.name}.`,
@@ -467,7 +462,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<string> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'reject grading corrections',
       'gradingApproval',
@@ -491,7 +486,7 @@ export class GradingService {
     // the decision and the requester's inbox item commit together (or neither does)
     await this.tx(async (m) => {
       await m.getRepository(GradeCorrectionRequestEntity).save(request);
-      await toRequester(m, actor, request.requestedByUserId, {
+      await toRequester(m, inboxActor(actor), request.requestedByUserId, {
         type: 'grade_correction_decided',
         title: `Grade correction rejected — ${request.deliveryId}`,
         body: `Rejected by ${actor.name}: ${dto.note}`,
@@ -585,7 +580,7 @@ export class GradingService {
 
   async context(id: string, factoryId: number): Promise<GradingContext> {
     const record = await this.findEntity(id, factoryId);
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(factoryId);
     let usual: GradingContext['usual'] = null;
     if (record.estateId !== null) {
       const history = (
@@ -744,6 +739,12 @@ export class GradingService {
    * total strays from the estate weight beyond the tolerance, resolved when a fix brings it
    * back within.
    */
+  /**
+   * The delivery's weight complaint follows its grading: over the tolerance, grading raises one
+   * (or refreshes the one it raised); back within it, grading closes the one it raised. A
+   * complaint a person raised, or one already acknowledged, stays for a person to resolve:
+   * grading only refreshes or closes its own open one.
+   */
   private async syncMismatch(
     m: EntityManager,
     record: CollectionRecordEntity,
@@ -754,19 +755,16 @@ export class GradingService {
     const estateKg = Number(record.weightKg);
     const diff = estateKg > 0 ? Math.abs(total - estateKg) / estateKg : 0;
     const complaints = m.getRepository(ComplaintEntity);
-    const open = await complaints.findOne({
-      where: {
-        collectionRecordId: record.id,
-        type: 'weight_mismatch',
-        status: 'open',
-      },
-    });
+    const current = await unresolvedComplaint(m, record.id);
+    const byPerson = current ? await raisedByPerson(m, current.id) : false;
     if (diff > tolerance) {
       const note = `Estate weight ${estateKg} kg vs factory graded total ${round2(total)} kg (${(diff * 100).toFixed(1)}% apart).`;
-      if (open) {
-        open.description = note;
-        await complaints.save(open);
-        record.mismatch = { complaintId: `C-${open.id}`, note };
+      if (current) {
+        if (!byPerson) {
+          current.description = note;
+          await complaints.save(current);
+        }
+        record.mismatch = { complaintId: complaintCode(current.id), note };
       } else {
         let complaintId = 'unfiled';
         if (actor.sub) {
@@ -780,15 +778,44 @@ export class GradingService {
               status: 'open',
             }),
           );
-          complaintId = `C-${complaint.id}`;
+          complaintId = complaintCode(complaint.id);
+          await this.audit.record(
+            actor,
+            {
+              action: COMPLAINT_ACTIONS.raisedBySystem,
+              module: 'Collection',
+              record: complaintId,
+              recordHref: complaintHref(complaint.id),
+              details: note,
+            },
+            m,
+          );
+          await tellManagers(m, actor, complaint, record, { failSafe: true });
         }
         record.mismatch = { complaintId, note };
       }
+    } else if (current && !byPerson && current.status === 'open') {
+      current.status = 'resolved';
+      await complaints.save(current);
+      await this.audit.record(
+        actor,
+        {
+          action: COMPLAINT_ACTIONS.closedByRegrade,
+          module: 'Collection',
+          record: complaintCode(current.id),
+          recordHref: complaintHref(current.id),
+          details: `Graded total ${round2(total)} kg is within the tolerance of the estate weight ${estateKg} kg.`,
+        },
+        m,
+      );
+      record.mismatch = null;
+    } else if (current) {
+      // still open for a person: the delivery keeps pointing at it
+      record.mismatch ??= {
+        complaintId: complaintCode(current.id),
+        note: current.description ?? '',
+      };
     } else {
-      if (open) {
-        open.status = 'resolved';
-        await complaints.save(open);
-      }
       record.mismatch = null;
     }
   }

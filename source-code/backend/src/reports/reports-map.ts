@@ -31,6 +31,24 @@ export function keyToLabel(key: string): string {
   return `${MONTHS[month - 1]} ${year}`;
 }
 
+/**
+ * A period label as `settlements` / `payroll_runs` store it and the portal sends it: a full English
+ * month name, one space, a year 2000–2099 ('November 2026'). Anything else ('2026-11', 'Nov 2026')
+ * is refused with 400 before it reaches the date maths (it used to end in a 500).
+ */
+export const PERIOD_LABEL_PATTERN = new RegExp(
+  `^(${MONTHS.join('|')}) 20\\d{2}$`,
+);
+
+/** The 400 message for a period that isn't written like `PERIOD_LABEL_PATTERN`. */
+export const PERIOD_LABEL_MESSAGE =
+  'period must be a month and year, like "November 2026".';
+
+/** True when `label` is written like 'November 2026' (`PERIOD_LABEL_PATTERN`). */
+export function isPeriodLabel(label: unknown): label is string {
+  return typeof label === 'string' && PERIOD_LABEL_PATTERN.test(label);
+}
+
 /** 'July 2026' → 'YYYY-MM'. Returns '' if the label is unparseable. */
 export function labelToKey(label: string): string {
   const [name, year] = label.trim().split(/\s+/);

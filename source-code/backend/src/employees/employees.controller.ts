@@ -143,10 +143,15 @@ export class EmployeesController {
   @RequirePermission('attendance')
   @Get('attendance')
   listAttendance(
+    @Req() req: AuthedRequest,
     @Query('employeeId') employeeId?: string,
     @Query('month') month?: string,
   ): Promise<PublicAttendance[]> {
-    return this.employeesService.listAttendance(employeeId, month);
+    return this.employeesService.listAttendance(
+      actorFactoryId(req.user),
+      employeeId,
+      month,
+    );
   }
 
   /**
@@ -156,6 +161,7 @@ export class EmployeesController {
   @RequirePermission('attendance')
   @Get('attendance/month')
   attendanceMonth(
+    @Req() req: AuthedRequest,
     @Query('month') month: string,
     @Query('search') search?: string,
     @Query('role') role?: string,
@@ -163,7 +169,7 @@ export class EmployeesController {
     @Query('unmarked') unmarked?: string,
     @Query('employeeId') employeeId?: string,
   ): Promise<AttendanceMonth> {
-    return this.attendance.month(month, {
+    return this.attendance.month(month, actorFactoryId(req.user), {
       search,
       role: role || undefined,
       routeId: routeId ? Number(routeId) : undefined,
@@ -174,8 +180,11 @@ export class EmployeesController {
 
   @RequirePermission('attendance')
   @Get('attendance/day')
-  attendanceDay(@Query('date') date: string): Promise<AttendanceDay> {
-    return this.attendance.day(date, null);
+  attendanceDay(
+    @Req() req: AuthedRequest,
+    @Query('date') date: string,
+  ): Promise<AttendanceDay> {
+    return this.attendance.day(date, null, actorFactoryId(req.user));
   }
 
   /** Roll-call for one date — no future dates, the edit window, payroll lock, holiday rules. */
@@ -240,8 +249,8 @@ export class EmployeesController {
   @RequirePermission('advances')
   @Scope('factory', 'money')
   @Get('advances/settings')
-  advanceSettings(): Promise<PayrollSettings> {
-    return this.payrollSettings.get();
+  advanceSettings(@Req() req: AuthedRequest): Promise<PayrollSettings> {
+    return this.payrollSettings.get(actorFactoryId(req.user));
   }
 
   @RequirePermission('advances')
@@ -430,8 +439,8 @@ export class EmployeesController {
   @Get('pay-rates')
   async payRateRoles(@Req() req: AuthedRequest): Promise<PublicRolePay[]> {
     const actor = await this.resolveActor(req);
-    await this.payRates.assertCanView(actor.role);
-    return this.payRates.roles();
+    await this.payRates.assertCanView(actor);
+    return this.payRates.roles(actorFactoryId(actor));
   }
 
   /* ── Pay adjustments (Administration-Addendum §8): Manager prepares, Administrator approves ── */
@@ -505,8 +514,8 @@ export class EmployeesController {
     'performance',
   )
   @Get()
-  findAll(): Promise<PublicEmployee[]> {
-    return this.employeesService.findAll();
+  findAll(@Req() req: AuthedRequest): Promise<PublicEmployee[]> {
+    return this.employeesService.findAll(actorFactoryId(req.user));
   }
 
   @RequirePermissionLevel('approve', 'employees')
@@ -527,8 +536,11 @@ export class EmployeesController {
     'performance',
   )
   @Get(':id')
-  findOne(@Param('id') id: string): Promise<PublicEmployee> {
-    return this.employeesService.findById(id);
+  findOne(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicEmployee> {
+    return this.employeesService.findById(id, actorFactoryId(req.user));
   }
 
   /**
@@ -549,8 +561,11 @@ export class EmployeesController {
   /** An employee's advances and outstanding balance (advance-balance.ts — same as payroll). */
   @RequirePermission('advances')
   @Get(':id/advances')
-  employeeAdvances(@Param('id') id: string): Promise<EmployeeAdvances> {
-    return this.advanceView.forEmployee(id);
+  employeeAdvances(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<EmployeeAdvances> {
+    return this.advanceView.forEmployee(id, actorFactoryId(req.user));
   }
 
   /**
@@ -562,10 +577,12 @@ export class EmployeesController {
   @Get(':id/advance-limit')
   advanceLimit(
     @Param('id') id: string,
+    @Req() req: AuthedRequest,
     @Query('amount') amount?: string,
   ): Promise<AdvanceLimitVerdict> {
     return this.employeesService.salaryLimitVerdict(parseEmployeeId(id), {
       amountRs: parseLimitAmount(amount),
+      factoryId: actorFactoryId(req.user),
     });
   }
 
@@ -579,14 +596,9 @@ export class EmployeesController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
+    await this.access.require(req.user, 'view', 'view employees', 'employees');
     await this.access.require(
-      req.user.role,
-      'view',
-      'view employees',
-      'employees',
-    );
-    await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'view collections',
       'collection',
@@ -595,6 +607,8 @@ export class EmployeesController {
     if (!Number.isInteger(employeeId)) {
       throw new NotFoundException(`No employee with ID “${id}”.`);
     }
+    // F5: another factory's employee is 404, the same as a missing one
+    await this.employeesService.findById(id, actorFactoryId(req.user));
     return this.agentHistory.history(employeeId, {
       from,
       to,
@@ -618,14 +632,9 @@ export class EmployeesController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
+    await this.access.require(req.user, 'view', 'view employees', 'employees');
     await this.access.require(
-      req.user.role,
-      'view',
-      'view employees',
-      'employees',
-    );
-    await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'view fertilizer',
       'fertilizer',
@@ -634,6 +643,8 @@ export class EmployeesController {
     if (!Number.isInteger(employeeId)) {
       throw new NotFoundException(`No employee with ID “${id}”.`);
     }
+    // F5: another factory's employee is 404, the same as a missing one
+    await this.employeesService.findById(id, actorFactoryId(req.user));
     return this.agentFertilizer.history(employeeId, {
       from,
       to,

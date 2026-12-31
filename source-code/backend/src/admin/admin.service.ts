@@ -7,11 +7,16 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { allowCrossFactory } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
+import { lockGradeRateIds } from '../common/money-locks';
 import { AuditService } from '../audit/audit.service';
 import { localDate } from '../dispatch/dispatch-map';
 import type { AppRole } from '../auth/role-map';
 import {
   cellLock,
+  type ModuleKey,
+  type PortalRole,
   needsReason,
   SEPARATED_ADMIN_LEVELS,
   type PermissionChange,
@@ -37,10 +42,18 @@ import {
   type VersionRefusal,
 } from './versioning';
 import { UpdatePermissionsDto } from './dto/update-permissions.dto';
+import { defaultMatrix } from '../auth/default-permissions';
+import { LockoutError, restorePlan, sameChanges } from './permission-restore';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { GradeRateEntity } from './grade-rate.entity';
 import { RolePermissionEntity } from './role-permission.entity';
 import { SystemSettingEntity } from './system-setting.entity';
+import { FactorySettingEntity } from './factory-setting.entity';
+import {
+  isPlatformSettingKey,
+  readFactorySetting,
+  writeFactorySetting,
+} from './factory-settings';
 import { readPayrollSettings } from '../employees/payroll-settings.service';
 import { readEstateAdvanceSettings } from '../estates/estate-advance-settings.service';
 import {
@@ -75,6 +88,8 @@ export class AdminService {
     private readonly permissionRepo: Repository<RolePermissionEntity>,
     @InjectRepository(SystemSettingEntity)
     private readonly settingRepo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly factorySettingRepo: Repository<FactorySettingEntity>,
     private readonly audit: AuditService,
   ) {}
 
@@ -84,8 +99,13 @@ export class AdminService {
    * Versions newest first. "Current" is the live version in force TODAY (Colombo calendar); a
    * later one is "scheduled"; a cancelled one is kept and shown as such (Administration-Addendum §3).
    */
-  async listGradeRates(now: Date = new Date()): Promise<PublicGradeRate[]> {
+  async listGradeRates(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicGradeRate[]> {
+    // the caller's factory's versions only (M2): each factory sets its own leaf price
     const rows = await this.gradeRateRepo.find({
+      where: { factoryId },
       order: { effectiveDate: 'DESC' },
     });
     const today = localDate(now);
@@ -116,7 +136,8 @@ export class AdminService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicGradeRate> {
-    const rows = await this.gradeRateRepo.find();
+    const factoryId = actorFactoryId(actor);
+    const rows = await this.gradeRateRepo.find({ where: { factoryId } });
     const before = versionBefore(rows, dto.effectiveDate);
     refuse(
       newVersionError(
@@ -131,19 +152,31 @@ export class AdminService {
       ),
     );
     const year = new Date(dto.effectiveDate).getFullYear();
-    const seq = rows.length + 1;
-    const entity = this.gradeRateRepo.create({
-      id: formatGradeRateId(year, seq),
-      superRate: String(dto.superRate),
-      normalRate: String(dto.normalRate),
-      effectiveDate: dto.effectiveDate,
-      setBy: actor.name,
-      reason: dto.reason.trim(),
-      cancelledAt: null,
-      cancelledBy: null,
-      cancelReason: null,
+    const entity = await this.gradeRateRepo.manager.transaction(async (m) => {
+      // one GR- numbering for every factory: under the lock, the highest number in use + 1
+      await lockGradeRateIds(m);
+      const repo = m.getRepository(GradeRateEntity);
+      const ids = await allowCrossFactory(() =>
+        repo.find({ select: { id: true } }),
+      );
+      const seq =
+        Math.max(0, ...ids.map((r) => Number(/-(\d+)$/.exec(r.id)?.[1] ?? 0))) +
+        1;
+      return repo.save(
+        repo.create({
+          id: formatGradeRateId(year, seq),
+          superRate: String(dto.superRate),
+          normalRate: String(dto.normalRate),
+          effectiveDate: dto.effectiveDate,
+          setBy: actor.name,
+          reason: dto.reason.trim(),
+          cancelledAt: null,
+          cancelledBy: null,
+          cancelReason: null,
+          factoryId,
+        }),
+      );
     });
-    await this.gradeRateRepo.save(entity);
 
     const was = before
       ? `Super Rs. ${Number(before.superRate)} → ${dto.superRate}/kg · Normal Rs. ${Number(before.normalRate)} → ${dto.normalRate}/kg`
@@ -159,7 +192,7 @@ export class AdminService {
       },
     );
 
-    const list = await this.listGradeRates(now);
+    const list = await this.listGradeRates(factoryId, now);
     return list.find((r) => r.id === entity.id)!;
   }
 
@@ -170,7 +203,9 @@ export class AdminService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicGradeRate[]> {
-    const row = await this.gradeRateRepo.findOne({ where: { id } });
+    const factoryId = actorFactoryId(actor);
+    // another factory's version is 404, the same as a missing one
+    const row = await this.gradeRateRepo.findOne({ where: { id, factoryId } });
     if (!row)
       throw new NotFoundException(`Grade-rate version ${id} not found.`);
     const why = cancelError(row, localDate(now), reason);
@@ -189,21 +224,22 @@ export class AdminService {
         details: `Super Rs. ${Number(row.superRate)}/kg · Normal Rs. ${Number(row.normalRate)}/kg — ${reason.trim()}`,
       },
     );
-    return this.listGradeRates(now);
+    return this.listGradeRates(factoryId, now);
   }
 
   // ── ADM-01 — factory profile (Administration-Addendum §2) ─────────
 
   async getFactoryProfile(actor: Actor): Promise<PublicFactoryProfile> {
     this.assertIsAdmin(actor);
-    return toPublicProfile(await this.readProfile());
+    return toPublicProfile(await this.readProfile(actorFactoryId(actor)));
   }
 
   async updateFactoryProfile(
     dto: UpdateFactoryProfileDto,
     actor: Actor,
   ): Promise<PublicFactoryProfile> {
-    const before = await this.readProfile();
+    const factoryId = actorFactoryId(actor);
+    const before = await this.readProfile(factoryId);
     const accountNumber =
       dto.accountNumber === undefined
         ? before.bank.accountNumber
@@ -251,13 +287,12 @@ export class AdminService {
       (k) => a[k] !== b[k],
     );
     if (changed.length === 0) return toPublicProfile(before);
-    await this.settingRepo.save(
-      this.settingRepo.create({
-        key: FACTORY_PROFILE_KEY,
-        value: after,
-        updatedBy: actor.name,
-        updatedAt: new Date(),
-      }),
+    await writeFactorySetting(
+      this.factorySettingRepo,
+      factoryId,
+      FACTORY_PROFILE_KEY,
+      after,
+      actor.name,
     );
     await this.audit.record(
       { name: actor.name, role: actor.role, sub: actor.sub },
@@ -274,11 +309,13 @@ export class AdminService {
     return toPublicProfile(after);
   }
 
-  private async readProfile(): Promise<FactoryProfile> {
-    const row = await this.settingRepo.findOne({
-      where: { key: FACTORY_PROFILE_KEY },
-    });
-    const v = (row?.value ?? {}) as Partial<FactoryProfile>;
+  private async readProfile(factoryId: number): Promise<FactoryProfile> {
+    const stored = await readFactorySetting(
+      this.factorySettingRepo,
+      factoryId,
+      FACTORY_PROFILE_KEY,
+    );
+    const v = (stored ?? {}) as Partial<FactoryProfile>;
     const s = (x: unknown) => (typeof x === 'string' ? x : '');
     return {
       name: s(v.name),
@@ -299,8 +336,9 @@ export class AdminService {
 
   // ── ADM-02 — permission matrix ──────────────────────────────────
 
-  async getPermissionMatrix(): Promise<PermissionMatrix> {
-    const rows = await this.permissionRepo.find();
+  /** The factory's own matrix (M2); another factory's cells are never shown. */
+  async getPermissionMatrix(factoryId: number): Promise<PermissionMatrix> {
+    const rows = await this.permissionRepo.find({ where: { factoryId } });
     return rowsToMatrix(rows);
   }
 
@@ -315,6 +353,8 @@ export class AdminService {
     actor: Actor,
   ): Promise<PermissionMatrix> {
     this.assertIsAdmin(actor);
+    if (dto.restoredDefaults) return this.restoreDefaultPermissions(dto, actor);
+    const factoryId = actorFactoryId(actor);
 
     for (const entry of dto.entries) {
       const lock = cellLock(entry.role, entry.module);
@@ -330,7 +370,8 @@ export class AdminService {
       }
     }
 
-    const current = await this.permissionRepo.find();
+    // only this factory's cells are read and written (M2)
+    const current = await this.permissionRepo.find({ where: { factoryId } });
     const levelOf = (role: string, module: string): PermissionLevel =>
       (current.find((r) => r.role === role && r.module === module)?.level as
         | PermissionLevel
@@ -361,13 +402,14 @@ export class AdminService {
         'A reason is required when a change touches an approval level or a finance key.',
       );
     }
-    if (changes.length === 0) return this.getPermissionMatrix();
+    if (changes.length === 0) return this.getPermissionMatrix(factoryId);
 
     await this.permissionRepo.manager.transaction(async (m) => {
       for (const c of changes) {
         await m.save(
           RolePermissionEntity,
           this.permissionRepo.create({
+            factoryId,
             role: c.role,
             module: c.module,
             level: c.to,
@@ -377,31 +419,136 @@ export class AdminService {
     });
 
     if (real.length > 0) {
-      const cell = (c: PermissionChange) => `${c.role} · ${c.module}`;
-      await this.audit.record(
-        { name: actor.name, role: actor.role, sub: actor.sub },
-        {
-          action: 'Updated role permissions',
-          module: 'Administration',
-          record: 'Permission matrix',
-          details: real
-            .map((c) => `${cell(c)}: ${c.from} → ${c.to}`)
-            .join('; ')
-            .slice(0, 2000),
-          before: Object.fromEntries(real.map((c) => [cell(c), c.from])),
-          after: Object.fromEntries(real.map((c) => [cell(c), c.to])),
-          reason,
-        },
+      await this.auditPermissionChanges(
+        actor,
+        'Updated role permissions',
+        real,
+        reason,
       );
     }
 
-    return this.getPermissionMatrix();
+    return this.getPermissionMatrix(factoryId);
+  }
+
+  /**
+   * Restore defaults (#190) — the default list a new factory gets (`DEFAULT_PERMISSIONS`), for
+   * the whole table. Administrator only (checked by the caller and again here by the route).
+   */
+  getPermissionDefaults(actor: Actor): PermissionMatrix {
+    this.assertIsAdmin(actor);
+    return defaultMatrix();
+  }
+
+  /**
+   * Restore defaults (#190): the portal sends every change its review listed. The server works
+   * out the same plan from this factory's stored rows and saves only if the two match exactly
+   * (409 otherwise: someone changed the matrix in between). Locked cells are accepted only at
+   * their default level, and the plan never leaves the Administrator below Approve on a pinned
+   * key, so restoring can't lock an Administrator out. Missing rows whose default is None are
+   * written too. One transaction, this factory only; one audit row.
+   */
+  private async restoreDefaultPermissions(
+    dto: UpdatePermissionsDto,
+    actor: Actor,
+  ): Promise<PermissionMatrix> {
+    const factoryId = actorFactoryId(actor);
+    const defaults = defaultMatrix();
+    for (const entry of dto.entries) {
+      if (
+        cellLock(entry.role, entry.module) &&
+        entry.level !== defaults[entry.role][entry.module]
+      ) {
+        throw new ForbiddenException(
+          'The Administrator’s locked cells can only be restored to their default level.',
+        );
+      }
+    }
+
+    const current = await this.permissionRepo.find({ where: { factoryId } });
+    let plan: ReturnType<typeof restorePlan>;
+    try {
+      plan = restorePlan(current, defaults);
+    } catch (e) {
+      if (e instanceof LockoutError) throw new ConflictException(e.message);
+      throw e;
+    }
+    if (!sameChanges(dto.entries, plan.changes)) {
+      throw new ConflictException(
+        'The permissions changed since you pressed Restore defaults. Press it again to see the new list.',
+      );
+    }
+    const reason = dto.reason?.trim() || undefined;
+    if (needsReason(plan.changes) && !reason) {
+      throw new BadRequestException(
+        'A reason is required when a change touches an approval level or a finance key.',
+      );
+    }
+
+    const cells: { role: PortalRole; module: ModuleKey }[] = [
+      ...plan.changes,
+      ...plan.fill,
+    ];
+    await this.permissionRepo.manager.transaction(async (m) => {
+      for (const c of cells) {
+        await m.save(
+          RolePermissionEntity,
+          this.permissionRepo.create({
+            factoryId,
+            role: c.role,
+            module: c.module,
+            level: plan.after[c.role][c.module],
+          }),
+        );
+      }
+    });
+
+    await this.auditPermissionChanges(
+      actor,
+      'Restored default role permissions',
+      plan.changes,
+      reason,
+      plan.fill.length,
+    );
+    return this.getPermissionMatrix(factoryId);
+  }
+
+  /** One audit row for a permission save, with before → after per changed cell. */
+  private async auditPermissionChanges(
+    actor: Actor,
+    action: string,
+    real: PermissionChange[],
+    reason: string | undefined,
+    filled = 0,
+  ): Promise<void> {
+    const cell = (c: PermissionChange) => `${c.role} · ${c.module}`;
+    const note =
+      filled > 0
+        ? `${filled} missing cell${filled === 1 ? '' : 's'} written as none`
+        : '';
+    await this.audit.record(
+      { name: actor.name, role: actor.role, sub: actor.sub },
+      {
+        action,
+        module: 'Administration',
+        record: 'Permission matrix',
+        details: [
+          real.map((c) => `${cell(c)}: ${c.from} → ${c.to}`).join('; '),
+          note,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 2000),
+        before: Object.fromEntries(real.map((c) => [cell(c), c.from])),
+        after: Object.fromEntries(real.map((c) => [cell(c), c.to])),
+        reason,
+      },
+    );
   }
 
   // ── ADM-03 — system settings ────────────────────────────────────
 
-  async getSettings(): Promise<Record<string, unknown>> {
-    const rows = await this.settingRepo.find();
+  async getSettings(factoryId: number): Promise<Record<string, unknown>> {
+    const rows = await this.storedSettings(factoryId);
     // the factory profile (bank account) has its own masked, audited endpoint; retired keys
     // (the old dead controls) are no longer shown
     const out: Record<string, unknown> = Object.fromEntries(
@@ -442,8 +589,9 @@ export class AdminService {
         'Factory details are changed in Factory Setup → General Info.',
       );
     }
+    const factoryId = actorFactoryId(actor);
     const stored = new Map(
-      (await this.settingRepo.find()).map((r) => [r.key, r.value]),
+      (await this.storedSettings(factoryId)).map((r) => [r.key, r.value]),
     );
     const changes: { key: string; before: unknown; after: unknown }[] = [];
     for (const [key, patch] of Object.entries(dto.settings)) {
@@ -461,15 +609,20 @@ export class AdminService {
     const now = new Date();
     await this.settingRepo.manager.transaction(async (m) => {
       for (const c of changes) {
-        await m.save(
-          SystemSettingEntity,
-          this.settingRepo.create({
-            key: c.key,
-            value: c.after,
-            updatedBy: actor.name,
-            updatedAt: now,
-          }),
-        );
+        if (isPlatformSettingKey(c.key)) {
+          await m.save(
+            SystemSettingEntity,
+            this.settingRepo.create({
+              key: c.key,
+              value: c.after,
+              updatedBy: actor.name,
+              updatedAt: now,
+            }),
+          );
+        } else {
+          // F8a: a factory's own setting, never another factory's
+          await writeFactorySetting(m, factoryId, c.key, c.after, actor.name);
+        }
       }
     });
     if (changes.some((c) => c.key === SECURITY_SETTINGS_KEY)) {
@@ -493,7 +646,24 @@ export class AdminService {
       );
     }
 
-    return this.getSettings();
+    return this.getSettings(factoryId);
+  }
+
+  /**
+   * F8a: the platform keys from `system_settings`, every other key from this factory's own
+   * `factory_settings` rows. The old factory keys left in `system_settings` until M3 are never read.
+   */
+  private async storedSettings(
+    factoryId: number,
+  ): Promise<{ key: string; value: unknown }[]> {
+    const [platform, own] = await Promise.all([
+      this.settingRepo.find(),
+      this.factorySettingRepo.find({ where: { factoryId } }),
+    ]);
+    return [
+      ...platform.filter((r) => isPlatformSettingKey(r.key)),
+      ...own.filter((r) => !isPlatformSettingKey(r.key)),
+    ];
   }
 
   // ── helpers ─────────────────────────────────────────────────────

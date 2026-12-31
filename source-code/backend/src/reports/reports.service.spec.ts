@@ -2,10 +2,11 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { PermissionLevel } from '../admin/admin-map';
-import type { SystemSettingEntity } from '../admin/system-setting.entity';
+import type { FactorySettingEntity } from '../admin/factory-setting.entity';
 import type { AuditService } from '../audit/audit.service';
 import type { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import type { ExpenseCategoryEntity } from './expense-category.entity';
@@ -53,23 +54,43 @@ const ORDER: PermissionLevel[] = ['none', 'view', 'edit', 'approve'];
 const levelOf = (role: string, module: string): PermissionLevel =>
   LEVELS[role]?.[module] ?? 'none';
 const access = {
-  levelFor: (role: string, module: string) =>
-    Promise.resolve(levelOf(role, module)),
+  levelFor: (who: { role: string }, module: string) =>
+    Promise.resolve(levelOf(who.role, module)),
   require: (
-    role: string,
+    who: { role: string },
     needed: PermissionLevel,
     what: string,
     module: string,
   ) =>
-    ORDER.indexOf(levelOf(role, module)) < ORDER.indexOf(needed)
+    ORDER.indexOf(levelOf(who.role, module)) < ORDER.indexOf(needed)
       ? Promise.reject(new ForbiddenException(`Your role may not ${what}.`))
       : Promise.resolve(),
 };
 
-const officer: Actor = { name: 'S. Fernando', role: 'Officer', sub: 2 };
-const otherOfficer: Actor = { name: 'P. Silva', role: 'Officer', sub: 5 };
-const manager: Actor = { name: 'R. Jayasuriya', role: 'Manager', sub: 3 };
-const admin: Actor = { name: 'A. Perera', role: 'Administrator', sub: 1 };
+const officer: Actor = {
+  name: 'S. Fernando',
+  role: 'Officer',
+  sub: 2,
+  factoryId: 1,
+};
+const otherOfficer: Actor = {
+  name: 'P. Silva',
+  role: 'Officer',
+  sub: 5,
+  factoryId: 1,
+};
+const manager: Actor = {
+  name: 'R. Jayasuriya',
+  role: 'Manager',
+  sub: 3,
+  factoryId: 1,
+};
+const admin: Actor = {
+  name: 'A. Perera',
+  role: 'Administrator',
+  sub: 1,
+  factoryId: 1,
+};
 
 const NOV_10 = new Date('2026-11-10T09:00:00+05:30');
 const NOV_15 = new Date('2026-11-15T09:00:00+05:30');
@@ -85,19 +106,23 @@ describe('ReportsService — daily expense entries', () => {
     entries = new FakeRepo<ExpenseEntryEntity>('id');
     categories = new FakeRepo<ExpenseCategoryEntity>('id');
     categories.rows = [
-      { id: 1, name: 'Electricity', active: true, sortOrder: 2 },
-      { id: 2, name: 'Water', active: true, sortOrder: 3 },
-      { id: 3, name: 'Utilities', active: false, sortOrder: 99 },
+      { id: 1, factoryId: 1, name: 'Electricity', active: true, sortOrder: 2 },
+      { id: 2, factoryId: 1, name: 'Water', active: true, sortOrder: 3 },
+      { id: 3, factoryId: 1, name: 'Utilities', active: false, sortOrder: 99 },
     ] as ExpenseCategoryEntity[];
-    const settings = new FakeRepo<SystemSettingEntity>('key');
+    const settings = new FakeRepo<FactorySettingEntity>('key');
     settings.rows = [
-      { key: 'expenses', value: { editWindowDays: 7 } } as SystemSettingEntity,
+      {
+        factoryId: 1,
+        key: 'expenses',
+        value: { editWindowDays: 7 },
+      } as FactorySettingEntity,
     ];
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     service = new ReportsService(
       entries as unknown as Repository<ExpenseEntryEntity>,
       categories as unknown as Repository<ExpenseCategoryEntity>,
-      settings as unknown as Repository<SystemSettingEntity>,
+      settings as unknown as Repository<FactorySettingEntity>,
       access as unknown as DispatchAccessService,
       audit as unknown as AuditService,
     );
@@ -140,6 +165,30 @@ describe('ReportsService — daily expense entries', () => {
         details: expect.stringContaining('Electricity · Rs. 52,000') as string,
       }),
     );
+  });
+
+  it('a new entry carries the logging factory; another factory’s entry is 404 to view and to change (F6)', async () => {
+    const e = await log();
+    expect(entries.rows[0].factoryId).toBe(1);
+    const managerB: Actor = { ...manager, sub: 30, factoryId: 2 };
+    const officerB: Actor = { ...officer, sub: 31, factoryId: 2 };
+    const missing = new NotFoundException(`Expense ${e.id} not found.`);
+    await expect(service.getExpense(e.id, managerB, NOV_10)).rejects.toThrow(
+      missing,
+    );
+    await expect(
+      service.updateExpense(
+        e.id,
+        { amount: 1, reason: 'changed by another factory' },
+        managerB,
+        NOV_10,
+      ),
+    ).rejects.toThrow(missing);
+    await expect(
+      service.updateExpense(e.id, { amount: 1 }, officerB, NOV_10),
+    ).rejects.toThrow(missing);
+    expect(entries.rows[0].amount).toBe('52000');
+    expect(audit.record).toHaveBeenCalledTimes(1);
   });
 
   it('rejects a future date and an inactive category', async () => {

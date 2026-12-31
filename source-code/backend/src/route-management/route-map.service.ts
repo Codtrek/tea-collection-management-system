@@ -60,7 +60,7 @@ export class RouteMapService {
     if (!route) throw new NotFoundException(`No route ${routeId}.`);
     const all = await this.factoryEstates(factoryId);
     return {
-      factory: await this.settings.factoryLocation(),
+      factory: await this.settings.factoryLocation(factoryId),
       routeId,
       estates: all.filter((e) => e.lat !== null && e.lng !== null),
       noLocation: all.filter((e) => e.lat === null || e.lng === null),

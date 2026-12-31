@@ -7,9 +7,11 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
+import { actorFactoryId } from '../auth/session-check';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import type {
@@ -37,6 +39,8 @@ export interface Actor {
   role: AppRole;
   /** users.id */
   sub: number | null;
+  /** the signed-in user's factory (from the session check, never the client) */
+  factoryId?: number;
 }
 
 const DEFAULT_EDIT_WINDOW_DAYS = 7;
@@ -61,16 +65,20 @@ export class ReportsService {
     private readonly expenseRepo: Repository<ExpenseEntryEntity>,
     @InjectRepository(ExpenseCategoryEntity)
     private readonly categoryRepo: Repository<ExpenseCategoryEntity>,
-    @InjectRepository(SystemSettingEntity)
-    private readonly settingsRepo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly settingsRepo: Repository<FactorySettingEntity>,
     private readonly access: DispatchAccessService,
     private readonly audit: AuditService,
   ) {}
 
-  /** `system_settings.expenses.editWindowDays` — how long the creator may change an entry. */
-  async editWindowDays(): Promise<number> {
-    const row = await this.settingsRepo.findOne({ where: { key: 'expenses' } });
-    const n = (row?.value as { editWindowDays?: unknown } | undefined)
+  /** The factory's own `expenses.editWindowDays` — how long the creator may change an entry. */
+  async editWindowDays(factoryId: number): Promise<number> {
+    const stored = await readFactorySetting(
+      this.settingsRepo,
+      factoryId,
+      'expenses',
+    );
+    const n = (stored as { editWindowDays?: unknown } | undefined)
       ?.editWindowDays;
     return typeof n === 'number' && Number.isInteger(n) && n >= 0
       ? n
@@ -79,8 +87,10 @@ export class ReportsService {
 
   /* ── Categories (ADM-01, Administrator) ── */
 
-  async listCategories(): Promise<PublicExpenseCategory[]> {
+  /** The factory's own categories (F8a); another factory's are never listed. */
+  async listCategories(factoryId: number): Promise<PublicExpenseCategory[]> {
     const rows = await this.categoryRepo.find({
+      where: { factoryId },
       order: { sortOrder: 'ASC', name: 'ASC' },
     });
     return rows.map((c) => ({
@@ -96,17 +106,19 @@ export class ReportsService {
     actor: Actor,
   ): Promise<PublicExpenseCategory[]> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'manage expense categories',
       'administration',
     );
+    const factoryId = actorFactoryId(actor);
     const name = dto.name?.trim();
     if (!name) throw new BadRequestException('Give the category a name.');
-    const all = await this.categoryRepo.find();
+    const all = await this.categoryRepo.find({ where: { factoryId } });
     this.assertUniqueName(all, name);
     const saved = await this.categoryRepo.save(
       this.categoryRepo.create({
+        factoryId,
         name,
         active: dto.active ?? true,
         sortOrder:
@@ -123,7 +135,7 @@ export class ReportsService {
       recordHref: SETUP_HREF,
       details: saved.name,
     });
-    return this.listCategories();
+    return this.listCategories(factoryId);
   }
 
   async updateCategory(
@@ -132,12 +144,14 @@ export class ReportsService {
     actor: Actor,
   ): Promise<PublicExpenseCategory[]> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'manage expense categories',
       'administration',
     );
-    const cat = await this.categoryRepo.findOne({ where: { id } });
+    const factoryId = actorFactoryId(actor);
+    // another factory's category is 404, the same as a missing one
+    const cat = await this.categoryRepo.findOne({ where: { id, factoryId } });
     if (!cat) throw new NotFoundException(`Expense category ${id} not found.`);
     const shape = (c: ExpenseCategoryEntity) => ({
       name: c.name,
@@ -147,7 +161,10 @@ export class ReportsService {
     const before = shape(cat);
     const name = dto.name?.trim();
     if (name && name.toLowerCase() !== cat.name.toLowerCase()) {
-      this.assertUniqueName(await this.categoryRepo.find(), name);
+      this.assertUniqueName(
+        await this.categoryRepo.find({ where: { factoryId } }),
+        name,
+      );
     }
     if (name) cat.name = name;
     if (dto.active !== undefined) cat.active = dto.active;
@@ -157,7 +174,7 @@ export class ReportsService {
       active: 'In use',
       sortOrder: 'Order',
     });
-    if (!details) return this.listCategories();
+    if (!details) return this.listCategories(factoryId);
     cat.updatedBy = actor.name;
     cat.updatedAt = new Date();
     await this.categoryRepo.save(cat);
@@ -168,7 +185,7 @@ export class ReportsService {
       recordHref: SETUP_HREF,
       details,
     });
-    return this.listCategories();
+    return this.listCategories(factoryId);
   }
 
   private assertUniqueName(all: ExpenseCategoryEntity[], name: string): void {
@@ -186,13 +203,12 @@ export class ReportsService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicExpenseEntry> {
-    await this.access.require(
-      actor.role,
-      'view',
-      'view daily expenses',
-      'expenses',
+    await this.access.require(actor, 'view', 'view daily expenses', 'expenses');
+    return this.toPublic(
+      await this.findEntry(id, actorFactoryId(actor)),
+      actor,
+      now,
     );
-    return this.toPublic(await this.findEntry(id), actor, now);
   }
 
   async createExpense(
@@ -201,7 +217,7 @@ export class ReportsService {
     now: Date = new Date(),
   ): Promise<PublicExpenseEntry> {
     const why = createError(
-      await this.access.levelFor(actor.role, 'expenses'),
+      await this.access.levelFor(actor, 'expenses'),
       dto.date,
       localDate(now),
     );
@@ -210,7 +226,10 @@ export class ReportsService {
         ? new BadRequestException(why)
         : new ForbiddenException(why);
     }
-    const category = await this.activeCategory(dto.categoryId);
+    const category = await this.activeCategory(
+      dto.categoryId,
+      actorFactoryId(actor),
+    );
     const [{ seq }] = await this.expenseRepo.query<{ seq: string }[]>(
       `SELECT nextval('expense_entry_seq') AS seq`,
     );
@@ -218,6 +237,7 @@ export class ReportsService {
     const saved = await this.expenseRepo.save(
       this.expenseRepo.create({
         id: formatExpenseId(Number(dto.date.slice(0, 4)), Number(seq)),
+        factoryId: actorFactoryId(actor),
         categoryId: category.id,
         description,
         amount: String(dto.amount),
@@ -244,15 +264,20 @@ export class ReportsService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicExpenseEntry> {
-    const entry = await this.findEntry(id);
+    // another factory's entry is 404, the same as a missing one, before anything is checked
+    const entry = await this.findEntry(id, actorFactoryId(actor));
     const ctx = await this.editContext(entry, actor, now);
     const why = editError(ctx, dto.date, dto.reason);
     if (why) throw this.refusal(ctx, why);
     if (dto.categoryId !== undefined && dto.categoryId !== entry.categoryId) {
-      await this.activeCategory(dto.categoryId);
+      await this.activeCategory(dto.categoryId, actorFactoryId(actor));
     }
     const names = new Map(
-      (await this.categoryRepo.find()).map((c) => [c.id, c.name]),
+      (
+        await this.categoryRepo.find({
+          where: { factoryId: actorFactoryId(actor) },
+        })
+      ).map((c) => [c.id, c.name]),
     );
     const shape = (e: ExpenseEntryEntity) => ({
       category: names.get(e.categoryId) ?? '—',
@@ -301,14 +326,22 @@ export class ReportsService {
       : new ForbiddenException(why);
   }
 
-  private async findEntry(id: string): Promise<ExpenseEntryEntity> {
-    const entry = await this.expenseRepo.findOne({ where: { id } });
+  /** One of the factory's entries; another factory's is answered like a missing one. */
+  private async findEntry(
+    id: string,
+    factoryId: number,
+  ): Promise<ExpenseEntryEntity> {
+    const entry = await this.expenseRepo.findOne({ where: { id, factoryId } });
     if (!entry) throw new NotFoundException(`Expense ${id} not found.`);
     return entry;
   }
 
-  private async activeCategory(id: number): Promise<ExpenseCategoryEntity> {
-    const c = await this.categoryRepo.findOne({ where: { id } });
+  /** One of the factory's own categories in use (another factory's is refused like a missing one). */
+  private async activeCategory(
+    id: number,
+    factoryId: number,
+  ): Promise<ExpenseCategoryEntity> {
+    const c = await this.categoryRepo.findOne({ where: { id, factoryId } });
     if (!c) throw new BadRequestException('Pick an expense category.');
     if (!c.active) {
       throw new BadRequestException(
@@ -324,8 +357,8 @@ export class ReportsService {
     now: Date,
   ): Promise<EditContext> {
     const [level, windowDays] = await Promise.all([
-      this.access.levelFor(actor.role, 'expenses'),
-      this.editWindowDays(),
+      this.access.levelFor(actor, 'expenses'),
+      this.editWindowDays(actorFactoryId(actor)),
     ]);
     return {
       level,

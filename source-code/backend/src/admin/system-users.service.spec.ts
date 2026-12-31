@@ -54,6 +54,7 @@ function employee(p: Partial<EmployeeEntity>): EmployeeEntity {
     role: 'Factory Officer',
     status: 'Active',
     hasLogin: false,
+    factoryId: 1,
     ...p,
   } as EmployeeEntity;
 }
@@ -181,7 +182,7 @@ describe('SystemUsersService — safety rules (server-side)', () => {
   });
 
   it('the last active Administrator can’t be deactivated or demoted', async () => {
-    const { svc, users } = build();
+    const { svc, users, fes } = build();
     // a second admin acts; target admin #1 is then the only other one
     users.seed(
       user({
@@ -191,8 +192,38 @@ describe('SystemUsersService — safety rules (server-side)', () => {
         role: 'factory_admin',
         status: 'suspended',
       }),
+      // an active Administrator of ANOTHER factory: doesn't count for factory 1
+      user({
+        id: 5,
+        name: 'Elsewhere',
+        phone: '0771111112',
+        role: 'factory_admin',
+      }),
     );
-    const other: Actor = { name: 'Second', role: 'Administrator', sub: 4 };
+    fes.seed(
+      {
+        id: 4,
+        user_id: 4,
+        factory_id: 1,
+        name: 'Second',
+        nic: '199112345604',
+        role: 'factory_admin',
+      } as FactoryEmployee,
+      {
+        id: 5,
+        user_id: 5,
+        factory_id: 2,
+        name: 'Elsewhere',
+        nic: '199112345605',
+        role: 'factory_admin',
+      } as FactoryEmployee,
+    );
+    const other: Actor = {
+      name: 'Second',
+      role: 'Administrator',
+      sub: 4,
+      factoryId: 1,
+    };
     // only one ACTIVE admin (id 1) → both refused, 409
     await expect(
       svc.deactivate('USR-0001', undefined, other),
@@ -323,7 +354,12 @@ describe('SystemUsersService — Add user (picks an HR employee)', () => {
   it("the login joins the Administrator's own factory, never the first factory (Multi-Factory step 2)", async () => {
     const { svc, users, fes, employees } = build();
     employees.seed(
-      employee({ id: 61, nic: '200112345678', contact: '0712345679' }),
+      employee({
+        id: 61,
+        nic: '200112345678',
+        contact: '0712345679',
+        factoryId: 2,
+      }),
       employee({ id: 62, nic: '200212345678', contact: '0712345670' }),
     );
     // an Administrator of factory 2 (from the session check)
@@ -490,5 +526,99 @@ describe('SystemUsersService — reset password, unlock, links', () => {
     expect(linked.linkedEmployee).toEqual({ id: 70, name: 'S. Fernando (HR)' });
     const unlinked = await svc.unlink('USR-0002', admin);
     expect(unlinked.linkedEmployee).toBeNull();
+  });
+});
+
+describe('SystemUsersService — factory separation', () => {
+  /** A factory-2 officer (user 20) and a factory-2 HR employee (id 80). */
+  function withFactoryTwo() {
+    const b = build();
+    b.users.seed(
+      user({
+        id: 20,
+        name: 'B. Officer',
+        phone: '0772000020',
+        role: 'factory_officer',
+        nic: '199512345620',
+      }),
+    );
+    b.fes.seed({
+      id: 20,
+      user_id: 20,
+      factory_id: 2,
+      name: 'B. Officer',
+      nic: '199512345620',
+      role: 'factory_officer',
+    } as FactoryEmployee);
+    b.employees.seed(
+      employee({
+        id: 80,
+        name: 'B. Employee',
+        nic: '199612345680',
+        contact: '0772000080',
+        factoryId: 2,
+      }),
+    );
+    return b;
+  }
+
+  it('lists only the caller’s factory’s logins', async () => {
+    const { svc } = withFactoryTwo();
+    const ids = (await svc.list(admin)).map((u) => u.id);
+    expect(ids).not.toContain('USR-0020');
+    expect(ids).toEqual(['USR-0001', 'USR-0003', 'USR-0002']);
+    expect(
+      (await svc.eligibleEmployees(admin)).employees.map((e) => e.name),
+    ).not.toContain('B. Employee');
+  });
+
+  it('another factory’s login is 404 for every action, and nothing changes', async () => {
+    const { svc, users, audit, sessions } = withFactoryTwo();
+    const before = JSON.stringify(users.rows.find((u) => u.id === 20));
+    const calls: Promise<unknown>[] = [
+      svc.update('USR-0020', { name: 'Changed' }, admin),
+      svc.deactivate('USR-0020', undefined, admin),
+      svc.reactivate('USR-0020', admin),
+      svc.resetPassword('USR-0020', admin),
+      svc.unlock('USR-0020', admin),
+      svc.link('USR-0020', 80, admin),
+      svc.unlink('USR-0020', admin),
+    ];
+    for (const call of calls) {
+      await expect(call).rejects.toBeInstanceOf(NotFoundException);
+    }
+    // the same answer as a login that doesn't exist
+    await expect(
+      svc.update('USR-0999', { name: 'Changed' }, admin),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(JSON.stringify(users.rows.find((u) => u.id === 20))).toBe(before);
+    expect(audit.record).not.toHaveBeenCalled();
+    expect(sessions.endAllForUser).not.toHaveBeenCalled();
+  });
+
+  it('a login can’t be made from, or linked to, another factory’s employee', async () => {
+    const { svc, users, employees } = withFactoryTwo();
+    const count = users.rows.length;
+    await expect(
+      svc.create({ employeeId: 80, role: 'Officer' }, admin),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.link('USR-0002', 80, admin)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(users.rows).toHaveLength(count);
+    expect(employees.rows.find((e) => e.id === 80)!.userId).toBeNull();
+  });
+
+  it('a person with a login at another factory gets a clear refusal, not a second login', async () => {
+    const { svc, users, employees } = withFactoryTwo();
+    // factory 1's HR record for the same person (same NIC as factory 2's officer)
+    employees.seed(
+      employee({ id: 81, nic: '199512345620', contact: '0772000081' }),
+    );
+    const count = users.rows.length;
+    await expect(
+      svc.create({ employeeId: 81, role: 'Officer' }, admin),
+    ).rejects.toThrow(/already has a login at another factory/);
+    expect(users.rows).toHaveLength(count);
   });
 });

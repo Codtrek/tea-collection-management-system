@@ -3,52 +3,26 @@ import { useRouter } from "expo-router";
 import { ActivityIndicator, StyleSheet } from "react-native";
 
 import Screen from "@/components/ui/Screen";
-import { hasSavedOwnerSession } from "@/utils/ownerSession";
-import {
-  CollectorAuthNotice,
-  useCollectorAuth,
-} from "@/context/CollectorAuthContext";
+import { landingScreen, useAuth } from "@/auth/AuthContext";
+import AuthUnavailableNotice from "@/components/auth/AuthUnavailableNotice";
 import { colors } from "@/theme";
 
 export default function Index() {
   const router = useRouter();
-  const { status, loggedOut, restoreSession, activateEstateRole } = useCollectorAuth();
+  const { state, restoreSession } = useAuth();
 
   useEffect(() => {
-    if (status === "authenticated") {
-      router.replace("/teacollector/teacollectorMobile");
-    } else if (status === "password-change") {
-      router.replace("/auth/collector-change-password");
-    } else if (status === "unauthenticated") {
-      if (loggedOut) {
-        router.replace("/auth/login");
-        return;
-      }
-      // A saved owner sign-in opens the owner app without the network, so the last known
-      // status of each estate is there even with no signal. The owner screens are guarded
-      // by the estate role (app/_layout.tsx), so restore that role before going there.
-      let active = true;
-      void hasSavedOwnerSession()
-        .catch(() => false)
-        .then(async (owner) => {
-          if (!active) return;
-          if (!owner) {
-            router.replace("./(onboarding)");
-            return;
-          }
-          await activateEstateRole("Estate Owner");
-          router.replace("/(estate-owner)/home");
-        });
-      return () => {
-        active = false;
-      };
+    if (state.status === "signed-out") {
+      router.replace(state.loggedOut ? "/auth/login" : "./(onboarding)");
+      return;
     }
-  }, [activateEstateRole, loggedOut, router, status]);
+    const screen = landingScreen(state);
+    if (screen) router.replace(screen);
+  }, [router, state]);
 
-  if (status === "unavailable") {
+  if (state.status === "unavailable") {
     return (
-      <CollectorAuthNotice
-        message="Your saved sign-in was kept, but the server could not be reached. Connect and try again."
+      <AuthUnavailableNotice
         onRetry={() => void restoreSession()}
         onSignIn={() => router.replace("/auth/login")}
       />

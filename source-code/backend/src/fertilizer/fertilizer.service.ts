@@ -5,12 +5,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { type EntityManager, In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { actorFactoryId } from '../auth/session-check';
 import type { AppRole } from '../auth/role-map';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { parseEstateId } from '../estates/estate-map';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { RecordMovementDto } from './dto/record-movement.dto';
 import { WriteOffDto } from './dto/write-off.dto';
@@ -22,6 +24,7 @@ import {
   formatMovementId,
   formatRequestId,
   parseBatchId,
+  REGISTERED_BATCH_NOTE,
   type PublicBatch,
   type PublicExpiryAlertBatch,
   type PublicExpiryAlerts,
@@ -42,6 +45,8 @@ import { StockMovementEntity } from './stock-movement.entity';
 export interface Actor {
   name: string;
   role: AppRole;
+  /** the portal user's factory, from the session check (never from the token) */
+  factoryId?: number;
 }
 
 @Injectable()
@@ -57,6 +62,8 @@ export class FertilizerService {
     private readonly chargeRepo: Repository<FertilizerChargeEntity>,
     @InjectRepository(FertilizerAllocationEntity)
     private readonly allocationRepo: Repository<FertilizerAllocationEntity>,
+    @InjectRepository(EstateMembershipEntity)
+    private readonly membershipRepo: Repository<EstateMembershipEntity>,
     private readonly access: DispatchAccessService,
     private readonly audit: AuditService,
     private readonly stock: FertilizerPositionService,
@@ -64,23 +71,46 @@ export class FertilizerService {
 
   // ── Batches ──────────────────────────────────────────────────────
 
-  async listBatches(): Promise<PublicBatch[]> {
+  async listBatches(factoryId: number): Promise<PublicBatch[]> {
     const [batches, snap] = await Promise.all([
-      this.batchRepo.find({ order: { item: 'ASC' } }),
-      this.stock.snapshot(),
+      this.batchRepo.find({ where: { factoryId }, order: { item: 'ASC' } }),
+      this.stock.snapshot(factoryId),
     ]);
     return batches.map((b) => this.toPublicBatch(b, snap));
   }
 
-  async getBatch(id: string): Promise<PublicBatch> {
-    const batch = await this.findBatch(id);
-    return this.toPublicBatch(batch, await this.stock.snapshot());
+  async getBatch(id: string, factoryId: number): Promise<PublicBatch> {
+    const batch = await this.findBatch(id, factoryId);
+    return this.toPublicBatch(batch, await this.stock.snapshot(factoryId));
   }
 
   /** FERT-01/03 — direct registration; also reached implicitly via an Incoming movement with no `batchId`. */
   async createBatch(dto: CreateBatchDto, actor: Actor): Promise<PublicBatch> {
     await this.assertCanWrite(actor);
-    const batch = await this.saveNewBatch(dto, actor);
+    const factoryId = actorFactoryId(actor);
+    // The batch and its receipt are one record of stock coming in: the Incoming movement keeps
+    // the starting kg, which the batch itself (current kg only) can't. No unit cost: this form
+    // never asks for one, so finance and price costs treat it as stock with no cost on record.
+    const batch = await this.batchRepo.manager.transaction(async (em) => {
+      const saved = await this.saveNewBatch(dto, actor, factoryId, em);
+      const movements = em.getRepository(StockMovementEntity);
+      await movements.save(
+        movements.create({
+          batchId: saved.id,
+          type: 'Incoming',
+          quantityKg: String(dto.quantityKg),
+          movementDate: dto.receivedDate,
+          destination: null,
+          linkedRequestId: null,
+          supplier: dto.supplier ?? null,
+          unitCost: null,
+          notes: REGISTERED_BATCH_NOTE,
+          recordedBy: actor.name,
+          factoryId,
+        }),
+      );
+      return saved;
+    });
     await this.audit.record(actor, {
       action: 'Registered fertilizer batch',
       module: 'Fertilizer',
@@ -88,7 +118,7 @@ export class FertilizerService {
       recordHref: `/fertilizer/${formatBatchId(batch.id)}`,
       details: `${dto.item} — ${dto.quantityKg} kg`,
     });
-    return this.toPublicBatch(batch, await this.stock.snapshot());
+    return this.toPublicBatch(batch, await this.stock.snapshot(factoryId));
   }
 
   /**
@@ -96,8 +126,11 @@ export class FertilizerService {
    * left, live within 7 days, live within the expiring-soon window), each batch with what's
    * still allocated on it and, while usable, how many open requests it could fully cover.
    */
-  async expiryAlerts(now: Date = new Date()): Promise<PublicExpiryAlerts> {
-    const snap = await this.stock.snapshot(now);
+  async expiryAlerts(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicExpiryAlerts> {
+    const snap = await this.stock.snapshot(factoryId, now);
     const createdAt = new Map(snap.requests.map((r) => [r.id, r.createdAt]));
     const summary: PublicExpiryAlerts['summary'] = {
       expired: { count: 0, kg: 0 },
@@ -156,14 +189,16 @@ export class FertilizerService {
     now: Date = new Date(),
   ): Promise<PublicBatch> {
     await this.assertCanWrite(actor);
+    const factoryId = actorFactoryId(actor);
     const batchId = parseBatchId(id);
     const today = localDate(now);
     const result = await this.batchRepo.manager.transaction(async (em) => {
       const batchRepo = em.getRepository(FertilizerBatchEntity);
+      // another factory's batch is 404, like a missing one
       const [batch] = Number.isNaN(batchId)
         ? []
         : await batchRepo.find({
-            where: { id: batchId },
+            where: { id: batchId, factoryId },
             lock: { mode: 'pessimistic_write' },
           });
       if (!batch) throw new NotFoundException(`No fertilizer batch "${id}".`);
@@ -184,7 +219,9 @@ export class FertilizerService {
         active.reduce((sum, a) => sum + Number(a.qtyKg), 0),
       );
       if (!isLive(batch, today) && active.length > 0) {
-        const requests = await em.getRepository(FertilizerRequestEntity).find();
+        const requests = await em
+          .getRepository(FertilizerRequestEntity)
+          .find({ where: { factoryId } });
         const list = active.map((a) => {
           const r = requests.find((x) => x.id === a.requestId);
           return {
@@ -235,23 +272,30 @@ export class FertilizerService {
       recordHref: `/fertilizer/${formatBatchId(result.batch.id)}`,
       details: `${result.batch.item} — ${result.qty} kg (${dto.reason})${dto.note ? `: ${dto.note.trim()}` : ''}`,
     });
-    return this.toPublicBatch(result.batch, await this.stock.snapshot(now));
+    return this.toPublicBatch(
+      result.batch,
+      await this.stock.snapshot(factoryId, now),
+    );
   }
 
   // ── Positions (FERT-01 — the single source of stock arithmetic) ────
 
   /** Stock figures and status come from the one stock-position service (FERT-01, cards, alerts, requests). */
-  listPositions(now: Date = new Date()): Promise<PublicItemPosition[]> {
-    return this.stock.listPositions(now);
+  listPositions(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicItemPosition[]> {
+    return this.stock.listPositions(factoryId, now);
   }
 
   // ── Movements ────────────────────────────────────────────────────
 
-  async listMovements(): Promise<PublicMovement[]> {
+  async listMovements(factoryId: number): Promise<PublicMovement[]> {
     const movements = await this.movementRepo.find({
+      where: { factoryId },
       order: { createdAt: 'DESC' },
     });
-    const requests = await this.requestRepo.find();
+    const requests = await this.requestRepo.find({ where: { factoryId } });
     return movements.map((m) =>
       this.toPublicMovement(
         m,
@@ -301,8 +345,9 @@ export class FertilizerService {
       );
     }
 
+    const factoryId = actorFactoryId(actor);
     if (dto.batchId) {
-      batch = await this.findBatch(dto.batchId);
+      batch = await this.findBatch(dto.batchId, factoryId);
       if (batch.discarded) {
         throw new ConflictException(
           `Batch "${dto.batchId}" is discarded and cannot be restocked.`,
@@ -330,6 +375,7 @@ export class FertilizerService {
           lotNumber: dto.lotNumber,
         },
         actor,
+        factoryId,
       );
     }
 
@@ -363,7 +409,8 @@ export class FertilizerService {
       );
     }
 
-    const batch = await this.findBatch(dto.batchId);
+    const factoryId = actorFactoryId(actor);
+    const batch = await this.findBatch(dto.batchId, factoryId);
     // Expired or discarded stock never leaves the factory — it is written off instead.
     if (!isLive(batch, localDate(new Date()))) {
       throw new ConflictException(
@@ -395,15 +442,29 @@ export class FertilizerService {
       );
     }
 
-    batch.quantityKg = String(Number(batch.quantityKg) - dto.quantityKg);
-    batch.lastUpdatedBy = actor.name;
-    batch.lastUpdatedOn = new Date();
-    await this.batchRepo.save(batch);
-
     // Structured estate link (Estate Owner Lifetime History slice) —
     // `destination` above stays a free-text label; this is what billing/the
     // lifetime timeline actually reads.
     const estateDbId = dto.estateId ? parseEstateId(dto.estateId) : null;
+    // Only an estate that supplies this factory may be billed for its stock (checked before
+    // anything is written).
+    if (
+      estateDbId !== null &&
+      !(await this.membershipRepo.findOne({
+        where: {
+          estateId: estateDbId,
+          factoryId,
+          status: In(['approved', 'suspended']),
+        },
+      }))
+    ) {
+      throw new NotFoundException(`No estate "${dto.estateId}".`);
+    }
+
+    batch.quantityKg = String(Number(batch.quantityKg) - dto.quantityKg);
+    batch.lastUpdatedBy = actor.name;
+    batch.lastUpdatedOn = new Date();
+    await this.batchRepo.save(batch);
 
     const movement = this.movementRepo.create({
       batchId: batch.id,
@@ -444,8 +505,12 @@ export class FertilizerService {
   private async saveNewBatch(
     dto: CreateBatchDto,
     actor: Actor,
+    factoryId: number,
+    em?: EntityManager,
   ): Promise<FertilizerBatchEntity> {
-    const batch = this.batchRepo.create({
+    const repo = em ? em.getRepository(FertilizerBatchEntity) : this.batchRepo;
+    const batch = repo.create({
+      factoryId,
       item: dto.item,
       category: dto.category,
       quantityKg: String(dto.quantityKg),
@@ -460,14 +525,18 @@ export class FertilizerService {
       lastUpdatedBy: actor.name,
       lastUpdatedOn: new Date(),
     });
-    return this.batchRepo.save(batch);
+    return repo.save(batch);
   }
 
-  private async findBatch(formattedId: string): Promise<FertilizerBatchEntity> {
+  /** The batch, only if it is this factory's: another factory's is 404, like a missing one. */
+  private async findBatch(
+    formattedId: string,
+    factoryId: number,
+  ): Promise<FertilizerBatchEntity> {
     const id = parseBatchId(formattedId);
     const batch = Number.isNaN(id)
       ? null
-      : await this.batchRepo.findOne({ where: { id } });
+      : await this.batchRepo.findOne({ where: { id, factoryId } });
     if (!batch) {
       throw new NotFoundException(`No fertilizer batch "${formattedId}".`);
     }
@@ -477,7 +546,7 @@ export class FertilizerService {
   /** Data-driven (`role_permissions`): writes need `fertilizer: edit`. */
   private async assertCanWrite(actor: Actor): Promise<void> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'change fertilizer stock',
       'fertilizer',

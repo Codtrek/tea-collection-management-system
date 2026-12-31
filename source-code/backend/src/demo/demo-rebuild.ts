@@ -1,6 +1,7 @@
 /**
- * npm run demo:rebuild — drop and re-create the local demo database `tea_demo`, then run the five
- * setup steps (migration:run → seed → seed:holidays → seed:demo → seed:demo:today). LOCAL ONLY.
+ * npm run demo:rebuild — drop and re-create the local demo database `tea_demo`, then run the six
+ * setup steps (migration:run → seed → seed:holidays → seed:demo → seed:demo:today →
+ * seed:demo:settle). LOCAL ONLY.
  *
  * Use it before every practice run and before the real presentation: a demo that processed
  * settlements or payroll can't be reset (seed:demo:reset refuses on purpose), so it is rebuilt.
@@ -28,6 +29,8 @@ export const STEPS = [
   'seed:holidays',
   'seed:demo',
   'seed:demo:today',
+  // August–October processed, with their owners' bank files; November left to do live
+  'seed:demo:settle',
 ] as const;
 
 export interface DemoTarget {
@@ -161,7 +164,7 @@ function npmStep(target: DemoTarget, secret: string) {
 async function main(): Promise<void> {
   const target = demoTarget(process.env, process.argv.slice(2));
   console.log(
-    `Rebuilding the local demo database ${DEMO_DB} (drop, create, 5 steps).`,
+    `Rebuilding the local demo database ${DEMO_DB} (drop, create, ${STEPS.length} steps).`,
   );
   const db = new Client({ connectionString: target.maintenance });
   await db.connect();

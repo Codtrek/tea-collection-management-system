@@ -99,6 +99,12 @@ export function parseBatchId(formatted: string): number {
   return Number(formatted.replace(/^FB-/, ''));
 }
 
+/**
+ * The note on the Incoming movement "Register batch" writes with its starting kg (#174). Batches
+ * registered before that have no such movement; the supply report works their kg out.
+ */
+export const REGISTERED_BATCH_NOTE = 'Registered batch';
+
 /** 'MV-0001' — formatted from stock_movements.id. */
 export function formatMovementId(id: number): string {
   return `MV-${String(id).padStart(4, '0')}`;
@@ -269,6 +275,8 @@ export interface PublicRequest {
   /** the part of `committedKg` sitting on a batch that has since expired or been discarded */
   staleCommittedKg: number;
   payment: PublicPaymentSummary;
+  /** why the payment method can't change now (read-only in the portal); null = it may change */
+  paymentMethodLock: string | null;
   /** the latest delivery attempt, if any */
   attempt: PublicAttempt | null;
   /** "Attempt 2 of 3" while a delivery is in play; null before dispatch / after it ends */
@@ -359,10 +367,12 @@ export interface PublicRequestDetail extends PublicRequest {
   charges: PublicCharge[];
   payments: PublicPayment[];
   notices: PublicNotice[];
-  /** "Attempt n of N" — N from system_settings.fertilizer.maxDeliveryAttempts */
+  /** "Attempt n of N" — N from the factory's fertilizer setting maxDeliveryAttempts */
   maxAttempts: number;
   /** Officer-approval threshold from settings, so the UI can say when a Manager is needed */
   managerApprovalAboveKg: number;
+  /** the owner's complaints on this request, newest first (#208): the page links to each */
+  complaints: { id: string; status: 'open' | 'acknowledged' | 'resolved' }[];
 }
 
 /** A fertilizer task on the agent's phone (`GET /dispatch/me/fertilizer`). */
@@ -442,7 +452,7 @@ export interface PublicItemPosition {
   status: CoverageStatus;
   /** "Short X kg": how much more is needed (Pending − Available); 0 otherwise */
   shortKg: number;
-  /** the window behind "Expiring soon" (system_settings.fertilizer.expiringSoonDays) */
+  /** the window behind "Expiring soon" (the factory's fertilizer setting expiringSoonDays) */
   expiringSoonDays: number;
 }
 

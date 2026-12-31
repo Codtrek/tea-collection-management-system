@@ -94,12 +94,40 @@ export const CANCELLABLE: readonly DbRequestStatus[] = [
   'Needs review',
 ];
 
-/** Payment method may change until the request is delivered (or closed). */
-export const PAYMENT_METHOD_LOCKED: readonly DbRequestStatus[] = [
+/** From pickup on (the store's handover to the agent), the payment method is fixed. */
+const AFTER_PICKUP: readonly DbRequestStatus[] = [
+  'Picked up',
+  'Out for delivery',
+  'Failed',
+  'Partially delivered',
   'Delivered',
-  'Rejected',
-  'Cancelled',
 ];
+
+export const PAYMENT_LOCKED_AFTER_PICKUP =
+  "The payment method can't be changed after pickup.";
+export const PAYMENT_LOCKED_CHARGED =
+  "The payment method can't be changed: part of this request was already delivered and charged.";
+
+/**
+ * THE rule for changing a request's payment method (decision 4, #222): null when it may change,
+ * otherwise the reason it can't — the server's refusal and the portal's read-only note.
+ * It may change until pickup. Once any part was delivered or charged it never changes again, even
+ * when the rest comes back to the store, so one request never has two payment methods. A failed
+ * delivery checked back into the store may change again before the next pickup.
+ */
+export function paymentMethodLockReason(
+  request: { status: DbRequestStatus; deliveredQtyKg: string | number | null },
+  chargeCount: number,
+): string | null {
+  if (request.status === 'Rejected' || request.status === 'Cancelled') {
+    return `The payment method can't change once a request is "${request.status}".`;
+  }
+  if (AFTER_PICKUP.includes(request.status)) return PAYMENT_LOCKED_AFTER_PICKUP;
+  if (Number(request.deliveredQtyKg ?? 0) > 0 || chargeCount > 0) {
+    return PAYMENT_LOCKED_CHARGED;
+  }
+  return null;
+}
 
 /** A delivery is in play — the UI shows "Attempt n of N". */
 const IN_DELIVERY: readonly DbRequestStatus[] = [
