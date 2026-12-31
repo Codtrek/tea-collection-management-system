@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { Info, Loader2, Lock, Search } from 'lucide-react'
+import { Info, Loader2, Lock, RotateCcw, Search } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -9,6 +9,7 @@ import { Tabs } from '@/components/ui/Tabs'
 import { Tooltip } from '@/components/ui/Tooltip'
 import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
+import { useAuth } from '@/context/AuthContext'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
@@ -26,6 +27,8 @@ import {
   matchesSearch,
   needsReason,
   PERMISSION_CATALOG,
+  RESTORE_REASON,
+  restoreDraft,
   ROLES,
   SECTIONS,
   type Matrix,
@@ -38,6 +41,12 @@ import {
   and the review lists every change (a reason is required for approval-level or finance keys).
   The server checks permissions on every request, so a reduction applies on the user's next
   request.
+
+  Restore defaults (#190, Administrators only): the draft becomes the default list a new factory
+  gets (read from the server, the one list in the code). The review lists every cell that changes,
+  including cells this factory never had and the Administrator's locked cells if one was dropped;
+  the reason is pre-filled and editable. Editing any cell afterwards turns it back into a normal
+  save. The server checks the list against its own and answers 409 if the matrix changed meanwhile.
 */
 export function PermissionMatrixTab() {
   const { toast } = useToast()
@@ -49,6 +58,8 @@ export function PermissionMatrixTab() {
   const [seededFrom, setSeededFrom] = useState<PermissionMatrix | null>(null)
   const [reviewing, setReviewing] = useState(false)
   const [reason, setReason] = useState('')
+  const [restoring, setRestoring] = useState(false)
+  const isAdministrator = useAuth().user?.role === 'Administrator'
 
   const permQuery = useQuery({
     queryKey: ['admin', 'permissions'],
@@ -62,9 +73,10 @@ export function PermissionMatrixTab() {
   if (saved && saved !== seededFrom) {
     setSeededFrom(saved)
     setDraft(structuredClone(saved))
+    setRestoring(false)
   }
 
-  const changes = saved && draft ? diffMatrix(saved, draft) : []
+  const changes = saved && draft ? diffMatrix(saved, draft, { includePinned: restoring }) : []
   const reasonRequired = needsReason(changes)
 
   const save = useMutation({
@@ -72,17 +84,52 @@ export function PermissionMatrixTab() {
       adminService.updatePermissions(
         changes.map((c) => ({ role: c.role, module: c.key, level: c.to })),
         reason.trim() || undefined,
+        { restoredDefaults: restoring },
       ),
     onSuccess: (updated) => {
       queryClient.setQueryData(['admin', 'permissions'], updated)
+      const count = `${changes.length} permission ${changes.length === 1 ? 'change' : 'changes'}`
       toast(
-        `${changes.length} permission ${changes.length === 1 ? 'change' : 'changes'} saved. Reduced access applies on each user’s next request.`,
+        restoring
+          ? `Default permissions restored (${count}). Reduced access applies on each user’s next request.`
+          : `${count} saved. Reduced access applies on each user’s next request.`,
       )
       setReviewing(false)
       setReason('')
     },
-    onError: (err) => toast(err instanceof ApiError ? err.message : 'Could not save permissions', 'danger'),
+    onError: (err) => {
+      toast(err instanceof ApiError ? err.message : 'Could not save permissions', 'danger')
+      // someone changed the matrix after Restore defaults was pressed: show the new one
+      if (err instanceof ApiError && err.status === 409) {
+        setReviewing(false)
+        setReason('')
+        void permQuery.refetch()
+      }
+    },
   })
+
+  const loadDefaults = useMutation({
+    mutationFn: adminService.getPermissionDefaults,
+    onSuccess: (defaults) => {
+      if (!saved) return
+      const plan = restoreDraft(saved, defaults)
+      if (plan.kind === 'already') {
+        toast('Already the defaults: nothing to restore.')
+        return
+      }
+      setDraft(plan.draft)
+      setRestoring(true)
+      setReason(RESTORE_REASON)
+      setReviewing(true)
+    },
+    onError: (err) => toast(err instanceof ApiError ? err.message : 'Could not load the default permissions', 'danger'),
+  })
+
+  const discard = () => {
+    if (saved) setDraft(structuredClone(saved))
+    setRestoring(false)
+    setReason('')
+  }
 
   if (permQuery.isError) {
     return <ErrorState title="Couldn't load permissions" onRetry={() => void permQuery.refetch()} />
@@ -97,8 +144,11 @@ export function PermissionMatrixTab() {
 
   const roles = narrow ? [activeRole] : ROLES
   const rows = PERMISSION_CATALOG.filter((i) => matchesSearch(i, search))
-  const setCell = (role: Role, key: ModuleKey, level: PermissionLevel) =>
+  const setCell = (role: Role, key: ModuleKey, level: PermissionLevel) => {
+    // a hand edit after Restore defaults is a normal save again
+    setRestoring(false)
     setDraft((prev) => (prev ? { ...prev, [role]: { ...prev[role], [key]: level } } : prev))
+  }
 
   return (
     <div className="pb-4">
@@ -112,7 +162,21 @@ export function PermissionMatrixTab() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <Legend />
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <Legend />
+          {isAdministrator && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0 self-start whitespace-nowrap sm:self-auto"
+              loading={loadDefaults.isPending}
+              onClick={() => loadDefaults.mutate()}
+            >
+              {!loadDefaults.isPending && <RotateCcw className="size-4" aria-hidden />}
+              Restore defaults
+            </Button>
+          )}
+        </div>
       </div>
 
       {narrow && (
@@ -195,9 +259,10 @@ export function PermissionMatrixTab() {
         >
           <p className="text-sm font-medium text-text" aria-live="polite">
             <span className="tabular">{changes.length}</span> {changes.length === 1 ? 'change' : 'changes'} not saved
+            {restoring && ' · restoring the defaults'}
           </p>
           <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => setDraft(structuredClone(saved))}>
+            <Button variant="secondary" onClick={discard}>
               Discard
             </Button>
             <Button onClick={() => setReviewing(true)}>Review changes</Button>
@@ -208,7 +273,7 @@ export function PermissionMatrixTab() {
       <Modal
         open={reviewing}
         onClose={() => setReviewing(false)}
-        title="Review permission changes"
+        title={restoring ? 'Restore default permissions' : 'Review permission changes'}
         size="lg"
         footer={
           <>
@@ -225,6 +290,12 @@ export function PermissionMatrixTab() {
           </>
         }
       >
+        {restoring && (
+          <p className="mb-3 text-sm text-text">
+            These cells go back to the default permissions a new factory gets. Cells this factory never had are
+            set too. The Administrator keeps full access.
+          </p>
+        )}
         <ul className="flex flex-col divide-y divide-border rounded-[var(--radius-md)] border border-border" data-testid="review-list">
           {changes.map((c) => (
             <li key={`${c.role}:${c.key}`} className="px-3 py-2 text-sm text-text">

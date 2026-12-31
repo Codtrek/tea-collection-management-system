@@ -15,6 +15,8 @@ import { localDate } from '../dispatch/dispatch-map';
 import type { AppRole } from '../auth/role-map';
 import {
   cellLock,
+  type ModuleKey,
+  type PortalRole,
   needsReason,
   SEPARATED_ADMIN_LEVELS,
   type PermissionChange,
@@ -40,6 +42,8 @@ import {
   type VersionRefusal,
 } from './versioning';
 import { UpdatePermissionsDto } from './dto/update-permissions.dto';
+import { defaultMatrix } from '../auth/default-permissions';
+import { LockoutError, restorePlan, sameChanges } from './permission-restore';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { GradeRateEntity } from './grade-rate.entity';
 import { RolePermissionEntity } from './role-permission.entity';
@@ -349,6 +353,7 @@ export class AdminService {
     actor: Actor,
   ): Promise<PermissionMatrix> {
     this.assertIsAdmin(actor);
+    if (dto.restoredDefaults) return this.restoreDefaultPermissions(dto, actor);
     const factoryId = actorFactoryId(actor);
 
     for (const entry of dto.entries) {
@@ -414,25 +419,130 @@ export class AdminService {
     });
 
     if (real.length > 0) {
-      const cell = (c: PermissionChange) => `${c.role} · ${c.module}`;
-      await this.audit.record(
-        { name: actor.name, role: actor.role, sub: actor.sub },
-        {
-          action: 'Updated role permissions',
-          module: 'Administration',
-          record: 'Permission matrix',
-          details: real
-            .map((c) => `${cell(c)}: ${c.from} → ${c.to}`)
-            .join('; ')
-            .slice(0, 2000),
-          before: Object.fromEntries(real.map((c) => [cell(c), c.from])),
-          after: Object.fromEntries(real.map((c) => [cell(c), c.to])),
-          reason,
-        },
+      await this.auditPermissionChanges(
+        actor,
+        'Updated role permissions',
+        real,
+        reason,
       );
     }
 
     return this.getPermissionMatrix(factoryId);
+  }
+
+  /**
+   * Restore defaults (#190) — the default list a new factory gets (`DEFAULT_PERMISSIONS`), for
+   * the whole table. Administrator only (checked by the caller and again here by the route).
+   */
+  getPermissionDefaults(actor: Actor): PermissionMatrix {
+    this.assertIsAdmin(actor);
+    return defaultMatrix();
+  }
+
+  /**
+   * Restore defaults (#190): the portal sends every change its review listed. The server works
+   * out the same plan from this factory's stored rows and saves only if the two match exactly
+   * (409 otherwise: someone changed the matrix in between). Locked cells are accepted only at
+   * their default level, and the plan never leaves the Administrator below Approve on a pinned
+   * key, so restoring can't lock an Administrator out. Missing rows whose default is None are
+   * written too. One transaction, this factory only; one audit row.
+   */
+  private async restoreDefaultPermissions(
+    dto: UpdatePermissionsDto,
+    actor: Actor,
+  ): Promise<PermissionMatrix> {
+    const factoryId = actorFactoryId(actor);
+    const defaults = defaultMatrix();
+    for (const entry of dto.entries) {
+      if (
+        cellLock(entry.role, entry.module) &&
+        entry.level !== defaults[entry.role][entry.module]
+      ) {
+        throw new ForbiddenException(
+          'The Administrator’s locked cells can only be restored to their default level.',
+        );
+      }
+    }
+
+    const current = await this.permissionRepo.find({ where: { factoryId } });
+    let plan: ReturnType<typeof restorePlan>;
+    try {
+      plan = restorePlan(current, defaults);
+    } catch (e) {
+      if (e instanceof LockoutError) throw new ConflictException(e.message);
+      throw e;
+    }
+    if (!sameChanges(dto.entries, plan.changes)) {
+      throw new ConflictException(
+        'The permissions changed since you pressed Restore defaults. Press it again to see the new list.',
+      );
+    }
+    const reason = dto.reason?.trim() || undefined;
+    if (needsReason(plan.changes) && !reason) {
+      throw new BadRequestException(
+        'A reason is required when a change touches an approval level or a finance key.',
+      );
+    }
+
+    const cells: { role: PortalRole; module: ModuleKey }[] = [
+      ...plan.changes,
+      ...plan.fill,
+    ];
+    await this.permissionRepo.manager.transaction(async (m) => {
+      for (const c of cells) {
+        await m.save(
+          RolePermissionEntity,
+          this.permissionRepo.create({
+            factoryId,
+            role: c.role,
+            module: c.module,
+            level: plan.after[c.role][c.module],
+          }),
+        );
+      }
+    });
+
+    await this.auditPermissionChanges(
+      actor,
+      'Restored default role permissions',
+      plan.changes,
+      reason,
+      plan.fill.length,
+    );
+    return this.getPermissionMatrix(factoryId);
+  }
+
+  /** One audit row for a permission save, with before → after per changed cell. */
+  private async auditPermissionChanges(
+    actor: Actor,
+    action: string,
+    real: PermissionChange[],
+    reason: string | undefined,
+    filled = 0,
+  ): Promise<void> {
+    const cell = (c: PermissionChange) => `${c.role} · ${c.module}`;
+    const note =
+      filled > 0
+        ? `${filled} missing cell${filled === 1 ? '' : 's'} written as none`
+        : '';
+    await this.audit.record(
+      { name: actor.name, role: actor.role, sub: actor.sub },
+      {
+        action,
+        module: 'Administration',
+        record: 'Permission matrix',
+        details: [
+          real.map((c) => `${cell(c)}: ${c.from} → ${c.to}`).join('; '),
+          note,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 2000),
+        before: Object.fromEntries(real.map((c) => [cell(c), c.from])),
+        after: Object.fromEntries(real.map((c) => [cell(c), c.to])),
+        reason,
+      },
+    );
   }
 
   // ── ADM-03 — system settings ────────────────────────────────────

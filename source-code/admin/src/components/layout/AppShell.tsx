@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { Header } from './Header'
-import { useAuth } from '@/context/AuthContext'
+import { hasPermissionMap, useAuth } from '@/context/AuthContext'
+import { Button } from '@/components/ui/Button'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { NARROW_QUERY, readSidebarPref, sidebarCollapsed, sidebarKey, writeSidebarPref } from './sidebar-pref'
 
 /* Authenticated layout: persistent sidebar + header + routed content.
    Redirects to /login when unauthenticated (auth guard). */
 export function AppShell() {
-  const { user, loading, busyUntil } = useAuth()
+  const { user, loading, busyUntil, loadFailed, retry, logout } = useAuth()
   // A new page starts at the top. Without this, a page rendered from the query cache opened at the
   // previous page's scroll position, with its title hidden under the sticky top bar.
   const { pathname } = useLocation()
@@ -40,9 +41,31 @@ export function AppShell() {
     )
   }
 
+  // the server couldn't be reached (not a refused session): say so, keep the session, offer a retry
+  if (!user && loadFailed) {
+    return (
+      <ShellProblem
+        title="Couldn't load your account"
+        body="The server didn't answer. You're still signed in."
+        onRetry={retry}
+        onSignOut={logout}
+      />
+    )
+  }
   if (!user) return <Navigate to="/login" replace />
   // the server refuses every route but /auth/me and change-password until this is done
   if (user.mustChangePassword) return <Navigate to="/change-password" replace />
+  // no permission map from the server: never show an empty menu or "no access" by mistake
+  if (!hasPermissionMap(user)) {
+    return (
+      <ShellProblem
+        title="Your permissions couldn't be loaded"
+        body="Try again in a moment. If this keeps happening, ask your Factory Administrator."
+        onRetry={retry}
+        onSignOut={logout}
+      />
+    )
+  }
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -52,6 +75,23 @@ export function AppShell() {
         <main className="mx-auto w-full min-w-0 max-w-[var(--content-max)] flex-1 px-4 py-6 sm:px-6 lg:px-8 print:max-w-none print:p-0">
           <Outlet />
         </main>
+      </div>
+    </div>
+  )
+}
+
+/** A full-page problem (account or permissions didn't load), with Try again and Sign out. */
+function ShellProblem({ title, body, onRetry, onSignOut }: { title: string; body: string; onRetry: () => void; onSignOut: () => void }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      <div role="alert" className="flex max-w-sm flex-col items-center gap-3 rounded-[var(--radius-lg)] border border-border bg-surface px-6 py-8 text-center">
+        <AlertTriangle className="size-6 text-warning-fg" aria-hidden />
+        <p className="text-base font-semibold text-text-heading">{title}</p>
+        <p className="text-[13px] text-text-muted">{body}</p>
+        <div className="mt-1 flex gap-2">
+          <Button size="sm" onClick={onRetry}>Try again</Button>
+          <Button size="sm" variant="secondary" onClick={onSignOut}>Sign out</Button>
+        </div>
       </div>
     </div>
   )

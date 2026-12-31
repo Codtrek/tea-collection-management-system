@@ -23,6 +23,7 @@ import { Client } from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import { defaultMatrix } from '../src/auth/default-permissions';
 import { CloudinaryService } from '../src/cloudinary/cloudinary.service';
 import { SCOPE_ENFORCED } from '../src/auth/factory-scope';
 import { PORTAL_INBOX_TYPES } from '../src/inbox/inbox-types';
@@ -1987,6 +1988,15 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
         ),
       ).toEqual([{ v: 5 }]);
       // A's copies are checked by the hashes in the last test
+    });
+
+    it("Restore defaults (#190): B's Administrator gets the one default list; B's Officer is refused", async () => {
+      const res = await asB('get', '/admin/permissions/defaults').expect(200);
+      expect(res.body).toEqual(defaultMatrix());
+      await request(app.getHttpServer())
+        .get('/admin/permissions/defaults')
+        .set('Authorization', `Bearer ${tokens.officer}`)
+        .expect(403);
     });
   });
 

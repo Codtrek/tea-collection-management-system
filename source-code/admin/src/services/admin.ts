@@ -125,11 +125,28 @@ export function getPermissionMatrix(): Promise<PermissionMatrix> {
   return apiFetch<PermissionMatrix>('/admin/permissions')
 }
 
-/** Only changed, editable cells; `reason` is required (server-checked) for approve / finance changes. */
-export function updatePermissions(entries: PermissionEntry[], reason?: string): Promise<PermissionMatrix> {
+/** The default list a new factory gets (#190 Restore defaults). Administrators only. */
+export function getPermissionDefaults(): Promise<PermissionMatrix> {
+  return apiFetch<PermissionMatrix>('/admin/permissions/defaults')
+}
+
+/**
+ * Only changed, editable cells; `reason` is required (server-checked) for approve / finance changes.
+ * `restoredDefaults`: the entries are every change of Restore defaults (pinned repairs included);
+ * the server checks them against its own list and answers 409 if they differ.
+ */
+export function updatePermissions(
+  entries: PermissionEntry[],
+  reason?: string,
+  opts: { restoredDefaults?: boolean } = {},
+): Promise<PermissionMatrix> {
   return apiFetch<PermissionMatrix>('/admin/permissions', {
     method: 'PUT',
-    body: JSON.stringify({ entries, ...(reason ? { reason } : {}) }),
+    body: JSON.stringify({
+      entries,
+      ...(reason ? { reason } : {}),
+      ...(opts.restoredDefaults ? { restoredDefaults: true } : {}),
+    }),
   })
 }
 
