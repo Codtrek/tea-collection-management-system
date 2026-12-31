@@ -61,6 +61,7 @@ import { UnsettledOwnersPage } from './features/estates/UnsettledOwnersPage'
 import { EstateAnalyticsPage } from './features/estates/EstateAnalyticsPage'
 import { CollectionReportPage } from './features/reports/CollectionReportPage'
 import { LeafPurchaseReportPage } from './features/reports/LeafPurchaseReportPage'
+import { SupplyReportPage } from './features/reports/SupplyReportPage'
 import { RedirectWithQuery } from './components/layout/RedirectWithQuery'
 import { ExpenseReportPage } from './features/reports/ExpenseReportPage'
 import { ExpenseEntryPage } from './features/reports/ExpenseEntryPage'
@@ -156,6 +157,9 @@ export const router = createBrowserRouter([
       { path: 'reports/leaf-purchases', element: <AccessGuard module={'reports'}><LeafPurchaseReportPage /></AccessGuard> },
       // renamed 2026-11-15: what it shows is a cost (leaf bought from estate owners), not revenue
       { path: 'reports/revenue', element: <RedirectWithQuery to="/reports/leaf-purchases" /> },
+      // RPT-05 (#174): view on Reports or on Fertilizer opens them (the API takes either)
+      { path: 'reports/fertilizer', element: <AccessGuard module={['fertilizer', 'reports']}><SupplyReportPage key="fertilizer" kind="fertilizer" /></AccessGuard> },
+      { path: 'reports/beneficiary-items', element: <AccessGuard module={['fertilizer', 'reports']}><SupplyReportPage key="beneficiary" kind="beneficiary" /></AccessGuard> },
       { path: 'reports/expenses', element: <AccessGuard module={['expenses', 'reports']}><ExpenseReportPage /></AccessGuard> },
       { path: 'reports/expenses/new', element: <AccessGuard module={['expenses', 'reports']}><ExpenseEntryPage /></AccessGuard> },
       { path: 'reports/expenses/:id', element: <AccessGuard module={['expenses', 'reports']}><ExpenseEntryPage /></AccessGuard> },
