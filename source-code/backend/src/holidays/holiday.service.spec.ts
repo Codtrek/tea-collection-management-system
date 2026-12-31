@@ -130,8 +130,8 @@ function setup(opts: { attendanceDate?: string } = {}) {
     notifyUser: jest.fn().mockResolvedValue(undefined),
   };
   const access = {
-    levelFor: jest.fn((role: string, module: string) =>
-      Promise.resolve(LEVELS[role]?.[module] ?? 'none'),
+    levelFor: jest.fn((who: { role: string }, module: string) =>
+      Promise.resolve(LEVELS[who.role]?.[module] ?? 'none'),
     ),
   };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
@@ -609,7 +609,7 @@ describe('HolidayService', () => {
       ForbiddenException,
     );
     await service.setWeekStartsOn(0, admin);
-    expect(await service.weekStartsOn()).toBe(0);
+    expect(await service.weekStartsOn(1)).toBe(0);
   });
 
   it('weekly rules apply from today on — never to past weeks', async () => {

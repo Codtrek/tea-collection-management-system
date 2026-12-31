@@ -134,7 +134,12 @@ export class SearchService {
     const t = searchTerm(q);
     if (!t.ok) throw new BadRequestException(t.error);
     const rows = await this.permissions.find({
-      where: { role, module: In(SEARCH_GROUPS.map((g) => g.module)) },
+      // the caller's factory's own matrix (M2)
+      where: {
+        factoryId,
+        role,
+        module: In(SEARCH_GROUPS.map((g) => g.module)),
+      },
     });
     const { shown, hidden } = visibleGroups(
       Object.fromEntries(rows.map((r) => [r.module, r.level])),

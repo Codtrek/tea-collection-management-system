@@ -111,7 +111,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'dispatch fertilizer',
       'fertilizer',
@@ -176,7 +176,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'move a commitment to live stock',
       'fertilizer',
@@ -236,7 +236,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'change a delivery date',
       'fertilizer',
@@ -308,7 +308,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'record a fertilizer handover',
       'fertilizer',
@@ -427,7 +427,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'check returned fertilizer in',
       'fertilizer',
@@ -468,7 +468,9 @@ export class FertilizerDeliveryService implements OnModuleInit {
       );
     }
     const failed = request.status === 'Failed';
-    const { maxDeliveryAttempts } = await this.settings.get();
+    const { maxDeliveryAttempts } = await this.settings.get(
+      request.factoryId ?? actor.factoryId,
+    );
     const today = localDate(now);
     const route = await this.routeFor(request);
     const reason = failed
@@ -557,7 +559,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'retry a fertilizer delivery',
       'fertilizer',
@@ -629,7 +631,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
     now: Date = new Date(),
   ): Promise<PublicRequestDetail> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'release undelivered fertilizer',
       'fertilizer',
@@ -1145,6 +1147,7 @@ export class FertilizerDeliveryService implements OnModuleInit {
       const price = await this.requestService.currentPrice(
         request.item,
         localDate(now),
+        request.factoryId ?? actor.factoryId,
       );
       if (!price) {
         throw new ConflictException(

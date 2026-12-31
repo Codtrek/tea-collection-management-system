@@ -23,8 +23,11 @@ export class TransportStatusService {
     private readonly rates: Repository<TransportRateEntity>,
   ) {}
 
-  async versions(): Promise<TransportVersion[]> {
-    return (await this.rates.find()).map(toTransportVersion);
+  /** The factory's own versions only: another factory's charge never prices this one's estates. */
+  async versions(factoryId: number): Promise<TransportVersion[]> {
+    return (await this.rates.find({ where: { factoryId } })).map(
+      toTransportVersion,
+    );
   }
 
   /** The status for a 'YYYY-MM' month from versions already read. */
@@ -33,8 +36,8 @@ export class TransportStatusService {
   }
 
   /** The status for a settlement period ('July 2026'); no period = this month. */
-  async forPeriod(period: string): Promise<TransportStatus> {
+  async forPeriod(period: string, factoryId: number): Promise<TransportStatus> {
     const key = labelToKey(period) || localDate(new Date()).slice(0, 7);
-    return transportStatus(await this.versions(), key);
+    return transportStatus(await this.versions(factoryId), key);
   }
 }

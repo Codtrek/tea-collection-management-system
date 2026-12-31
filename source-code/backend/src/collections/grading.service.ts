@@ -99,12 +99,7 @@ export class GradingService {
   ) {}
 
   async requireGradingEdit(actor: Actor): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'resend notifications',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'resend notifications', 'grading');
   }
 
   /* ── Grade / edit while OPEN ─────────────────────────────────── */
@@ -114,12 +109,7 @@ export class GradingService {
     dto: SetGradeLinesDto,
     actor: Actor,
   ): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'grade deliveries',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'grade deliveries', 'grading');
     const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     const lines = this.normaliseLines(dto.lines);
@@ -148,7 +138,7 @@ export class GradingService {
       );
     }
 
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(actorFactoryId(actor));
     const before = weightSummary(record).gradeLines;
 
     await this.tx(async (m) => {
@@ -220,12 +210,7 @@ export class GradingService {
 
   /** Close the window early; the held owner notification is released at the same moment. */
   async finalize(id: string, actor: Actor): Promise<void> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'finalize grading',
-      'grading',
-    );
+    await this.access.require(actor, 'edit', 'finalize grading', 'grading');
     const record = await this.findEntity(id, actorFactoryId(actor));
     const now = new Date();
     if (gradingState(record, now) !== 'open') {
@@ -267,7 +252,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<PublicCorrectionRequest> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'request grading corrections',
       'grading',
@@ -328,7 +313,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<string> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'approve grading corrections',
       'gradingApproval',
@@ -348,7 +333,7 @@ export class GradingService {
         'This delivery can no longer be corrected through a request.',
       );
     }
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(factoryId);
     const oldLines = weightSummary(record).gradeLines;
     const newLines = request.lines;
 
@@ -477,7 +462,7 @@ export class GradingService {
     actor: Actor,
   ): Promise<string> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'reject grading corrections',
       'gradingApproval',
@@ -595,7 +580,7 @@ export class GradingService {
 
   async context(id: string, factoryId: number): Promise<GradingContext> {
     const record = await this.findEntity(id, factoryId);
-    const cfg = await this.settings.get();
+    const cfg = await this.settings.get(factoryId);
     let usual: GradingContext['usual'] = null;
     if (record.estateId !== null) {
       const history = (

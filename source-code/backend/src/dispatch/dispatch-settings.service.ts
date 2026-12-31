@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 
 export interface DispatchSettings {
   /** minutes a cover request waits for an answer before it expires */
@@ -18,23 +19,29 @@ export const DEFAULT_DISPATCH_SETTINGS: DispatchSettings = {
 @Injectable()
 export class DispatchSettingsService {
   constructor(
-    @InjectRepository(SystemSettingEntity)
-    private readonly repo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly repo: Repository<FactorySettingEntity>,
   ) {}
 
   /** The factory's coordinates from Factory Setup (null until both are entered). */
-  async factoryLocation(): Promise<{ lat: number; lng: number } | null> {
-    const row = await this.repo.findOne({ where: { key: 'factoryProfile' } });
-    const v = (row?.value ?? {}) as { lat?: unknown; lng?: unknown };
+  async factoryLocation(
+    factoryId: number | null | undefined,
+  ): Promise<{ lat: number; lng: number } | null> {
+    const stored = await readFactorySetting(
+      this.repo,
+      factoryId,
+      'factoryProfile',
+    );
+    const v = (stored ?? {}) as { lat?: unknown; lng?: unknown };
     return typeof v.lat === 'number' && typeof v.lng === 'number'
       ? { lat: v.lat, lng: v.lng }
       : null;
   }
 
-  /** Reads `system_settings.dispatch`, falling back per-field to the defaults. */
-  async get(): Promise<DispatchSettings> {
-    const row = await this.repo.findOne({ where: { key: 'dispatch' } });
-    const v = (row?.value ?? {}) as Partial<DispatchSettings>;
+  /** Reads the factory's own `dispatch` setting (`factory_settings`, M2), falling back per-field to the defaults. */
+  async get(factoryId: number | null | undefined): Promise<DispatchSettings> {
+    const stored = await readFactorySetting(this.repo, factoryId, 'dispatch');
+    const v = (stored ?? {}) as Partial<DispatchSettings>;
     const timeout = Number(v.coverRequestTimeoutMin);
     return {
       coverRequestTimeoutMin:

@@ -1,5 +1,6 @@
 import type { FactoryStatus } from '../users/factory.entity';
 import { NIC_PATTERN, normNic, PHONE_PATTERN } from './identity-rules';
+import { type StartingRates, startingRatesProblem } from './factory-defaults';
 
 /**
  * Pure rules for the platform script (Multi-Factory-Addendum §2, §6 step 2): argument parsing,
@@ -14,8 +15,15 @@ Run by hand in the backend container, never from CI:
 Each write asks you to re-type what it acts on, and is audited as "Platform script".
 
   add-factory --name "<factory>" --area "<area>" --phone <0XXXXXXXXX> --email <address>
-      --admin-name "<name>" --admin-phone <0XXXXXXXXX> --admin-nic <NIC>
-    Adds a factory (inactive, not accepting new suppliers) and its first Administrator login.
+      --admin-name "<name>" --admin-phone <0XXXXXXXXX> --admin-nic <NIC> [--rates '<json>']
+    Adds a factory (inactive, not accepting new suppliers) and its first Administrator login,
+    with the default permissions, expense categories, holiday types, weekly holiday and
+    settings. Money rates start as "not set" unless --rates gives the real ones (saved dated
+    today; its staff can't sign in to enter them while the factory is inactive):
+      {"leafPrice":{"superRate":185,"normalRate":95},
+       "transport":{"basis":"fixed_month","rate":1000},
+       "itemPrices":[{"item":"Urea Fertilizer","unit":"kg","pricePerUnit":150}],
+       "rolePay":[{"role":"Driver","dayRate":2500,"dayOtRate":300,"nightRate":0,"nightOtRate":0}]}
     The Administrator's temporary password is printed once.
 
   set-factory-status <factoryId> active|inactive
@@ -28,6 +36,36 @@ Each write asks you to re-type what it acts on, and is audited as "Platform scri
 
 export class PlatformUsageError extends Error {}
 
+/** `--rates` JSON: only the known kinds, each checked (a rate of 0 is refused, never saved). */
+function parseRates(raw: string): StartingRates {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw new PlatformUsageError('--rates must be JSON (see --help).');
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) {
+    throw new PlatformUsageError('--rates must be a JSON object (see --help).');
+  }
+  const known = ['leafPrice', 'transport', 'itemPrices', 'rolePay'];
+  const extra = Object.keys(v).filter((k) => !known.includes(k));
+  if (extra.length) {
+    throw new PlatformUsageError(
+      `--rates has no "${extra[0]}" (only ${known.join(', ')}).`,
+    );
+  }
+  const r = v as StartingRates;
+  if (
+    (r.itemPrices !== undefined && !Array.isArray(r.itemPrices)) ||
+    (r.rolePay !== undefined && !Array.isArray(r.rolePay))
+  ) {
+    throw new PlatformUsageError('itemPrices and rolePay must be lists.');
+  }
+  const problem = startingRatesProblem(r);
+  if (problem) throw new PlatformUsageError(problem);
+  return r;
+}
+
 export type PlatformCommand =
   | { kind: 'help' }
   | {
@@ -39,6 +77,8 @@ export type PlatformCommand =
       adminName: string;
       adminPhone: string;
       adminNic: string;
+      /** real starting rates, when the operator has them; otherwise "not set" */
+      rates?: StartingRates;
     }
   | { kind: 'set-factory-status'; factoryId: number; status: FactoryStatus }
   | {
@@ -117,6 +157,7 @@ export function parseCommand(argv: string[]): PlatformCommand {
         'admin-name',
         'admin-phone',
         'admin-nic',
+        'rates',
       ]);
       if (positional.length || flags.has('apply')) {
         throw new PlatformUsageError('add-factory takes only --options.');
@@ -154,6 +195,7 @@ export function parseCommand(argv: string[]): PlatformCommand {
         adminName: text(opts, 'admin-name', 100, "The Administrator's name"),
         adminPhone,
         adminNic,
+        ...(opts.has('rates') ? { rates: parseRates(opts.get('rates')!) } : {}),
       };
     }
 

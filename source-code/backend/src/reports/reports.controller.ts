@@ -168,14 +168,14 @@ export class ReportsController {
   /* ── RPT-04 daily expense entries (Finance-Reports-Addendum §6–7) ── */
 
   /**
-   * The category list (inactive ones included, for old entries and ADM-01). Categories are a
-   * setting shared by every factory for now (area `settings`, per factory in F8a).
+   * The category list (inactive ones included, for old entries and ADM-01). Each factory has
+   * its own categories (F8a); another factory's are never listed.
    */
   @RequirePermission('expenses', 'reports')
   @Scope('factory', 'settings')
   @Get('expense-categories')
-  listCategories(): Promise<PublicExpenseCategory[]> {
-    return this.reportsService.listCategories();
+  listCategories(@Req() req: AuthedRequest): Promise<PublicExpenseCategory[]> {
+    return this.reportsService.listCategories(actorFactoryId(req.user));
   }
 
   /** ADM-01 — add a category. `administration: edit`. */

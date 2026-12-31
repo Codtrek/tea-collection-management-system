@@ -74,7 +74,10 @@ export class PerformanceController {
   @RequirePermission('performance')
   @Get('definitions')
   definitions(@Req() req: AuthedRequest) {
-    return this.performance.definitions({ role: req.user.role });
+    return this.performance.definitions({
+      role: req.user.role,
+      factoryId: req.user.factoryId,
+    });
   }
 
   /** One employee, month by month (`months`, default 6) — the Performance tab. */

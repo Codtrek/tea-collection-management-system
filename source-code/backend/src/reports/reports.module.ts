@@ -10,7 +10,7 @@ import { SalaryAdvanceEntity } from '../employees/salary-advance.entity';
 import { EstateAdvanceRecoveryEntity } from '../estates/estate-advance-recovery.entity';
 import { EstateAdvanceEntity } from '../estates/estate-advance.entity';
 import { GradeRateEntity } from '../admin/grade-rate.entity';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { DispatchModule } from '../dispatch/dispatch.module';
 import { CollectionsModule } from '../collections/collections.module';
 import { EstateMembershipEntity } from '../estates/estate-membership.entity';
@@ -37,8 +37,8 @@ import { SupplyReportService } from './supply-report.service';
       ExpenseCategoryEntity,
       // kept, empty, for the file-storage (Cloudinary) task — nothing reads or writes it
       ExpenseReceiptEntity,
-      // the expense edit window (system_settings.expenses)
-      SystemSettingEntity,
+      // the factory's own expense edit window (factory_settings.expenses)
+      FactorySettingEntity,
       // Read-only lookups for aggregation — Reports owns none of these
       // tables, it only reads what Collections/Estates/Employees already
       // write (same second-repository-binding pattern as Fertilizer's

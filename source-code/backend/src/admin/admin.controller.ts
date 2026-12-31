@@ -60,6 +60,7 @@ import {
   RequirePermissionLevel,
   ServiceChecked,
 } from '../auth/permissions';
+import { actorFactoryId } from '../auth/session-check';
 import { Scope } from '../auth/factory-scope';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
@@ -80,8 +81,8 @@ export class AdminController {
   // ── ADM-01 grade rates ──
   @RequirePermission('administration')
   @Get('grade-rates')
-  listGradeRates(): Promise<PublicGradeRate[]> {
-    return this.adminService.listGradeRates();
+  listGradeRates(@Req() req: AuthedRequest): Promise<PublicGradeRate[]> {
+    return this.adminService.listGradeRates(actorFactoryId(req.user));
   }
 
   @RequirePermissionLevel('edit', 'administration')
@@ -111,17 +112,21 @@ export class AdminController {
   // ── ADM-01 transport: a fixed monthly charge per estate (Administration-Addendum §4) ──
   @RequirePermission('administration')
   @Get('transport-rates')
-  listTransportRates(): Promise<TransportRatesView> {
-    return this.transportRates.list();
+  listTransportRates(@Req() req: AuthedRequest): Promise<TransportRatesView> {
+    return this.transportRates.list(actorFactoryId(req.user));
   }
 
   /** "Last month this would have charged N estates, total Rs Y" — before publishing. */
   @RequirePermission('administration')
   @Get('transport-rates/preview')
   previewTransportCharge(
+    @Req() req: AuthedRequest,
     @Query('amount') amount?: string,
   ): Promise<TransportPreview> {
-    return this.transportRates.preview(Number(amount));
+    return this.transportRates.preview(
+      Number(amount),
+      actorFactoryId(req.user),
+    );
   }
 
   @RequirePermissionLevel('edit', 'administration')
@@ -189,12 +194,12 @@ export class AdminController {
   @Get('permissions')
   async getPermissions(@Req() req: AuthedRequest): Promise<PermissionMatrix> {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'see the permission matrix',
       'administration',
     );
-    return this.adminService.getPermissionMatrix();
+    return this.adminService.getPermissionMatrix(actorFactoryId(req.user));
   }
 
   @ServiceChecked(
@@ -218,12 +223,12 @@ export class AdminController {
     @Req() req: AuthedRequest,
   ): Promise<Record<string, unknown>> {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'see system settings',
       'administration',
     );
-    return this.adminService.getSettings();
+    return this.adminService.getSettings(actorFactoryId(req.user));
   }
 
   @ServiceChecked(
@@ -243,7 +248,7 @@ export class AdminController {
   @Get('users')
   async listUsers(@Req() req: AuthedRequest): Promise<PublicSystemUser[]> {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'see system users',
       'administration',

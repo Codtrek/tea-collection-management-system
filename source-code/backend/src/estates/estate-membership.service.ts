@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { type EntityManager, In, QueryFailedError, Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import type { AppRole } from '../auth/role-map';
@@ -294,7 +294,7 @@ export class EstateMembershipService {
         .map((r) => ({ id: r.id, name: r.name ?? `Route ${r.id}` }))
         .sort((a, b) => a.name.localeCompare(b.name)),
       nextSupplierNo: nextSupplierNo(numbers.map((n) => n.supplierNo)),
-      reapplyWaitDays: await this.reapplyWaitDays(),
+      reapplyWaitDays: await this.reapplyWaitDays(factoryId),
     };
   }
 
@@ -402,7 +402,7 @@ export class EstateMembershipService {
     const factoryId = actorFactoryId(actor);
     const why = (reason ?? '').trim();
     if (!why) throw new BadRequestException('Give a reason for rejecting.');
-    const waitDays = await this.reapplyWaitDays();
+    const waitDays = await this.reapplyWaitDays(factoryId);
     const done = await this.write(async (m) => {
       const { link, estate, factory } = await this.lockPending(
         m,
@@ -593,11 +593,11 @@ export class EstateMembershipService {
 
   // ── internals ────────────────────────────────────────────────────────
 
-  private async reapplyWaitDays(): Promise<number> {
-    const row = await this.db
-      .getRepository(SystemSettingEntity)
-      .findOne({ where: { key: MEMBERSHIP_SETTING_KEY } });
-    return readReapplyWaitDays(row?.value);
+  /** The factory's own `estateMemberships.reapplyWaitDays` (`factory_settings`, M2). */
+  private async reapplyWaitDays(factoryId: number): Promise<number> {
+    return readReapplyWaitDays(
+      await readFactorySetting(this.db, factoryId, MEMBERSHIP_SETTING_KEY),
+    );
   }
 
   /** Locks a pending request of THIS factory (404 for any other factory's, 409 once decided). */

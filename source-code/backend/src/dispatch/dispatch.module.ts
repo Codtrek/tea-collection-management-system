@@ -4,6 +4,7 @@ import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RolePermissionEntity } from '../admin/role-permission.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { SystemSettingEntity } from '../admin/system-setting.entity';
 import { AuditModule } from '../audit/audit.module';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
@@ -79,6 +80,7 @@ import { FertilizerRequestEntity } from '../fertilizer/fertilizer-request.entity
       FertilizerRequestEntity,
       RolePermissionEntity,
       SystemSettingEntity,
+      FactorySettingEntity,
     ]),
     UsersModule,
     AuditModule,

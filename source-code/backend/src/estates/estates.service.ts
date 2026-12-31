@@ -317,7 +317,7 @@ export class EstatesService {
       this.ownerRepo.findOne({ where: { id: estate.ownerId } }),
       advanceRepo.find({ where: { estateId: estate.id, factoryId } }),
       recoveryRepo.find(),
-      this.advanceSettings.get(),
+      this.advanceSettings.get(factoryId),
     ]);
     const open = advances
       .filter((a) => a.estateId === estate.id && a.factoryId === factoryId)
@@ -370,7 +370,8 @@ export class EstatesService {
       );
       if (selfIssue.blocked) throw selfIssueError();
       if (!limit.ok) throw advanceLimitError(limit);
-      const { maxInstallmentMonths } = await this.advanceSettings.get();
+      const { maxInstallmentMonths } =
+        await this.advanceSettings.get(factoryId);
       const installment = dto.installmentAmount ?? dto.amount;
       const error = planError(dto.amount, installment, maxInstallmentMonths);
       if (error) throw new BadRequestException(error);
@@ -457,7 +458,7 @@ export class EstatesService {
     );
     const lines = transportLines(
       settlements.map((s) => this.transportFacts(s, adjustmentOf(s))),
-      await this.transport.versions(),
+      await this.transport.versions(factoryId),
       await this.deliveryCounter(deliveries),
       (s) =>
         s.status === 'pending' &&

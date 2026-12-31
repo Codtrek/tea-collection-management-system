@@ -1,4 +1,5 @@
-import { Check, Column, Entity, PrimaryColumn } from 'typeorm';
+import { Check, Column, Entity, ForeignKey, PrimaryColumn } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 
 /**
  * ADM-02 — one row per (role, module) cell of the permission matrix. Seeded
@@ -23,4 +24,12 @@ export class RolePermissionEntity {
 
   @Column({ type: 'varchar', length: 10 })
   level: string;
+
+  /** The factory whose matrix this cell is (M2). Each factory sets its own. */
+  @PrimaryColumn({ name: 'factory_id', type: 'int' })
+  @ForeignKey(() => Factory, {
+    name: 'role_permissions_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId: number;
 }

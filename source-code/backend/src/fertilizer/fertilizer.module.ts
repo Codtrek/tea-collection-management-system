@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { AgentDayStatusEntity } from '../dispatch/agent-day-status.entity';
@@ -27,6 +27,8 @@ import { FertilizerItemPriceEntity } from './fertilizer-item-price.entity';
 import { FertilizerNotificationEntity } from './fertilizer-notification.entity';
 import { FertilizerNotificationService } from './fertilizer-notification.service';
 import { FertilizerNotificationTasks } from './fertilizer-notification.tasks';
+import { ExpiryNoticeService } from './expiry-notice.service';
+import { ExpiryNoticeTasks } from './expiry-notice.tasks';
 import { FertilizerPositionService } from './fertilizer-position.service';
 import { FertilizerPaymentEntity } from './fertilizer-payment.entity';
 import { FertilizerRequestEventEntity } from './fertilizer-request-event.entity';
@@ -63,7 +65,7 @@ import { StockMovementEntity } from './stock-movement.entity';
       RouteEntity,
       AgentDayStatusEntity,
       DevicePushTokenEntity,
-      SystemSettingEntity,
+      FactorySettingEntity,
       CollectionAgentEntity,
       RouteAssignmentEntity,
       EstateMembershipEntity,
@@ -93,6 +95,9 @@ import { StockMovementEntity } from './stock-movement.entity';
     FertilizerDeliveryService,
     FertilizerNotificationService,
     FertilizerNotificationTasks,
+    // #175: batches close to expiry, to the factory's Managers' inbox
+    ExpiryNoticeService,
+    ExpiryNoticeTasks,
     AgentFertilizerHistoryService,
     ItemPriceService,
     FertilizerOwnerService,

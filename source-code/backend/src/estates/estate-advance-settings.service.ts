@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 
 /** What a settlement deducts, in this order, until its money runs out (§4). */
 export type SettlementDeductionStep = 'transport' | 'fertilizer' | 'advances';
@@ -39,17 +40,23 @@ const STEPS: SettlementDeductionStep[] = [
   'advances',
 ];
 
-/** Reads `system_settings.estateAdvances`, falling back per field — the PayrollSettingsService pattern. */
+/** Reads the factory's own `estateAdvances` setting (`factory_settings`, M2), falling back per field — the PayrollSettingsService pattern. */
 @Injectable()
 export class EstateAdvanceSettingsService {
   constructor(
-    @InjectRepository(SystemSettingEntity)
-    private readonly repo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly repo: Repository<FactorySettingEntity>,
   ) {}
 
-  async get(): Promise<EstateAdvanceSettings> {
-    const row = await this.repo.findOne({ where: { key: 'estateAdvances' } });
-    return readEstateAdvanceSettings(row?.value);
+  async get(
+    factoryId: number | null | undefined,
+  ): Promise<EstateAdvanceSettings> {
+    const stored = await readFactorySetting(
+      this.repo,
+      factoryId,
+      'estateAdvances',
+    );
+    return readEstateAdvanceSettings(stored);
   }
 }
 

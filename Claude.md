@@ -1797,7 +1797,7 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
   - And **estate pages, reports, search, audit, dashboard and inbox** (F6, `feat/factory-scope-f6`, on top of F5, no migration): area `insight`.
     - **Estate detail tabs** (lifetime, timeline, analytics, deliveries, payments, advances, fertilizer, advance context and limit) answer 404 for an estate without an approved or suspended link to the caller's factory (`assertLinked`), and show only that factory's deliveries, settlements, advances, charges, requests, documents and audit rows. The factory average divides by the factory's own suppliers. The directory's figures are per factory too. Estate list and detail show only the factory's own documents and the owner's papers with no factory (`visibleDocuments`).
     - **Estate advance issue:** one transaction, `lockPeople({ estateIds })` first; the limit counts only the caller's factory's advances, read under the lock; `recordOrThrow` is the last write. Two issues at once: the second waits and sees the first.
-    - **Reports:** collection, leaf purchase and expense reports read only the factory's deliveries, settlements, payroll, attendance, employees, stock, expenses and advances. Their estate pickers and "N of M active estates" use the factory's linked estates (`CollectionReportService.linkedEstates`). Another factory's expense entry is a 404 (view and change); new entries carry the factory. Expense categories (area `settings`) and grade rates stay shared until F8a.
+    - **Reports:** collection, leaf purchase and expense reports read only the factory's deliveries, settlements, payroll, attendance, employees, stock, expenses and advances. Their estate pickers and "N of M active estates" use the factory's linked estates (`CollectionReportService.linkedEstates`). Another factory's expense entry is a 404 (view and change); new entries carry the factory. Expense categories and grade rates are per factory since F8a (below).
     - **Search** (`$2` = the factory in every group's SQL; estates through their links), **Audit Logs** (`list({ factoryId })`) and the **dashboard** (every report, figure and activity row; a login without a factory is a 403).
     - **Portal inbox:** every write goes through `inboxActor(actor)` (the session's factory, 403 without one). `toHolders` writes only to the actor's factory; `toRequester` writes only when the requester works at that same factory.
 - **Logging only:**
@@ -1829,8 +1829,9 @@ Step 0 of keeping each factory's data separate. It logs; it refuses nothing and 
     - the board's and the agent's lists.
     - The test adds a declined cover and a schedule override for A (tagged), because the seeds have neither.
   - Money (F4) has its own block too: ids in a body (an estate advance to A's estate, a salary advance for A's employee, a pay change naming A's employees) and B's payroll Generate/Process and settlement Prepare/Process. The test adds a pending salary and estate reschedule and a pending pay change for A (tagged). Money tables B may write to are hashed without B's rows.
-  - F5 adds `STRICT_404` for people, fertilizer and holidays, and a block for ids in a body (attendance, Add user and link, a fertilizer request for A's estate, restocking A's batch), the declare preview, and the employee, login, batch, request and holiday lists checked by id. The test adds a declared closure and a pending holiday request for A (tagged, dated 2099). `NOT_SWEPT` names routes the sweep doesn't call, with the reason (the shared calendar's import and type routes); `PARAM_NOT_A_RECORD` names routes whose param is a date, checked like a list.
+  - F5 adds `STRICT_404` for people, fertilizer and holidays, and a block for ids in a body (attendance, Add user and link, a fertilizer request for A's estate, restocking A's batch), the declare preview, and the employee, login, batch, request and holiday lists checked by id. The test adds a declared closure and a pending holiday request for A (tagged, dated 2099). `NOT_SWEPT` names routes the sweep doesn't call, with the reason (the shared calendar's import routes); `PARAM_NOT_A_RECORD` names routes whose param is a date or a holiday type's name, checked like a list.
   - F6 adds `STRICT_404` for insight (the nine estate tabs, an expense entry to view and change, an inbox item), and a block for search (A's estate name, number and delivery id), Audit Logs, and the collection, expense and leaf-purchase reports. The test adds one audit row for A (tagged); expense entries and audit rows B may write are hashed without B's rows.
+  - F8a adds `STRICT_404` for settings (cancelling A's grade rate, transport rate or item price, renaming A's expense category) and a block: B's lists of rates, prices and categories hold none of A's ids, and B's Administrator changes B's permissions, a holiday type, a weekly rule and settings. Every setting table is hashed without B's rows, and `system_settings` whole. The test adds a cancelled transport version for A, and a leaf price and a role pay rate for B (tagged), because a fresh seed has none.
   - Routes added after F0 whose area isn't switched on yet get explicit cases in the last block, so they are checked from day one. Today that's the portal inbox (#159) and Profile's `PATCH`/`GET /auth/me` (#185: a body naming A's user changes only the caller's own email). The agent collection-request routes (#182) moved into the sweep with dispatch. The test adds one open collection request and one inbox item for A, tagged so a rerun reuses them, because the seeds have neither.
   - CI: `.github/workflows/cross-factory.yml`, job "Cross-factory isolation". PostgreSQL 18 runs on the runner itself, because `local-db-guard` refuses a container's address.
   - `test/jest-e2e.json` lets ts-jest load `@nestjs/schedule`, which is ESM only.
@@ -1862,6 +1863,32 @@ Every factory-side record now stores its `factory_id`. Nothing reads it yet, so 
 - **`factories.status` defaults to `inactive`.** Any SQL that creates a factory for use must say `'active'`.
 - **Checks for pgAdmin** (read-only, counts only): `database/checks/factory-trace-pgadmin.sql` before the migration, `factory-ids-pgadmin.sql` after it.
 - **Tests:** `factory-stamp.subscriber.spec.ts` (its table list must match the migration's) and `test/cross-factory-stamp.e2e-spec.ts` (runs in the "Cross-factory isolation" CI job, rolled back).
+
+## Multi-factory separation, F8a: each factory its own rates, settings and permissions (2026-12-28, `feat/factory-scope-f8a`, migration `FactorySettings1798523973230`)
+
+- **Per factory now** (`factory_id`, NOT NULL): grade rates, transport rates, fertilizer item prices, role pay rates, expense categories, holiday types (key: factory + type), weekly holiday rules and the permission matrix (key: factory + role + module). Their unique keys are per factory. `pay_rates.factory_id` stays nullable until M3; role rows have it.
+- **Settings:** the new table `factory_settings` (factory + key) holds every factory-level setting, `factoryProfile` included. `system_settings` holds only the platform keys (`PLATFORM_SETTING_KEYS` in `admin/factory-settings.ts`: security, passwordPolicy, sessionTimeout, notifications, defaultChannel).
+  - Read and write a factory setting only with `readFactorySetting` / `writeFactorySetting` (`admin/factory-settings.ts`). The `*-settings.service.ts` `get(factoryId)` use them; a missing key gives the code default.
+  - The old factory keys are still in `system_settings` until M3, but no code reads them. `admin/factory-settings.guard.spec.ts` fails if a file outside its short list uses `SystemSettingEntity` or `system_settings`.
+  - `/admin/settings` reads and writes the platform keys in `system_settings` and the rest in the caller's factory's rows.
+- **Permissions** are read by (factory, role) everywhere: `JwtAuthGuard`, sign-in, the matrix screen, search, inbox, advance approval and `DispatchAccessService`. `DispatchAccessService.levelFor/require` take the person (`{ role, factoryId }`), not a role string. Someone without a factory gets no module permission.
+- **The starting matrix** is `auth/default-permissions.ts`. `default-permissions.spec.ts` reads the portal's `DEFAULT_PERMISSIONS` (`admin/src/context/permissions.ts`) and fails if the two differ. Change both together.
+- **A new factory** gets its defaults from `provisionFactory()` (`platform/factory-defaults.ts`), inside the add-factory transaction: the permission matrix, 9 expense categories, 4 holiday types, Sunday weekly rules and the non-money settings, plus its own profile from its `factories` row. `seed` and `seed:second-factory` use it too.
+  - **Money rates are never defaulted.** A new factory has no leaf price, transport rate, item prices or role pay rates ("not set"); never 0 and never another factory's. `add-factory --rates '<json>'` (see `--help`) saves real ones, dated the day the factory is added; a 0 or bad value is refused before anything is written.
+  - Without them: settlement run and prepare answer "Set the leaf price first (Factory Setup → Grade rates).", payroll Generate "Set the role pay rates first (Employees → Pay rates).", and fertilizer approval its existing "No price is set" message. A month without a transport rate keeps its per-estate blocker ("Transport: not configured"), as before.
+  - An inactive factory's staff can't sign in, so `--rates` is how its first rates are set before it opens.
+- **Raw SQL that needs a rate, price, category or permission** must filter by `factory_id`. `GR-` ids still use one numbering for every factory, drawn under `GRADE_RATE_ID_LOCK` (`lockGradeRateIds`).
+- **Estate app prices (#222 code):** `GET /mobile/fertilizer/prices` lists only the prices of the factory that gets the estate's requests (its route's factory, approved supplier), never another factory's. One check, `askingFactory()` in `fertilizer-owner.service.ts`, serves the price list and asking: after ownership (someone else's estate stays 404 with no reason) it refuses with 400 `{ code, message }`, codes `ESTATE_INACTIVE`, `NO_ROUTE`, `NOT_APPROVED`. Items the factory stocks or has price rows for but no price in force today show `priceSet: false` with null prices and can't be asked for. A request's `priceNowPerKg` uses its own factory.
+- **Weight complaints (#208 code):** the complaint page's tolerance is the complaint's own factory's `collection` setting (`CollectionSettingsService.get(factoryId)`), the same one grading uses to raise it; permission levels and "who can resolve" are read from that factory's own matrix.
+- **The migration (M2):**
+  - It runs after the bank payment file's migration (`BankPaymentFiles1798460898224`), so it finds the 8 `bankFiles`/`bankFilesCancel` rows like any other home-factory permission and copies them to every factory. A new factory needs no `bank_file_settings` row: with no start month, no file can be made until its Administrator sets one.
+  - The home factory (the lowest factory id that has data) keeps every original row and id. It logs `M2: home factory #<id>`, and why when several factories have data.
+  - Every other registered factory, inactive ones too, gets a copy of the full history, cancelled rows included, listed in `m2_setting_copies`. Its settlements, fertilizer requests and expense entries are moved to its own copies. Each factory gets its own `factory_settings` rows.
+  - It stops before writing if a check fails (counts only). It compares md5 fingerprints of the home factory's rows, its records' links, and every stored settlement and payroll amount before and after, and undoes everything if one differs.
+  - On a database with no factory yet, the default rows earlier migrations inserted belong to nobody and are removed (kept in `m2_removed_defaults`, which `down()` puts back); the seed then provisions factory 1.
+  - `down()` restores the shared lists; it stops (counts only) if a record uses a rate another factory created after M2.
+- **Checks for pgAdmin** (read-only, one SELECT, counts and md5 only): `database/checks/factory-settings-pgadmin-before.sql` and `-after.sql`. Every md5 row must be equal in the two.
+- **Tests:** `platform-jobs.spec` (defaults, no money row, rates dated the add day, rollback), `platform-rules.spec` (`--rates`), the settlement and payroll refusals, per-factory grade rates, permission matrix, guard and `DispatchAccessService`, and the cross-factory sweep (settings).
 
 ## Bank payment files (2026-12-26, `feat/bank-payment-file`, on top of F1 and plucking, migration `BankPaymentFiles1798460898224`; `docs/specs/Bank-File-Addendum.md`)
 
@@ -1920,6 +1947,32 @@ Portal → **Complaints** (`/collections/complaints`, `/collections/complaints/C
 - **Not built (decided for later):** photos on complaints (uploads aren't kept apart per factory yet); a complaint tied to one earlier part of a request.
 - **Tests:** `complaints.service.spec.ts`, `complaints-fertilizer.spec.ts` and `complaints-owner.service.spec.ts` (harness `collections/testing/complaints-harness.ts`), portal `features/collections/complaints/*.test.ts(x)`, and `test/cross-factory-complaints-owner.e2e-spec.ts` (real DB: owner A / owner B / the manager / factory B, two taps at once, the windows, the whole fertilizer story; its own rows `E2E-CO-*`, removed before and after).
 - **Factory:** area `collections`; every portal complaint route is in the cross-factory sweep's `STRICT_404` (fixture `complaint`, `C-<id>`); the estate-app routes are in `cross-factory-complaints-owner`.
+
+## Batch expiry notices (#175, 2026-12-30, `feat/expiry-notices`, no migration)
+
+- **What:** each active Manager of a factory gets one portal inbox item for every fertilizer or beneficiary batch of that factory that comes close to expiry.
+  - "Close to expiry" is exactly Fertilizer → Alerts' rule (`expiryBucketOf`): "use first" (≤ 7 days) or "expiring soon" (≤ the factory's `expiringSoonDays`).
+  - Expired, empty and discarded batches get none.
+- **Never repeated:** `dedupe_key = batch-expiry:<batchId>:<expiryDate>:<userId>`, written with `ON CONFLICT DO NOTHING` (`writeOnce` in `inbox/portal-inbox.ts`).
+  - A second sweep, or a second server, adds nothing.
+  - A corrected expiry date gets one new notice.
+  - A Manager who joins later gets the notices still due.
+- **Code:**
+  - `fertilizer/expiry-notice-rules.ts` (pure), `expiry-notice.service.ts` (`sweep()`: active factories → Managers → `FertilizerPositionService.snapshot`);
+  - `expiry-notice.tasks.ts` (hourly at :15; kept apart from the service, like the other `*.tasks.ts`);
+  - `factoryStaffIds(m, factoryId, role)` is now the one definition of "the factory's Managers / Officers" (`factoryManagerIds`, `toFactoryManagers` and the Officers' notice use it).
+- **Inbox:** type `fertilizer_update` (already allowed by the DB CHECK), ref `fertilizer_batch` / `FB-0010`. The portal links to `/fertilizer/FB-0010` (needs Fertilizer view) and shows a sprout icon.
+  - The owner app also writes `fertilizer_update`, always with no factory, so the portal inbox never shows or purges those rows.
+- **Limit:** the inbox keeps 90 days. If a factory ever sets its window above 90 days, a still-unused batch could get one more notice after the clean-up.
+- **Tests:** `expiry-notice-rules.spec.ts`, `test/cross-factory-expiry-notices.e2e-spec.ts` (per Manager, once, other factory, inbox link, corrected date, emptied batch).
+
+### "Delivery finalized" to the Officers (#175, same PR, no migration)
+
+- **What:** when a delivery's grading becomes final (Finalize, or the correction window ends), each active Officer of the delivery's factory gets one portal inbox item: "Delivery finalized: <estate> (<id>)", with the kg and grades, linking to `/collections/<id>`.
+- **Where:** `GradingNotificationService.sendOne` (`tellOfficers`), for `kind = 'graded'` only, before the owner lookup, so Officers are told even if the owner can't be reached. Corrections, cancelled notices and deliveries graded to nothing tell nobody.
+- **Once:** `dedupe_key = delivery-finalized:<deliveryId>:<userId>` via `writeOnce`; a resend or a second sweep adds nothing.
+- **Inbox:** type `delivery_graded` (already allowed by the DB CHECK; the owner's notice of that type has no factory, so the inbox never shows or purges it), ref `delivery`.
+- **Tests:** `grading-notification.service.spec.ts` ("Delivery finalized" block; the in-memory `FakeManager.query` plays `writeOnce`'s insert), `test/cross-factory-delivery-finalized.e2e-spec.ts`.
 
 ## Fertilizer and beneficiary item reports RPT-05 (#174, 2026-12-30, `feat/supply-reports`, no migration)
 

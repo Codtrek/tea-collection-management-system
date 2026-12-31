@@ -61,7 +61,7 @@ export class LeafPurchaseService {
       this.collection.load(period.previous, factoryId),
       this.collection.load(period.lastYear, factoryId),
       this.collection.load(trendRange, factoryId),
-      this.finance.rateVersions(),
+      this.finance.rateVersions(factoryId),
       this.finance.settlementRows(factoryId),
       this.collection.monthsWithData(factoryId),
       this.collection.pickers(factoryId),

@@ -112,6 +112,7 @@ describe('a reduced permission blocks the very next request (no cache)', () => {
     const perms = new FakeRepo<RolePermissionEntity>(null);
     const officerDispatch: RolePermissionEntity = {
       role: 'Officer',
+      factoryId: 1,
       module: 'dispatch',
       level: 'edit',
     };
@@ -121,12 +122,20 @@ describe('a reduced permission blocks the very next request (no cache)', () => {
     );
 
     await expect(
-      access.require('Officer', 'edit', 'reassign a route'),
+      access.require(
+        { role: 'Officer', factoryId: 1 },
+        'edit',
+        'reassign a route',
+      ),
     ).resolves.toBeUndefined();
     // the Administrator saves the matrix (same row the service reads)
     perms.rows[0].level = 'view';
     await expect(
-      access.require('Officer', 'edit', 'reassign a route'),
+      access.require(
+        { role: 'Officer', factoryId: 1 },
+        'edit',
+        'reassign a route',
+      ),
     ).rejects.toThrow(ForbiddenException);
   });
 });

@@ -7,7 +7,7 @@ import { NotificationEntity } from '../../dispatch/notification.entity';
 import { EstateOwnerEntity } from '../../estates/estate-owner.entity';
 import { EstateEntity } from '../../estates/estate.entity';
 import { SettlementEntity } from '../../estates/settlement.entity';
-import { SystemSettingEntity } from '../../admin/system-setting.entity';
+import { FactorySettingEntity } from '../../admin/factory-setting.entity';
 import { FactoryEmployee } from '../../users/factory-employee.entity';
 import { User } from '../../users/user.entity';
 import { CollectionRecordEntity } from '../collection-record.entity';
@@ -188,8 +188,8 @@ export function buildGradingHarness() {
     new FakeRepo<RolePermissionEntity>(null),
   );
   const settingRows = reg(
-    SystemSettingEntity,
-    new FakeRepo<SystemSettingEntity>(null),
+    FactorySettingEntity,
+    new FakeRepo<FactorySettingEntity>(null),
   );
   const tokens = new FakeRepo<{ userId: number; token: string }>(null);
   // the portal staff, all in factory 1 (the inbox tells a correction's requester its decision)
@@ -204,8 +204,10 @@ export function buildGradingHarness() {
     staff.seed({ user_id: id, factory_id: 1 } as FactoryEmployee);
   }
 
-  for (const [role, module, level] of PERMS)
-    perms.seed({ role, module, level });
+  // each factory has its own matrix (M2); factory 2's is the same, so only its data differs
+  for (const factoryId of [1, 2])
+    for (const [role, module, level] of PERMS)
+      perms.seed({ role, module, level, factoryId });
   estates.seed({
     id: 1,
     ownerId: 10,
@@ -307,11 +309,18 @@ export function buildGradingHarness() {
     outboxService,
     notifyService,
     notifier,
-    setSetting: (value: Record<string, unknown>) => {
-      const existing = settingRows.rows.find((r) => r.key === 'collection');
+    setSetting: (value: Record<string, unknown>, factoryId = 1) => {
+      // that factory's own `collection` setting (M2); factory 1 unless said
+      const existing = settingRows.rows.find(
+        (r) => r.factoryId === factoryId && r.key === 'collection',
+      );
       if (existing) existing.value = value;
       else
-        settingRows.seed({ key: 'collection', value } as SystemSettingEntity);
+        settingRows.seed({
+          factoryId,
+          key: 'collection',
+          value,
+        } as FactorySettingEntity);
     },
   };
 }

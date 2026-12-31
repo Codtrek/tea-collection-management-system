@@ -9,6 +9,7 @@ import { FactoryEmployee } from '../users/factory-employee.entity';
 import type { User } from '../users/user.entity';
 import { CollectionSettingsService } from './collection-settings.service';
 import type { Actor } from './collections.service';
+import { complaintCode } from './complaint-map';
 import { ComplaintsService } from './complaints.service';
 import type { PublicComplaint, PublicWeightComplaint } from './complaint-map';
 import {
@@ -54,13 +55,15 @@ function weight(c: PublicComplaint): PublicWeightComplaint {
 
 function world() {
   const h = buildGradingHarness();
-  // Collections defaults: Administrator approve, Officer edit, Manager view
-  for (const [role, level] of [
-    ['Administrator', 'approve'],
-    ['Officer', 'edit'],
-    ['Manager', 'view'],
-  ])
-    h.perms.seed({ role, module: 'collection', level });
+  // Collections defaults: Administrator approve, Officer edit, Manager view; each factory has its
+  // own matrix (F8a)
+  for (const factoryId of [1, 2])
+    for (const [role, level] of [
+      ['Administrator', 'approve'],
+      ['Officer', 'edit'],
+      ['Manager', 'view'],
+    ] as const)
+      h.perms.seed({ role, module: 'collection', level, factoryId });
   h.users.seed({
     id: 11,
     role: 'factory_officer',
@@ -496,5 +499,69 @@ describe('weight complaints (#208)', () => {
         note: null,
       },
     ]);
+  });
+});
+
+describe('each factory its own tolerance (F8a)', () => {
+  /** factory 2's Officer */
+  const officerB: Actor = {
+    name: 'B. Silva',
+    role: 'Officer',
+    sub: 21,
+    factoryId: 2,
+  };
+  /** 2% under the 150 kg estate weight: inside 5%, outside 1% */
+  const GAP = [{ grade: 'Super' as const, weightKg: 147 }];
+
+  it('the complaint page and grading use the complaint’s own factory’s tolerance', async () => {
+    freezeClock(T0);
+    const w = world();
+    w.h.setSetting({ mismatchTolerancePct: 5 }, 1);
+    w.h.setSetting({ mismatchTolerancePct: 1 }, 2);
+    w.h.users.seed({
+      id: 21,
+      role: 'factory_officer',
+      status: 'active',
+      name: officerB.name,
+    } as User);
+    w.h.staff.seed({ user_id: 21, factory_id: 2 } as FactoryEmployee);
+    w.h.records.seed(makeRecord(), makeRecord({ id: 'B-1', factoryId: 2 }));
+
+    // the same 2% gap: grading raises a complaint only in factory 2 (1%)
+    await w.h.grading.setGradeLines(ID, { lines: GAP }, officer);
+    await w.h.grading.setGradeLines('B-1', { lines: GAP }, officerB);
+    expect(
+      w.h.complaints.rows.map((c) => [c.factoryId, c.collectionRecordId]),
+    ).toEqual([[2, 'B-1']]);
+    const b = await w.service.detail(
+      complaintCode(w.h.complaints.rows[0].id),
+      officerB,
+    );
+    expect(b).toMatchObject({
+      tolerancePct: 1,
+      diffPct: 2,
+      overTolerance: true,
+    });
+
+    // factory 1: a person raises one on the same gap; its page shows factory 1's 5%
+    const { complaint: a } = await w.service.raise(
+      ID,
+      'Owner says the scale read 150 kg',
+      officer2,
+    );
+    expect(a).toMatchObject({
+      tolerancePct: 5,
+      diffPct: 2,
+      overTolerance: false,
+    });
+
+    // each factory sees only its own complaint
+    await expect(w.service.detail(b.id, officer)).rejects.toThrow(
+      NotFoundException,
+    );
+    await expect(w.service.detail(a.id, officerB)).rejects.toThrow(
+      NotFoundException,
+    );
+    jest.useRealTimers();
   });
 });
