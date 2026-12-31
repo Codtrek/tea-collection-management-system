@@ -14,6 +14,8 @@ import type {
 } from '../plucking/plucking-access.service';
 import type { SerialTxManager } from '../testing/tx-fakes';
 import type { EstateEmployee } from '../users/estate-employee.entity';
+import type { FertilizerBatchEntity } from './fertilizer-batch.entity';
+import type { FertilizerItemPriceEntity } from './fertilizer-item-price.entity';
 import { FertilizerOwnerService } from './fertilizer-owner.service';
 import {
   at,
@@ -103,6 +105,7 @@ function build() {
     cast(h.routes),
     cast(h.memberships),
     cast(h.prices),
+    cast(h.batches),
     cast(h.charges),
     cast(h.payments),
     cast(h.deliveries),
@@ -378,6 +381,156 @@ describe('5. prices', () => {
         NOW,
       ),
     ).rejects.toThrow(/no price yet/);
+  });
+});
+
+describe('5b. each factory its own prices (F8a)', () => {
+  /** A factory-2 price row: never shown to, or used for, factory 1's estates. */
+  const priceAt = (
+    factoryId: number,
+    item: string,
+    rate: string,
+    effectiveDate = '2026-01-01',
+  ) =>
+    ({
+      item,
+      ratePerKg: rate,
+      pricePerUnit: rate,
+      unit: 'kg',
+      bagSizeKg: null,
+      effectiveDate,
+      setBy: 'seed',
+      reason: 'test',
+      cancelledAt: null,
+      cancelledBy: null,
+      cancelReason: null,
+      factoryId,
+    }) as FertilizerItemPriceEntity;
+  /** The error body the app reads: the fixed code next to the message. */
+  const refusalOf = async (p: Promise<unknown>) => {
+    const e = await p.then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(e).toBeInstanceOf(BadRequestException);
+    return (e as BadRequestException).getResponse();
+  };
+
+  it("lists only the route factory's prices, never another factory's", async () => {
+    const { h, svc } = build();
+    h.prices.seed(
+      priceAt(2, 'Urea Fertilizer', '500.00', '2026-06-01'),
+      priceAt(2, 'Dolomite', '30.00'),
+    );
+    expect(await svc.listPrices(OWNER, 1, NOW)).toEqual([
+      {
+        item: 'Urea Fertilizer',
+        priceSet: true,
+        ratePerKg: 90,
+        unit: 'kg',
+        bagSizeKg: null,
+        pricePerUnit: 90,
+        effectiveDate: '2026-01-01',
+      },
+    ]);
+    // Dolomite is priced only at factory 2: factory 1's estate can't ask for it
+    await expect(
+      svc.create(
+        OWNER,
+        1,
+        { items: [{ item: 'Dolomite', quantityKg: 50 }] },
+        NOW,
+      ),
+    ).rejects.toThrow(/"Dolomite" has no price yet/);
+  });
+
+  it("an item this factory stocks but has no price for is listed as not set, and can't be asked for", async () => {
+    const { h, svc } = build();
+    h.prices.seed(priceAt(2, 'Dolomite', '30.00'));
+    h.batches.seed({ item: 'Dolomite', factoryId: 1 } as FertilizerBatchEntity);
+    expect(await svc.listPrices(MANAGER, 1, NOW)).toEqual([
+      {
+        item: 'Dolomite',
+        priceSet: false,
+        ratePerKg: null,
+        unit: null,
+        bagSizeKg: null,
+        pricePerUnit: null,
+        effectiveDate: null,
+      },
+      expect.objectContaining({ item: 'Urea Fertilizer', priceSet: true }),
+    ]);
+    await expect(
+      svc.create(
+        OWNER,
+        1,
+        { items: [{ item: 'Dolomite', quantityKg: 50 }] },
+        NOW,
+      ),
+    ).rejects.toThrow(/"Dolomite" has no price yet/);
+    expect(h.requests.rows).toHaveLength(0);
+  });
+
+  it("someone else's estate is 404 with no reason, before anything else is checked", async () => {
+    const { h, svc } = build();
+    // even when estate 1 couldn't ask anyway, a stranger learns nothing about why
+    h.estates.rows.find((e) => e.id === 1)!.routeId = null;
+    for (const p of [
+      svc.listPrices(OTHER_OWNER, 1, NOW),
+      svc.listPrices(OTHER_MANAGER, 1, NOW),
+      svc.create(OTHER_OWNER, 1, { items: UREA }, NOW),
+    ]) {
+      const e = await p.then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(e).toBeInstanceOf(NotFoundException);
+      expect((e as NotFoundException).getResponse()).not.toHaveProperty('code');
+    }
+  });
+
+  it.each([
+    [
+      'ESTATE_INACTIVE',
+      'Green Valley Estate is not active.',
+      (h: ReturnType<typeof build>['h']) => {
+        h.estates.rows.find((e) => e.id === 1)!.status = 'inactive';
+      },
+    ],
+    [
+      'NO_ROUTE',
+      "Green Valley Estate has no route yet — fertilizer is delivered on the estate's route.",
+      (h: ReturnType<typeof build>['h']) => {
+        h.estates.rows.find((e) => e.id === 1)!.routeId = null;
+      },
+    ],
+    [
+      'NOT_APPROVED',
+      "Green Valley Estate doesn't supply the factory of its route yet.",
+      (h: ReturnType<typeof build>['h']) => {
+        h.memberships.rows.find((m) => m.estateId === 1)!.status = 'pending';
+      },
+    ],
+  ])(
+    '%s: the price list and asking give the same code and message',
+    async (code, message, setUp) => {
+      const { h, svc } = build();
+      setUp(h);
+      const body = { statusCode: 400, error: 'Bad Request', code, message };
+      expect(await refusalOf(svc.listPrices(OWNER, 1, NOW))).toEqual(body);
+      expect(await refusalOf(svc.listPrices(MANAGER, 1, NOW))).toEqual(body);
+      expect(
+        await refusalOf(svc.create(OWNER, 1, { items: UREA }, NOW)),
+      ).toEqual(body);
+      expect(h.requests.rows).toHaveLength(0);
+    },
+  );
+
+  it("an open request's price now is its own factory's", async () => {
+    const { h, svc } = build();
+    const [r] = (await svc.create(OWNER, 1, { items: UREA }, NOW)).requests;
+    h.prices.seed(priceAt(2, 'Urea Fertilizer', '500.00', '2026-06-01'));
+    expect((await svc.detail(OWNER, r.id, NOW)).priceNowPerKg).toBe(90);
   });
 });
 

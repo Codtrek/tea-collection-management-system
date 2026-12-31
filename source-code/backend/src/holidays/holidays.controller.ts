@@ -211,7 +211,7 @@ export class HolidaysController {
     @Req() req: AuthedRequest,
   ) {
     await this.access.require(
-      req.user.role,
+      req.user,
       'edit',
       'declare a holiday',
       'holidayCalendar',
@@ -245,7 +245,7 @@ export class HolidaysController {
 
   private async view(req: AuthedRequest): Promise<void> {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'see the holiday calendar',
       'holidayCalendar',

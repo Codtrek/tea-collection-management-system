@@ -97,6 +97,120 @@ describe('addFactory — one transaction, audit row included', () => {
   });
 });
 
+describe('addFactory — every new factory starts with its own defaults (F8a)', () => {
+  const MONEY = [
+    'grade_rates',
+    'transport_rates',
+    'fertilizer_item_prices',
+    'pay_rates',
+  ];
+  const tally = (db: ReturnType<typeof seededDb>) =>
+    db.t.provisioned.reduce<Record<string, number>>(
+      (n, r) => ({ ...n, [r.table]: (n[r.table] ?? 0) + 1 }),
+      {},
+    );
+
+  it('without rates: the default set for the new factory only, and no money row', async () => {
+    const db = seededDb();
+    const r = await addFactory(db, add(), 'HASH');
+
+    expect(tally(db)).toEqual({
+      role_permissions: 78, // 3 roles × 26 modules, the portal's matrix
+      expense_categories: 9,
+      holiday_types: 4,
+      weekly_holiday_rules: 2,
+      factory_settings: 6, // 5 non-money settings + its own profile
+    });
+    expect(db.t.provisioned.every((x) => x.params[0] === r.factoryId)).toBe(
+      true,
+    );
+    expect(db.t.provisioned.some((x) => MONEY.includes(x.table))).toBe(false);
+    expect(r.provisioned).toEqual({
+      permissions: 78,
+      expenseCategories: 9,
+      holidayTypes: 4,
+      weeklyRules: 2,
+      settings: 6,
+      rates: 0,
+    });
+    expect(db.t.audit[0].details).toContain('Starting rates: none (not set)');
+  });
+
+  it('rates given: saved for the new factory, dated the day it is added', async () => {
+    const db = seededDb();
+    const rates = {
+      leafPrice: { superRate: 190, normalRate: 98 },
+      transport: { basis: 'per_kg', rate: 6 },
+      itemPrices: [
+        { item: 'Urea', unit: 'bag', pricePerUnit: 5000, bagSizeKg: 50 },
+      ],
+      rolePay: [
+        {
+          role: 'Machine Operator',
+          dayRate: 1500,
+          dayOtRate: 250,
+          nightRate: 1800,
+          nightOtRate: 300,
+        },
+      ],
+    };
+    // 23:30 on 4 January in Colombo is still the 4th there (UTC is 18:00 the same day)
+    const r = await addFactory(
+      db,
+      add({ rates: JSON.stringify(rates) }),
+      'HASH',
+      new Date('2027-01-04T18:00:00Z'),
+    );
+    const money = db.t.provisioned.filter((x) => MONEY.includes(x.table));
+    expect(money.map((x) => x.table)).toEqual(MONEY);
+    expect(r.provisioned.rates).toBe(4);
+    const [grade, transport, item, pay] = money;
+    expect(grade.params.slice(1, 5)).toEqual([
+      r.factoryId,
+      190,
+      98,
+      '2027-01-04',
+    ]);
+    expect(grade.params[0]).toMatch(/^GR-2027-\d+$/);
+    expect(transport.params.slice(0, 4)).toEqual([
+      r.factoryId,
+      '2027-01-04',
+      'per_kg',
+      6,
+    ]);
+    // Rs 5000 a 50 kg bag = Rs 100 a kg
+    expect(item.params.slice(0, 7)).toEqual([
+      r.factoryId,
+      'Urea',
+      'bag',
+      50,
+      5000,
+      100,
+      '2027-01-04',
+    ]);
+    expect(pay.params.slice(0, 4)).toEqual([
+      r.factoryId,
+      'Machine Operator',
+      '2027-01-04',
+      1500,
+    ]);
+    expect(db.t.audit[0].details).toContain('Starting rates: leaf price');
+  });
+
+  it('a failing audit row undoes the defaults and the rates too', async () => {
+    const db = seededDb();
+    db.failAuditWith = { code: '42501' };
+    await expect(
+      addFactory(
+        db,
+        add({ rates: '{"leafPrice":{"superRate":190,"normalRate":98}}' }),
+        'HASH',
+      ),
+    ).rejects.toThrow('audit insert failed');
+    expect(db.t.provisioned).toEqual([]);
+  });
+});
+
 describe('setFactoryStatus — one active factory until data isolation is built', () => {
   it('opening a second factory is refused; closing one and opening the other works, each audited', async () => {
     const db = seededDb();

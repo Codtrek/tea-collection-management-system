@@ -59,7 +59,7 @@ export class DispatchController {
     @Query('date') date: string | undefined,
     @Req() req: AuthedRequest,
   ) {
-    await this.access.require(req.user.role, 'view', 'view the dispatch board');
+    await this.access.require(req.user, 'view', 'view the dispatch board');
     if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       throw new BadRequestException('date must be YYYY-MM-DD.');
     }
@@ -74,7 +74,7 @@ export class DispatchController {
   @RequirePermission('dispatch')
   @Get('alerts/missed-checkins')
   async missedCheckins(@Req() req: AuthedRequest) {
-    await this.access.require(req.user.role, 'view', 'view dispatch alerts');
+    await this.access.require(req.user, 'view', 'view dispatch alerts');
     return this.dispatch.missedCheckins(actorFactoryId(req.user));
   }
 
@@ -84,7 +84,7 @@ export class DispatchController {
     @Param('id', ParseIntPipe) routeId: number,
     @Req() req: AuthedRequest,
   ) {
-    await this.access.require(req.user.role, 'edit', 'look for cover');
+    await this.access.require(req.user, 'edit', 'look for cover');
     return this.dispatch.candidates(routeId, actorFactoryId(req.user));
   }
 
@@ -97,7 +97,7 @@ export class DispatchController {
     @Req() req: AuthedRequest,
   ) {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'view collections',
       'collection',
@@ -123,7 +123,7 @@ export class DispatchController {
     @Req() req: AuthedRequest,
   ) {
     await this.access.require(
-      req.user.role,
+      req.user,
       'view',
       'view collections',
       'collection',
@@ -151,7 +151,7 @@ export class DispatchController {
     @Body() dto: MarkAbsentDto,
     @Req() req: AuthedRequest,
   ) {
-    await this.access.require(req.user.role, 'edit', 'mark an agent absent');
+    await this.access.require(req.user, 'edit', 'mark an agent absent');
     return this.dispatch.markAbsent(agentId, dto.reason, await this.actor(req));
   }
 
@@ -163,7 +163,7 @@ export class DispatchController {
     @Param('id', ParseIntPipe) agentId: number,
     @Req() req: AuthedRequest,
   ) {
-    await this.access.require(req.user.role, 'edit', 'mark an agent available');
+    await this.access.require(req.user, 'edit', 'mark an agent available');
     return this.dispatch.markAvailable(agentId, await this.actor(req));
   }
 
@@ -175,7 +175,7 @@ export class DispatchController {
     @Body() dto: CreateCoverRequestDto,
     @Req() req: AuthedRequest,
   ) {
-    await this.access.require(req.user.role, 'edit', 'send a cover request');
+    await this.access.require(req.user, 'edit', 'send a cover request');
     return this.dispatch.createCoverRequest(dto, await this.actor(req));
   }
 
@@ -191,13 +191,13 @@ export class DispatchController {
     // the route's permanent agent is a Routes decision (Routes-Addendum §7), wherever it is made
     if (dto.scope === 'permanent') {
       await this.access.require(
-        req.user.role,
+        req.user,
         'edit',
         'change the agent of a route',
         'routes',
       );
     } else {
-      await this.access.require(req.user.role, 'edit', 'reassign a route');
+      await this.access.require(req.user, 'edit', 'reassign a route');
     }
     return this.dispatch.reassign(routeId, dto, await this.actor(req));
   }
@@ -210,7 +210,7 @@ export class DispatchController {
     @Param('id', ParseIntPipe) routeId: number,
     @Req() req: AuthedRequest,
   ) {
-    await this.access.require(req.user.role, 'view', 'view route schedules');
+    await this.access.require(req.user, 'view', 'view route schedules');
     await this.ownRoute(req, routeId);
     return this.schedule.view(routeId);
   }
@@ -224,7 +224,7 @@ export class DispatchController {
     @Req() req: AuthedRequest,
   ) {
     await this.access.require(
-      req.user.role,
+      req.user,
       'edit',
       "change a route's collection days",
       'routes',
@@ -247,7 +247,7 @@ export class DispatchController {
     @Req() req: AuthedRequest,
   ) {
     await this.access.require(
-      req.user.role,
+      req.user,
       'edit',
       'change a route collection date',
     );
@@ -264,11 +264,7 @@ export class DispatchController {
     @Body() dto: MoveScheduleDateDto,
     @Req() req: AuthedRequest,
   ) {
-    await this.access.require(
-      req.user.role,
-      'edit',
-      'move a route collection date',
-    );
+    await this.access.require(req.user, 'edit', 'move a route collection date');
     await this.ownRoute(req, routeId);
     return this.schedule.moveDate(routeId, dto, await this.actor(req));
   }
@@ -283,7 +279,7 @@ export class DispatchController {
     @Req() req: AuthedRequest,
   ) {
     await this.access.require(
-      req.user.role,
+      req.user,
       'edit',
       'change a route collection date',
     );

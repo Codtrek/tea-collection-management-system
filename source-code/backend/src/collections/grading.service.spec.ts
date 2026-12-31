@@ -151,7 +151,12 @@ describe('grading lifecycle (OPEN → LOCKED → SETTLED)', () => {
     });
 
     it('any user with the grading permission may edit — not only the original grader', async () => {
-      h.perms.seed({ role: 'Manager', module: 'grading', level: 'edit' });
+      h.perms.seed({
+        role: 'Manager',
+        module: 'grading',
+        level: 'edit',
+        factoryId: 1,
+      });
       h.perms.rows.find(
         (p) => p.role === 'Manager' && p.module === 'grading',
       )!.level = 'edit';

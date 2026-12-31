@@ -114,7 +114,8 @@ export async function holderIds(
 ): Promise<number[]> {
   const grants = await m
     .getRepository(RolePermissionEntity)
-    .find({ where: { module: need.module } });
+    // the factory's own matrix (M2): a role's grant in another factory doesn't count here
+    .find({ where: { factoryId, module: need.module } });
   const roles = new Set(
     grants.filter((g) => levelAtLeast(g.level, need.level)).map((g) => g.role),
   );

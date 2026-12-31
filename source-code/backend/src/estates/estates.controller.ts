@@ -300,8 +300,9 @@ export class EstatesController {
   @Get('settlements/transport-status')
   transportStatus(
     @Query('period') period: string | undefined,
+    @Req() req: AuthedRequest,
   ): Promise<TransportStatus> {
-    return this.transport.forPeriod(period ?? '');
+    return this.transport.forPeriod(period ?? '', actorFactoryId(req.user));
   }
 
   /**
@@ -423,8 +424,14 @@ export class EstatesController {
   @RequirePermission('estateOwners')
   @Scope('factory', 'settings')
   @Get('map-centre')
-  async mapCentre(): Promise<{ factory: { lat: number; lng: number } | null }> {
-    return { factory: await this.dispatchSettings.factoryLocation() };
+  async mapCentre(
+    @Req() req: AuthedRequest,
+  ): Promise<{ factory: { lat: number; lng: number } | null }> {
+    return {
+      factory: await this.dispatchSettings.factoryLocation(
+        actorFactoryId(req.user),
+      ),
+    };
   }
 
   @RequirePermission('estateOwners')

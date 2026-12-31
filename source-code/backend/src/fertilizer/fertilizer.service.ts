@@ -521,7 +521,7 @@ export class FertilizerService {
   /** Data-driven (`role_permissions`): writes need `fertilizer: edit`. */
   private async assertCanWrite(actor: Actor): Promise<void> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'change fertilizer stock',
       'fertilizer',

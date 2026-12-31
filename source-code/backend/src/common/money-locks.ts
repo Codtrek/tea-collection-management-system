@@ -39,6 +39,16 @@ export async function lockPeople(
 
 /** Any fixed number: the key of the transaction lock that settlement-id numbering takes. */
 export const SETTLEMENT_ID_LOCK = 7_310_001;
+/** The same for `GR-` grade-rate ids, which every factory's versions share (M2). */
+export const GRADE_RATE_ID_LOCK = 7_310_002;
+
+/**
+ * `GR-<year>-<n>` ids are one numbering for every factory: one new version at a time picks the
+ * next number. Take it first inside the transaction that saves the version.
+ */
+export async function lockGradeRateIds(m: EntityManager): Promise<void> {
+  await m.query('SELECT pg_advisory_xact_lock($1)', [GRADE_RATE_ID_LOCK]);
+}
 
 /**
  * Settlement ids (`SET-YYYY-MM-NNN`) are numbered across every factory, so two factories

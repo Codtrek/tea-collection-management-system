@@ -38,12 +38,20 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     >(PERMISSION_META, [context.getHandler(), context.getClass()]);
     if (!need || need.keys.length === 0) return true;
 
-    const user = context.switchToHttp().getRequest<{ user: JwtPayload }>().user;
-    const rows = await this.dataSource
-      .getRepository(RolePermissionEntity)
-      .find({
-        where: { role: user.role, module: In(need.keys) },
-      });
+    const user = context
+      .switchToHttp()
+      .getRequest<{ user: JwtPayload & { factoryId?: number | null } }>().user;
+    // the caller's factory's own matrix (M2); without a factory nothing is granted
+    const rows =
+      user.factoryId == null
+        ? []
+        : await this.dataSource.getRepository(RolePermissionEntity).find({
+            where: {
+              factoryId: user.factoryId,
+              role: user.role,
+              module: In(need.keys),
+            },
+          });
     const refusal = permissionRefusal(
       need,
       Object.fromEntries(rows.map((r) => [r.module, r.level])),

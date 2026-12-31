@@ -1,4 +1,5 @@
-import { Check, Column, Entity, PrimaryColumn } from 'typeorm';
+import { Check, Column, Entity, ForeignKey, PrimaryColumn } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 
 /** Paid / work-allowed defaults per holiday type — the Factory Manager sets them. */
 @Entity('holiday_types')
@@ -29,4 +30,12 @@ export class HolidayTypeEntity {
     default: () => 'now()',
   })
   updatedAt: Date | null;
+
+  /** The factory these defaults belong to (M2). Each factory sets its own. */
+  @PrimaryColumn({ name: 'factory_id', type: 'int' })
+  @ForeignKey(() => Factory, {
+    name: 'holiday_types_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId: number;
 }

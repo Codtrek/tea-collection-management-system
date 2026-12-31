@@ -24,6 +24,7 @@ import {
 } from '../plucking/plucking-access.service';
 import { EstateEmployee } from '../users/estate-employee.entity';
 import { fertilizerOutstanding } from './fertilizer-balance';
+import { FertilizerBatchEntity } from './fertilizer-batch.entity';
 import { FertilizerChargeEntity } from './fertilizer-charge.entity';
 import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
 import { paymentMethodLockReason, paymentStatus } from './fertilizer-flow';
@@ -52,12 +53,29 @@ import { ComplaintEntity } from '../collections/complaint.entity';
 /** One item's price as the estate app shows it before asking. */
 export interface OwnerPrice {
   item: string;
+  /**
+   * false: the factory knows this item (stock or a price row) but has no price in force today, so
+   * it can't be asked for yet; the price fields are then null
+   */
+  priceSet: boolean;
   /** Rs per kg: what approval will fix on the request if the price doesn't change before then */
-  ratePerKg: number;
-  unit: 'kg' | 'bag';
+  ratePerKg: number | null;
+  unit: 'kg' | 'bag' | null;
   bagSizeKg: number | null;
-  pricePerUnit: number;
-  effectiveDate: string;
+  pricePerUnit: number | null;
+  effectiveDate: string | null;
+}
+
+/** Why an estate can't ask for fertilizer yet: a fixed code next to the message, for the app. */
+export type AskingRefusal = 'ESTATE_INACTIVE' | 'NO_ROUTE' | 'NOT_APPROVED';
+
+function refusal(code: AskingRefusal, message: string) {
+  return new BadRequestException({
+    statusCode: 400,
+    error: 'Bad Request',
+    code,
+    message,
+  });
 }
 
 /** A request as its estate's owner and manager see it: no stock, batches or staff internals. */
@@ -155,13 +173,15 @@ const notFound = (id: string | number) =>
   new NotFoundException(`No fertilizer request "${id}".`);
 
 /**
- * The estate app's fertilizer API (#222): prices, asking, the owner's approval of a manager's
- * request, the estate's requests and what the owner owes. Owners reach only their own estates and
- * managers only the estate they manage (`PluckingAccessService`); anything else is 404.
+ * The estate app's fertilizer API (#222): today's prices (the asking factory's own, F8a), asking,
+ * the owner's approval or rejection of a manager's request, the owner's choice of payment method
+ * (when asking or when approving a manager's request; none = deduct from the tea payment; the
+ * factory may change it until pickup), the estate's requests and what the owner owes. Owners reach
+ * only their own estates and managers only the estate they manage (`PluckingAccessService`);
+ * anything else is 404.
  *
- * Not here yet (waiting for decisions): an owner-side delivery confirmation, owner pickup at the
- * store, and the owner choosing the payment method. App requests use the default (deduction from
- * the tea payment); the factory can change it as before.
+ * Decided for later (not built): an owner-side delivery confirmation (the agent's phone is the
+ * delivery record) and owner pickup at the store.
  */
 @Injectable()
 export class FertilizerOwnerService {
@@ -176,6 +196,8 @@ export class FertilizerOwnerService {
     private readonly memberships: Repository<EstateMembershipEntity>,
     @InjectRepository(FertilizerItemPriceEntity)
     private readonly prices: Repository<FertilizerItemPriceEntity>,
+    @InjectRepository(FertilizerBatchEntity)
+    private readonly batches: Repository<FertilizerBatchEntity>,
     @InjectRepository(FertilizerChargeEntity)
     private readonly charges: Repository<FertilizerChargeEntity>,
     @InjectRepository(FertilizerPaymentEntity)
@@ -192,30 +214,94 @@ export class FertilizerOwnerService {
 
   /* ── Prices ─────────────────────────────────────────────────────── */
 
-  /** Today's price per item, for an estate the caller owns or manages. */
+  /**
+   * Today's prices of the factory that gets this estate's requests (F8a: each factory has its own).
+   * Ownership is checked first, so someone else's estate is 404 with no reason; an estate that
+   * can't ask yet gets the same refusal (and code) as asking. Never another factory's prices.
+   */
   async listPrices(
     actor: EstateActor,
     estateId: number,
     now: Date = new Date(),
   ): Promise<OwnerPrice[]> {
-    await this.access.forEstate(actor, estateId);
-    return this.currentPrices(localDate(now));
+    const { estate } = await this.access.forEstate(actor, estateId);
+    const factoryId = await this.askingFactory(estate);
+    return this.currentPrices(localDate(now), factoryId);
   }
 
-  private async currentPrices(today: string): Promise<OwnerPrice[]> {
-    const rows = await this.prices.find();
-    const items = [...new Set(rows.map((r) => r.item))].sort((a, b) =>
-      a.localeCompare(b),
-    );
+  /**
+   * The factory that gets this estate's requests: the factory of its route, when the estate is an
+   * approved supplier there. One check for the price list and for asking, so the two never disagree.
+   */
+  private async askingFactory(estate: EstateEntity): Promise<number> {
+    if (estate.status !== 'active') {
+      throw refusal('ESTATE_INACTIVE', `${estate.name} is not active.`);
+    }
+    if (estate.routeId === null) {
+      throw refusal(
+        'NO_ROUTE',
+        `${estate.name} has no route yet — fertilizer is delivered on the estate's route.`,
+      );
+    }
+    const route = await this.routes.findOne({ where: { id: estate.routeId } });
+    const supplier =
+      route &&
+      (await this.memberships.findOne({
+        where: {
+          estateId: estate.id,
+          factoryId: route.factoryId,
+          status: 'approved',
+        },
+      }));
+    if (!route || !supplier) {
+      throw refusal(
+        'NOT_APPROVED',
+        `${estate.name} doesn't supply the factory of its route yet.`,
+      );
+    }
+    return route.factoryId;
+  }
+
+  /**
+   * One factory's items and today's price for each. The items are the ones this factory knows (its
+   * own price rows and its own stock); one with no price in force today is listed as not set.
+   */
+  private async currentPrices(
+    today: string,
+    factoryId: number,
+  ): Promise<OwnerPrice[]> {
+    const [rows, stock] = await Promise.all([
+      this.prices.find({ where: { factoryId } }),
+      this.batches.find({ where: { factoryId } }),
+    ]);
+    const mine = rows.filter((r) => r.factoryId === factoryId);
+    const items = [
+      ...new Set([
+        ...mine.filter((r) => !r.cancelledAt).map((r) => r.item),
+        ...stock.filter((b) => b.factoryId === factoryId).map((b) => b.item),
+      ]),
+    ].sort((a, b) => a.localeCompare(b));
     const out: OwnerPrice[] = [];
     for (const item of items) {
       const p = pickPrice(
-        rows.filter((r) => r.item === item),
+        mine.filter((r) => r.item === item),
         today,
       );
-      if (!p) continue;
+      if (!p) {
+        out.push({
+          item,
+          priceSet: false,
+          ratePerKg: null,
+          unit: null,
+          bagSizeKg: null,
+          pricePerUnit: null,
+          effectiveDate: null,
+        });
+        continue;
+      }
       out.push({
         item,
+        priceSet: true,
         ratePerKg: Number(p.ratePerKg),
         unit: p.unit ?? 'kg',
         bagSizeKg:
@@ -247,30 +333,8 @@ export class FertilizerOwnerService {
     now: Date = new Date(),
   ): Promise<OwnerOrderResult> {
     const { estate } = await this.access.forEstate(actor, estateId);
-    if (estate.status !== 'active') {
-      throw new BadRequestException(`${estate.name} is not active.`);
-    }
-    if (estate.routeId === null) {
-      throw new BadRequestException(
-        `${estate.name} has no route yet — fertilizer is delivered on the estate's route.`,
-      );
-    }
-    const route = await this.routes.findOne({ where: { id: estate.routeId } });
-    const supplier =
-      route &&
-      (await this.memberships.findOne({
-        where: {
-          estateId: estate.id,
-          factoryId: route.factoryId,
-          status: 'approved',
-        },
-      }));
-    if (!route || !supplier) {
-      throw new BadRequestException(
-        `${estate.name} doesn't supply the factory of its route yet.`,
-      );
-    }
-    const factoryId = route.factoryId;
+    // the same check as the price list: one place, so the two can never disagree
+    const factoryId = await this.askingFactory(estate);
     const items = input.items.map((i) => ({
       item: i.item.trim(),
       quantityKg: round2(i.quantityKg),
@@ -287,7 +351,9 @@ export class FertilizerOwnerService {
       throw new BadRequestException('Each quantity must be more than 0 kg.');
     }
     const priced = new Set(
-      (await this.currentPrices(localDate(now))).map((p) => p.item),
+      (await this.currentPrices(localDate(now), factoryId))
+        .filter((p) => p.priceSet)
+        .map((p) => p.item),
     );
     const unpriced = items.find((i) => !priced.has(i.item));
     if (unpriced) {
@@ -777,9 +843,11 @@ export class FertilizerOwnerService {
     const rate = r.ratePerKg === null ? null : Number(r.ratePerKg);
     const priceNow =
       rate === null
-        ? ((await this.currentPrices(localDate(now))).find(
-            (p) => p.item === r.item,
-          )?.ratePerKg ?? null)
+        ? r.factoryId === null || r.factoryId === undefined
+          ? null
+          : ((await this.currentPrices(localDate(now), r.factoryId)).find(
+              (p) => p.item === r.item,
+            )?.ratePerKg ?? null)
         : null;
     const kg =
       r.approvedQtyKg === null ? Number(r.quantityKg) : Number(r.approvedQtyKg);

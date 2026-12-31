@@ -3,7 +3,6 @@ import { FACTORY_STAMP_RULES } from '../common/factory-stamp.subscriber';
 
 /** Rows that belong to no single factory, so they stay empty. */
 const SHARED: Record<string, string> = {
-  pay_rates: `AND scope = 'employee'`,
   holidays: `AND type = 'closure'`,
 };
 

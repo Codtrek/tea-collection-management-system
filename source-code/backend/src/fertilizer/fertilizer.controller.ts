@@ -336,13 +336,8 @@ export class FertilizerController {
   @Get('prices')
   async listPrices(@Req() req: AuthedRequest): Promise<PublicPrice[]> {
     const actor = await this.resolveActor(req);
-    await this.access.require(
-      actor.role,
-      'view',
-      'view item prices',
-      'itemPrices',
-    );
-    return this.itemPrices.list();
+    await this.access.require(actor, 'view', 'view item prices', 'itemPrices');
+    return this.itemPrices.list(actorFactoryId(actor));
   }
 
   /** What recent stock-ins cost per kg — for the selling-below-cost warning. */
@@ -351,13 +346,8 @@ export class FertilizerController {
   @Get('prices/costs')
   async purchaseCosts(@Req() req: AuthedRequest): Promise<PurchaseCost[]> {
     const actor = await this.resolveActor(req);
-    await this.access.require(
-      actor.role,
-      'view',
-      'view item prices',
-      'itemPrices',
-    );
-    return this.itemPrices.purchaseCosts();
+    await this.access.require(actor, 'view', 'view item prices', 'itemPrices');
+    return this.itemPrices.purchaseCosts(actorFactoryId(actor));
   }
 
   @ServiceChecked(

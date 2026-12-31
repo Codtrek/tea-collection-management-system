@@ -23,8 +23,8 @@ export interface DirectoryFactory {
  * Signed-in estate owners only; ACTIVE factories only. A factory that isn't accepting new suppliers
  * is still listed (the app disables its request button).
  *
- * Grade rates have no `factory_id` yet (addendum §5, step 5): the rate in force today is the one
- * table's current version, which is right while only one factory can be active (step 2's guard).
+ * Each factory shows its own grade rate in force today (M2). A factory whose leaf price was never
+ * set shows `rates: null`, never another factory's rate.
  */
 @Injectable()
 export class FactoryDirectoryService {
@@ -41,12 +41,14 @@ export class FactoryDirectoryService {
       this.gradeRates.find(),
     ]);
     const today = localDate(now);
-    const current = rates.find(
-      (r) => versionStatus(r, rates, today) === 'current',
-    );
+    const currentOf = (factoryId: number) => {
+      const own = rates.filter((r) => r.factoryId === factoryId);
+      return own.find((r) => versionStatus(r, own, today) === 'current');
+    };
     return factories
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map((f) => ({
+      .map((f) => ({ f, current: currentOf(f.id) }))
+      .map(({ f, current }) => ({
         id: f.id,
         name: f.name,
         area: f.location,

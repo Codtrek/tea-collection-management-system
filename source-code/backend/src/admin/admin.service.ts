@@ -7,6 +7,9 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { allowCrossFactory } from '../auth/factory-scope';
+import { actorFactoryId } from '../auth/session-check';
+import { lockGradeRateIds } from '../common/money-locks';
 import { AuditService } from '../audit/audit.service';
 import { localDate } from '../dispatch/dispatch-map';
 import type { AppRole } from '../auth/role-map';
@@ -41,6 +44,12 @@ import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { GradeRateEntity } from './grade-rate.entity';
 import { RolePermissionEntity } from './role-permission.entity';
 import { SystemSettingEntity } from './system-setting.entity';
+import { FactorySettingEntity } from './factory-setting.entity';
+import {
+  isPlatformSettingKey,
+  readFactorySetting,
+  writeFactorySetting,
+} from './factory-settings';
 import { readPayrollSettings } from '../employees/payroll-settings.service';
 import { readEstateAdvanceSettings } from '../estates/estate-advance-settings.service';
 import {
@@ -75,6 +84,8 @@ export class AdminService {
     private readonly permissionRepo: Repository<RolePermissionEntity>,
     @InjectRepository(SystemSettingEntity)
     private readonly settingRepo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly factorySettingRepo: Repository<FactorySettingEntity>,
     private readonly audit: AuditService,
   ) {}
 
@@ -84,8 +95,13 @@ export class AdminService {
    * Versions newest first. "Current" is the live version in force TODAY (Colombo calendar); a
    * later one is "scheduled"; a cancelled one is kept and shown as such (Administration-Addendum §3).
    */
-  async listGradeRates(now: Date = new Date()): Promise<PublicGradeRate[]> {
+  async listGradeRates(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicGradeRate[]> {
+    // the caller's factory's versions only (M2): each factory sets its own leaf price
     const rows = await this.gradeRateRepo.find({
+      where: { factoryId },
       order: { effectiveDate: 'DESC' },
     });
     const today = localDate(now);
@@ -116,7 +132,8 @@ export class AdminService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicGradeRate> {
-    const rows = await this.gradeRateRepo.find();
+    const factoryId = actorFactoryId(actor);
+    const rows = await this.gradeRateRepo.find({ where: { factoryId } });
     const before = versionBefore(rows, dto.effectiveDate);
     refuse(
       newVersionError(
@@ -131,19 +148,31 @@ export class AdminService {
       ),
     );
     const year = new Date(dto.effectiveDate).getFullYear();
-    const seq = rows.length + 1;
-    const entity = this.gradeRateRepo.create({
-      id: formatGradeRateId(year, seq),
-      superRate: String(dto.superRate),
-      normalRate: String(dto.normalRate),
-      effectiveDate: dto.effectiveDate,
-      setBy: actor.name,
-      reason: dto.reason.trim(),
-      cancelledAt: null,
-      cancelledBy: null,
-      cancelReason: null,
+    const entity = await this.gradeRateRepo.manager.transaction(async (m) => {
+      // one GR- numbering for every factory: under the lock, the highest number in use + 1
+      await lockGradeRateIds(m);
+      const repo = m.getRepository(GradeRateEntity);
+      const ids = await allowCrossFactory(() =>
+        repo.find({ select: { id: true } }),
+      );
+      const seq =
+        Math.max(0, ...ids.map((r) => Number(/-(\d+)$/.exec(r.id)?.[1] ?? 0))) +
+        1;
+      return repo.save(
+        repo.create({
+          id: formatGradeRateId(year, seq),
+          superRate: String(dto.superRate),
+          normalRate: String(dto.normalRate),
+          effectiveDate: dto.effectiveDate,
+          setBy: actor.name,
+          reason: dto.reason.trim(),
+          cancelledAt: null,
+          cancelledBy: null,
+          cancelReason: null,
+          factoryId,
+        }),
+      );
     });
-    await this.gradeRateRepo.save(entity);
 
     const was = before
       ? `Super Rs. ${Number(before.superRate)} → ${dto.superRate}/kg · Normal Rs. ${Number(before.normalRate)} → ${dto.normalRate}/kg`
@@ -159,7 +188,7 @@ export class AdminService {
       },
     );
 
-    const list = await this.listGradeRates(now);
+    const list = await this.listGradeRates(factoryId, now);
     return list.find((r) => r.id === entity.id)!;
   }
 
@@ -170,7 +199,9 @@ export class AdminService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicGradeRate[]> {
-    const row = await this.gradeRateRepo.findOne({ where: { id } });
+    const factoryId = actorFactoryId(actor);
+    // another factory's version is 404, the same as a missing one
+    const row = await this.gradeRateRepo.findOne({ where: { id, factoryId } });
     if (!row)
       throw new NotFoundException(`Grade-rate version ${id} not found.`);
     const why = cancelError(row, localDate(now), reason);
@@ -189,21 +220,22 @@ export class AdminService {
         details: `Super Rs. ${Number(row.superRate)}/kg · Normal Rs. ${Number(row.normalRate)}/kg — ${reason.trim()}`,
       },
     );
-    return this.listGradeRates(now);
+    return this.listGradeRates(factoryId, now);
   }
 
   // ── ADM-01 — factory profile (Administration-Addendum §2) ─────────
 
   async getFactoryProfile(actor: Actor): Promise<PublicFactoryProfile> {
     this.assertIsAdmin(actor);
-    return toPublicProfile(await this.readProfile());
+    return toPublicProfile(await this.readProfile(actorFactoryId(actor)));
   }
 
   async updateFactoryProfile(
     dto: UpdateFactoryProfileDto,
     actor: Actor,
   ): Promise<PublicFactoryProfile> {
-    const before = await this.readProfile();
+    const factoryId = actorFactoryId(actor);
+    const before = await this.readProfile(factoryId);
     const accountNumber =
       dto.accountNumber === undefined
         ? before.bank.accountNumber
@@ -251,13 +283,12 @@ export class AdminService {
       (k) => a[k] !== b[k],
     );
     if (changed.length === 0) return toPublicProfile(before);
-    await this.settingRepo.save(
-      this.settingRepo.create({
-        key: FACTORY_PROFILE_KEY,
-        value: after,
-        updatedBy: actor.name,
-        updatedAt: new Date(),
-      }),
+    await writeFactorySetting(
+      this.factorySettingRepo,
+      factoryId,
+      FACTORY_PROFILE_KEY,
+      after,
+      actor.name,
     );
     await this.audit.record(
       { name: actor.name, role: actor.role, sub: actor.sub },
@@ -274,11 +305,13 @@ export class AdminService {
     return toPublicProfile(after);
   }
 
-  private async readProfile(): Promise<FactoryProfile> {
-    const row = await this.settingRepo.findOne({
-      where: { key: FACTORY_PROFILE_KEY },
-    });
-    const v = (row?.value ?? {}) as Partial<FactoryProfile>;
+  private async readProfile(factoryId: number): Promise<FactoryProfile> {
+    const stored = await readFactorySetting(
+      this.factorySettingRepo,
+      factoryId,
+      FACTORY_PROFILE_KEY,
+    );
+    const v = (stored ?? {}) as Partial<FactoryProfile>;
     const s = (x: unknown) => (typeof x === 'string' ? x : '');
     return {
       name: s(v.name),
@@ -299,8 +332,9 @@ export class AdminService {
 
   // ── ADM-02 — permission matrix ──────────────────────────────────
 
-  async getPermissionMatrix(): Promise<PermissionMatrix> {
-    const rows = await this.permissionRepo.find();
+  /** The factory's own matrix (M2); another factory's cells are never shown. */
+  async getPermissionMatrix(factoryId: number): Promise<PermissionMatrix> {
+    const rows = await this.permissionRepo.find({ where: { factoryId } });
     return rowsToMatrix(rows);
   }
 
@@ -315,6 +349,7 @@ export class AdminService {
     actor: Actor,
   ): Promise<PermissionMatrix> {
     this.assertIsAdmin(actor);
+    const factoryId = actorFactoryId(actor);
 
     for (const entry of dto.entries) {
       const lock = cellLock(entry.role, entry.module);
@@ -330,7 +365,8 @@ export class AdminService {
       }
     }
 
-    const current = await this.permissionRepo.find();
+    // only this factory's cells are read and written (M2)
+    const current = await this.permissionRepo.find({ where: { factoryId } });
     const levelOf = (role: string, module: string): PermissionLevel =>
       (current.find((r) => r.role === role && r.module === module)?.level as
         | PermissionLevel
@@ -361,13 +397,14 @@ export class AdminService {
         'A reason is required when a change touches an approval level or a finance key.',
       );
     }
-    if (changes.length === 0) return this.getPermissionMatrix();
+    if (changes.length === 0) return this.getPermissionMatrix(factoryId);
 
     await this.permissionRepo.manager.transaction(async (m) => {
       for (const c of changes) {
         await m.save(
           RolePermissionEntity,
           this.permissionRepo.create({
+            factoryId,
             role: c.role,
             module: c.module,
             level: c.to,
@@ -395,13 +432,13 @@ export class AdminService {
       );
     }
 
-    return this.getPermissionMatrix();
+    return this.getPermissionMatrix(factoryId);
   }
 
   // ── ADM-03 — system settings ────────────────────────────────────
 
-  async getSettings(): Promise<Record<string, unknown>> {
-    const rows = await this.settingRepo.find();
+  async getSettings(factoryId: number): Promise<Record<string, unknown>> {
+    const rows = await this.storedSettings(factoryId);
     // the factory profile (bank account) has its own masked, audited endpoint; retired keys
     // (the old dead controls) are no longer shown
     const out: Record<string, unknown> = Object.fromEntries(
@@ -442,8 +479,9 @@ export class AdminService {
         'Factory details are changed in Factory Setup → General Info.',
       );
     }
+    const factoryId = actorFactoryId(actor);
     const stored = new Map(
-      (await this.settingRepo.find()).map((r) => [r.key, r.value]),
+      (await this.storedSettings(factoryId)).map((r) => [r.key, r.value]),
     );
     const changes: { key: string; before: unknown; after: unknown }[] = [];
     for (const [key, patch] of Object.entries(dto.settings)) {
@@ -461,15 +499,20 @@ export class AdminService {
     const now = new Date();
     await this.settingRepo.manager.transaction(async (m) => {
       for (const c of changes) {
-        await m.save(
-          SystemSettingEntity,
-          this.settingRepo.create({
-            key: c.key,
-            value: c.after,
-            updatedBy: actor.name,
-            updatedAt: now,
-          }),
-        );
+        if (isPlatformSettingKey(c.key)) {
+          await m.save(
+            SystemSettingEntity,
+            this.settingRepo.create({
+              key: c.key,
+              value: c.after,
+              updatedBy: actor.name,
+              updatedAt: now,
+            }),
+          );
+        } else {
+          // F8a: a factory's own setting, never another factory's
+          await writeFactorySetting(m, factoryId, c.key, c.after, actor.name);
+        }
       }
     });
     if (changes.some((c) => c.key === SECURITY_SETTINGS_KEY)) {
@@ -493,7 +536,24 @@ export class AdminService {
       );
     }
 
-    return this.getSettings();
+    return this.getSettings(factoryId);
+  }
+
+  /**
+   * F8a: the platform keys from `system_settings`, every other key from this factory's own
+   * `factory_settings` rows. The old factory keys left in `system_settings` until M3 are never read.
+   */
+  private async storedSettings(
+    factoryId: number,
+  ): Promise<{ key: string; value: unknown }[]> {
+    const [platform, own] = await Promise.all([
+      this.settingRepo.find(),
+      this.factorySettingRepo.find({ where: { factoryId } }),
+    ]);
+    return [
+      ...platform.filter((r) => isPlatformSettingKey(r.key)),
+      ...own.filter((r) => !isPlatformSettingKey(r.key)),
+    ];
   }
 
   // ── helpers ─────────────────────────────────────────────────────

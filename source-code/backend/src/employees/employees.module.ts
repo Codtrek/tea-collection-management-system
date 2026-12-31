@@ -28,7 +28,7 @@ import { AdvanceRecoveryEntity } from './advance-recovery.entity';
 import { AdvanceRescheduleEntity } from './advance-reschedule.entity';
 import { AdvancePlanService } from './advance-plan.service';
 import { PayrollSettingsService } from './payroll-settings.service';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 
 @Module({
   imports: [
@@ -40,7 +40,7 @@ import { SystemSettingEntity } from '../admin/system-setting.entity';
       RouteEntity,
       AdvanceRecoveryEntity,
       AdvanceRescheduleEntity,
-      SystemSettingEntity,
+      FactorySettingEntity,
       // the viewer's level on advances (who sees the approval limit check)
       RolePermissionEntity,
       // pay history (Administration-Addendum §6)
