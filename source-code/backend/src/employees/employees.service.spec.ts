@@ -659,6 +659,16 @@ describe('EmployeesService', () => {
   });
 
   describe('generatePayroll — aggregates attendance × rates', () => {
+    it('refuses a period not written like "November 2026" with 400 and writes nothing', async () => {
+      employeeRepo.seed(makeEmployee());
+      for (const period of ['2026-11', 'Nov 2026', 'november 2026', '']) {
+        await expect(
+          service.generatePayroll({ period }, officer),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(await payrollRepo.find()).toEqual([]);
+    });
+
     it('computes gross from day/OT/night hours × the employee current rates', async () => {
       employeeRepo.seed(
         makeEmployee({
@@ -821,6 +831,18 @@ describe('EmployeesService', () => {
 
   describe('processPayroll — missing-bank exclusion, advance deduction flip', () => {
     const noBank = { bankName: null, bankBranch: null, bankAccount: null };
+
+    it('refuses a period not written like "November 2026" with 400 and processes nothing', async () => {
+      employeeRepo.seed(makeEmployee());
+      payrollRepo.seed(makePayroll({ id: 'PR-A', employeeId: 1 }));
+      for (const period of ['2026-07', 'Jul 2026', ' July 2026', '']) {
+        await expect(
+          service.processPayroll({ period }, officer),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+      const rows = await payrollRepo.find();
+      expect(rows.map((r) => r.status)).toEqual(['Pending']);
+    });
 
     it('BLOCKS the run, naming them, when a bank-paid employee has no bank details', async () => {
       employeeRepo.seed(makeEmployee());
