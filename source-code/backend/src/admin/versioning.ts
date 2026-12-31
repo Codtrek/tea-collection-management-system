@@ -79,7 +79,7 @@ export function newVersionError<T extends Versioned>(
   if (liveVersions(rows).some((r) => r.effectiveDate === effectiveDate)) {
     return {
       kind: 'clash',
-      message: `A ${noun} version already starts on ${effectiveDate}. Versions are never edited: cancel it first (if it hasn’t started) or pick another date.`,
+      message: clashMessage(noun, effectiveDate),
     };
   }
   const before = versionBefore(rows, effectiveDate);
@@ -104,4 +104,32 @@ export function cancelError<T extends Versioned>(
   }
   if (!reason?.trim()) return 'Give a reason for cancelling this version.';
   return null;
+}
+
+/** The refusal for a second live version on one date (also when two arrive at the same moment). */
+export function clashMessage(noun: string, effectiveDate: string): string {
+  return `A ${noun} version already starts on ${effectiveDate}. Versions are never edited: cancel it first (if it hasn’t started) or pick another date.`;
+}
+
+/** The one-live-version-per-date indexes (grade rates, transport rates, item prices). */
+const LIVE_VERSION_KEYS = [
+  'grade_rates_live_effective_key',
+  'transport_rates_live_effective_key',
+  'fertilizer_item_prices_live_key',
+];
+
+/**
+ * A unique violation on a one-live-version-per-date index: two versions for the same date sent
+ * at the same moment both passed `newVersionError`, and the database stopped the second. The
+ * caller answers it with `clashMessage` (409), not a server error.
+ */
+export function isLiveVersionClash(err: unknown): boolean {
+  const e = err as {
+    code?: string;
+    constraint?: string;
+    driverError?: { code?: string; constraint?: string };
+  };
+  const code = e?.driverError?.code ?? e?.code;
+  const constraint = e?.driverError?.constraint ?? e?.constraint ?? '';
+  return code === '23505' && LIVE_VERSION_KEYS.includes(constraint);
 }
