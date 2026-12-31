@@ -63,11 +63,6 @@ const text = (r: Res) =>
 function oneWins(results: Res[], status: number, message: string): Res {
   const ok = results.filter((r) => r.status >= 200 && r.status < 300);
   const refused = results.filter((r) => r.status === status);
-  console.log(
-    'DBG',
-    expect.getState().currentTestName,
-    JSON.stringify(results.map((r) => [r.status, text(r)])),
-  );
   // the statuses and messages are part of what is compared, so a failure shows them
   expect({
     ok: ok.length,
