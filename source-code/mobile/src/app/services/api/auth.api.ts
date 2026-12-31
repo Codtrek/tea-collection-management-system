@@ -95,10 +95,29 @@ export async function confirmPasswordReset(
   });
 }
 
+/**
+ * `apiRequest` that gives up after `timeoutMs`. A phone with a weak signal, or a server that
+ * doesn't answer, can otherwise keep a request waiting for minutes.
+ */
+async function apiRequestWithin<T>(
+  timeoutMs: number,
+  endpoint: string,
+  options: RequestInit,
+): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await apiRequest<T>(endpoint, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** The app waits for this on start, so it must not wait for long. */
 export async function validateAgentSession(
   accessToken: string,
 ): Promise<AgentSessionResult> {
-  return apiRequest<AgentSessionResult>("/auth/agent/session", {
+  return apiRequestWithin<AgentSessionResult>(10_000, "/auth/agent/session", {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -115,6 +134,14 @@ export async function changeAgentPassword(
       Authorization: `Bearer ${accessToken}`,
     },
     body: JSON.stringify({ newPassword }),
+  });
+}
+
+/** Ends the agent's session on the server, on every device. Gives up after a few seconds. */
+export async function logoutAgent(accessToken: string): Promise<void> {
+  await apiRequestWithin<{ ok: true }>(5_000, "/auth/agent/logout", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
   });
 }
 

@@ -57,8 +57,8 @@ function setup(feed: string | Error = FEED, rows: Row[] = []) {
   const skips = fake<{ uid: string; year: number }>();
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const access = {
-    levelFor: jest.fn((role: string, module: string) =>
-      Promise.resolve(LEVELS[role]?.[module] ?? 'none'),
+    levelFor: jest.fn((who: { role: string }, module: string) =>
+      Promise.resolve(LEVELS[who.role]?.[module] ?? 'none'),
     ),
   };
   class Testable extends HolidayImportService {

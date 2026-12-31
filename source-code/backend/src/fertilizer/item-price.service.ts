@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { actorFactoryId } from '../auth/session-check';
 import { Repository } from 'typeorm';
 import {
   cancelError,
@@ -91,9 +92,13 @@ export class ItemPriceService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(now: Date = new Date()): Promise<PublicPrice[]> {
+  /** The factory's own prices only (M2): each factory sets its own. */
+  async list(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PublicPrice[]> {
     const today = localDate(now);
-    const rows = await this.prices.find();
+    const rows = await this.prices.find({ where: { factoryId } });
     return [...rows]
       .sort(
         (a, b) =>
@@ -138,19 +143,15 @@ export class ItemPriceService {
     actor: FlowActor,
     now: Date = new Date(),
   ): Promise<PublicPrice[]> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'set item prices',
-      'itemPrices',
-    );
+    await this.access.require(actor, 'edit', 'set item prices', 'itemPrices');
     const item = input.item.trim();
     if (!item) throw new BadRequestException('Name the item.');
     if (input.unit === 'bag' && !(Number(input.bagSizeKg) > 0)) {
       throw new BadRequestException('Give the bag size in kg.');
     }
     const bag = input.unit === 'bag' ? r2(Number(input.bagSizeKg)) : null;
-    const rows = (await this.prices.find()).filter((r) => r.item === item);
+    const factoryId = actorFactoryId(actor);
+    const rows = await this.prices.find({ where: { item, factoryId } });
     const refusal = newVersionError(
       rows,
       input.effectiveDate,
@@ -181,6 +182,7 @@ export class ItemPriceService {
         cancelledAt: null,
         cancelledBy: null,
         cancelReason: null,
+        factoryId,
       }),
     );
     const show = (
@@ -198,7 +200,7 @@ export class ItemPriceService {
       recordHref: SETUP_HREF,
       details: `${before ? `${show(before.unit ?? 'kg', before.pricePerUnit ?? before.ratePerKg, before.bagSizeKg)} → ` : ''}${show(input.unit, input.pricePerUnit, bag)} from ${input.effectiveDate} — ${input.reason.trim()}`,
     });
-    return this.list(now);
+    return this.list(factoryId, now);
   }
 
   /** Cancel a scheduled price before it starts (kept, audited). */
@@ -208,13 +210,10 @@ export class ItemPriceService {
     actor: FlowActor,
     now: Date = new Date(),
   ): Promise<PublicPrice[]> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'set item prices',
-      'itemPrices',
-    );
-    const row = await this.prices.findOne({ where: { id } });
+    await this.access.require(actor, 'edit', 'set item prices', 'itemPrices');
+    const factoryId = actorFactoryId(actor);
+    // another factory's version is 404, the same as a missing one
+    const row = await this.prices.findOne({ where: { id, factoryId } });
     if (!row) throw new NotFoundException(`Price version ${id} not found.`);
     const why = cancelError(row, localDate(now), reason);
     if (why) throw new BadRequestException(why);
@@ -229,21 +228,24 @@ export class ItemPriceService {
       recordHref: SETUP_HREF,
       details: `Price from ${row.effectiveDate} — ${reason.trim()}`,
     });
-    return this.list(now);
+    return this.list(factoryId, now);
   }
 
   /**
    * Average purchase cost per kg over the last 90 days of costed stock-ins (kg batches only; a
    * bag batch's cost can't be put per kg without its bag size). Information for the price page.
    */
-  async purchaseCosts(now: Date = new Date()): Promise<PurchaseCost[]> {
+  async purchaseCosts(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<PurchaseCost[]> {
     const today = localDate(now);
     const since = new Date(`${today}T00:00:00Z`);
     since.setUTCDate(since.getUTCDate() - COST_WINDOW_DAYS);
     const from = since.toISOString().slice(0, 10);
     const [moves, batches] = await Promise.all([
-      this.movements.find({ where: { type: 'Incoming' } }),
-      this.batches.find(),
+      this.movements.find({ where: { type: 'Incoming', factoryId } }),
+      this.batches.find({ where: { factoryId } }),
     ]);
     const batchOf = new Map(batches.map((b) => [b.id, b]));
     const items = [...new Set(batches.map((b) => b.item))].sort();

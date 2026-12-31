@@ -272,7 +272,7 @@ export class FertilizerViewService {
       this.estates.find(),
       this.routes.find(),
       this.directory.names(),
-      this.settings.get(),
+      this.settings.get(factoryId),
       this.stock.snapshot(factoryId, now),
     ]);
     return {

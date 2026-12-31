@@ -25,11 +25,11 @@ export default function EstateManagerLayout() {
 
   const handleTabPress = (tab: BottomTabItem) => {
     const routes: Record<string, string> = {
-      dashboard: "/estatemanager",
-      employees: "/estatemanager/Employees",
-      photoEvidence: "/estatemanager/PhotoEvidence",
-      reports: "/estatemanager/Reports",
-      profile: "/estatemanager/EmployeeProfile",
+      dashboard: "/estate-manager",
+      employees: "/estate-manager/Employees",
+      photoEvidence: "/estate-manager/PhotoEvidence",
+      reports: "/estate-manager/Reports",
+      profile: "/estate-manager/EmployeeProfile",
     };
 
     const route = routes[tab.key];

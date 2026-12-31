@@ -37,7 +37,12 @@ class Fake<T extends object> {
   now = new Date('2026-11-15T04:00:00Z');
 }
 
-const admin: Actor = { name: 'A. Bandara', role: 'Administrator', sub: 1 };
+const admin: Actor = {
+  name: 'A. Bandara',
+  role: 'Administrator',
+  sub: 1,
+  factoryId: 1,
+};
 // Colombo 2026-11-15
 const NOV = new Date('2026-11-15T04:00:00Z');
 
@@ -50,6 +55,7 @@ function build() {
   // the seeded per-km placeholder, never applied
   rates.rows.push({
     id: 99,
+    factoryId: 1,
     effectiveDate: '2019-01-01',
     basis: 'per_km',
     rate: '42.00',
@@ -68,11 +74,13 @@ function build() {
       id: 'SET-2026-07-001',
       period: 'July 2026',
       status: 'pending',
+      factoryId: 1,
     } as SettlementEntity,
     {
       id: 'SET-2026-06-001',
       period: 'June 2026',
       status: 'processed',
+      factoryId: 1,
     } as SettlementEntity,
   );
   const service = new TransportRatesService(
@@ -98,7 +106,7 @@ const charge = (
 describe('TransportRatesService — monthly charge per estate (Administration-Addendum §4)', () => {
   it('lists the never-applied placeholder and offers the first-version back-date', async () => {
     const { service } = build();
-    const view = await service.list(NOV);
+    const view = await service.list(1, NOV);
     expect(view.versions[0]).toMatchObject({
       basis: 'per_km',
       neverApplied: true,
@@ -157,24 +165,40 @@ describe('TransportRatesService — monthly charge per estate (Administration-Ad
   it('Legacy (seed) rows never count; the month after the last processed one is still to settle', async () => {
     const { service, settlements } = build();
     settlements.rows = [
-      { id: 'SET-2026-07-001', period: 'July 2026', status: 'legacy' },
-      { id: 'SET-2026-05-001', period: 'May 2026', status: 'processed' },
-      { id: 'SET-2026-06-001', period: 'June 2026', status: 'processed' },
+      {
+        id: 'SET-2026-07-001',
+        period: 'July 2026',
+        status: 'legacy',
+        factoryId: 1,
+      },
+      {
+        id: 'SET-2026-05-001',
+        period: 'May 2026',
+        status: 'processed',
+        factoryId: 1,
+      },
+      {
+        id: 'SET-2026-06-001',
+        period: 'June 2026',
+        status: 'processed',
+        factoryId: 1,
+      },
     ] as SettlementEntity[];
-    expect((await service.list(NOV)).firstVersionFrom).toBe('2026-07');
+    expect((await service.list(1, NOV)).firstVersionFrom).toBe('2026-07');
     // a pending draft for an even earlier month wins
     settlements.rows.push({
       id: 'SET-2026-04-009',
       period: 'April 2026',
       status: 'pending',
+      factoryId: 1,
     } as SettlementEntity);
-    expect((await service.list(NOV)).firstVersionFrom).toBe('2026-04');
+    expect((await service.list(1, NOV)).firstVersionFrom).toBe('2026-04');
   });
 
   it('no waiting settlements = no back-date at all', async () => {
     const { service, settlements } = build();
     settlements.rows = [];
-    expect((await service.list(NOV)).firstVersionFrom).toBeNull();
+    expect((await service.list(1, NOV)).firstVersionFrom).toBeNull();
     await expect(
       service.create(charge(5000, '2026-07'), admin, NOV),
     ).rejects.toThrow(/in the past/);
@@ -219,6 +243,7 @@ describe('TransportRatesService — monthly charge per estate (Administration-Ad
         estateId,
         collectionDate,
         status,
+        factoryId: 1,
       }) as unknown as CollectionRecordEntity;
     deliveries.rows.push(
       d(1, '2026-10-02'),
@@ -230,7 +255,7 @@ describe('TransportRatesService — monthly charge per estate (Administration-Ad
       d(2, '2026-09-30'),
       d(4, '2026-10-01', 'pending'),
     );
-    expect(await service.preview(5000, NOV)).toEqual({
+    expect(await service.preview(5000, 1, NOV)).toEqual({
       month: '2026-10',
       estates: 2,
       total: 10000,

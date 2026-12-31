@@ -1,16 +1,13 @@
-import { useState } from "react";
-import { Ionicons } from "@expo/vector-icons";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 
-import { Screen, AppText, SearchBar, GeneralHeader, Avatar, AppCard, Stat} from "@/components/ui";
+import { Screen, AppText, GeneralHeader, Avatar, Stat } from "@/components/ui";
 import { ProfileFeatureCard } from "@/components/estate-owner";
-import { colors, spacing } from "@/theme";
 import { clearOwnerCache } from "@/utils/ownerCache";
-import { useCollectorAuth } from "@/context/CollectorAuthContext";
+import { useAuth } from "@/auth/AuthContext";
 
 export default function Profile() {
-    const { logout } = useCollectorAuth();
+    const { logout } = useAuth();
     return(
         <>            
             <Screen

@@ -21,6 +21,12 @@ export const PORTAL_INBOX_TYPES = [
   'bank_file_cancel_decided',
   // a new weight complaint, to the factory's Managers (#208)
   'complaint',
+  // a fertilizer or beneficiary batch close to expiry, to the factory's Managers (#175). The owner
+  // app also writes this type, always without a factory, so the inbox never shows or purges those.
+  'fertilizer_update',
+  // a delivery's grading is final, to the factory's Officers (#175). The owner's own notice of the
+  // same type is always written without a factory, so the inbox never shows or purges it.
+  'delivery_graded',
 ] as const;
 
 export type PortalInboxType = (typeof PORTAL_INBOX_TYPES)[number];
@@ -39,6 +45,7 @@ export const PORTAL_INBOX_REFS = [
   'delivery',
   'bank_file',
   'complaint',
+  'fertilizer_batch',
 ] as const;
 
 export type PortalInboxRef = (typeof PORTAL_INBOX_REFS)[number];

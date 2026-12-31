@@ -36,6 +36,28 @@ import {
 
 const BCRYPT_COST = 10;
 
+/** The starting money rates the job will save, or that they start as "not set". */
+export function startingRatesText(
+  cmd: Extract<PlatformCommand, { kind: 'add-factory' }>,
+): string {
+  const r = cmd.rates;
+  const parts = [
+    r?.leafPrice
+      ? `leaf price Rs ${r.leafPrice.superRate} super / Rs ${r.leafPrice.normalRate} normal per kg`
+      : '',
+    r?.transport ? `transport ${r.transport.basis} Rs ${r.transport.rate}` : '',
+    r?.itemPrices?.length
+      ? `item prices for ${r.itemPrices.map((p) => p.item.trim()).join(', ')}`
+      : '',
+    r?.rolePay?.length
+      ? `pay rates for ${r.rolePay.map((p) => p.role).join(', ')}`
+      : '',
+  ].filter(Boolean);
+  return parts.length
+    ? `${parts.join('; ')} (dated today); anything else not set`
+    : 'not set (settlements, payroll and fertilizer approvals are refused until they are)';
+}
+
 export interface CliDeps {
   argv: string[];
   env: NodeJS.ProcessEnv;
@@ -109,6 +131,10 @@ export async function runCli(deps: CliDeps): Promise<number> {
         );
         deps.out('                 inactive, not accepting new suppliers');
         deps.out(`  Administrator: ${cmd.adminName}, ${cmd.adminPhone}`);
+        deps.out(
+          '  Defaults:      permissions, expense categories, holiday types, weekly holiday, settings',
+        );
+        deps.out(`  Money rates:   ${startingRatesText(cmd)}`);
         await confirm('Re-type the factory name to confirm: ', cmd.name);
         const password = (deps.generatePassword ?? generateTemporaryPassword)();
         const hash = await (deps.hash ?? ((p) => bcrypt.hash(p, BCRYPT_COST)))(

@@ -33,6 +33,10 @@ import type { ExpenseReport } from './finance-rules';
 import { FinanceService, type ExpenseReportQuery } from './finance.service';
 import type { PublicExpenseCategory, PublicExpenseEntry } from './reports-map';
 import { type Actor, ReportsService } from './reports.service';
+import {
+  SupplyReportService,
+  type SupplyReportResponse,
+} from './supply-report.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
 import { actorFactoryId } from '../auth/session-check';
@@ -49,6 +53,7 @@ export class ReportsController {
     private readonly leafPurchases: LeafPurchaseService,
     private readonly finance: FinanceService,
     private readonly usersService: UsersService,
+    private readonly supply: SupplyReportService,
   ) {}
 
   /**
@@ -111,6 +116,33 @@ export class ReportsController {
   }
 
   /**
+   * RPT-05 Fertilizer / beneficiary item supply and distribution (#174). `kind=fertilizer` (default)
+   * or `beneficiary`; same period params as RPT-01; filters item, routeId, estateId. Opens with view
+   * on Fertilizer or on Reports.
+   */
+  @RequirePermission('fertilizer', 'reports')
+  @Get('supply')
+  supplyReport(
+    @Query() q: Record<string, string | undefined>,
+    @Req() req: AuthedRequest,
+  ): Promise<SupplyReportResponse> {
+    const int = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
+    return this.supply.report(
+      {
+        kind: q.kind === 'beneficiary' ? 'beneficiary' : 'fertilizer',
+        month: q.month,
+        from: q.from,
+        to: q.to,
+        thisMonth: q.thisMonth === '1',
+        item: q.item ? q.item.slice(0, 100) : undefined,
+        routeId: int(q.routeId),
+        estateId: int(q.estateId),
+      },
+      actorFactoryId(req.user),
+    );
+  }
+
+  /**
    * RPT-03 Expense report (Finance-Reports-Addendum). Same period params as RPT-01 (omitted → the
    * last complete month); groupBy category|month|entry; category= filters to one category.
    */
@@ -136,14 +168,14 @@ export class ReportsController {
   /* ── RPT-04 daily expense entries (Finance-Reports-Addendum §6–7) ── */
 
   /**
-   * The category list (inactive ones included, for old entries and ADM-01). Categories are a
-   * setting shared by every factory for now (area `settings`, per factory in F8a).
+   * The category list (inactive ones included, for old entries and ADM-01). Each factory has
+   * its own categories (F8a); another factory's are never listed.
    */
   @RequirePermission('expenses', 'reports')
   @Scope('factory', 'settings')
   @Get('expense-categories')
-  listCategories(): Promise<PublicExpenseCategory[]> {
-    return this.reportsService.listCategories();
+  listCategories(@Req() req: AuthedRequest): Promise<PublicExpenseCategory[]> {
+    return this.reportsService.listCategories(actorFactoryId(req.user));
   }
 
   /** ADM-01 — add a category. `administration: edit`. */

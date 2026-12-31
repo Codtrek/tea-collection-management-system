@@ -28,7 +28,7 @@ export const STATUS_LABELS: Record<MembershipStatus, string> = {
   suspended: 'Suspended',
 };
 
-/** `system_settings.estateMemberships.reapplyWaitDays`, a whole number of days 0–365; else 14. */
+/** The factory's `estateMemberships.reapplyWaitDays`, a whole number of days 0–365; else 14. */
 export function readReapplyWaitDays(value: unknown): number {
   const days = (value as { reapplyWaitDays?: unknown } | null | undefined)
     ?.reapplyWaitDays;

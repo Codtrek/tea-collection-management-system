@@ -6,6 +6,7 @@ import { PassportModule } from '@nestjs/passport';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import type { SignOptions } from 'jsonwebtoken';
 import { RolePermissionEntity } from '../admin/role-permission.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { SystemSettingEntity } from '../admin/system-setting.entity';
 import { AuditModule } from '../audit/audit.module';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
@@ -42,6 +43,7 @@ import { SecuritySettingsService } from './security-settings';
       // idle timeout + session lengths (System Settings Part 2)
       PortalSessionEntity,
       SystemSettingEntity,
+      FactorySettingEntity,
     ]),
     PassportModule,
     JwtModule.registerAsync({

@@ -2,9 +2,11 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  ForeignKey,
   Index,
   PrimaryColumn,
 } from 'typeorm';
+import { Factory } from '../users/factory.entity';
 
 /**
  * ADM-01 — one row per grade-rate version. Rates are effective-dated; the
@@ -13,7 +15,7 @@ import {
  */
 @Entity('grade_rates')
 @Index('idx_grade_rates_effective', ['effectiveDate'])
-@Index('grade_rates_live_effective_key', ['effectiveDate'], {
+@Index('grade_rates_live_effective_key', ['factoryId', 'effectiveDate'], {
   unique: true,
   where: `(cancelled_at IS NULL)`,
 })
@@ -56,4 +58,12 @@ export class GradeRateEntity {
 
   @Column({ name: 'cancel_reason', type: 'text', nullable: true })
   cancelReason: string | null;
+
+  /** The factory this belongs to (M2). Each factory keeps its own effective-dated history. */
+  @Column({ name: 'factory_id', type: 'int' })
+  @ForeignKey(() => Factory, {
+    name: 'grade_rates_factory_id_fkey',
+    onDelete: 'RESTRICT',
+  })
+  factoryId: number;
 }

@@ -7,7 +7,7 @@ import { AgentDirectoryService } from '../dispatch/agent-directory.service';
 import { CollectionAgentEntity } from '../dispatch/collection-agent.entity';
 import { RouteAssignmentEntity } from '../dispatch/route-assignment.entity';
 import { RouteResolverService } from '../dispatch/route-resolver.service';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { RouteEntity } from '../estates/route.entity';
 import { User } from '../users/user.entity';
 import { AdvanceRecoveryEntity } from '../employees/advance-recovery.entity';
@@ -30,6 +30,11 @@ import {
   seed,
 } from './seed-demo';
 import { BUNDLED_HOLIDAYS, importHolidays } from './seed-holidays';
+import {
+  SECOND_FACTORY_MARKER,
+  seedSecondFactory,
+} from './seed-second-factory';
+import { seededFactoryId, stampSeededRows } from './stamp-factory';
 
 /*
   seed:demo → generate this month's payroll → seed:demo:reset, against a real database
@@ -41,6 +46,10 @@ import { BUNDLED_HOLIDAYS, importHolidays } from './seed-holidays';
   inside the transaction, from the same file as `seed:holidays`):
 
     DEMO_RESET_CHECK_URL=postgresql://tea@localhost:5433/<throwaway> npx jest seed-demo.int
+
+  The tests seed the way `npm run seed:demo` does: seed(), then stampSeededRows() gives the rows
+  their factory. seed() alone leaves the spare agent's HR row without one, so factory 1's payroll
+  would never include him.
 
   seed:demo writes about 2,900 rows one by one (8–10 s here), so the tests get a longer timeout.
 */
@@ -137,7 +146,7 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
         } as never,
         {} as never,
         repo(AdvanceRecoveryEntity),
-        new PayrollSettingsService(repo(SystemSettingEntity)),
+        new PayrollSettingsService(repo(FactorySettingEntity)),
         new PayRatesService(
           repo(PayRateEntity),
           repo(EmployeeEntity),
@@ -158,6 +167,12 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
       jest.restoreAllMocks();
     });
 
+    /** What `npm run seed:demo` does (main() in seed-demo.ts), inside the test's transaction. */
+    const seedLikeTheScript = async () => {
+      await seed(db);
+      await stampSeededRows(db, await seededFactoryId(db));
+    };
+
     const spareIds = async () =>
       (await qr.query(
         `SELECT u.id AS "user", u.password_hash AS hash, e.id AS employee
@@ -172,7 +187,7 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
 
     it('gives demo estates and staff fake bank details, leaving one of each, and reset puts the staff back', async () => {
       const before = await bankFacts();
-      await seed(db);
+      await seedLikeTheScript();
       const during = await bankFacts();
       const changed = during.filter(
         (e, i) => before[i] && e.bank_account !== before[i].bank_account,
@@ -199,7 +214,7 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
 
     it('clears his Pending payroll row; everyone else’s month is unchanged', async () => {
       const before = await counts(qr);
-      await seed(db);
+      await seedLikeTheScript();
 
       const [spare] = await spareIds();
       expect(spare.employee).not.toBeNull();
@@ -269,7 +284,7 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
     });
 
     it('refuses, naming the month, when his row is Processed — and deletes nothing', async () => {
-      await seed(db);
+      await seedLikeTheScript();
       await employees.generatePayroll({ period }, actor);
       const [spare] = await spareIds();
       await qr.query(
@@ -297,6 +312,50 @@ async function counts(qr: QueryRunner): Promise<Record<string, number>> {
       );
       await reset(db);
       expect(await spareIds()).toEqual([]);
+    });
+
+    it('leaves another factory alone: the same demo estates and owners when seed:second-factory ran first', async () => {
+      const demoEstates = async () =>
+        (await qr.query(
+          `SELECT e.name, o.name AS owner, r.name AS route, r.factory_id AS factory
+             FROM estates e JOIN tea_estate_owners o ON o.id = e.owner_id
+             LEFT JOIN routes r ON r.id = e.route_id
+            WHERE e.name LIKE '%(demo)' ORDER BY e.name, r.name`,
+        )) as {
+          name: string;
+          owner: string;
+          route: string | null;
+          factory: number | null;
+        }[];
+      const onRoutesOf = async (factoryId: number) =>
+        (
+          (await qr.query(
+            `SELECT (SELECT count(*) FROM estates e JOIN routes r ON r.id = e.route_id WHERE r.factory_id = $1)::int
+                  + (SELECT count(*) FROM tea_collection_records t JOIN routes r ON r.id = t.route_id WHERE r.factory_id = $1)::int
+                  + (SELECT count(*) FROM route_assignments WHERE factory_id = $1)::int AS n`,
+            [factoryId],
+          )) as { n: number }[]
+        )[0].n;
+
+      await qr.query('SAVEPOINT without_b');
+      await seedLikeTheScript();
+      const without = await demoEstates();
+      await qr.query('ROLLBACK TO SAVEPOINT without_b');
+
+      const factoryB = await seedSecondFactory(db);
+      const bBefore = await onRoutesOf(factoryB);
+      await seedLikeTheScript();
+      const withB = await demoEstates();
+
+      expect(without.length).toBeGreaterThan(0);
+      expect(withB.filter((e) => e.name.includes('undefined'))).toEqual([]);
+      expect(withB.filter((e) => e.factory === factoryB)).toEqual([]);
+      expect(withB.map((e) => e.owner)).not.toContain(
+        `${SECOND_FACTORY_MARKER} Owner`,
+      );
+      expect(withB).toEqual(without);
+      // nothing new on factory B's route: no demo estates, deliveries or agent assignments
+      expect(await onRoutesOf(factoryB)).toBe(bBefore);
     });
   },
 );

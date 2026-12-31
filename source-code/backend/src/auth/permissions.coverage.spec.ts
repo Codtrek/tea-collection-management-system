@@ -147,7 +147,7 @@ describe('advance-limit reads need the same permission as the write', () => {
           ?.value as object,
       getClass: () => ctor,
       switchToHttp: () => ({
-        getRequest: () => ({ user: { sub: '1', role } }),
+        getRequest: () => ({ user: { sub: '1', role, factoryId: 1 } }),
       }),
     }) as unknown as ExecutionContext;
 

@@ -317,8 +317,8 @@ export class HolidayImportService {
 
   private async requireStatutory(actor: HolidayActor): Promise<void> {
     const [calendar, statutory] = await Promise.all([
-      this.access.levelFor(actor.role, 'holidayCalendar'),
-      this.access.levelFor(actor.role, 'holidayStatutory'),
+      this.access.levelFor(actor, 'holidayCalendar'),
+      this.access.levelFor(actor, 'holidayStatutory'),
     ]);
     const o = decide('statutory', { calendar, statutory });
     if (o.kind === 'deny') throw new ForbiddenException(o.message);

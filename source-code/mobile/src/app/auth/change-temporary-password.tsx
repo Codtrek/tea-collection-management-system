@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 
@@ -13,13 +13,10 @@ import MobileLoginScreen, {
   AuthScrollGroup,
 } from "@/components/auth/MobileLoginScreen";
 import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
-import { changeAgentPassword } from "../services/api/auth.api";
+import AuthUnavailableNotice from "@/components/auth/AuthUnavailableNotice";
+import type { MobileLoginResult } from "../services/api/auth.api";
 import { ApiError, getErrorMessages } from "../services/api/client";
-import {
-  getPendingCollectorSession,
-  type CollectorSession,
-} from "@/utils/collectorSession";
-import { useCollectorAuth } from "@/context/CollectorAuthContext";
+import { useAuth } from "@/auth/AuthContext";
 import { spacing } from "@/theme/spacing";
 
 type PasswordFieldErrors = {
@@ -27,11 +24,10 @@ type PasswordFieldErrors = {
   confirmPassword?: string;
 };
 
-export default function CollectorChangePasswordScreen() {
+/** First sign-in with a temporary password, for every role whose account starts with one. */
+export default function ChangeTemporaryPasswordScreen() {
   const router = useRouter();
-  const { authenticate, logout } = useCollectorAuth();
-  const [session, setSession] = useState<CollectorSession>();
-  const [loadingSession, setLoadingSession] = useState(true);
+  const { state, changeTemporaryPassword, signIn, logout, restoreSession } = useAuth();
   const [newPassword, setNewPassword] = useState("");
   const [newPasswordFocused, setNewPasswordFocused] = useState(false);
   const [newPasswordFocusTick, setNewPasswordFocusTick] = useState(0);
@@ -40,35 +36,6 @@ export default function CollectorChangePasswordScreen() {
   const [fieldErrors, setFieldErrors] = useState<PasswordFieldErrors>({});
   const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-
-    async function loadSession() {
-      try {
-        const pendingSession = await getPendingCollectorSession();
-        if (active) {
-          setSession(pendingSession);
-          if (!pendingSession) {
-            setFormError("Collector sign-in session expired. Please sign in again.");
-          }
-        }
-      } catch (error) {
-        if (active) {
-          setFormError(getErrorMessages(error, "Unable to load your sign-in session.").join("\n"));
-        }
-      } finally {
-        if (active) {
-          setLoadingSession(false);
-        }
-      }
-    }
-
-    void loadSession();
-    return () => {
-      active = false;
-    };
-  }, []);
 
   async function handleSubmit() {
     setFormError("");
@@ -89,18 +56,14 @@ export default function CollectorChangePasswordScreen() {
     }
     setFieldErrors(nextFieldErrors);
 
-    if (Object.keys(nextFieldErrors).length > 0 || !session) {
+    if (Object.keys(nextFieldErrors).length > 0) {
       return;
     }
 
     setLoading(true);
-    let updatedSession = session;
+    let result: MobileLoginResult;
     try {
-      const result = await changeAgentPassword(
-        session.accessToken,
-        newPassword,
-      );
-      updatedSession = { ...session, accessToken: result.accessToken };
+      result = await changeTemporaryPassword(newPassword);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         await logout();
@@ -127,8 +90,7 @@ export default function CollectorChangePasswordScreen() {
     }
 
     try {
-      await authenticate(updatedSession);
-      router.replace("/teacollector/teacollectorMobile");
+      router.replace(await signIn(result));
     } catch {
       setFormError(
         "Your password was updated, but we couldn't save your session. Please sign in with your new password.",
@@ -138,17 +100,26 @@ export default function CollectorChangePasswordScreen() {
     }
   }
 
+  if (state.status === "unavailable") {
+    return (
+      <AuthUnavailableNotice
+        onRetry={() => void restoreSession()}
+        onSignIn={() => router.replace("/auth/login")}
+      />
+    );
+  }
+
   return (
     <MobileLoginScreen
       headerAlignment="top-left"
       title="Change temporary password"
-      subtitle="Set a new password to continue to your Collector dashboard."
+      subtitle="Set a new password to continue."
     >
-      {loadingSession ? (
+      {state.status === "checking" ? (
         <View style={styles.loading}>
           <MobileAuthFeedback message="Loading your sign-in session..." />
         </View>
-      ) : session ? (
+      ) : state.status === "password-change" ? (
         <View style={styles.form}>
           <AuthScrollGroup
             focusTrigger={newPasswordFocusTick}
@@ -214,9 +185,9 @@ export default function CollectorChangePasswordScreen() {
         </View>
       ) : (
         <View style={styles.form}>
-          <MobileAuthError message={formError} />
+          <MobileAuthError message="Your sign-in session has expired. Please sign in again." />
           <MobileAuthAction
-            title="Back to Collector sign in"
+            title="Back to sign in"
             onPress={() => router.replace("/auth/login")}
           />
         </View>

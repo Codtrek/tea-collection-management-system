@@ -11,6 +11,7 @@ import { AdminService } from './admin.service';
 import { GradeRateEntity } from './grade-rate.entity';
 import { TransportRateEntity } from './transport-rate.entity';
 import { RolePermissionEntity } from './role-permission.entity';
+import { FactorySettingEntity } from './factory-setting.entity';
 import { SystemSettingEntity } from './system-setting.entity';
 import { TransportRatesService } from './transport-rates.service';
 import { SettlementEntity } from '../estates/settlement.entity';
@@ -30,6 +31,7 @@ import { SecuritySettingsService } from '../auth/security-settings';
       TransportRateEntity,
       RolePermissionEntity,
       SystemSettingEntity,
+      FactorySettingEntity,
       // Read/write of the user's status + read of their profile name for the
       // ADM-02 System Users tab (same cross-module repository-binding pattern
       // Reports uses for its read-only lookups).

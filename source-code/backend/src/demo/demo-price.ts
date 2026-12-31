@@ -19,9 +19,13 @@ interface Queryable {
   query<R>(sql: string, args?: unknown[]): Promise<{ rows: R[] }>;
 }
 
-/** Every item price, once (dates as text: the `pg` driver would turn a DATE into a local Date). */
+/**
+ * Every item price of the factory, once (dates as text: the `pg` driver would turn a DATE into a
+ * local Date). Each factory keeps its own prices.
+ */
 export async function loadDemoPrices(
   db: Queryable,
+  factoryId: number,
 ): Promise<FertilizerItemPriceEntity[]> {
   const { rows } = await db.query<{
     id: number;
@@ -31,7 +35,9 @@ export async function loadDemoPrices(
     cancelled_at: Date | null;
   }>(
     `SELECT id, item, rate_per_kg, effective_date::text AS effective_date, cancelled_at
-       FROM fertilizer_item_prices`,
+       FROM fertilizer_item_prices
+      WHERE factory_id = $1`,
+    [factoryId],
   );
   return rows.map(
     (r) =>

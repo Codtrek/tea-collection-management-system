@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { type EntityManager, In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import type { AppRole } from '../auth/role-map';
@@ -24,6 +24,7 @@ import {
   formatMovementId,
   formatRequestId,
   parseBatchId,
+  REGISTERED_BATCH_NOTE,
   type PublicBatch,
   type PublicExpiryAlertBatch,
   type PublicExpiryAlerts,
@@ -87,7 +88,29 @@ export class FertilizerService {
   async createBatch(dto: CreateBatchDto, actor: Actor): Promise<PublicBatch> {
     await this.assertCanWrite(actor);
     const factoryId = actorFactoryId(actor);
-    const batch = await this.saveNewBatch(dto, actor, factoryId);
+    // The batch and its receipt are one record of stock coming in: the Incoming movement keeps
+    // the starting kg, which the batch itself (current kg only) can't. No unit cost: this form
+    // never asks for one, so finance and price costs treat it as stock with no cost on record.
+    const batch = await this.batchRepo.manager.transaction(async (em) => {
+      const saved = await this.saveNewBatch(dto, actor, factoryId, em);
+      const movements = em.getRepository(StockMovementEntity);
+      await movements.save(
+        movements.create({
+          batchId: saved.id,
+          type: 'Incoming',
+          quantityKg: String(dto.quantityKg),
+          movementDate: dto.receivedDate,
+          destination: null,
+          linkedRequestId: null,
+          supplier: dto.supplier ?? null,
+          unitCost: null,
+          notes: REGISTERED_BATCH_NOTE,
+          recordedBy: actor.name,
+          factoryId,
+        }),
+      );
+      return saved;
+    });
     await this.audit.record(actor, {
       action: 'Registered fertilizer batch',
       module: 'Fertilizer',
@@ -483,8 +506,10 @@ export class FertilizerService {
     dto: CreateBatchDto,
     actor: Actor,
     factoryId: number,
+    em?: EntityManager,
   ): Promise<FertilizerBatchEntity> {
-    const batch = this.batchRepo.create({
+    const repo = em ? em.getRepository(FertilizerBatchEntity) : this.batchRepo;
+    const batch = repo.create({
       factoryId,
       item: dto.item,
       category: dto.category,
@@ -500,7 +525,7 @@ export class FertilizerService {
       lastUpdatedBy: actor.name,
       lastUpdatedOn: new Date(),
     });
-    return this.batchRepo.save(batch);
+    return repo.save(batch);
   }
 
   /** The batch, only if it is this factory's: another factory's is 404, like a missing one. */
@@ -521,7 +546,7 @@ export class FertilizerService {
   /** Data-driven (`role_permissions`): writes need `fertilizer: edit`. */
   private async assertCanWrite(actor: Actor): Promise<void> {
     await this.access.require(
-      actor.role,
+      actor,
       'edit',
       'change fertilizer stock',
       'fertilizer',

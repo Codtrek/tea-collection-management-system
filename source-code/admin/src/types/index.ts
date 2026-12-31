@@ -42,9 +42,9 @@ export interface User {
   phone: string
   factory: string
   /**
-   * Server-driven permission map for this user's role (from `role_permissions`,
-   * ADM-02). `can()`/`level()` read this first, falling back to the client-side
-   * DEFAULT_PERMISSIONS constant when absent (e.g. an unseeded backend).
+   * Server-driven permission map for this user's role (from the factory's `role_permissions`,
+   * ADM-02) — the only source; `can()`/`level()` read a missing key as None. Missing or empty
+   * means it didn't load: AppShell then shows "permissions couldn't be loaded", never an empty menu.
    */
   permissions?: Record<ModuleKey, PermissionLevel>
   /** a temporary password is in use: the portal sends the user to change it before anything else */

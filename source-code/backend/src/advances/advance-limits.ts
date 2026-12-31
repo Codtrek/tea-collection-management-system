@@ -8,8 +8,8 @@
  * estateAdvances.deductionCapPct), which limit RECOVERY per period.
  *
  * The figures (Rs. 50,000, 50% of gross, Rs. 100,000) are PLACEHOLDERS until the factory
- * confirms them; they live in system_settings. The rules themselves (Active only, one open
- * advance) are fixed.
+ * confirms them; they live in each factory's own settings. The rules themselves (Active only,
+ * one open advance) are fixed.
  *
  * Existing advances are never re-checked: an approved or recovering advance stays valid even
  * when it is over a new limit (it only counts as "the open advance" for a new request). A

@@ -334,7 +334,7 @@ export class RouteAssignmentService {
       );
     }
 
-    const { coverRequestTimeoutMin } = await this.settings.get();
+    const { coverRequestTimeoutMin } = await this.settings.get(route.factoryId);
     const permanent = (
       await this.assignments.find({
         where: { routeId: route.id, status: 'ACTIVE' },

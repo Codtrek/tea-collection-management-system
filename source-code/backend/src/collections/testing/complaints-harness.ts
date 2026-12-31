@@ -109,7 +109,8 @@ export function buildComplaintsWorld() {
     ['Officer', 'fertilizer', 'edit'],
     ['Manager', 'fertilizer', 'view'],
   ])
-    h.perms.seed({ role, module, level });
+    for (const factoryId of [1, 2])
+      h.perms.seed({ role, module, level, factoryId });
 
   // factory 1 staff: the three Administrators of the request, a free one
   for (const id of [12, 13, 14]) {
@@ -294,11 +295,14 @@ export function buildComplaintsWorld() {
 
   /** Change one cell of the matrix, as an Administrator can on the Users page. */
   const setLevel = (role: string, module: string, level: string) => {
-    const row = h.perms.rows.find(
-      (r) => r.role === role && r.module === module,
-    );
-    if (row) row.level = level;
-    else h.perms.seed({ role, module, level });
+    for (const factoryId of [1, 2]) {
+      const row = h.perms.rows.find(
+        (r) =>
+          r.role === role && r.module === module && r.factoryId === factoryId,
+      );
+      if (row) row.level = level;
+      else h.perms.seed({ role, module, level, factoryId });
+    }
   };
 
   return {
