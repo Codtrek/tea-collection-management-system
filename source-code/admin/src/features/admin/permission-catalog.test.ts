@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PERMISSIONS } from '@/context/permissions'
 import type { ModuleKey } from '@/types'
 import {
   allowedLevels,
@@ -12,7 +11,36 @@ import {
   type Matrix,
 } from './permission-catalog'
 
-const ALL_KEYS = Object.keys(DEFAULT_PERMISSIONS.Administrator) as ModuleKey[]
+// every ModuleKey, once: the type checker refuses this object if a key is added to ModuleKey and not here
+const EVERY_KEY: Record<ModuleKey, true> = {
+  dashboard: true,
+  collection: true,
+  fertilizer: true,
+  estateOwners: true,
+  estateAdvances: true,
+  estateMemberships: true,
+  holidayCalendar: true,
+  holidayStatutory: true,
+  payroll: true,
+  advances: true,
+  employees: true,
+  attendance: true,
+  performance: true,
+  reports: true,
+  expenses: true,
+  itemPrices: true,
+  payRates: true,
+  bankFiles: true,
+  bankFilesCancel: true,
+  dispatch: true,
+  routes: true,
+  grading: true,
+  gradingApproval: true,
+  fertilizerApproval: true,
+  fertilizerManagerApproval: true,
+  administration: true,
+}
+const ALL_KEYS = Object.keys(EVERY_KEY) as ModuleKey[]
 
 describe('permission catalog', () => {
   it('every permission key is a matrix row, exactly once', () => {
