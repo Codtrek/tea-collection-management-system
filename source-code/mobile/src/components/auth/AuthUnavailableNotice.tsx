@@ -12,7 +12,7 @@ export default function AuthUnavailableNotice({
     <View style={styles.notice}>
       <Text style={styles.title}>Unable to verify your sign-in</Text>
       <Text style={styles.message}>
-        Your saved sign-in was kept, but the server could not be reached. Connect and try again.
+        No connection to the server. Check your internet and try again.
       </Text>
       <Pressable accessibilityRole="button" onPress={onRetry}>
         <Text style={styles.action}>Try again</Text>
