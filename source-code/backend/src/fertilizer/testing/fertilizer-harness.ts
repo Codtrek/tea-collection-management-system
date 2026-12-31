@@ -35,6 +35,8 @@ import { FertilizerViewService } from '../fertilizer-view.service';
 import { FertilizerService } from '../fertilizer.service';
 import { ItemPriceService } from '../item-price.service';
 import { StockMovementEntity } from '../stock-movement.entity';
+import { SupplyItemEntity } from '../supply-item.entity';
+import { SupplyItemService } from '../supply-item.service';
 
 /** A FakeRepo whose reads hand out copies and whose `save` writes the copy back by id. */
 class CopyingFakeRepo<T extends { id?: number }> extends FakeRepo<T> {
@@ -158,6 +160,28 @@ export function buildFertilizerHarness(
     FertilizerNotificationEntity,
   );
   const prices = repo<FertilizerItemPriceEntity>(FertilizerItemPriceEntity);
+  // #192: the items a new batch or price must name (each factory has its own list)
+  const supplyItems = repo<SupplyItemEntity>(SupplyItemEntity);
+  for (const factoryId of [1, 2]) {
+    for (const [name, kind, category] of [
+      ['Urea Fertilizer', 'Fertilizer', null],
+      ['Dolomite', 'Fertilizer', null],
+      ['Rice', 'Beneficiary', 'Rice'],
+    ] as const) {
+      void supplyItems.save({
+        factoryId,
+        name,
+        kind,
+        category,
+        description: null,
+        unit: 'kg',
+        active: true,
+        createdBy: 'seed',
+        createdAt: NOW,
+        updatedAt: NOW,
+      } as SupplyItemEntity);
+    }
+  }
   const owners = new FakeRepo<EstateOwnerEntity>();
   manager_.register(EstateOwnerEntity, owners);
   // the app inboxes (`GET /mobile/notifications`): owner notices written inside a transaction
@@ -289,6 +313,15 @@ export function buildFertilizerHarness(
     cast(batches),
     access,
     audit as unknown as AuditService,
+    cast(supplyItems),
+  );
+  const supplyItemService = new SupplyItemService(
+    cast(supplyItems),
+    cast(batches),
+    cast(prices),
+    cast(requests),
+    access,
+    audit as unknown as AuditService,
   );
   const delivery = new FertilizerDeliveryService(
     cast(requests),
@@ -329,6 +362,7 @@ export function buildFertilizerHarness(
     access,
     audit as unknown as AuditService,
     positions,
+    cast(supplyItems),
   );
 
   let batchSeq = 0;
@@ -344,6 +378,8 @@ export function buildFertilizerHarness(
     events,
     notices,
     prices,
+    supplyItems,
+    supplyItemService,
     itemPrices,
     memberships,
     owners,

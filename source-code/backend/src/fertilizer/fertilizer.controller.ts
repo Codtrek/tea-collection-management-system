@@ -28,6 +28,10 @@ import {
   SetPriceDto,
 } from './dto/fertilizer-flow.dto';
 import { RecordMovementDto } from './dto/record-movement.dto';
+import {
+  CreateSupplyItemDto,
+  UpdateSupplyItemDto,
+} from './dto/supply-item.dto';
 import { WriteOffDto } from './dto/write-off.dto';
 import { FertilizerDeliveryService } from './fertilizer-delivery.service';
 import type {
@@ -50,6 +54,8 @@ import { type Actor, FertilizerService } from './fertilizer.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
 import { actorFactoryId } from '../auth/session-check';
+import { SupplyItemService } from './supply-item.service';
+import type { PublicSupplyItem } from './supply-item-rules';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
 
@@ -65,6 +71,7 @@ export class FertilizerController {
     private readonly view: FertilizerViewService,
     private readonly itemPrices: ItemPriceService,
     private readonly access: DispatchAccessService,
+    private readonly supplyItems: SupplyItemService,
   ) {}
 
   @RequirePermission('fertilizer')
@@ -326,6 +333,34 @@ export class FertilizerController {
     @Req() req: AuthedRequest,
   ): Promise<PublicRequestDetail> {
     return this.requests.recordPayment(id, dto, await this.resolveActor(req));
+  }
+
+  /* ── Items (#192) ─────────────────────────────────────────────────── */
+
+  /** The factory's fertilizer and beneficiary items; also read by the Item Prices page. */
+  @RequirePermission('fertilizer', 'itemPrices')
+  @Get('items')
+  listItems(@Req() req: AuthedRequest): Promise<PublicSupplyItem[]> {
+    return this.supplyItems.list(actorFactoryId(req.user));
+  }
+
+  @ServiceChecked('fertilizer: edit (SupplyItemService)')
+  @Post('items')
+  async createItem(
+    @Body() dto: CreateSupplyItemDto,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicSupplyItem> {
+    return this.supplyItems.create(dto, await this.resolveActor(req));
+  }
+
+  @ServiceChecked('fertilizer: edit (SupplyItemService)')
+  @Patch('items/:id')
+  async updateItem(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateSupplyItemDto,
+    @Req() req: AuthedRequest,
+  ): Promise<PublicSupplyItem> {
+    return this.supplyItems.update(id, dto, await this.resolveActor(req));
   }
 
   /* ── Prices (Administrator) ─────────────────────────────────────── */

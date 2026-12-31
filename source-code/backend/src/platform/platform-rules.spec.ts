@@ -8,6 +8,7 @@ import {
   activationRefusal,
   parseCommand,
   PlatformUsageError,
+  USAGE,
 } from './platform-rules';
 
 const addArgs = [
@@ -218,6 +219,30 @@ describe('add-factory --rates (F8a): real figures or nothing, never 0', () => {
     });
   });
 
+  it('items (#192): old input without "kind" still works; a Beneficiary item may have no price', () => {
+    expect(
+      withRates(
+        '{"itemPrices":[{"item":"Urea","unit":"kg","pricePerUnit":150},{"item":"Rice","kind":"Beneficiary"},{"item":"Dhal","kind":"Beneficiary","unit":"bag","bagSizeKg":5,"pricePerUnit":900}]}',
+      ),
+    ).toMatchObject({
+      rates: {
+        itemPrices: [
+          { item: 'Urea', unit: 'kg', pricePerUnit: 150 },
+          { item: 'Rice', kind: 'Beneficiary' },
+          { item: 'Dhal', kind: 'Beneficiary', pricePerUnit: 900 },
+        ],
+      },
+    });
+  });
+
+  it('the help text explains kind, "No charge" and the duplicate rule (#192)', () => {
+    expect(USAGE).toContain(
+      '"kind" is Fertilizer or Beneficiary; left out, it is Fertilizer.',
+    );
+    expect(USAGE).toContain('("No charge")');
+    expect(USAGE).toContain('stops the job and\n    nothing is created.');
+  });
+
   it.each([
     ['not JSON', '{leaf', /must be JSON/],
     ['not an object', '[1]', /must be a JSON object/],
@@ -243,9 +268,34 @@ describe('add-factory --rates (F8a): real figures or nothing, never 0', () => {
       /bag size/,
     ],
     [
-      'an item priced twice',
-      '{"itemPrices":[{"item":"Urea","unit":"kg","pricePerUnit":100},{"item":"urea","unit":"kg","pricePerUnit":90}]}',
-      /priced twice/,
+      'an item given twice (capitals and spaces ignored)',
+      '{"itemPrices":[{"item":"Urea","unit":"kg","pricePerUnit":100},{"item":" urea ","unit":"kg","pricePerUnit":90}]}',
+      /urea is given twice\.$/,
+    ],
+    [
+      'an item given as both kinds (#192)',
+      '{"itemPrices":[{"item":"Rice","kind":"Beneficiary"},{"item":"RICE","unit":"kg","pricePerUnit":90}]}',
+      /RICE is given twice, as Beneficiary and as Fertilizer\. An item has one kind\./,
+    ],
+    [
+      'a kind other than Fertilizer or Beneficiary (#192)',
+      '{"itemPrices":[{"item":"Toys","kind":"Gift"}]}',
+      /The kind for Toys must be Fertilizer or Beneficiary\./,
+    ],
+    [
+      'a Fertilizer item without a price (#192)',
+      '{"itemPrices":[{"item":"Urea","kind":"Fertilizer"}]}',
+      /Urea needs a price above 0\. Only a Beneficiary item may have no price/,
+    ],
+    [
+      'an item without a kind or a price: it is Fertilizer, so it needs one (#192)',
+      '{"itemPrices":[{"item":"Urea","unit":"kg"}]}',
+      /Urea needs a price above 0/,
+    ],
+    [
+      'a Beneficiary item priced at 0 (leave the price out for "No charge")',
+      '{"itemPrices":[{"item":"Rice","kind":"Beneficiary","unit":"kg","pricePerUnit":0}]}',
+      /The price for Rice must be above 0\./,
     ],
     [
       'an unknown job title',

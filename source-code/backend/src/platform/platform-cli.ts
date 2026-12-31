@@ -33,6 +33,7 @@ import {
   PlatformUsageError,
   USAGE,
 } from './platform-rules';
+import { hasNoPrice, startingItemKind } from './factory-defaults';
 
 const BCRYPT_COST = 10;
 
@@ -47,7 +48,14 @@ export function startingRatesText(
       : '',
     r?.transport ? `transport ${r.transport.basis} Rs ${r.transport.rate}` : '',
     r?.itemPrices?.length
-      ? `item prices for ${r.itemPrices.map((p) => p.item.trim()).join(', ')}`
+      ? `items ${r.itemPrices
+          .map((p) => {
+            const free = hasNoPrice(p) ? ', no charge' : '';
+            return startingItemKind(p) === 'Beneficiary'
+              ? `${p.item.trim()} (Beneficiary${free})`
+              : p.item.trim();
+          })
+          .join(', ')}`
       : '',
     r?.rolePay?.length
       ? `pay rates for ${r.rolePay.map((p) => p.role).join(', ')}`

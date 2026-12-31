@@ -349,6 +349,10 @@ const STRICT_404: Partial<
   },
   fertilizer: {
     'GET /fertilizer/batches/:id': { as: 'factory' },
+    'PATCH /fertilizer/items/:id': {
+      as: 'officer',
+      body: { description: 'sweep' },
+    },
     'POST /fertilizer/batches/:id/write-off': {
       as: 'officer',
       body: { reason: 'damaged', quantityKg: 1 },
@@ -1929,6 +1933,7 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
       ['/admin/grade-rates', 'grade_rates'],
       ['/admin/transport-rates', 'transport_rates'],
       ['/fertilizer/prices', 'fertilizer_item_prices'],
+      ['/fertilizer/items', 'supply_items'],
       ['/reports/expense-categories', 'expense_categories'],
     ])("GET %s lists none of factory A's rows", async (url, table) => {
       const ofA = await idsOfA(table);

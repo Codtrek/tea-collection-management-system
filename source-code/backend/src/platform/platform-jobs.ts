@@ -16,7 +16,11 @@ import {
   releasedPhone,
 } from './identity-rules';
 import { localDate } from '../dispatch/dispatch-map';
-import { provisionFactory, type ProvisionResult } from './factory-defaults';
+import {
+  hasNoPrice,
+  provisionFactory,
+  type ProvisionResult,
+} from './factory-defaults';
 import { activationRefusal, type PlatformCommand } from './platform-rules';
 
 export const PLATFORM_ACTOR = 'Platform script';
@@ -114,7 +118,9 @@ function ratesGiven(cmd: AddFactory): string[] {
   return [
     r.leafPrice ? 'leaf price' : '',
     r.transport ? 'transport rate' : '',
-    r.itemPrices?.length ? `${r.itemPrices.length} item price(s)` : '',
+    r.itemPrices?.length
+      ? `${r.itemPrices.length} item(s) with ${r.itemPrices.filter((p) => !hasNoPrice(p)).length} item price(s)`
+      : '',
     r.rolePay?.length ? `${r.rolePay.length} role pay rate(s)` : '',
   ].filter(Boolean);
 }
