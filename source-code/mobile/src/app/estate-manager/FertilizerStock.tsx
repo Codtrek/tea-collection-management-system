@@ -98,7 +98,7 @@ export default function FertilizerStock() {
                 title="Your Estate Name"
                 description="Estate Manager"
                 onNotificationPress={() =>
-                  router.push("/estatemanager/Notification")
+                  router.push("/estate-manager/Notification")
                 }
               />
             </View>
@@ -352,7 +352,7 @@ export default function FertilizerStock() {
           <Pressable
             style={styles.purchaseButton}
             onPress={() =>
-              router.push("/estatemanager/FertilizerRequest")
+              router.push("/estate-manager/FertilizerRequest")
             }
           >
             <Ionicons

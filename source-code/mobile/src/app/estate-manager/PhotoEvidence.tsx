@@ -353,7 +353,7 @@ export default function PhotoEvidence() {
             title="Your Estate Name"
             description="Estate Manager"
             onNotificationPress={() =>
-              router.push("/estatemanager/Notification")
+              router.push("/estate-manager/Notification")
             }
           />
 

@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
-import * as SecureStore from "expo-secure-store";
+import { StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { getAuthPalette } from "@/components/auth/authTheme";
@@ -15,7 +14,7 @@ import MobileLoginScreen, { AuthScrollGroup } from "@/components/auth/MobileLogi
 import AppText from "@/components/ui/AppText";
 import PasswordStrengthMeter from "@/components/ui/PasswordStrengthMeter";
 import { useTheme } from "@/hooks/use-theme";
-import { useCollectorAuth } from "@/context/CollectorAuthContext";
+import { useAuth } from "@/auth/AuthContext";
 import { spacing } from "@/theme";
 import { register } from "../services/api/auth.api";
 import { ApiError, getErrorMessages } from "../services/api/client";
@@ -34,7 +33,7 @@ type RegisterFieldErrors = {
 
 export default function SignUpScreen() {
   const router = useRouter();
-  const { activateEstateRole } = useCollectorAuth();
+  const { signIn } = useAuth();
   const { isDark } = useTheme();
   const palette = getAuthPalette(isDark);
   const [name, setName] = useState("");
@@ -51,18 +50,6 @@ export default function SignUpScreen() {
   const [loading, setLoading] = useState(false);
   const passwordsMismatch = confirmPassword !== "" && confirmPassword !== password;
 
-  //this function won't be necessary when running on mobile
-    async function persistSession(accessToken: string, user: object) {
-      const serializedUser = JSON.stringify(user);
-      if (Platform.OS === "web") {
-        localStorage.setItem("accessToken", accessToken);
-        localStorage.setItem("user", serializedUser);
-        return;
-      }
-  
-      await SecureStore.setItemAsync("accessToken", accessToken);
-      await SecureStore.setItemAsync("user", serializedUser);
-    }
   async function handleRegister() {
     setFormError("");
     setFieldErrors({});
@@ -99,7 +86,7 @@ export default function SignUpScreen() {
     try {
       setLoading(true);
 
-      const { accessToken, user } = await register(
+      const result = await register(
         name,
         normalizedPhoneNumber,
         normalizedNIC,
@@ -109,9 +96,7 @@ export default function SignUpScreen() {
 
       // the account is active at once: keep the session, as sign-in does, so the owner home can
       // load their estates
-      await persistSession(accessToken, user);
-      await activateEstateRole("Estate Owner");
-      router.replace("/(estate-owner)/home");
+      router.replace(await signIn(result));
     } catch (error) {
       // too many sign-ups from this network (the server allows 5 an hour per address)
       if (error instanceof ApiError && error.status === 429) {
