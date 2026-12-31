@@ -163,3 +163,52 @@ describe('preview', () => {
     expect(p.lines[0].blocked).toBe('No pay rate in force to change.');
   });
 });
+
+describe('at most 100% in one change (bug hunt #288)', () => {
+  it('a percentage over 100 is an error in the preview', () => {
+    const p = preview({
+      ...base,
+      employees: [emp()],
+      change: { ...up5, amount: 5000 },
+    });
+    expect(p.errors).toContain(
+      'A pay change can be at most 100% in one change.',
+    );
+    const ok = preview({
+      ...base,
+      employees: [emp()],
+      change: { ...up5, amount: 100 },
+    });
+    expect(ok.errors).toEqual([]);
+  });
+
+  it('a Rs change may move each rate by at most 100%', () => {
+    const rs = (amount: number): ChangeSpec => ({
+      direction: 'increase',
+      kind: 'amount',
+      amount,
+      rounding: 0,
+    });
+    // the smallest rate is Rs 400/hour: +400 is 100%, +401 is more
+    expect(
+      preview({ ...base, employees: [emp()], change: rs(400) }).lines[0]
+        .blocked,
+    ).toBeNull();
+    expect(
+      preview({ ...base, employees: [emp()], change: rs(401) }).lines[0]
+        .blocked,
+    ).toBe('A rate would change by more than 100% in one change.');
+    // a rate of Rs 0 (not paid by the hour) isn't changed, so it doesn't count
+    const agent = emp({
+      current: {
+        rates: { ...RATES, nightRate: 0, nightOtRate: 0 },
+        source: 'role',
+        version: {} as never,
+      },
+    });
+    expect(
+      preview({ ...base, employees: [agent], change: rs(400) }).lines[0]
+        .blocked,
+    ).toBeNull();
+  });
+});

@@ -594,6 +594,10 @@ export class EmployeesService {
               (requested.startPeriod
                 ? labelToKey(requested.startPeriod)
                 : undefined),
+            // the start already on the request may have passed by now: it stays allowed
+            requested.startPeriod
+              ? labelToKey(requested.startPeriod)
+              : undefined,
           );
           const changed =
             plan.installment !== requested.installment ||
@@ -660,14 +664,25 @@ export class EmployeesService {
     amount: number,
     typed: { installment?: number; months?: number },
     startMonth?: string,
+    startOnRecord?: string,
   ): Promise<{ installment: number; months: number; startPeriod: string }> {
+    const thisMonth = localDate(new Date()).slice(0, 7);
+    if (
+      startMonth !== undefined &&
+      startMonth < thisMonth &&
+      startMonth !== startOnRecord
+    ) {
+      throw new BadRequestException(
+        'The repayment can’t start in a month that has already passed.',
+      );
+    }
     const { maxInstallmentMonths } = await this.payrollSettings.get(factoryId);
     const installment =
       typed.installment ??
       (typed.months ? installmentForMonths(amount, typed.months) : amount);
     const error = planError(amount, installment, maxInstallmentMonths);
     if (error) throw new BadRequestException(error);
-    const start = startMonth ?? addMonths(localDate(new Date()).slice(0, 7), 1);
+    const start = startMonth ?? addMonths(thisMonth, 1);
     return {
       installment,
       months: monthsForInstallment(amount, installment),

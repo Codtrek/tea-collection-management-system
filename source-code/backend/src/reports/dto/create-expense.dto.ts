@@ -1,5 +1,11 @@
+import { INPUT_LIMITS } from '../../common/input-limits';
 import {
-  IsDateString,
+  IsCalendarDate,
+  IsMoney,
+  IsRealDate,
+  NotBlank,
+} from '../../common/input-rules';
+import {
   IsIn,
   IsInt,
   IsNumber,
@@ -21,13 +27,16 @@ export class CreateExpenseDto {
 
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
+  @IsMoney('Amount', INPUT_LIMITS.expenseRs)
   amount: number;
 
-  @IsDateString()
+  /** real and from 2000; not in the future (Sri Lanka) is checked in `createError` */
+  @IsRealDate('Date')
   date: string;
 
   @IsString()
   @MinLength(1)
+  @NotBlank('Description')
   @MaxLength(200)
   description: string;
 
@@ -45,15 +54,18 @@ export class UpdateExpenseDto {
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
+  @IsMoney('Amount', INPUT_LIMITS.expenseRs)
   amount?: number;
 
+  /** a changed date must also be from 2000 and not in the future (`editError`) */
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate('Date')
   date?: string;
 
   @IsOptional()
   @IsString()
   @MinLength(1)
+  @NotBlank('Description')
   @MaxLength(200)
   description?: string;
 

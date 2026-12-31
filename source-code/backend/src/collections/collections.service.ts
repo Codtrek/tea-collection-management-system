@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { pastDateError } from '../common/input-rules';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { AppRole } from '../auth/role-map';
@@ -119,6 +120,11 @@ export class CollectionsService {
       );
     }
 
+    // a changed date must be one that could have happened; an unchanged old one still saves
+    if (dto.date !== record.collectionDate) {
+      const wrongDate = pastDateError(dto.date, 'Date');
+      if (wrongDate) throw new BadRequestException(wrongDate);
+    }
     record.weightKg = String(dto.weightKg);
     record.collectionDate = dto.date;
     record.lastUpdatedBy = actor.name;

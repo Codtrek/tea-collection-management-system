@@ -10,7 +10,9 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateBy,
 } from 'class-validator';
+import { INPUT_LIMITS } from '../../common/input-limits';
 
 /** Administration-Addendum §8 — who, the change, from when (preview and prepare). */
 export class PayAdjustmentDto {
@@ -35,8 +37,20 @@ export class PayAdjustmentDto {
   @IsIn(['percent', 'amount'])
   kind: 'percent' | 'amount';
 
+  /** % (at most 100 in one change) or Rs per hour (at most 100% of each rate: `preview`) */
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
+  @ValidateBy({
+    name: 'payChangePct',
+    validator: {
+      validate: (value: unknown, args) =>
+        (args?.object as PayAdjustmentDto).kind !== 'percent' ||
+        typeof value !== 'number' ||
+        value <= INPUT_LIMITS.payChangePct,
+      defaultMessage: () =>
+        `A pay change can be at most ${INPUT_LIMITS.payChangePct}% in one change.`,
+    },
+  })
   amount: number;
 
   @IsIn([0, 10, 50])
