@@ -52,7 +52,12 @@ import {
 import { AdvanceRecoveryEntity } from './advance-recovery.entity';
 import { PayrollSettingsService } from './payroll-settings.service';
 import { hasNoBankDetails } from './payroll-view';
-import { keyToLabel, labelToKey } from '../reports/reports-map';
+import {
+  isPeriodLabel,
+  keyToLabel,
+  labelToKey,
+  PERIOD_LABEL_MESSAGE,
+} from '../reports/reports-map';
 import { localDate } from '../dispatch/dispatch-map';
 import {
   addMonths,
@@ -707,6 +712,10 @@ export class EmployeesService {
     dto: GeneratePayrollDto,
     actor: Actor,
   ): Promise<PublicPayrollRow[]> {
+    // the DTO refuses it already; kept here for callers that skip the HTTP pipe
+    if (!isPeriodLabel(dto.period)) {
+      throw new BadRequestException(PERIOD_LABEL_MESSAGE);
+    }
     // Active employees, plus anyone who left during this month — their FINAL payroll
     const leftThisMonth = (e: EmployeeEntity) =>
       e.status !== 'Active' &&
@@ -908,6 +917,9 @@ export class EmployeesService {
     dto: ProcessPayrollDto,
     actor: Actor,
   ): Promise<PublicPayrollRow[]> {
+    if (dto.period !== undefined && !isPeriodLabel(dto.period)) {
+      throw new BadRequestException(PERIOD_LABEL_MESSAGE);
+    }
     const isPending = (r: PayrollRunEntity) =>
       r.status === 'Pending' && (!dto.period || r.period === dto.period);
     // only the caller's factory's payroll rows

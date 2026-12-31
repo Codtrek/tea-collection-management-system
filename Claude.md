@@ -1066,6 +1066,10 @@ Branched from `feature/fertilizer-delivery`. Uncommitted until the user says so;
   - A month whose remaining rows are all excluded counts as Processed.
 - **Why July showed:** not a bug — it comes from `?month=` links.
 - **Rs 0 agents:** expected. Gross is attendance hours × rates for every role, and the agents have rates of 0 and no attendance.
+- **Period format (2026-12-31, `fix/payroll-period-format`):** Generate and Process take the period exactly as the portal sends it: `'November 2026'` (full English month, one space, a year 2000–2099; `PERIOD_LABEL_PATTERN` in `reports/reports-map.ts`).
+  - Anything else (`'2026-11'`, `'Nov 2026'`, a trailing space) is a **400** with "period must be a month and year, like "November 2026"." from the DTO, and again in the service for callers that skip the HTTP pipe. Process may still leave the period out (every Pending row).
+  - Before: `'2026-11'` ended in a 500 inside the date maths, and `'November 2026 '` made rows under a label no screen shows.
+  - Tests: `employees/dto/payroll-period.dto.spec.ts`, the two 400 cases in `employees.service.spec.ts`, `test/payroll-period.e2e-spec.ts` (real HTTP pipe; nothing written).
 
 ### Estate Owner Advances (`docs/specs/Estate-Owner-Advances-Addendum.md`)
 
