@@ -10,6 +10,7 @@ import { PayrollRunEntity } from '../employees/payroll-run.entity';
 import { SalaryAdvanceEntity } from '../employees/salary-advance.entity';
 import { EstateAdvanceRecoveryEntity } from '../estates/estate-advance-recovery.entity';
 import { EstateAdvanceEntity } from '../estates/estate-advance.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { SettlementEntity } from '../estates/settlement.entity';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
@@ -28,6 +29,8 @@ import { LeafPurchaseService } from './leaf-purchase.service';
 */
 const URL = process.env.REPORT_SQL_CHECK_URL;
 const MONTH = process.env.REPORT_SQL_CHECK_MONTH ?? '2026-10';
+// the direct SQL reads every factory: run it on a database with one factory
+const FACTORY = Number(process.env.REPORT_SQL_CHECK_FACTORY ?? 1);
 
 const SQL = {
   leaf: `
@@ -71,6 +74,7 @@ export const FINANCE_ENTITIES = [
   CollectionRecordEntity,
   DeliveryGradeLineEntity,
   EstateEntity,
+  EstateMembershipEntity,
   GradeRateEntity,
   SettlementEntity,
   PayrollRunEntity,
@@ -106,6 +110,7 @@ export const FINANCE_ENTITIES = [
       {
         get: () => Promise.resolve({ mismatchTolerancePct: 5 }),
       } as unknown as CollectionSettingsService,
+      ds.getRepository(EstateMembershipEntity),
     );
     const r = <T extends object>(e: new () => T) => ds.getRepository(e);
     const finance = new FinanceService(
@@ -124,19 +129,15 @@ export const FINANCE_ENTITIES = [
       r(EstateAdvanceRecoveryEntity),
       r(SalaryAdvanceEntity),
     );
-    const leafReport = new LeafPurchaseService(
-      collection,
-      finance,
-      r(EstateEntity),
-    );
+    const leafReport = new LeafPurchaseService(collection, finance);
 
     const sql: Record<string, number> = {};
     for (const [k, q] of Object.entries(SQL)) {
       const [row] = await ds.query<{ v: string }[]>(q, [MONTH]);
       sql[k] = Number(row.v);
     }
-    const page = await finance.expenseReport({ month: MONTH });
-    const leaf = await leafReport.report({ month: MONTH });
+    const page = await finance.expenseReport({ month: MONTH }, FACTORY);
+    const leaf = await leafReport.report({ month: MONTH }, FACTORY);
     const cat = (kind: string) =>
       page.byCategory
         .filter((c) => c.kind === kind)

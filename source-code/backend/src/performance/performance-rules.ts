@@ -233,7 +233,7 @@ export const weightGap = (d: Pick<GradedDelivery, 'estateKg' | 'factoryKg'>) =>
 /**
  * Weight accuracy = graded deliveries whose estate and factory weights differ by MORE than the
  * tolerance ÷ all graded deliveries. Leaf naturally loses some weight on the way, hence the
- * tolerance (system_settings.collection.mismatchTolerancePct, shared with grading).
+ * tolerance (the factory's collection.mismatchTolerancePct, shared with grading).
  */
 export function weightAccuracy(
   deliveries: GradedDelivery[],

@@ -8,8 +8,8 @@
  * Links follow the trace check (`check-factory-trace.sql`): routes, agents, an estate's approved
  * link, staff → factory_employees, fertilizer_requests.factory_id, parent rows.
  *
- * `shared` lookups are rows that are still system-wide (prices, rates, categories) until M2
- * (F8a) gives them a factory; until then A's id is everyone's id.
+ * `shared` lookups are rows every factory uses (none left: since M2, F8a, prices, rates and
+ * categories belong to one factory each).
  *
  * `factory-scope.coverage.spec.ts` fails if a factory or agent route has a param without a rule.
  */
@@ -56,6 +56,10 @@ export const LOOKUPS = {
   correction: {
     sql: `SELECT id::text AS id FROM grade_correction_requests WHERE delivery_id IN (${records}) ORDER BY id LIMIT 1`,
   },
+  // weight complaints (#208), as the route takes them: 'C-<id>'
+  complaint: {
+    sql: `SELECT 'C-' || id AS id FROM complaints WHERE factory_id = $1 AND type = 'weight_mismatch' ORDER BY id LIMIT 1`,
+  },
   coverRequest: {
     sql: `SELECT id::text AS id FROM route_assignments WHERE factory_id = $1 AND type = 'COVER' ORDER BY id LIMIT 1`,
   },
@@ -88,40 +92,38 @@ export const LOOKUPS = {
   settlement: {
     sql: `SELECT id FROM settlements WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
+  // F5: batches, closures and holiday requests carry their own factory_id since M1
   batch: {
-    sql: `SELECT 'FB-' || ${pad('b.id')} AS id FROM fertilizer_batches b
-          WHERE EXISTS (SELECT 1 FROM stock_movements m JOIN fertilizer_requests q ON q.id = m.linked_request_id
-                        WHERE m.batch_id = b.id AND q.factory_id = $1)
-          ORDER BY b.id LIMIT 1`,
+    sql: `SELECT 'FB-' || ${pad('id')} AS id FROM fertilizer_batches WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   fertilizerRequest: {
     sql: `SELECT 'FR-' || extract(year FROM created_at)::int || '-' || ${pad('id')} AS id
           FROM fertilizer_requests WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   closure: {
-    sql: `SELECT id::text AS id FROM holidays WHERE type = 'closure' AND created_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id::text AS id FROM holidays
+          WHERE type = 'closure' AND factory_id = $1 AND cancelled_at IS NULL ORDER BY id LIMIT 1`,
   },
   holidayRequest: {
-    sql: `SELECT id::text AS id FROM holiday_requests WHERE requested_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id::text AS id FROM holiday_requests
+          WHERE factory_id = $1 AND status = 'pending' ORDER BY id LIMIT 1`,
   },
   declareGroup: {
     sql: `SELECT declare_group AS id FROM holidays
-          WHERE declare_group IS NOT NULL AND created_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+          WHERE declare_group IS NOT NULL AND factory_id = $1 AND cancelled_at IS NULL
+          ORDER BY id LIMIT 1`,
   },
   expense: {
-    sql: `SELECT id FROM expense_entries WHERE created_by_user_id IN (${staff}) ORDER BY id LIMIT 1`,
+    sql: `SELECT id FROM expense_entries WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   gradeRate: {
-    sql: `SELECT id FROM grade_rates ORDER BY id LIMIT 1`,
-    shared: true,
+    sql: `SELECT id FROM grade_rates WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   transportRate: {
-    sql: `SELECT id::text AS id FROM transport_rates ORDER BY id LIMIT 1`,
-    shared: true,
+    sql: `SELECT id::text AS id FROM transport_rates WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   fertilizerPrice: {
-    sql: `SELECT id::text AS id FROM fertilizer_item_prices ORDER BY id LIMIT 1`,
-    shared: true,
+    sql: `SELECT id::text AS id FROM fertilizer_item_prices WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
   collectionRequest: {
     sql: `SELECT id::text AS id FROM tea_collection_requests WHERE factory_id = $1 ORDER BY id LIMIT 1`,
@@ -142,8 +144,7 @@ export const LOOKUPS = {
           WHERE factory_id = $1 AND choice = 'added' AND undone_at IS NULL ORDER BY id LIMIT 1`,
   },
   expenseCategory: {
-    sql: `SELECT id::text AS id FROM expense_categories ORDER BY id LIMIT 1`,
-    shared: true,
+    sql: `SELECT id::text AS id FROM expense_categories WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
 } satisfies Record<string, Lookup>;
 
@@ -184,6 +185,11 @@ export const PARAM_RULES: ParamRule[] = [
     path: /^\/collections\/corrections\/:requestId/,
     param: 'requestId',
     lookup: 'correction',
+  },
+  {
+    path: /^\/collections\/complaints\/:complaintId/,
+    param: 'complaintId',
+    lookup: 'complaint',
   },
   { path: /^\/collections\/:id/, param: 'id', lookup: 'collection' },
   {

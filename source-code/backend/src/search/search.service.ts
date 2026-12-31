@@ -16,6 +16,7 @@ import {
   statusLabel,
   visibleGroups,
 } from './search-rules';
+import { factorySeesSql } from '../fertilizer/fertilizer-owner-step';
 
 type Row = Record<string, unknown> & { total: string };
 
@@ -23,29 +24,35 @@ type Row = Record<string, unknown> & { total: string };
   Each group's SQL names its columns explicitly: names, IDs and references only. NIC, phone and
   bank columns are never in a WHERE or a SELECT here (search.service.spec.ts checks the SQL).
   `count(*) OVER ()` gives every match's count alongside the first PER_GROUP rows.
+  $2 is the caller's factory: every group finds only that factory's rows (estates: the ones it
+  works with, an approved or suspended supplier link).
 */
 export const GROUP_SQL: Record<SearchGroupKey, string> = {
   employees: `
     SELECT e.id, e.name, e.role, e.status, count(*) OVER () AS total
       FROM employees e
-     WHERE e.name ILIKE $1 ESCAPE '\\'
-        OR ('EMP-' || lpad(e.id::text, 4, '0')) ILIKE $1 ESCAPE '\\'
+     WHERE e.factory_id = $2
+       AND (e.name ILIKE $1 ESCAPE '\\'
+        OR ('EMP-' || lpad(e.id::text, 4, '0')) ILIKE $1 ESCAPE '\\')
      ORDER BY e.name, e.id
      LIMIT ${PER_GROUP}`,
   estates: `
     SELECT e.id, e.name, o.name AS owner, e.route_name, e.status, count(*) OVER () AS total
       FROM estates e
       LEFT JOIN tea_estate_owners o ON o.id = e.owner_id
-     WHERE e.name ILIKE $1 ESCAPE '\\'
+     WHERE EXISTS (SELECT 1 FROM estate_factory_memberships m
+                    WHERE m.estate_id = e.id AND m.factory_id = $2
+                      AND m.status IN ('approved', 'suspended'))
+       AND (e.name ILIKE $1 ESCAPE '\\'
         OR o.name ILIKE $1 ESCAPE '\\'
-        OR ('EST-' || lpad(e.id::text, 4, '0')) ILIKE $1 ESCAPE '\\'
+        OR ('EST-' || lpad(e.id::text, 4, '0')) ILIKE $1 ESCAPE '\\')
      ORDER BY e.name, e.id
      LIMIT ${PER_GROUP}`,
   collections: `
     SELECT c.id, c.estate_name, to_char(c.collection_date, 'YYYY-MM-DD') AS date, c.status,
            count(*) OVER () AS total
       FROM tea_collection_records c
-     WHERE c.id ILIKE $1 ESCAPE '\\'
+     WHERE c.factory_id = $2 AND c.id ILIKE $1 ESCAPE '\\'
      ORDER BY c.collection_date DESC, c.id DESC
      LIMIT ${PER_GROUP}`,
   fertilizerRequests: `
@@ -53,8 +60,9 @@ export const GROUP_SQL: Record<SearchGroupKey, string> = {
            e.name AS estate, r.item, r.status, count(*) OVER () AS total
       FROM fertilizer_requests r
       LEFT JOIN estates e ON e.id = r.estate_id
-     WHERE ('FR-' || to_char(COALESCE(r.created_at, now()), 'YYYY') || '-' || lpad(r.id::text, 4, '0')) ILIKE $1 ESCAPE '\\'
-        OR r.order_ref ILIKE $1 ESCAPE '\\'
+     WHERE r.factory_id = $2 AND ${factorySeesSql('r')}
+       AND (('FR-' || to_char(COALESCE(r.created_at, now()), 'YYYY') || '-' || lpad(r.id::text, 4, '0')) ILIKE $1 ESCAPE '\\'
+        OR r.order_ref ILIKE $1 ESCAPE '\\')
      ORDER BY r.id DESC
      LIMIT ${PER_GROUP}`,
 };
@@ -118,11 +126,20 @@ export class SearchService {
     private readonly permissions: Repository<RolePermissionEntity>,
   ) {}
 
-  async search(role: string, q: unknown): Promise<SearchResponse> {
+  async search(
+    role: string,
+    q: unknown,
+    factoryId: number,
+  ): Promise<SearchResponse> {
     const t = searchTerm(q);
     if (!t.ok) throw new BadRequestException(t.error);
     const rows = await this.permissions.find({
-      where: { role, module: In(SEARCH_GROUPS.map((g) => g.module)) },
+      // the caller's factory's own matrix (M2)
+      where: {
+        factoryId,
+        role,
+        module: In(SEARCH_GROUPS.map((g) => g.module)),
+      },
     });
     const { shown, hidden } = visibleGroups(
       Object.fromEntries(rows.map((r) => [r.module, r.level])),
@@ -130,7 +147,10 @@ export class SearchService {
     const pattern = likePattern(t.term);
     const groups: SearchGroup[] = [];
     for (const g of shown) {
-      const found = await this.db.query<Row[]>(GROUP_SQL[g.key], [pattern]);
+      const found = await this.db.query<Row[]>(GROUP_SQL[g.key], [
+        pattern,
+        factoryId,
+      ]);
       groups.push({
         key: g.key,
         label: g.label,

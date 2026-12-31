@@ -300,8 +300,9 @@ export class EstatesController {
   @Get('settlements/transport-status')
   transportStatus(
     @Query('period') period: string | undefined,
+    @Req() req: AuthedRequest,
   ): Promise<TransportStatus> {
-    return this.transport.forPeriod(period ?? '');
+    return this.transport.forPeriod(period ?? '', actorFactoryId(req.user));
   }
 
   /**
@@ -374,7 +375,7 @@ export class EstatesController {
   @Get('directory')
   async directory(@Req() req: AuthedRequest): Promise<EstateDirectoryRow[]> {
     const linked = await this.linkedEstates(req);
-    const rows = await this.lifetimeService.directory();
+    const rows = await this.lifetimeService.directory(actorFactoryId(req.user));
     return rows.filter((r) => linked.has(parseEstateId(r.id)));
   }
 
@@ -403,7 +404,7 @@ export class EstatesController {
   @Get()
   async findAll(@Req() req: AuthedRequest): Promise<PublicEstate[]> {
     const linked = await this.linkedEstates(req);
-    const estates = await this.estatesService.findAll();
+    const estates = await this.estatesService.findAll(actorFactoryId(req.user));
     return estates.filter((e) => linked.has(parseEstateId(e.id)));
   }
 
@@ -423,8 +424,14 @@ export class EstatesController {
   @RequirePermission('estateOwners')
   @Scope('factory', 'settings')
   @Get('map-centre')
-  async mapCentre(): Promise<{ factory: { lat: number; lng: number } | null }> {
-    return { factory: await this.dispatchSettings.factoryLocation() };
+  async mapCentre(
+    @Req() req: AuthedRequest,
+  ): Promise<{ factory: { lat: number; lng: number } | null }> {
+    return {
+      factory: await this.dispatchSettings.factoryLocation(
+        actorFactoryId(req.user),
+      ),
+    };
   }
 
   @RequirePermission('estateOwners')
@@ -434,7 +441,7 @@ export class EstatesController {
     @Req() req: AuthedRequest,
   ): Promise<PublicEstate> {
     await this.assertLinked(req, id);
-    return this.estatesService.findById(id);
+    return this.estatesService.findById(id, actorFactoryId(req.user));
   }
 
   @RequirePermissionLevel('edit', 'estateOwners')
@@ -464,8 +471,12 @@ export class EstatesController {
   @RequirePermission('estateAdvances')
   @Scope('factory', 'insight')
   @Get(':id/advance-context')
-  advanceContext(@Param('id') id: string): Promise<EstateAdvanceContext> {
-    return this.advanceView.context(id);
+  async advanceContext(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<EstateAdvanceContext> {
+    await this.assertLinked(req, id);
+    return this.advanceView.context(id, actorFactoryId(req.user));
   }
 
   /**
@@ -481,6 +492,7 @@ export class EstatesController {
     @Req() req: AuthedRequest,
     @Query('amount') amount?: string,
   ): Promise<EstateAdvanceLimit> {
+    await this.assertLinked(req, id);
     const { limit, selfIssue } = await this.estatesService.advanceIssueCheck(
       id,
       await this.resolveActor(req),
@@ -493,23 +505,29 @@ export class EstatesController {
   @RequirePermission('estateOwners', 'fertilizer')
   @Scope('factory', 'insight')
   @Get(':id/lifetime')
-  lifetimeMetrics(@Param('id') id: string): Promise<EstateLifetimeMetrics> {
-    return this.lifetimeService.lifetime(id);
+  async lifetimeMetrics(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<EstateLifetimeMetrics> {
+    await this.assertLinked(req, id);
+    return this.lifetimeService.lifetime(id, actorFactoryId(req.user));
   }
 
   /** §5 — the merged Delivery/Fertilizer/Settlement/Advance/Account feed. */
   @RequirePermission('estateOwners')
   @Scope('factory', 'insight')
   @Get(':id/timeline')
-  timeline(
+  async timeline(
     @Param('id') id: string,
+    @Req() req: AuthedRequest,
     @Query('type') type?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<TimelinePage> {
-    return this.lifetimeService.timeline(id, {
+    await this.assertLinked(req, id);
+    return this.lifetimeService.timeline(id, actorFactoryId(req.user), {
       type,
       from,
       to,
@@ -522,22 +540,28 @@ export class EstatesController {
   @RequirePermission('estateOwners')
   @Scope('factory', 'insight')
   @Get(':id/analytics')
-  analytics(@Param('id') id: string): Promise<EstateAnalytics> {
-    return this.lifetimeService.analytics(id);
+  async analytics(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ): Promise<EstateAnalytics> {
+    await this.assertLinked(req, id);
+    return this.lifetimeService.analytics(id, actorFactoryId(req.user));
   }
 
   /** §7 — paginated Deliveries tab, default window last 90 days. */
   @RequirePermission('estateOwners')
   @Scope('factory', 'insight')
   @Get(':id/deliveries')
-  deliveries(
+  async deliveries(
     @Param('id') id: string,
+    @Req() req: AuthedRequest,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<PaginatedResult<PublicCollection>> {
-    return this.lifetimeService.deliveries(id, {
+    await this.assertLinked(req, id);
+    return this.lifetimeService.deliveries(id, actorFactoryId(req.user), {
       from,
       to,
       page: page ? Number(page) : undefined,
@@ -549,14 +573,16 @@ export class EstatesController {
   @RequirePermission('estateOwners')
   @Scope('factory', 'insight')
   @Get(':id/payments')
-  payments(
+  async payments(
     @Param('id') id: string,
+    @Req() req: AuthedRequest,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<PaginatedResult<PublicSettlement>> {
-    return this.lifetimeService.payments(id, {
+    await this.assertLinked(req, id);
+    return this.lifetimeService.payments(id, actorFactoryId(req.user), {
       from,
       to,
       page: page ? Number(page) : undefined,
@@ -572,14 +598,16 @@ export class EstatesController {
   @RequirePermission('estateAdvances')
   @Scope('factory', 'insight')
   @Get(':id/advances')
-  advancesForEstate(
+  async advancesForEstate(
     @Param('id') id: string,
+    @Req() req: AuthedRequest,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<PaginatedResult<PublicAdvance>> {
-    return this.lifetimeService.advancesFor(id, {
+    await this.assertLinked(req, id);
+    return this.lifetimeService.advancesFor(id, actorFactoryId(req.user), {
       from,
       to,
       page: page ? Number(page) : undefined,
@@ -594,14 +622,16 @@ export class EstatesController {
   @RequirePermission('estateOwners')
   @Scope('factory', 'insight')
   @Get(':id/fertilizer')
-  fertilizerForEstate(
+  async fertilizerForEstate(
     @Param('id') id: string,
+    @Req() req: AuthedRequest,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<PaginatedResult<EstateFertilizerRecord>> {
-    return this.lifetimeService.fertilizerFor(id, {
+    await this.assertLinked(req, id);
+    return this.lifetimeService.fertilizerFor(id, actorFactoryId(req.user), {
       from,
       to,
       page: page ? Number(page) : undefined,
@@ -627,8 +657,9 @@ export class EstatesController {
 
   /**
    * The estates this portal user's factory works with (an approved or suspended link). The
-   * estate list, directory and detail show only these (Multi-Factory-Addendum §4); the other
-   * estate pages are scoped module by module in step 5.
+   * estate list, directory, detail and every detail tab (lifetime, timeline, analytics,
+   * deliveries, payments, advances, fertilizer, advance context and limit) show only these
+   * (Multi-Factory-Addendum §4), with only this factory's figures.
    */
   private linkedEstates(req: AuthedRequest): Promise<Set<number>> {
     return this.memberships.linkedEstateIds(actorFactoryId(req.user));

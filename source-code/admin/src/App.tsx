@@ -37,6 +37,8 @@ import { RouteEditorPage } from './features/routes/RouteEditorPage'
 import { RouteDetailPage } from './features/routes/RouteDetailPage'
 import { CollectionDetailPage } from './features/collections/CollectionDetailPage'
 import { CollectionEditPage } from './features/collections/CollectionEditPage'
+import { ComplaintListPage } from './features/collections/complaints/ComplaintListPage'
+import { ComplaintDetailPage } from './features/collections/complaints/ComplaintDetailPage'
 import { FertilizerStockListPage } from './features/fertilizer/FertilizerStockListPage'
 import { ItemPricesPage } from './features/fertilizer/ItemPricesPage'
 import { StockMovementEntryPage } from './features/fertilizer/StockMovementEntryPage'
@@ -59,6 +61,7 @@ import { UnsettledOwnersPage } from './features/estates/UnsettledOwnersPage'
 import { EstateAnalyticsPage } from './features/estates/EstateAnalyticsPage'
 import { CollectionReportPage } from './features/reports/CollectionReportPage'
 import { LeafPurchaseReportPage } from './features/reports/LeafPurchaseReportPage'
+import { SupplyReportPage } from './features/reports/SupplyReportPage'
 import { RedirectWithQuery } from './components/layout/RedirectWithQuery'
 import { ExpenseReportPage } from './features/reports/ExpenseReportPage'
 import { ExpenseEntryPage } from './features/reports/ExpenseEntryPage'
@@ -92,6 +95,9 @@ export const router = createBrowserRouter([
       { path: 'routes/new', element: <AccessGuard module={'routes'} level="edit"><RouteEditorPage /></AccessGuard> },
       { path: 'routes/:id', element: <AccessGuard module={'routes'}><RouteDetailPage /></AccessGuard> },
       { path: 'routes/:id/edit', element: <AccessGuard module={'routes'} level="edit"><RouteEditorPage /></AccessGuard> },
+      // Complaints (#208), weight and fertilizer — static path, before collections/:id
+      { path: 'collections/complaints', element: <AccessGuard module={['collection', 'fertilizer']}><ComplaintListPage /></AccessGuard> },
+      { path: 'collections/complaints/:id', element: <AccessGuard module={['collection', 'fertilizer']}><ComplaintDetailPage /></AccessGuard> },
       { path: 'collections/:id', element: <AccessGuard module={'collection'}><CollectionDetailPage /></AccessGuard> },
       { path: 'collections/:id/edit', element: <AccessGuard module={'collection'}><CollectionEditPage /></AccessGuard> },
 
@@ -151,6 +157,9 @@ export const router = createBrowserRouter([
       { path: 'reports/leaf-purchases', element: <AccessGuard module={'reports'}><LeafPurchaseReportPage /></AccessGuard> },
       // renamed 2026-11-15: what it shows is a cost (leaf bought from estate owners), not revenue
       { path: 'reports/revenue', element: <RedirectWithQuery to="/reports/leaf-purchases" /> },
+      // RPT-05 (#174): view on Reports or on Fertilizer opens them (the API takes either)
+      { path: 'reports/fertilizer', element: <AccessGuard module={['fertilizer', 'reports']}><SupplyReportPage key="fertilizer" kind="fertilizer" /></AccessGuard> },
+      { path: 'reports/beneficiary-items', element: <AccessGuard module={['fertilizer', 'reports']}><SupplyReportPage key="beneficiary" kind="beneficiary" /></AccessGuard> },
       { path: 'reports/expenses', element: <AccessGuard module={['expenses', 'reports']}><ExpenseReportPage /></AccessGuard> },
       { path: 'reports/expenses/new', element: <AccessGuard module={['expenses', 'reports']}><ExpenseEntryPage /></AccessGuard> },
       { path: 'reports/expenses/:id', element: <AccessGuard module={['expenses', 'reports']}><ExpenseEntryPage /></AccessGuard> },

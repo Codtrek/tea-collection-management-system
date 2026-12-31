@@ -10,13 +10,15 @@ import { SalaryAdvanceEntity } from '../employees/salary-advance.entity';
 import { EstateAdvanceRecoveryEntity } from '../estates/estate-advance-recovery.entity';
 import { EstateAdvanceEntity } from '../estates/estate-advance.entity';
 import { GradeRateEntity } from '../admin/grade-rate.entity';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { DispatchModule } from '../dispatch/dispatch.module';
 import { CollectionsModule } from '../collections/collections.module';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { SettlementEntity } from '../estates/settlement.entity';
 import { FertilizerBatchEntity } from '../fertilizer/fertilizer-batch.entity';
 import { StockMovementEntity } from '../fertilizer/stock-movement.entity';
+import { FertilizerModule } from '../fertilizer/fertilizer.module';
 import { UsersModule } from '../users/users.module';
 import { ExpenseCategoryEntity } from './expense-category.entity';
 import { ExpenseEntryEntity } from './expense-entry.entity';
@@ -26,6 +28,7 @@ import { CollectionReportService } from './collection-report.service';
 import { FinanceService } from './finance.service';
 import { LeafPurchaseService } from './leaf-purchase.service';
 import { ReportsService } from './reports.service';
+import { SupplyReportService } from './supply-report.service';
 
 @Module({
   imports: [
@@ -34,14 +37,16 @@ import { ReportsService } from './reports.service';
       ExpenseCategoryEntity,
       // kept, empty, for the file-storage (Cloudinary) task — nothing reads or writes it
       ExpenseReceiptEntity,
-      // the expense edit window (system_settings.expenses)
-      SystemSettingEntity,
+      // the factory's own expense edit window (factory_settings.expenses)
+      FactorySettingEntity,
       // Read-only lookups for aggregation — Reports owns none of these
       // tables, it only reads what Collections/Estates/Employees already
       // write (same second-repository-binding pattern as Fertilizer's
       // read-only EstateEntity binding).
       CollectionRecordEntity,
       EstateEntity,
+      // the estates each factory works with (reports count and list only those)
+      EstateMembershipEntity,
       SettlementEntity,
       PayrollRunEntity,
       // Leaf Purchase Report — rate versions (written by ADM-01)
@@ -62,6 +67,8 @@ import { ReportsService } from './reports.service';
     CollectionsModule,
     // DispatchAccessService — the data-driven `expenses` / `administration` permission checks
     DispatchModule,
+    // FertilizerService — Fertilizer → Stock's own positions, for RPT-05's "today" figures
+    FertilizerModule,
   ],
   controllers: [ReportsController],
   providers: [
@@ -69,6 +76,7 @@ import { ReportsService } from './reports.service';
     CollectionReportService,
     FinanceService,
     LeafPurchaseService,
+    SupplyReportService,
   ],
   // the Dashboard reads these reports as they are (Dashboard-Addendum)
   exports: [CollectionReportService, FinanceService, LeafPurchaseService],

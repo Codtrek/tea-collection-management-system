@@ -1,11 +1,13 @@
 import { RolePermissionEntity } from '../../admin/role-permission.entity';
+import { AuditLogEntity } from '../../audit/audit-log.entity';
+import type { AuditRecordInput } from '../../audit/audit.service';
 import { DispatchAccessService } from '../../dispatch/dispatch-access.service';
 import { DispatchNotifier } from '../../dispatch/dispatch-notifier.service';
 import { NotificationEntity } from '../../dispatch/notification.entity';
 import { EstateOwnerEntity } from '../../estates/estate-owner.entity';
 import { EstateEntity } from '../../estates/estate.entity';
 import { SettlementEntity } from '../../estates/settlement.entity';
-import { SystemSettingEntity } from '../../admin/system-setting.entity';
+import { FactorySettingEntity } from '../../admin/factory-setting.entity';
 import { FactoryEmployee } from '../../users/factory-employee.entity';
 import { User } from '../../users/user.entity';
 import { CollectionRecordEntity } from '../collection-record.entity';
@@ -169,7 +171,12 @@ export function buildGradingHarness() {
     GradingNotificationEntity,
     new FakeRepo<GradingNotificationEntity>(),
   );
-  const complaints = reg(ComplaintEntity, new FakeRepo<ComplaintEntity>());
+  const complaints = reg(
+    ComplaintEntity,
+    new FakeRepo<ComplaintEntity>('id', true),
+  );
+  // the audit log: complaint steps read it (who raised a complaint, who graded a delivery)
+  const auditRows = reg(AuditLogEntity, new FakeRepo<AuditLogEntity>());
   const estates = reg(EstateEntity, new FakeRepo<EstateEntity>());
   const owners = reg(EstateOwnerEntity, new FakeRepo<EstateOwnerEntity>());
   const notifications = reg(
@@ -181,8 +188,8 @@ export function buildGradingHarness() {
     new FakeRepo<RolePermissionEntity>(null),
   );
   const settingRows = reg(
-    SystemSettingEntity,
-    new FakeRepo<SystemSettingEntity>(null),
+    FactorySettingEntity,
+    new FakeRepo<FactorySettingEntity>(null),
   );
   const tokens = new FakeRepo<{ userId: number; token: string }>(null);
   // the portal staff, all in factory 1 (the inbox tells a correction's requester its decision)
@@ -197,8 +204,10 @@ export function buildGradingHarness() {
     staff.seed({ user_id: id, factory_id: 1 } as FactoryEmployee);
   }
 
-  for (const [role, module, level] of PERMS)
-    perms.seed({ role, module, level });
+  // each factory has its own matrix (M2); factory 2's is the same, so only its data differs
+  for (const factoryId of [1, 2])
+    for (const [role, module, level] of PERMS)
+      perms.seed({ role, module, level, factoryId });
   estates.seed({
     id: 1,
     ownerId: 10,
@@ -206,7 +215,48 @@ export function buildGradingHarness() {
   } as EstateEntity);
   owners.seed({ id: 10, userId: 77, name: 'K. Perera' } as EstateOwnerEntity);
 
-  const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  // the audit log, kept in `auditRows` so the complaint steps can read it back
+  const writeAudit = (
+    actor: { name: string; role: string; sub?: number | null },
+    input: AuditRecordInput,
+  ) => {
+    auditRows.rows.push({
+      id: `AUD-${auditRows.rows.length + 1}`,
+      userId: actor.sub ?? null,
+      userName: actor.name,
+      role: actor.role,
+      action: input.action,
+      module: input.module,
+      record: input.record ?? null,
+      recordHref: input.recordHref ?? null,
+      details: input.details ?? null,
+      before: null,
+      after: null,
+      reason: input.reason ?? null,
+      createdAt: new Date(),
+      factoryId: 1,
+    });
+    return Promise.resolve();
+  };
+  const audit = {
+    record: jest.fn(writeAudit),
+    recordOrThrow: jest.fn(writeAudit),
+    forRecord: (href: string) =>
+      Promise.resolve(
+        auditRows.rows
+          .filter((r) => r.recordHref === href)
+          .map((r) => ({
+            id: r.id,
+            timestamp: r.createdAt.toISOString(),
+            user: r.userName,
+            role: r.role,
+            action: r.action,
+            module: r.module,
+            details: r.details ?? undefined,
+            reason: r.reason ?? undefined,
+          })),
+      ),
+  };
   const access = new DispatchAccessService(perms as never);
   const settings = new CollectionSettingsService(settingRows as never);
   const notifier = new DispatchNotifier(
@@ -246,6 +296,7 @@ export function buildGradingHarness() {
     settlements,
     outbox,
     complaints,
+    auditRows,
     estates,
     owners,
     notifications,
@@ -258,11 +309,18 @@ export function buildGradingHarness() {
     outboxService,
     notifyService,
     notifier,
-    setSetting: (value: Record<string, unknown>) => {
-      const existing = settingRows.rows.find((r) => r.key === 'collection');
+    setSetting: (value: Record<string, unknown>, factoryId = 1) => {
+      // that factory's own `collection` setting (M2); factory 1 unless said
+      const existing = settingRows.rows.find(
+        (r) => r.factoryId === factoryId && r.key === 'collection',
+      );
       if (existing) existing.value = value;
       else
-        settingRows.seed({ key: 'collection', value } as SystemSettingEntity);
+        settingRows.seed({
+          factoryId,
+          key: 'collection',
+          value,
+        } as FactorySettingEntity);
     },
   };
 }

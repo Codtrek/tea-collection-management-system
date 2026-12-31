@@ -114,6 +114,11 @@ describe('platform CLI — every write is re-typed', () => {
     expect(lines.filter((l) => l.includes('Temp-pass-123'))).toHaveLength(1);
     expect(db.t.users.at(-1)!.password_hash).toBe('hash(Temp-pass-123)');
     expect(JSON.stringify(db.t.audit)).not.toContain('Temp-pass-123');
+    // F8a: the operator sees, before confirming, that money rates start as "not set"
+    expect(lines).toContain(
+      '  Money rates:   not set (settlements, payroll and fertilizer approvals are refused until they are)',
+    );
+    expect(db.t.provisioned.some((x) => x.table === 'grade_rates')).toBe(false);
   });
 
   it('release-identity: a dry run asks nothing and writes nothing; --apply needs the NIC re-typed', async () => {

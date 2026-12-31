@@ -8,7 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { PortalSessionService } from '../auth/portal-session.service';
 import { FACTORY_DB_ROLES, toDbRole, toPortalRole } from '../auth/role-map';
@@ -104,15 +104,30 @@ export class SystemUsersService {
 
   // ── reads ────────────────────────────────────────────────────────
 
+  /**
+   * F5: the portal logins of one factory (their staff profile names it) and those profiles.
+   * Another factory's login is never listed, counted or changed here.
+   */
+  private async factoryUsers(factoryId: number) {
+    const profiles = await this.feRepo.find({
+      where: { factory_id: factoryId },
+    });
+    const ids = profiles.map((p) => p.user_id);
+    const users = ids.length
+      ? (await this.userRepo.find({ where: { id: In(ids) } })).filter((u) =>
+          FACTORY_DB_ROLES.includes(u.role),
+        )
+      : [];
+    return { users, profiles };
+  }
+
   async list(
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicSystemUser[]> {
-    const users = (await this.userRepo.find()).filter((u) =>
-      FACTORY_DB_ROLES.includes(u.role),
-    );
-    const profiles = await this.feRepo.find();
-    const employees = await this.employeeRepo.find();
+    const factoryId = actorFactoryId(actor);
+    const { users, profiles } = await this.factoryUsers(factoryId);
+    const employees = await this.employeeRepo.find({ where: { factoryId } });
     const activeAdmins = countActiveAdmins(users);
     const ra = ruleActor(actor);
     return users
@@ -130,7 +145,10 @@ export class SystemUsersService {
     actor: Actor,
   ): Promise<{ employees: EligibleEmployee[]; assignableRoles: PortalRole[] }> {
     this.assertManage(actor);
-    const employees = await this.employeeRepo.find();
+    const employees = await this.employeeRepo.find({
+      where: { factoryId: actorFactoryId(actor) },
+    });
+    // a NIC with a login at any factory is left out: one person, one login (plan §20)
     const nicsWithLogin = new Set(
       (await this.feRepo.find()).map((p) => norm(p.nic)),
     );
@@ -158,11 +176,9 @@ export class SystemUsersService {
   /** Portal users not linked to an HR record whose NIC matches an unlinked employee — proposals only. */
   async linkSuggestions(actor: Actor): Promise<LinkSuggestion[]> {
     this.assertManage(actor);
-    const users = (await this.userRepo.find()).filter((u) =>
-      FACTORY_DB_ROLES.includes(u.role),
-    );
-    const profiles = await this.feRepo.find();
-    const employees = await this.employeeRepo.find();
+    const factoryId = actorFactoryId(actor);
+    const { users, profiles } = await this.factoryUsers(factoryId);
+    const employees = await this.employeeRepo.find({ where: { factoryId } });
     const out: LinkSuggestion[] = [];
     for (const u of users) {
       if (employees.some((e) => e.userId === u.id)) continue;
@@ -195,9 +211,12 @@ export class SystemUsersService {
   ): Promise<IssuedPassword> {
     const ra = ruleActor(actor);
     refuse(manageRefusal(ra) ?? assignRoleRefusal(ra, dto.role));
+    // the new login joins the Administrator's own factory (never "the first factory")
+    const factory = actorFactoryId(actor);
 
+    // another factory's employee is 404, the same as a missing one
     const employee = await this.employeeRepo.findOne({
-      where: { id: dto.employeeId },
+      where: { id: dto.employeeId, factoryId: factory },
     });
     if (!employee) throw new NotFoundException('No such employee.');
     if (employee.userId !== null) {
@@ -215,9 +234,15 @@ export class SystemUsersService {
     }
     // one person = one NIC = one login: stops anyone (an Administrator included) holding a second
     // account — e.g. a Manager login — that would get around the no-self-approval checks
+    // until per-factory logins (plan §20) a NIC has one login across all factories
     const profiles = await this.feRepo.find();
-    if (profiles.some((p) => norm(p.nic) === norm(employee.nic))) {
-      throw new ConflictException('This person already has a portal login.');
+    const sameNic = profiles.find((p) => norm(p.nic) === norm(employee.nic));
+    if (sameNic) {
+      throw new ConflictException(
+        sameNic.factory_id === factory
+          ? 'This person already has a portal login.'
+          : 'This person already has a login at another factory. For now one person can have a login at only one factory.',
+      );
     }
     const phone = (dto.phone ?? employee.contact ?? '').trim();
     if (!/^(?:\+94|0)\d{9}$/.test(phone)) {
@@ -234,8 +259,6 @@ export class SystemUsersService {
     const dbRole = toDbRole(dto.role);
     const expiresAt = await this.tempExpiry(new Date());
 
-    // the new login joins the Administrator's own factory (never "the first factory")
-    const factory = actorFactoryId(actor);
     const user = await this.userRepo.manager.transaction(async (m) => {
       const saved = await m.getRepository(User).save(
         m.getRepository(User).create({
@@ -292,7 +315,7 @@ export class SystemUsersService {
     dto: UpdateSystemUserDto,
     actor: Actor,
   ): Promise<PublicSystemUser> {
-    const { user, target, activeAdmins } = await this.load(formattedId);
+    const { user, target, activeAdmins } = await this.load(formattedId, actor);
     const ra = ruleActor(actor);
     refuse(editRefusal(ra, target));
     const profile = await this.feRepo.findOne({ where: { user_id: user.id } });
@@ -376,7 +399,7 @@ export class SystemUsersService {
     reason: string | undefined,
     actor: Actor,
   ) {
-    const { user, target, activeAdmins } = await this.load(formattedId);
+    const { user, target, activeAdmins } = await this.load(formattedId, actor);
     refuse(deactivateRefusal(ruleActor(actor), target, activeAdmins));
     await this.userRepo.update(
       { id: user.id },
@@ -393,7 +416,7 @@ export class SystemUsersService {
   }
 
   async reactivate(formattedId: string, actor: Actor) {
-    const { user, target } = await this.load(formattedId);
+    const { user, target } = await this.load(formattedId, actor);
     refuse(reactivateRefusal(ruleActor(actor), target));
     await this.userRepo.update(
       { id: user.id },
@@ -413,7 +436,7 @@ export class SystemUsersService {
     formattedId: string,
     actor: Actor,
   ): Promise<IssuedPassword> {
-    const { user, target } = await this.load(formattedId);
+    const { user, target } = await this.load(formattedId, actor);
     refuse(resetRefusal(ruleActor(actor), target));
     const temporaryPassword = generateTemporaryPassword();
     const now = new Date();
@@ -445,7 +468,7 @@ export class SystemUsersService {
   }
 
   async unlock(formattedId: string, actor: Actor) {
-    const { user, target } = await this.load(formattedId);
+    const { user, target } = await this.load(formattedId, actor);
     refuse(unlockRefusal(ruleActor(actor), target));
     await this.userRepo.update(
       { id: user.id },
@@ -462,9 +485,11 @@ export class SystemUsersService {
 
   /** Confirmed link of a portal user to their HR record (NICs must match; never automatic). */
   async link(formattedId: string, employeeId: number, actor: Actor) {
-    const { user, target } = await this.load(formattedId);
+    const { user, target } = await this.load(formattedId, actor);
     refuse(editRefusal(ruleActor(actor), target));
-    const employees = await this.employeeRepo.find();
+    const employees = await this.employeeRepo.find({
+      where: { factoryId: actorFactoryId(actor) },
+    });
     if (employees.some((e) => e.userId === user.id)) {
       throw new ConflictException(
         'This user is already linked to an employee.',
@@ -502,7 +527,7 @@ export class SystemUsersService {
   }
 
   async unlink(formattedId: string, actor: Actor) {
-    const { user, target } = await this.load(formattedId);
+    const { user, target } = await this.load(formattedId, actor);
     refuse(editRefusal(ruleActor(actor), target));
     const employee = await this.employeeRepo.findOne({
       where: { userId: user.id },
@@ -528,21 +553,18 @@ export class SystemUsersService {
     refuse(manageRefusal(ruleActor(actor)));
   }
 
-  private async load(formattedId: string) {
+  /** A login of the actor's factory; another factory's is 404, the same as a missing one. */
+  private async load(formattedId: string, actor: Actor) {
     const id = parseUserId(formattedId);
-    const user = Number.isNaN(id)
-      ? null
-      : await this.userRepo.findOne({ where: { id } });
-    if (!user || !FACTORY_DB_ROLES.includes(user.role)) {
+    const { users } = await this.factoryUsers(actorFactoryId(actor));
+    const user = Number.isNaN(id) ? undefined : users.find((u) => u.id === id);
+    if (!user) {
       throw new NotFoundException('No such portal user.');
     }
-    const all = (await this.userRepo.find()).filter((u) =>
-      FACTORY_DB_ROLES.includes(u.role),
-    );
     return {
       user,
       target: ruleTarget(user, new Date()),
-      activeAdmins: countActiveAdmins(all),
+      activeAdmins: countActiveAdmins(users),
     };
   }
 
@@ -550,9 +572,7 @@ export class SystemUsersService {
     userId: number,
     actor: Actor,
   ): Promise<PublicSystemUser> {
-    const all = (await this.userRepo.find()).filter((u) =>
-      FACTORY_DB_ROLES.includes(u.role),
-    );
+    const { users: all } = await this.factoryUsers(actorFactoryId(actor));
     const user = all.find((u) => u.id === userId);
     if (!user) throw new NotFoundException('No such portal user.');
     const profile = await this.feRepo.findOne({ where: { user_id: userId } });

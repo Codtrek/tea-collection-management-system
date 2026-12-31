@@ -85,8 +85,14 @@ export class AdvanceViewService {
 
   /** Only someone who may approve sees the approval check (System Settings Part 2 PR 2). */
   private async canApprove(viewer: Actor): Promise<boolean> {
+    // the viewer's factory's own matrix (M2); no factory, no approval check
+    if (viewer.factoryId == null) return false;
     const row = await this.permissions.findOne({
-      where: { role: viewer.role, module: 'advances' },
+      where: {
+        factoryId: viewer.factoryId,
+        role: viewer.role,
+        module: 'advances',
+      },
     });
     return levelAtLeast(row?.level, 'approve');
   }
@@ -94,7 +100,10 @@ export class AdvanceViewService {
   /** The caller's factory's advances only. */
   async list(q: AdvanceQuery, factoryId: number): Promise<AdvanceListResult> {
     const [rows, routes] = await Promise.all([
-      this.rows(await this.advanceRepo.find({ where: { factoryId } })),
+      this.rows(
+        await this.advanceRepo.find({ where: { factoryId } }),
+        factoryId,
+      ),
       this.employeeRoutes.routes(factoryId),
     ]);
     return listAdvanceView(rows, q, routes);
@@ -104,7 +113,7 @@ export class AdvanceViewService {
   async detail(id: string, viewer: Actor): Promise<AdvanceDetail> {
     const factoryId = actorFactoryId(viewer);
     const entities = await this.advanceRepo.find({ where: { factoryId } });
-    const rows = await this.rows(entities);
+    const rows = await this.rows(entities, factoryId);
     const advance = rows.find((r) => r.id === id);
     if (!advance) throw new NotFoundException(`No advance request "${id}".`);
     const employeeId = parseEmployeeId(advance.employeeId);
@@ -163,12 +172,24 @@ export class AdvanceViewService {
     };
   }
 
-  async forEmployee(formattedId: string): Promise<EmployeeAdvances> {
+  /** F5: only an employee of the caller's factory; another factory's is 404 like a missing one. */
+  async forEmployee(
+    formattedId: string,
+    factoryId: number,
+  ): Promise<EmployeeAdvances> {
     const employeeId = parseEmployeeId(formattedId);
-    const entities = (await this.advanceRepo.find()).filter(
-      (a) => a.employeeId === employeeId,
-    );
-    const rows = await this.rows(entities);
+    const employee = Number.isNaN(employeeId)
+      ? null
+      : await this.employeeRepo.findOne({
+          where: { id: employeeId, factoryId },
+        });
+    if (!employee) {
+      throw new NotFoundException(`No employee "${formattedId}".`);
+    }
+    const entities = await this.advanceRepo.find({
+      where: { employeeId, factoryId },
+    });
+    const rows = await this.rows(entities, factoryId);
     return {
       outstanding: outstandingFor(
         entities,
@@ -181,12 +202,17 @@ export class AdvanceViewService {
     };
   }
 
-  private async rows(entities?: SalaryAdvanceEntity[]): Promise<AdvanceRow[]> {
+  private async rows(
+    entities: SalaryAdvanceEntity[],
+    factoryId?: number,
+  ): Promise<AdvanceRow[]> {
     const [advances, employees, routesByEmployee, recoveries] =
       await Promise.all([
-        entities ? Promise.resolve(entities) : this.advanceRepo.find(),
-        this.employeeRepo.find(),
-        this.employeeRoutes.routesByEmployee(),
+        Promise.resolve(entities),
+        this.employeeRepo.find(
+          factoryId === undefined ? undefined : { where: { factoryId } },
+        ),
+        this.employeeRoutes.routesByEmployee(new Date(), factoryId),
         this.recoveryRepo.find(),
       ]);
     const roleOf = new Map(employees.map((e) => [e.id, e.role]));

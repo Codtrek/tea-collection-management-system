@@ -12,7 +12,7 @@ import { round2 } from '../advances/installments';
 import { AuditService } from '../audit/audit.service';
 import { actorFactoryId } from '../auth/session-check';
 import { lockPeople, lockSettlementIds } from '../common/money-locks';
-import { toHolders } from '../inbox/portal-inbox';
+import { toHolders, inboxActor } from '../inbox/portal-inbox';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import { SettlementAdjustmentEntity } from '../collections/settlement-adjustment.entity';
 import { localDate } from '../dispatch/dispatch-map';
@@ -168,6 +168,7 @@ export class SettlementGeneratorService {
     now = new Date(),
   ): Promise<SettlementRun> {
     const f = await this.facts(this.checkMonth(month), factoryId, now);
+    this.refuseWithoutRates(f);
     return this.buildRun(f);
   }
 
@@ -186,6 +187,7 @@ export class SettlementGeneratorService {
         // `SET-` numbers are shared by every factory: one prepare at a time picks new ones
         await lockSettlementIds(em);
         const f = await this.facts(month, factoryId, now, em);
+        this.refuseWithoutRates(f);
         const run = this.buildRun(f);
         const repo = em.getRepository(SettlementEntity);
         // every factory's ids, so a new number never repeats another factory's
@@ -401,7 +403,7 @@ export class SettlementGeneratorService {
     // in the same transaction: a run that rolls back tells nobody it was processed
     await toHolders(
       em,
-      actor,
+      inboxActor(actor),
       { module: 'estateOwners', level: 'edit' },
       {
         type: 'settlement_processed',
@@ -773,8 +775,8 @@ export class SettlementGeneratorService {
 
   /**
    * What one factory's run is worked out from: its own deliveries, settlements, fertilizer
-   * charges and estate advances, and the corrections on its own deliveries. Estates, owners,
-   * rates and settings are read whole (shared, or only named through the factory's rows).
+   * charges and estate advances, the corrections on its own deliveries, and its own rates and
+   * settings (M2). Estates and owners are read whole (only named through the factory's rows).
    */
   private async facts(
     month: string,
@@ -806,7 +808,7 @@ export class SettlementGeneratorService {
       repo(this.settlementRepo).find({ where: { factoryId } }),
       repo(this.deliveryRepo).find({ where: { factoryId } }),
       repo(this.exclusionRepo).find(),
-      repo(this.rateRepo).find(),
+      repo(this.rateRepo).find({ where: { factoryId } }),
       repo(this.adjustmentRepo).find(),
       repo(this.chargeRepo).find({ where: { factoryId } }),
       repo(this.requestRepo).find(),
@@ -814,8 +816,8 @@ export class SettlementGeneratorService {
       repo(this.batchRepo).find(),
       repo(this.advanceRepo).find({ where: { factoryId } }),
       repo(this.recoveryRepo).find(),
-      this.advanceSettings.get(),
-      this.transport.versions(),
+      this.advanceSettings.get(factoryId),
+      this.transport.versions(factoryId),
     ]);
     const rates = rateRows
       .filter((r) => !r.cancelledAt)
@@ -865,6 +867,19 @@ export class SettlementGeneratorService {
       order: settings.deductionOrder,
       transportVersions,
     };
+  }
+
+  /**
+   * A factory that never set its leaf price can't run settlements (no 0 price, never another
+   * factory's). A month without a transport rate is blocked per estate as before
+   * ("Transport: not configured").
+   */
+  private refuseWithoutRates(f: Facts): void {
+    if (f.rates.length === 0) {
+      throw new BadRequestException(
+        'Set the leaf price first (Factory Setup → Grade rates).',
+      );
+    }
   }
 
   private checkMonth(month: string): string {

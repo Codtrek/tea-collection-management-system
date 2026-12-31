@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
+import { readFactorySetting } from '../admin/factory-settings';
 
 export interface PayrollSettings {
   /**
@@ -36,17 +37,17 @@ export const DEFAULT_PAYROLL_SETTINGS: PayrollSettings = {
   minimumDailyPay: { factory: null, office: null },
 };
 
-/** Reads `system_settings.payroll`, falling back per field — same pattern as FertilizerSettingsService. */
+/** Reads the factory's own `payroll` setting (`factory_settings`, M2), falling back per field — same pattern as FertilizerSettingsService. */
 @Injectable()
 export class PayrollSettingsService {
   constructor(
-    @InjectRepository(SystemSettingEntity)
-    private readonly repo: Repository<SystemSettingEntity>,
+    @InjectRepository(FactorySettingEntity)
+    private readonly repo: Repository<FactorySettingEntity>,
   ) {}
 
-  async get(): Promise<PayrollSettings> {
-    const row = await this.repo.findOne({ where: { key: 'payroll' } });
-    return readPayrollSettings(row?.value);
+  async get(factoryId: number | null | undefined): Promise<PayrollSettings> {
+    const stored = await readFactorySetting(this.repo, factoryId, 'payroll');
+    return readPayrollSettings(stored);
   }
 }
 

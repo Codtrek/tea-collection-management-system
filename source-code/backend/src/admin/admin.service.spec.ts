@@ -2,13 +2,16 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
+import { GRADE_RATE_ID_LOCK } from '../common/money-locks';
 import { AdminService, type Actor } from './admin.service';
 import type { GradeRateEntity } from './grade-rate.entity';
 import type { RolePermissionEntity } from './role-permission.entity';
 import type { SystemSettingEntity } from './system-setting.entity';
+import { FactorySettingEntity } from './factory-setting.entity';
 
 /** Flexible in-memory Repository stand-in, keyed by a caller-supplied function. */
 class FakeRepository<T extends object> {
@@ -16,11 +19,30 @@ class FakeRepository<T extends object> {
 
   constructor(private readonly keyOf: (row: T) => unknown) {}
 
-  /** `manager.transaction(fn)` hands fn an EntityManager-like whose save writes here. */
+  /** Raw statements (the advisory locks) run through the transaction's manager. */
+  readonly queries: unknown[][] = [];
+
+  /** Other entities' fakes the transaction's `getRepository(entity)` hands out. */
+  readonly linked = new Map<unknown, FakeRepository<object>>();
+
+  /** `manager.transaction(fn)` hands fn an EntityManager-like whose repository is this one. */
   readonly manager = {
     transaction: <R>(
-      fn: (m: { save: (_e: unknown, row: T) => Promise<T> }) => Promise<R>,
-    ): Promise<R> => fn({ save: (_e, row) => this.save(row) }),
+      fn: (m: {
+        save: (_e: unknown, row: T) => Promise<T>;
+        query: (sql: string, params?: unknown[]) => Promise<unknown[]>;
+        getRepository: (e?: unknown) => FakeRepository<T>;
+      }) => Promise<R>,
+    ): Promise<R> =>
+      fn({
+        save: (_e, row) => this.save(row),
+        query: (sql, params = []) => {
+          this.queries.push([sql, ...params]);
+          return Promise.resolve([]);
+        },
+        getRepository: (e?: unknown) =>
+          (this.linked.get(e) as FakeRepository<T> | undefined) ?? this,
+      }),
   };
 
   seed(row: T): void {
@@ -33,8 +55,8 @@ class FakeRepository<T extends object> {
   }): Promise<T[]> {
     let rows = [...this.store.values()];
     if (opts?.where) {
-      const [k, v] = Object.entries(opts.where)[0] as [keyof T, unknown];
-      rows = rows.filter((r) => r[k] === v);
+      const where = Object.entries(opts.where) as [keyof T, unknown][];
+      rows = rows.filter((r) => where.every(([k, v]) => r[k] === v));
     }
     if (opts?.order) {
       const [field, dir] = Object.entries(opts.order)[0];
@@ -48,9 +70,11 @@ class FakeRepository<T extends object> {
   }
 
   findOne(opts: { where: Partial<T> }): Promise<T | null> {
-    const [k, v] = Object.entries(opts.where)[0] as [keyof T, unknown];
+    const where = Object.entries(opts.where) as [keyof T, unknown][];
     return Promise.resolve(
-      [...this.store.values()].find((r) => r[k] === v) ?? null,
+      [...this.store.values()].find((r) =>
+        where.every(([k, v]) => r[k] === v),
+      ) ?? null,
     );
   }
 
@@ -68,21 +92,37 @@ class FakeRepository<T extends object> {
   }
 }
 
-const admin: Actor = { name: 'A. Bandara', role: 'Administrator', sub: 1 };
-const officer: Actor = { name: 'S. Fernando', role: 'Officer', sub: 2 };
+const admin: Actor = {
+  name: 'A. Bandara',
+  role: 'Administrator',
+  sub: 1,
+  factoryId: 1,
+};
+const officer: Actor = {
+  name: 'S. Fernando',
+  role: 'Officer',
+  sub: 2,
+  factoryId: 1,
+};
 
 function build() {
   const gradeRepo = new FakeRepository<GradeRateEntity>((r) => r.id);
+  // the real key (M2): each factory its own matrix
   const permRepo = new FakeRepository<RolePermissionEntity>(
-    (r) => `${r.role}:${r.module}`,
+    (r) => `${r.factoryId}:${r.role}:${r.module}`,
   );
   const settingRepo = new FakeRepository<SystemSettingEntity>((r) => r.key);
+  const factorySettingRepo = new FakeRepository<FactorySettingEntity>(
+    (r) => `${r.factoryId}:${r.key}`,
+  );
+  settingRepo.linked.set(FactorySettingEntity, factorySettingRepo);
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
 
   const service = new AdminService(
     gradeRepo as unknown as Repository<GradeRateEntity>,
     permRepo as unknown as Repository<RolePermissionEntity>,
     settingRepo as unknown as Repository<SystemSettingEntity>,
+    factorySettingRepo as unknown as Repository<FactorySettingEntity>,
     audit as unknown as AuditService,
   );
 
@@ -91,6 +131,7 @@ function build() {
     gradeRepo,
     permRepo,
     settingRepo,
+    factorySettingRepo,
     audit,
   };
 }
@@ -138,17 +179,49 @@ describe('AdminService — grade rates (ADM-01)', () => {
       scheduled: true,
     });
 
-    const inMarch = await service.listGradeRates(MARCH);
+    const inMarch = await service.listGradeRates(1, MARCH);
     expect(
       inMarch.filter((r) => r.current).map((r) => r.effectiveDate),
     ).toEqual(['2026-03-15']);
 
     const inApril = await service.listGradeRates(
+      1,
       new Date('2026-04-02T04:00:00Z'),
     );
     expect(inApril.find((r) => r.current)?.effectiveDate).toBe('2026-04-01');
     expect(inApril.some((r) => r.scheduled)).toBe(false);
     expect(audit.record).toHaveBeenCalledTimes(2);
+  });
+
+  it('each factory its own versions, one GR- numbering under the lock (F8a)', async () => {
+    const { service, gradeRepo } = build();
+    const adminB: Actor = { ...admin, factoryId: 2 };
+    await service.createGradeRate(rate(180, 92, '2026-04-01'), admin, MARCH);
+    // the same date is free at factory 2: its versions are its own
+    const b = await service.createGradeRate(
+      rate(170, 90, '2026-04-01'),
+      adminB,
+      MARCH,
+    );
+    expect(b.id).toBe('GR-2026-0002');
+    expect(gradeRepo.queries).toEqual([
+      ['SELECT pg_advisory_xact_lock($1)', GRADE_RATE_ID_LOCK],
+      ['SELECT pg_advisory_xact_lock($1)', GRADE_RATE_ID_LOCK],
+    ]);
+    expect((await service.listGradeRates(1, MARCH)).map((r) => r.id)).toEqual([
+      'GR-2026-0001',
+    ]);
+    expect((await service.listGradeRates(2, MARCH)).map((r) => r.id)).toEqual([
+      'GR-2026-0002',
+    ]);
+    // factory 2 can't cancel factory 1's version: 404, like a missing one
+    await expect(
+      service.cancelGradeRate('GR-2026-0001', 'Wrong figure', adminB, MARCH),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(
+      (await gradeRepo.findOne({ where: { id: 'GR-2026-0001' } }))
+        ?.cancelledAt ?? null,
+    ).toBeNull();
   });
 });
 
@@ -209,6 +282,7 @@ describe('AdminService — grade rates: reason, identical, cancel (Administratio
     );
     // in April the cancelled version never took over: March's rates are still current
     const april = await service.listGradeRates(
+      1,
       new Date('2026-04-02T04:00:00Z'),
     );
     expect(april.find((r) => r.current)?.effectiveDate).toBe('2026-03-15');
@@ -262,7 +336,7 @@ describe('AdminService — factory profile (Administration-Addendum §2)', () =>
   };
 
   it('stores the account number but only ever returns its last 4 digits; audit is masked too', async () => {
-    const { service, audit, settingRepo } = build();
+    const { service, audit, factorySettingRepo } = build();
     const saved = await service.updateFactoryProfile(profile, admin);
     expect(saved.bank).toEqual({
       bank: 'BOC',
@@ -275,7 +349,11 @@ describe('AdminService — factory profile (Administration-Addendum §2)', () =>
     ).not.toContain('0071');
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain('00712345');
     expect(
-      (await settingRepo.findOne({ where: { key: 'factoryProfile' } }))?.value,
+      (
+        await factorySettingRepo.findOne({
+          where: { factoryId: 1, key: 'factoryProfile' },
+        })
+      )?.value,
     ).toMatchObject({ bank: { accountNumber: '007123456789' } });
   });
 
@@ -297,7 +375,7 @@ describe('AdminService — factory profile (Administration-Addendum §2)', () =>
   it('is kept out of the generic settings map, and can’t be written through it', async () => {
     const { service } = build();
     await service.updateFactoryProfile(profile, admin);
-    expect(await service.getSettings()).not.toHaveProperty('factoryProfile');
+    expect(await service.getSettings(1)).not.toHaveProperty('factoryProfile');
     await expect(
       service.updateSettings({ settings: { factoryProfile: {} } }, admin),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -353,14 +431,35 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
     role: string,
     module: string,
     level: string,
-  ): RolePermissionEntity => ({ role, module, level });
+  ): RolePermissionEntity => ({ role, module, level, factoryId: 1 });
+
+  it("each factory its own matrix: factory 2's change never reaches factory 1's (F8a)", async () => {
+    const { service, permRepo, audit } = build();
+    permRepo.seed(cell('Officer', 'dispatch', 'view'));
+    permRepo.seed({ ...cell('Officer', 'dispatch', 'view'), factoryId: 2 });
+    const adminB: Actor = { ...admin, factoryId: 2 };
+
+    const b = await service.updatePermissions(
+      { entries: [{ role: 'Officer', module: 'dispatch', level: 'edit' }] },
+      adminB,
+    );
+    expect(b.Officer.dispatch).toBe('edit');
+    expect((await service.getPermissionMatrix(1)).Officer.dispatch).toBe(
+      'view',
+    );
+    expect((await permRepo.find()).map((r) => [r.factoryId, r.level])).toEqual([
+      [1, 'view'],
+      [2, 'edit'],
+    ]);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+  });
 
   it('round-trips rows into the nested matrix', async () => {
     const { service, permRepo } = build();
     permRepo.seed(cell('Officer', 'reports', 'edit'));
     permRepo.seed(cell('Manager', 'reports', 'view'));
 
-    const matrix = await service.getPermissionMatrix();
+    const matrix = await service.getPermissionMatrix(1);
     expect(matrix.Officer.reports).toBe('edit');
     expect(matrix.Manager.reports).toBe('view');
   });
@@ -417,7 +516,7 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
         admin,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(permRepo.store.get('Officer:expenses')?.level).toBe('edit');
+    expect(permRepo.store.get('1:Officer:expenses')?.level).toBe('edit');
     // with a reason it goes through and the reason is audited
     await service.updatePermissions(
       {
@@ -426,7 +525,7 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
       },
       admin,
     );
-    expect(permRepo.store.get('Manager:dispatch')?.level).toBe('edit');
+    expect(permRepo.store.get('1:Manager:dispatch')?.level).toBe('edit');
     const [, entry] = audit.record.mock.calls[0] as [
       unknown,
       Record<string, unknown>,
@@ -521,11 +620,12 @@ describe('AdminService — permission matrix (ADM-02, Users-Roles-Addendum §4)'
 
 describe('AdminService — system settings (ADM-03, validated per key)', () => {
   it('merges a patch into what is stored and reads it back as a map', async () => {
-    const { service, settingRepo } = build();
-    settingRepo.seed({
+    const { service, factorySettingRepo } = build();
+    factorySettingRepo.seed({
+      factoryId: 1,
       key: 'payroll',
       value: { advanceDeductionCapPct: 40, standardHoursPerDay: 8 },
-    } as SystemSettingEntity);
+    } as FactorySettingEntity);
     const saved = await service.updateSettings(
       {
         settings: {
@@ -542,16 +642,17 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       advanceMaxAmount: 50000,
       advanceMaxPctOfGross: 50,
     });
-    expect(await service.getSettings()).toEqual(saved);
+    expect(await service.getSettings(1)).toEqual(saved);
   });
 
   it('reads the advance limits back as the server applies them (placeholders where unset), other fields as stored', async () => {
-    const { service, settingRepo } = build();
-    settingRepo.seed({
+    const { service, factorySettingRepo } = build();
+    factorySettingRepo.seed({
+      factoryId: 1,
       key: 'estateAdvances',
       value: { deductionCapPct: 40, maxAmount: 'lots' },
-    } as SystemSettingEntity);
-    const got = await service.getSettings();
+    } as FactorySettingEntity);
+    const got = await service.getSettings(1);
     expect(got.estateAdvances).toEqual({
       deductionCapPct: 40,
       maxAmount: 100000,
@@ -574,7 +675,7 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
 
   it('always returns the full security settings, defaults where nothing is stored', async () => {
     const { service } = build();
-    expect((await service.getSettings()).security).toEqual({
+    expect((await service.getSettings(1)).security).toEqual({
       portalIdleMinutes: 60,
       agentSessionDays: 30,
       tempPasswordHours: 72,
@@ -582,11 +683,12 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
   });
 
   it('one audit row per CHANGED key, with before → after; an unchanged key is neither written nor audited', async () => {
-    const { service, settingRepo, audit } = build();
-    settingRepo.seed({
+    const { service, factorySettingRepo, audit } = build();
+    factorySettingRepo.seed({
+      factoryId: 1,
       key: 'expenses',
       value: { editWindowDays: 7 },
-    } as SystemSettingEntity);
+    } as FactorySettingEntity);
     await service.updateSettings(
       {
         settings: {
@@ -612,7 +714,7 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
   });
 
   it('refuses out-of-range security values, unknown and retired keys — and writes nothing', async () => {
-    const { service, settingRepo } = build();
+    const { service, settingRepo, factorySettingRepo } = build();
     const bad = [
       { security: { portalIdleMinutes: 4 } },
       { security: { portalIdleMinutes: 241 } },
@@ -639,14 +741,52 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     }
     expect(settingRepo.store.size).toBe(0);
+    expect(factorySettingRepo.store.size).toBe(0);
+  });
+
+  it("F8a: reads and writes only the factory's own rows; the old shared factory keys are never read", async () => {
+    const { service, settingRepo, factorySettingRepo } = build();
+    // the old copy left in system_settings until M3, and another factory's own row
+    settingRepo.seed({
+      key: 'expenses',
+      value: { editWindowDays: 30 },
+    } as SystemSettingEntity);
+    factorySettingRepo.seed({
+      factoryId: 2,
+      key: 'expenses',
+      value: { editWindowDays: 14 },
+    } as FactorySettingEntity);
+    expect(await service.getSettings(1)).not.toHaveProperty('expenses');
+    await service.updateSettings(
+      { settings: { expenses: { editWindowDays: 3 } } },
+      admin,
+    );
+    expect(
+      (
+        await factorySettingRepo.findOne({
+          where: { factoryId: 1, key: 'expenses' },
+        })
+      )?.value,
+    ).toEqual({ editWindowDays: 3 });
+    expect(
+      (
+        await factorySettingRepo.findOne({
+          where: { factoryId: 2, key: 'expenses' },
+        })
+      )?.value,
+    ).toEqual({ editWindowDays: 14 });
+    expect(
+      (await settingRepo.findOne({ where: { key: 'expenses' } }))?.value,
+    ).toEqual({ editWindowDays: 30 });
   });
 
   it('a field the page sends back unchanged is accepted even if this screen does not edit it', async () => {
-    const { service, settingRepo } = build();
-    settingRepo.seed({
+    const { service, factorySettingRepo } = build();
+    factorySettingRepo.seed({
+      factoryId: 1,
       key: 'payroll',
       value: { someLegacyField: 'x', standardHoursPerDay: 8 },
-    } as SystemSettingEntity);
+    } as FactorySettingEntity);
     await expect(
       service.updateSettings(
         {
@@ -683,7 +823,7 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       key: 'defaultChannel',
       value: 'in-app',
     } as SystemSettingEntity);
-    const got = await service.getSettings();
+    const got = await service.getSettings(1);
     expect(got).not.toHaveProperty('sessionTimeout');
     expect(got).not.toHaveProperty('passwordPolicy');
     expect(got).not.toHaveProperty('notifications');

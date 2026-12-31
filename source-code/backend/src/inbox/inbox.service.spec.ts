@@ -251,3 +251,56 @@ describe('InboxService — the 90-day clean-up', () => {
     ]);
   });
 });
+
+describe('InboxService — weight complaints share the "complaint" type with the owner app (#208)', () => {
+  /** A Manager's inbox row (has a factory) and the estate owner's resolved notice (none). */
+  const staffComplaint = (o: Partial<NotificationEntity> = {}) =>
+    inboxRow({
+      type: 'complaint',
+      title: 'New weight complaint C-4',
+      referenceType: 'complaint',
+      referenceKey: 'C-4',
+      ...o,
+    });
+  const ownerComplaint = (
+    o: Partial<NotificationEntity> = {},
+  ): Partial<NotificationEntity> => ({
+    userId: 80,
+    factoryId: null,
+    type: 'complaint',
+    title: 'Weight query resolved',
+    isRead: false,
+    referenceType: 'estate',
+    referenceId: 3,
+    createdAt: daysAgo(1),
+    ...o,
+  });
+
+  it('the 90-day clean-up deletes old staff complaint notices and keeps the owner’s', async () => {
+    const { service, repo } = setup([
+      staffComplaint({ title: 'old staff', createdAt: daysAgo(91) }),
+      staffComplaint({ title: 'recent staff', createdAt: daysAgo(10) }),
+      ownerComplaint({ title: 'old owner', createdAt: daysAgo(400) }),
+    ]);
+    expect(await service.purgeOld(NOW)).toBe(1);
+    expect(repo.rows.map((r) => r.title)).toEqual([
+      'recent staff',
+      'old owner',
+    ]);
+  });
+
+  it('the staff inbox and its unread count show only that staff member’s own complaint notices', async () => {
+    const { service } = setup([
+      staffComplaint({ title: 'mine' }),
+      staffComplaint({ title: 'another manager', userId: 6 }),
+      staffComplaint({ title: 'other factory', factoryId: 2 }),
+      // even an owner row given to the same user id is not an inbox row: it has no factory
+      ownerComplaint({ title: 'owner row', userId: 5 }),
+    ]);
+    const page = await service.list(ME);
+    expect(page.items.map((i) => i.title)).toEqual(['mine']);
+    expect(page.items[0].ref).toEqual({ type: 'complaint', key: 'C-4' });
+    expect(page.unread).toBe(1);
+    expect(await service.unreadCount(ME)).toBe(1);
+  });
+});

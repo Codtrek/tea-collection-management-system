@@ -10,7 +10,7 @@ import { EntityManager, Repository } from 'typeorm';
 import { actorFactoryId } from '../auth/session-check';
 import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
 import { AuditService } from '../audit/audit.service';
-import { toRequester } from '../inbox/portal-inbox';
+import { toRequester, inboxActor } from '../inbox/portal-inbox';
 import { DispatchAccessService } from '../dispatch/dispatch-access.service';
 import { localDate } from '../dispatch/dispatch-map';
 import { labelToKey } from '../reports/reports-map';
@@ -122,12 +122,7 @@ export class PayAdjustmentService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicPreview> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'prepare pay changes',
-      'payRates',
-    );
+    await this.access.require(actor, 'edit', 'prepare pay changes', 'payRates');
     return (await this.compute(dto, actorFactoryId(actor), now)).view;
   }
 
@@ -136,12 +131,7 @@ export class PayAdjustmentService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<PublicPayAdjustment> {
-    await this.access.require(
-      actor.role,
-      'edit',
-      'prepare pay changes',
-      'payRates',
-    );
+    await this.access.require(actor, 'edit', 'prepare pay changes', 'payRates');
     const reason = dto.reason?.trim() ?? '';
     if (reason.length < 3) {
       throw new BadRequestException('Say why pay is changing.');
@@ -204,12 +194,7 @@ export class PayAdjustmentService {
 
   /** The caller's factory's pay changes only. */
   async list(actor: Actor): Promise<PublicPayAdjustment[]> {
-    await this.access.require(
-      actor.role,
-      'view',
-      'view pay changes',
-      'payRates',
-    );
+    await this.access.require(actor, 'view', 'view pay changes', 'payRates');
     const rows = await this.adjustments.find({
       where: { factoryId: actorFactoryId(actor) },
       relations: { lines: true },
@@ -226,7 +211,7 @@ export class PayAdjustmentService {
     now: Date = new Date(),
   ): Promise<PublicPayAdjustment> {
     await this.access.require(
-      actor.role,
+      actor,
       'approve',
       'approve pay changes',
       'payRates',
@@ -355,7 +340,7 @@ export class PayAdjustmentService {
     body: string,
   ): Promise<void> {
     await m.getRepository(PayAdjustmentEntity).save(adj);
-    await toRequester(m, actor, adj.requestedByUserId, {
+    await toRequester(m, inboxActor(actor), adj.requestedByUserId, {
       type: 'pay_change_decided',
       title: `Pay change #${adj.id} ${adj.status}`,
       body,
@@ -375,13 +360,15 @@ export class PayAdjustmentService {
     actor: Actor,
     rates: Repository<PayRateEntity>,
   ): Promise<void> {
-    const versions = await this.payRates.versions();
+    const versions = await this.payRates.versions(adj.factoryId);
     const base = {
       effectiveDate: adj.effectiveDate,
       reason: adj.reason,
       setBy: actor.name,
       source: 'adjustment' as const,
       adjustmentId: adj.id,
+      // a role-wide change sets that role's rate at this factory only (M2)
+      factoryId: adj.factoryId,
     };
     const rows: Partial<PayRateEntity>[] = [];
     const roleWide = adj.scope !== 'employees';
@@ -463,9 +450,9 @@ export class PayAdjustmentService {
     const today = localDate(now);
     const [people, versions, runs, settings] = await Promise.all([
       this.employees.find({ where: { factoryId } }),
-      this.payRates.versions(),
+      this.payRates.versions(factoryId),
       this.payroll.find({ where: { status: 'Processed', factoryId } }),
-      this.settings.get(),
+      this.settings.get(factoryId),
     ]);
     const active = people.filter((e) => e.status === 'Active');
     let chosen: EmployeeEntity[];
@@ -554,7 +541,7 @@ export class PayAdjustmentService {
     a: PayAdjustmentEntity,
     actor: Actor,
   ): Promise<PublicPayAdjustment> {
-    const level = await this.access.levelFor(actor.role, 'payRates');
+    const level = await this.access.levelFor(actor, 'payRates');
     const blockedReason =
       a.status !== 'pending'
         ? null

@@ -114,18 +114,20 @@ describe('FactoryStampSubscriber', () => {
     expect(queries).toEqual([]);
   });
 
-  it('leaves shared rows empty: Poya and public holidays, role pay rates', async () => {
+  it('leaves shared rows empty: Poya and public holidays', async () => {
     await asCaller('factory', 1, async () => {
       for (const [table, row] of [
         ['holidays', { type: 'poya', createdByUserId: 3 }],
         ['holidays', { type: 'public', createdByUserId: 3 }],
-        ['pay_rates', { scope: 'role', role: 'Driver' }],
       ] as const) {
         const out = await insert(table, { ...row });
         expect(out.row).not.toHaveProperty('factoryId');
       }
       const closure = await insert('holidays', { type: 'closure' });
       expect(closure.row.factoryId).toBe(1);
+      // a role pay rate is the caller's factory's own (M2)
+      const role = await insert('pay_rates', { scope: 'role', role: 'Driver' });
+      expect(role.row.factoryId).toBe(1);
     });
     expect(warn).not.toHaveBeenCalled();
   });

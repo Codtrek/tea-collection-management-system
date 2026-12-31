@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
-import { SystemSettingEntity } from '../admin/system-setting.entity';
+import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import type { AuditService } from '../audit/audit.service';
 import { NotificationEntity } from '../dispatch/notification.entity';
 import { FakeRepository } from '../dispatch/testing/fake-repository';
@@ -99,7 +99,9 @@ describe('EstateMembershipService (Multi-Factory-Addendum §4)', () => {
       // already routed by factory 2 (its one route until per-factory records exist)
       { ...estate(7, 1, 'River Side'), routeId: 20, routeName: 'East' },
     );
-    const settings = new FakeRepository<SystemSettingEntity>('key').seed({
+    // each factory's own setting (M2); factory 2 has none and uses the default
+    const settings = new FakeRepository<FactorySettingEntity>(null).seed({
+      factoryId: 1,
       key: 'estateMemberships',
       value: { reapplyWaitDays: 14 },
       updatedBy: null,
@@ -113,7 +115,7 @@ describe('EstateMembershipService (Multi-Factory-Addendum §4)', () => {
         [Factory, factories],
         [RouteEntity, routes],
         [NotificationEntity, notifications],
-        [SystemSettingEntity, settings],
+        [FactorySettingEntity, settings],
       ]),
     );
     record = jest.fn().mockResolvedValue(undefined);

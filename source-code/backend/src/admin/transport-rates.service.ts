@@ -10,6 +10,7 @@ import { CollectionRecordEntity } from '../collections/collection-record.entity'
 import { localDate } from '../dispatch/dispatch-map';
 import { EstateEntity } from '../estates/estate.entity';
 import { SettlementEntity } from '../estates/settlement.entity';
+import { actorFactoryId } from '../auth/session-check';
 import { labelToKey } from '../reports/reports-map';
 import { type Actor, cancelledOf, refuse, SETUP_HREF } from './admin.service';
 import type { PublicTransportRate } from './admin-map';
@@ -81,8 +82,15 @@ export class TransportRatesService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(now: Date = new Date()): Promise<TransportRatesView> {
-    const rows = await this.rates.find({ order: { effectiveDate: 'DESC' } });
+  /** The caller's factory's versions only (M2): each factory sets its own charge. */
+  async list(
+    factoryId: number,
+    now: Date = new Date(),
+  ): Promise<TransportRatesView> {
+    const rows = await this.rates.find({
+      where: { factoryId },
+      order: { effectiveDate: 'DESC' },
+    });
     const today = localDate(now);
     return {
       versions: rows.map((r) => ({
@@ -103,7 +111,7 @@ export class TransportRatesService {
         cancelled: cancelledOf(r),
       })),
       status: transportStatus(rows.map(toTransportVersion), today.slice(0, 7)),
-      firstVersionFrom: await this.firstVersionFrom(rows),
+      firstVersionFrom: await this.firstVersionFrom(rows, factoryId),
       nextMonth: firstChargedMonth(today),
     };
   }
@@ -111,6 +119,7 @@ export class TransportRatesService {
   /** "Last month this would have charged N estates, total Rs Y." */
   async preview(
     amount: number,
+    factoryId: number,
     now: Date = new Date(),
   ): Promise<TransportPreview> {
     if (!Number.isFinite(amount) || amount < 0) {
@@ -125,7 +134,11 @@ export class TransportRatesService {
         .map((e) => e.id),
     );
     const delivered = new Set(
-      (await this.deliveries.find({ where: { status: 'confirmed' } }))
+      (
+        await this.deliveries.find({
+          where: { status: 'confirmed', factoryId },
+        })
+      )
         .filter(
           (d) =>
             d.estateId != null &&
@@ -147,10 +160,11 @@ export class TransportRatesService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<TransportRatesView> {
-    const rows = await this.rates.find();
+    const factoryId = actorFactoryId(actor);
+    const rows = await this.rates.find({ where: { factoryId } });
     const today = localDate(now);
     const effectiveDate = `${dto.effectiveMonth}-01`;
-    const firstFrom = await this.firstVersionFrom(rows);
+    const firstFrom = await this.firstVersionFrom(rows, factoryId);
     const backdated = effectiveDate < today;
     if (backdated && firstFrom) {
       if (dto.effectiveMonth < firstFrom) {
@@ -187,6 +201,7 @@ export class TransportRatesService {
         cancelledAt: null,
         cancelledBy: null,
         cancelReason: null,
+        factoryId,
       }),
     );
     await this.audit.record(
@@ -199,7 +214,7 @@ export class TransportRatesService {
         details: `Monthly transport charge per estate ${before ? `${money(Number(before.rate))} → ` : ''}${money(dto.amount)} from ${monthLabel(dto.effectiveMonth)}${backdated ? ' (first version, back-dated)' : ''} — ${dto.reason.trim()}`,
       },
     );
-    return this.list(now);
+    return this.list(factoryId, now);
   }
 
   async cancel(
@@ -208,7 +223,9 @@ export class TransportRatesService {
     actor: Actor,
     now: Date = new Date(),
   ): Promise<TransportRatesView> {
-    const row = await this.rates.findOne({ where: { id } });
+    const factoryId = actorFactoryId(actor);
+    // another factory's version is 404, the same as a missing one
+    const row = await this.rates.findOne({ where: { id, factoryId } });
     if (!row) {
       throw new NotFoundException(`Transport version ${id} not found.`);
     }
@@ -228,7 +245,7 @@ export class TransportRatesService {
         details: `${money(Number(row.rate))} per estate per month — ${reason.trim()}`,
       },
     );
-    return this.list(now);
+    return this.list(factoryId, now);
   }
 
   /**
@@ -238,9 +255,10 @@ export class TransportRatesService {
    */
   private async firstVersionFrom(
     rows: TransportRateEntity[],
+    factoryId: number,
   ): Promise<string | null> {
     if (liveVersions(rows).some((r) => r.basis === 'fixed_month')) return null;
-    const all = await this.settlements.find();
+    const all = await this.settlements.find({ where: { factoryId } });
     const monthsOf = (status: string) =>
       all
         .filter((s) => s.status === status)

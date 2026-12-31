@@ -1,4 +1,5 @@
 import { FindOperator } from 'typeorm';
+import { NotificationEntity } from '../../dispatch/notification.entity';
 
 /**
  * In-memory stand-in for the slice of TypeORM's Repository the grading code uses:
@@ -11,7 +12,11 @@ export class FakeRepo<T extends object> {
   private seq = 1;
   manager!: FakeManager;
 
-  constructor(private readonly idKey: keyof T | null = 'id' as keyof T) {}
+  constructor(
+    private readonly idKey: keyof T | null = 'id' as keyof T,
+    /** fill `createdAt` on insert, as a `DEFAULT now()` column does */
+    private readonly stampCreatedAt = false,
+  ) {}
 
   seed(...items: T[]): this {
     for (const item of items) void this.save(item);
@@ -30,6 +35,12 @@ export class FakeRepo<T extends object> {
   find(opts?: { where?: Partial<T> }): Promise<T[]> {
     return Promise.resolve(
       this.rows.filter((r) => this.matches(r, opts?.where)),
+    );
+  }
+
+  count(opts?: { where?: Partial<T> }): Promise<number> {
+    return Promise.resolve(
+      this.rows.filter((r) => this.matches(r, opts?.where)).length,
     );
   }
 
@@ -58,6 +69,8 @@ export class FakeRepo<T extends object> {
           this.seq++;
         rec[key] = this.seq++;
       }
+      if (this.stampCreatedAt && rec['createdAt' as keyof T] === undefined)
+        rec['createdAt' as keyof T] = new Date();
       if (!this.rows.includes(item)) this.rows.push(item);
     }
     return Promise.resolve(entity);
@@ -98,5 +111,48 @@ export class FakeManager {
 
   transaction<T>(fn: (m: FakeManager) => Promise<T>): Promise<T> {
     return fn(this);
+  }
+
+  /**
+   * Raw SQL. Row locks: nothing to lock in memory. The one write it plays is the inbox's
+   * write-once insert (`writeOnce` in inbox/portal-inbox.ts): skipped when a row already has the
+   * dedupe key, as `ON CONFLICT (dedupe_key) DO NOTHING` does.
+   */
+  async query(sql = '', params: unknown[] = []): Promise<unknown[]> {
+    if (
+      !/^\s*INSERT INTO notifications\b[\s\S]*ON CONFLICT \(dedupe_key\)/.test(
+        sql,
+      )
+    )
+      return [];
+    const repo = this.repos.get(NotificationEntity) as
+      | FakeRepo<NotificationEntity>
+      | undefined;
+    if (!repo) return [];
+    const [userId, factoryId, type, title, body, refType, refKey, dedupeKey] =
+      params as [
+        number,
+        number,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+    if (repo.rows.some((r) => r.dedupeKey === dedupeKey)) return [];
+    const saved = await repo.save({
+      userId,
+      factoryId,
+      type,
+      title,
+      body,
+      isRead: false,
+      referenceType: refType,
+      referenceKey: refKey,
+      dedupeKey,
+      createdAt: new Date(),
+    } as unknown as NotificationEntity);
+    return [{ id: (saved as { id: number }).id }];
   }
 }

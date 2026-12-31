@@ -37,7 +37,7 @@ import { PayAdjustmentEntity } from './pay-adjustment.entity';
   unique: true,
   where: `((scope)::text = 'employee'::text)`,
 })
-@Index('pay_rates_role_date_key', ['role', 'effectiveDate'], {
+@Index('pay_rates_role_date_key', ['factoryId', 'role', 'effectiveDate'], {
   unique: true,
   where: `((scope)::text = 'role'::text)`,
 })
@@ -87,7 +87,7 @@ export class PayRateEntity {
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 
-  /** The employee's factory. Empty on role rates, which every factory shares today. */
+  /** The employee's factory, or the factory whose role rate this is (M2). NOT NULL from M3. */
   @Column({ name: 'factory_id', type: 'int', nullable: true })
   @ForeignKey(() => Factory, {
     name: 'pay_rates_factory_id_fkey',

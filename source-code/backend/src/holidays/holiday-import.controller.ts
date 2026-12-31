@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
+import type { PortalPrincipal } from '../auth/jwt-payload.interface';
 import { UsersService } from '../users/users.service';
 import {
   ImportConfirmDto,
@@ -21,7 +21,7 @@ import type { HolidayActor } from './holiday.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
 
-type AuthedRequest = Request & { user: JwtPayload };
+type AuthedRequest = Request & { user: PortalPrincipal };
 
 /** Import Sri Lanka holidays (Attendance-Leave-Addendum §4.5) — `holidayStatutory: edit`, checked in the service. */
 @Scope('factory', 'holidays')
@@ -86,6 +86,7 @@ export class HolidayImportController {
       name: profile?.name ?? 'Unknown',
       role: req.user.role,
       sub: Number(req.user.sub),
+      factoryId: req.user.factoryId,
     };
   }
 }

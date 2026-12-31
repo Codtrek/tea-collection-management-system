@@ -3,6 +3,7 @@ import { GradeRateEntity } from '../admin/grade-rate.entity';
 import { CollectionRecordEntity } from '../collections/collection-record.entity';
 import type { CollectionSettingsService } from '../collections/collection-settings.service';
 import { DeliveryGradeLineEntity } from '../collections/delivery-grade-line.entity';
+import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { EstateEntity } from '../estates/estate.entity';
 import { SettlementEntity } from '../estates/settlement.entity';
 import { CollectionReportService } from './collection-report.service';
@@ -17,6 +18,8 @@ import { LeafPurchaseService } from './leaf-purchase.service';
 */
 const URL = process.env.REPORT_SQL_CHECK_URL;
 const MONTH = process.env.REPORT_SQL_CHECK_MONTH ?? '2026-10';
+// the direct SQL reads every factory: run it on a database with one factory
+const FACTORY = Number(process.env.REPORT_SQL_CHECK_FACTORY ?? 1);
 
 const SQL = `
 WITH lines AS (
@@ -51,6 +54,7 @@ SELECT count(*) FILTER (WHERE d.rate_id IS NOT NULL)                            
         CollectionRecordEntity,
         DeliveryGradeLineEntity,
         EstateEntity,
+        EstateMembershipEntity,
         GradeRateEntity,
         SettlementEntity,
       ],
@@ -66,6 +70,7 @@ SELECT count(*) FILTER (WHERE d.rate_id IS NOT NULL)                            
       {
         get: () => Promise.resolve({ mismatchTolerancePct: 5 }),
       } as unknown as CollectionSettingsService,
+      ds.getRepository(EstateMembershipEntity),
     );
     const finance = {
       rateVersions: () =>
@@ -81,13 +86,9 @@ SELECT count(*) FILTER (WHERE d.rate_id IS NOT NULL)                            
           ),
       settlementRows: () => Promise.resolve([]),
     } as unknown as FinanceService;
-    const service = new LeafPurchaseService(
-      collection,
-      finance,
-      ds.getRepository(EstateEntity),
-    );
+    const service = new LeafPurchaseService(collection, finance);
     const [sql] = await ds.query<Record<string, string>[]>(SQL, [MONTH]);
-    const page = await service.report({ month: MONTH });
+    const page = await service.report({ month: MONTH }, FACTORY);
     const num = (k: string) => Number(sql[k]);
 
     console.log(

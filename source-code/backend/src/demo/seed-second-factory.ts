@@ -4,7 +4,7 @@
  * (test/cross-factory.e2e-spec.ts) and for trying two factories by hand.
  *
  * Factory B gets an Administrator, a Manager, an Officer, one collection agent, one route and
- * one approved estate. Every name carries SECOND_FACTORY_MARKER, so the sweep can tell B's rows
+ * one approved estate, and the default permissions and settings (no money rates: "not set"). Every name carries SECOND_FACTORY_MARKER, so the sweep can tell B's rows
  * from A's. Safe to run again (find-or-create). Test values only: the seeds' dev password
  * (never printed).
  *
@@ -15,6 +15,7 @@ import * as bcrypt from 'bcrypt';
 import { Client } from 'pg';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 import { assertLocalDatabaseUrl, assertLocalServer } from '../local-db-guard';
+import { provisionFactory } from '../platform/factory-defaults';
 import { defaultRouteCode } from '../route-management/route-code';
 import { readDevPassword } from './dev-password';
 
@@ -89,6 +90,8 @@ export async function seedSecondFactory(db: Client): Promise<number> {
   await db.query(`UPDATE factories SET status = 'active' WHERE id = $1`, [
     factoryId,
   ]);
+  // the defaults every factory gets (F8a); no money rates, so B shows the "not set" refusals
+  await provisionFactory(db, factoryId, { date: '2019-01-01', by: 'seed' });
 
   const hash = await bcrypt.hash(readDevPassword(), 10);
   const label: Record<string, string> = {

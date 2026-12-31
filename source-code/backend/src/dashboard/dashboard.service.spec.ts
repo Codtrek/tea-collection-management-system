@@ -288,6 +288,7 @@ function build(
         { requestedAt: '2026-11-12T04:00:00.000Z' },
       ]),
     },
+    complaints: { openCount: spy('complaints', 2) },
     audit: {
       list: opts.failAudit
         ? () => Promise.reject(new Error('audit down'))
@@ -318,15 +319,31 @@ function build(
     s.transport,
     s.audit,
     s.memberships,
+    s.complaints,
   );
   const actor: DashboardActor = { name: 'T', role, sub: 1, factoryId: 7 };
-  return { service, actor, calls };
+  return { service, actor, calls, services };
 }
 
 // 00:30 on 17 Nov in Colombo is still 16 Nov in UTC
 const NOW = new Date('2026-11-16T19:00:00Z');
 
 describe('DashboardService.summary', () => {
+  it('every report, figure and activity row is read for the signed-in user’s factory (F6)', async () => {
+    const { service, actor, calls, services } = build('Manager');
+    await service.summary(actor, NOW);
+    const reportCalls = (
+      services.collectionReport.report as jest.Mock
+    ).mock.calls.map((c: unknown[]) => c[1]);
+    expect(reportCalls.length).toBeGreaterThan(0);
+    expect(new Set(reportCalls)).toEqual(new Set([7]));
+    for (const name of ['leafPurchase', 'expenses', 'audit']) {
+      const made = calls.filter((c) => c.startsWith(`${name}(`));
+      expect(made.length).toBeGreaterThan(0);
+      for (const c of made) expect(c).toMatch(/,7\]\)$|"factoryId":7/);
+    }
+  });
+
   it('"today" is the Colombo date, not the UTC one', async () => {
     const { service, actor, calls } = build('Officer');
     const s = await service.summary(actor, NOW);
@@ -358,6 +375,9 @@ describe('DashboardService.summary', () => {
       waitingHref:
         '/collections?grade=Ungraded&status=Collected&date=2026-11-17',
       overTolerance: 2,
+      // weight complaints still open in this factory (#208)
+      openComplaints: 2,
+      complaintsHref: '/collections/complaints?status=unresolved&type=weight',
     });
     expect(s.todayView?.agents).toMatchObject({
       onRoute: 1,
@@ -405,6 +425,7 @@ describe('DashboardService.summary', () => {
         '/fertilizer/requests?status=Requested',
       ],
       ['toDecide', 'estateRequests', 2, '/estates/memberships?status=pending'],
+      // no openComplaints: resolving a weight complaint needs Collections approve (#208)
     ]);
     const reason = (k: string) => s.actions.find((a) => a.key === k)?.reason;
     expect(reason('estatesNoBank')).toBe('Blocks 1 of 3 pending settlements');
@@ -431,10 +452,11 @@ describe('DashboardService.summary', () => {
     expect(calls).toContain(
       'settlements({"month":"all","status":"Pending","limit":0})',
     );
-    expect(calls).toContain('transport(["July 2026"])');
-    // the queue's own read path: reconcile, then list
-    expect(calls.indexOf('reconcile([])')).toBeLessThan(
-      calls.indexOf('fertilizerList([])'),
+    expect(calls).toContain('transport(["July 2026",7])');
+    // the queue's own read path: reconcile, then list, both for the caller's factory only
+    expect(calls).toContain('reconcile([null,7])');
+    expect(calls.indexOf('reconcile([null,7])')).toBeLessThan(
+      calls.indexOf('fertilizerList([7])'),
     );
     // never computed for an Officer
     expect(calls.some((c) => c.startsWith('corrections'))).toBe(false);
@@ -467,6 +489,8 @@ describe('DashboardService.summary', () => {
       ['gradingCorrections', 3],
       ['estateRequests', 2],
     ]);
+    // the Manager sees the open-complaints figure (Today) but can't resolve them (view only)
+    expect(s.todayView?.grading?.openComplaints).toBe(2);
     expect(s.primaryAction?.key).toBe('fertilizerManager');
     expect(s.toDecide).toBe(3);
     expect(s.actions[0].reason).toBe('Oldest requested 15 Nov 2026');
@@ -486,6 +510,13 @@ describe('DashboardService.summary', () => {
       href: '/employees/payroll?month=2026-10&issues=noBank',
     });
     expect(keys).not.toContain('gradingCorrections');
+    // weight complaints (#208): Collections approve resolves them, this factory's open ones
+    expect(s.actions.find((a) => a.key === 'openComplaints')).toMatchObject({
+      group: 'toDecide',
+      count: 2,
+      href: '/collections/complaints?status=unresolved&type=weight',
+      label: '2 weight complaints to resolve',
+    });
   });
 
   it("estate requests: this factory's pending requests; the Administrator only views them", async () => {
@@ -505,13 +536,11 @@ describe('DashboardService.summary', () => {
     const a = await admin.service.summary(admin.actor, NOW);
     expect(a.actions.map((x) => x.key)).not.toContain('estateRequests');
     expect(admin.calls.some((c) => c.startsWith('memberships'))).toBe(false);
-    // a login without a factory never reads another factory's queue
+    // a login without a factory is refused (403) before anything is read
     const lost = build('Officer');
-    const l = await lost.service.summary(
-      { ...lost.actor, factoryId: undefined },
-      NOW,
-    );
-    expect(l.actions.map((x) => x.key)).not.toContain('estateRequests');
+    await expect(
+      lost.service.summary({ ...lost.actor, factoryId: undefined }, NOW),
+    ).rejects.toThrow("Your login isn't linked to a factory.");
     expect(lost.calls.some((c) => c.startsWith('memberships'))).toBe(false);
   });
 

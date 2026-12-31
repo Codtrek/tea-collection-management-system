@@ -6,8 +6,15 @@ import { AuditService, type AuditActor } from './audit.service';
 class FakeRepository<T extends { id: string }> {
   private readonly store = new Map<string, T>();
 
-  find(): Promise<T[]> {
-    return Promise.resolve([...this.store.values()]);
+  find(opts?: { where?: { factoryId?: number } }): Promise<T[]> {
+    const factoryId = opts?.where?.factoryId;
+    return Promise.resolve(
+      [...this.store.values()].filter(
+        (r) =>
+          factoryId === undefined ||
+          (r as { factoryId?: number }).factoryId === factoryId,
+      ),
+    );
   }
 
   count(): Promise<number> {
@@ -18,8 +25,13 @@ class FakeRepository<T extends { id: string }> {
     return partial as T;
   }
 
+  /** Like the factory stamp subscriber: the acting user's factory (here 1, unless given). */
   save(record: T): Promise<T> {
-    const withCreatedAt = { createdAt: new Date(), ...record } as T;
+    const withCreatedAt = {
+      createdAt: new Date(),
+      factoryId: 1,
+      ...record,
+    } as T;
     this.store.set(withCreatedAt.id, withCreatedAt);
     return Promise.resolve(withCreatedAt);
   }
@@ -55,7 +67,7 @@ describe('AuditService', () => {
       details: 'Super Rs. 190/kg · Normal Rs. 98/kg',
     });
 
-    const rows = await service.list();
+    const rows = await service.list({ factoryId: 1 });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       id: 'AUD-00001',
@@ -76,7 +88,7 @@ describe('AuditService', () => {
     await service.record(actor, { action: 'A', module: 'Reports' });
     await service.record(actor, { action: 'B', module: 'Reports' });
 
-    const rows = await service.list();
+    const rows = await service.list({ factoryId: 1 });
     // list() is newest-first; both ids assigned in order
     expect(rows.map((r) => r.id).sort()).toEqual(['AUD-00001', 'AUD-00002']);
   });
@@ -111,9 +123,39 @@ describe('AuditService', () => {
       module: 'Reports',
     });
 
-    expect(await service.list({ module: 'Reports' })).toHaveLength(1);
-    expect(await service.list({ search: 'settlement' })).toHaveLength(1);
-    expect(await service.list({ search: 'nomatch' })).toHaveLength(0);
+    expect(
+      await service.list({ factoryId: 1, module: 'Reports' }),
+    ).toHaveLength(1);
+    expect(
+      await service.list({ factoryId: 1, search: 'settlement' }),
+    ).toHaveLength(1);
+    expect(
+      await service.list({ factoryId: 1, search: 'nomatch' }),
+    ).toHaveLength(0);
+  });
+
+  it('lists only the asking factory’s rows (F6)', async () => {
+    const repo = new FakeRepository<AuditLogEntity>();
+    const service = new AuditService(
+      repo as unknown as Repository<AuditLogEntity>,
+    );
+    await service.record(actor, { action: 'Ours', module: 'Reports' });
+    await repo.save({
+      id: 'AUD-00099',
+      action: 'Theirs',
+      module: 'Reports',
+      userName: 'B. Other',
+      role: 'Administrator',
+      factoryId: 2,
+    } as AuditLogEntity);
+    expect((await service.list({ factoryId: 1 })).map((r) => r.action)).toEqual(
+      ['Ours'],
+    );
+    expect(
+      (await service.list({ factoryId: 2, search: 'ours' })).map(
+        (r) => r.action,
+      ),
+    ).toEqual([]);
   });
 
   it('retries with the next id when count()+1 collides (a row was removed, or two writes raced)', async () => {
@@ -125,7 +167,7 @@ describe('AuditService', () => {
     await service.record(actor, { action: 'B', module: 'Reports' });
     repo.remove('AUD-00001'); // count is now 1 → next guess AUD-00002 already exists
     await service.record(actor, { action: 'C', module: 'Reports' });
-    const rows = await service.list();
+    const rows = await service.list({ factoryId: 1 });
     expect(rows.map((r) => r.id).sort()).toEqual(['AUD-00002', 'AUD-00003']);
     expect(rows.find((r) => r.action === 'C')?.id).toBe('AUD-00003');
   });
@@ -142,7 +184,7 @@ describe('AuditService', () => {
       after: { role: 'Manager' },
       reason: 'Promoted',
     });
-    const [row] = await service.list();
+    const [row] = await service.list({ factoryId: 1 });
     expect(row).toMatchObject({
       before: { role: 'Officer' },
       after: { role: 'Manager' },
