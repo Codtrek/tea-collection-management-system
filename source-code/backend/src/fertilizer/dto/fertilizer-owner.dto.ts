@@ -13,6 +13,7 @@ import {
 } from 'class-validator';
 import type { PaymentMethod } from '../fertilizer-map';
 import { RequestItemDto } from './fertilizer-flow.dto';
+import { SUPPLY_ITEM_KINDS, type SupplyItemKind } from '../supply-item-rules';
 
 const PAYMENT_METHODS: PaymentMethod[] = ['deduct', 'cash', 'bank'];
 
@@ -58,6 +59,15 @@ const ESTATE_ID = /^(EST-)?\d{1,9}$/;
 export class OwnerEstateQuery {
   @Matches(ESTATE_ID, { message: 'estateId must be like EST-0001.' })
   estateId: string;
+}
+
+/** The price list (#222), optionally one kind of item only (#192 PR 2). */
+export class OwnerPricesQuery extends OwnerEstateQuery {
+  @IsOptional()
+  @IsIn(SUPPLY_ITEM_KINDS, {
+    message: 'kind must be Fertilizer or Beneficiary.',
+  })
+  kind?: SupplyItemKind;
 }
 
 export class OwnerRequestListQuery {

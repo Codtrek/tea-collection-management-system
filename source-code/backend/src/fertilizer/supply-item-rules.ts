@@ -102,3 +102,85 @@ export async function findActiveItem(
   }
   return { item };
 }
+
+/**
+ * #192 PR 2 — the rate a request carries when its beneficiary item was approved with no price in
+ * force: given free ("No charge"). 0, not null: null means an old approval still to be priced at
+ * dispatch. A request at this rate writes no charge when delivered.
+ */
+export const NO_CHARGE_RATE = '0.00';
+
+/** true for a request approved as "No charge" (see NO_CHARGE_RATE). */
+export const isNoChargeRate = (rate: string | number | null | undefined) =>
+  rate !== null && rate !== undefined && Number(rate) === 0;
+
+/** One order line matched to its item: the saved request carries the item's exact name. */
+export interface ResolvedOrderLine {
+  item: string;
+  quantityKg: number;
+  supplyItem: SupplyItemEntity;
+}
+
+/**
+ * #192 PR 2 — every line of a new request must name an active item of the factory that receives
+ * it (case and outer spaces ignored). Another factory's item counts as unknown. The same item twice
+ * on one order ("Rice" and "rice ") is refused. Returns the lines under the items' exact names, or
+ * the problem in words (the caller turns it into a 400).
+ */
+export async function resolveOrderLines(
+  repo: Repository<SupplyItemEntity>,
+  factoryId: number,
+  lines: readonly { item: string; quantityKg: number }[],
+): Promise<{ lines: ResolvedOrderLine[] } | { problem: string }> {
+  const items = await repo.find({ where: { factoryId } });
+  const byKey = new Map(
+    items
+      .filter((i) => i.factoryId === factoryId)
+      .map((i) => [itemKey(i.name), i]),
+  );
+  const seen = new Set<string>();
+  const out: ResolvedOrderLine[] = [];
+  for (const line of lines) {
+    const name = (line.item ?? '').trim();
+    const key = itemKey(name);
+    if (!key) return { problem: 'Name the item.' };
+    if (seen.has(key)) {
+      return { problem: 'Each item can appear only once in an order.' };
+    }
+    seen.add(key);
+    const item = byKey.get(key);
+    if (!item) {
+      return {
+        problem: `${name} is not on this factory's item list. Add it on the Items page first (Fertilizer → Items).`,
+      };
+    }
+    if (!item.active) {
+      return {
+        problem: `${item.name} is inactive, so it can't be requested. Reactivate it on the Items page to use it again.`,
+      };
+    }
+    out.push({
+      item: item.name,
+      quantityKg: line.quantityKg,
+      supplyItem: item,
+    });
+  }
+  return { lines: out };
+}
+
+/**
+ * The kind of the factory's item called `name`, for requests that only carry the name. An item no
+ * longer on the list (only possible for requests older than the list) counts as fertilizer, as
+ * before #192.
+ */
+export function kindOf(
+  items: readonly SupplyItemEntity[],
+  factoryId: number | null | undefined,
+  name: string,
+): SupplyItemKind {
+  const key = itemKey(name);
+  return (
+    items.find((i) => i.factoryId === factoryId && itemKey(i.name) === key)
+      ?.kind ?? 'Fertilizer'
+  );
+}

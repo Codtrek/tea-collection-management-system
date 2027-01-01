@@ -24,7 +24,6 @@ import {
 } from '../plucking/plucking-access.service';
 import { EstateEmployee } from '../users/estate-employee.entity';
 import { fertilizerOutstanding } from './fertilizer-balance';
-import { FertilizerBatchEntity } from './fertilizer-batch.entity';
 import { FertilizerChargeEntity } from './fertilizer-charge.entity';
 import { FertilizerDeliveryEntity } from './fertilizer-delivery.entity';
 import { paymentMethodLockReason, paymentStatus } from './fertilizer-flow';
@@ -38,6 +37,14 @@ import {
   type PaymentMethod,
 } from './fertilizer-map';
 import { rejectedByOwner, waitingForOwner } from './fertilizer-owner-step';
+import { SupplyItemEntity } from './supply-item.entity';
+import {
+  isNoChargeRate,
+  itemKey,
+  kindOf,
+  resolveOrderLines,
+  type SupplyItemKind,
+} from './supply-item-rules';
 import { FertilizerPaymentEntity } from './fertilizer-payment.entity';
 import { FertilizerRequestEventEntity } from './fertilizer-request-event.entity';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
@@ -50,12 +57,15 @@ import {
 } from '../collections/complaint-windows';
 import { ComplaintEntity } from '../collections/complaint.entity';
 
-/** One item's price as the estate app shows it before asking. */
+/**
+ * One item as the estate app shows it before asking: an active item of the asking factory's item
+ * list (#192), with today's price.
+ */
 export interface OwnerPrice {
   item: string;
   /**
-   * false: the factory knows this item (stock or a price row) but has no price in force today, so
-   * it can't be asked for yet; the price fields are then null
+   * false: no price is in force today; the price fields are then null. A fertilizer item can't be
+   * asked for then; a beneficiary item can, free (`noCharge`)
    */
   priceSet: boolean;
   /** Rs per kg: what approval will fix on the request if the price doesn't change before then */
@@ -64,6 +74,15 @@ export interface OwnerPrice {
   bagSizeKg: number | null;
   pricePerUnit: number | null;
   effectiveDate: string | null;
+  /** #192 PR 2: 'Fertilizer' or 'Beneficiary' (rice, dhal and so on) */
+  kind: SupplyItemKind;
+  /** a beneficiary item's category (Food, Rice, Other); null for fertilizer */
+  category: string | null;
+  description: string | null;
+  /** a beneficiary item with no price today: given free, shown as "No charge" */
+  noCharge: boolean;
+  /** whether it can be asked for now: priced, or `noCharge` */
+  canOrder: boolean;
 }
 
 /** Why an estate can't ask for fertilizer yet: a fixed code next to the message, for the app. */
@@ -90,6 +109,13 @@ export interface OwnerRequestView {
   deliveredQtyKg: number;
   /** the request's status at the factory */
   status: string;
+  /** #192 PR 2: the item's kind ('Fertilizer' or 'Beneficiary') */
+  kind: SupplyItemKind;
+  /**
+   * true when nothing will be charged: approved as "No charge", or (before approval) a beneficiary
+   * item with no price today. The price fields are then null and `estimatedRs` is 0
+   */
+  noCharge: boolean;
   /** what the estate app shows: the owner's step first, then the factory's status */
   stage: string;
   askedBy: 'Estate manager' | 'Estate owner' | 'Factory';
@@ -169,6 +195,14 @@ const REPEAT_WINDOW_MS = 10 * 60 * 1000;
 const ORDER_LOCK_KEY = 222_001;
 const STAFF_ROLES = new Set(['Officer', 'Manager', 'Administrator']);
 
+/** #192 PR 2: "Fertilizer request", "Beneficiary item request", or both, by the order's items. */
+export function askLabel(kinds: readonly SupplyItemKind[]): string {
+  const ben = kinds.includes('Beneficiary');
+  const fert = kinds.includes('Fertilizer');
+  if (ben && fert) return 'Fertilizer and beneficiary item request';
+  return ben ? 'Beneficiary item request' : 'Fertilizer request';
+}
+
 const notFound = (id: string | number) =>
   new NotFoundException(`No fertilizer request "${id}".`);
 
@@ -196,8 +230,6 @@ export class FertilizerOwnerService {
     private readonly memberships: Repository<EstateMembershipEntity>,
     @InjectRepository(FertilizerItemPriceEntity)
     private readonly prices: Repository<FertilizerItemPriceEntity>,
-    @InjectRepository(FertilizerBatchEntity)
-    private readonly batches: Repository<FertilizerBatchEntity>,
     @InjectRepository(FertilizerChargeEntity)
     private readonly charges: Repository<FertilizerChargeEntity>,
     @InjectRepository(FertilizerPaymentEntity)
@@ -223,10 +255,13 @@ export class FertilizerOwnerService {
     actor: EstateActor,
     estateId: number,
     now: Date = new Date(),
+    /** #192 PR 2: only items of this kind; none = both kinds */
+    kind?: SupplyItemKind,
   ): Promise<OwnerPrice[]> {
     const { estate } = await this.access.forEstate(actor, estateId);
     const factoryId = await this.askingFactory(estate);
-    return this.currentPrices(localDate(now), factoryId);
+    const all = await this.currentPrices(localDate(now), factoryId);
+    return kind ? all.filter((p) => p.kind === kind) : all;
   }
 
   /**
@@ -263,56 +298,65 @@ export class FertilizerOwnerService {
   }
 
   /**
-   * One factory's items and today's price for each. The items are the ones this factory knows (its
-   * own price rows and its own stock); one with no price in force today is listed as not set.
+   * One factory's active items (#192) and today's price for each, sorted by name. A fertilizer item
+   * with no price in force is listed as not set (it can't be asked for); a beneficiary item with no
+   * price is free ("No charge") and can be. Inactive items are left out; never another factory's.
    */
   private async currentPrices(
     today: string,
     factoryId: number,
   ): Promise<OwnerPrice[]> {
-    const [rows, stock] = await Promise.all([
+    const [rows, items] = await Promise.all([
       this.prices.find({ where: { factoryId } }),
-      this.batches.find({ where: { factoryId } }),
+      this.requests.manager
+        .getRepository(SupplyItemEntity)
+        .find({ where: { factoryId } }),
     ]);
     const mine = rows.filter((r) => r.factoryId === factoryId);
-    const items = [
-      ...new Set([
-        ...mine.filter((r) => !r.cancelledAt).map((r) => r.item),
-        ...stock.filter((b) => b.factoryId === factoryId).map((b) => b.item),
-      ]),
-    ].sort((a, b) => a.localeCompare(b));
-    const out: OwnerPrice[] = [];
-    for (const item of items) {
-      const p = pickPrice(
-        mine.filter((r) => r.item === item),
-        today,
-      );
-      if (!p) {
-        out.push({
-          item,
-          priceSet: false,
-          ratePerKg: null,
-          unit: null,
-          bagSizeKg: null,
-          pricePerUnit: null,
-          effectiveDate: null,
-        });
-        continue;
-      }
-      out.push({
-        item,
-        priceSet: true,
-        ratePerKg: Number(p.ratePerKg),
-        unit: p.unit ?? 'kg',
-        bagSizeKg:
-          p.bagSizeKg === null || p.bagSizeKg === undefined
-            ? null
-            : Number(p.bagSizeKg),
-        pricePerUnit: Number(p.pricePerUnit ?? p.ratePerKg),
-        effectiveDate: p.effectiveDate,
+    return items
+      .filter((i) => i.factoryId === factoryId && i.active)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((i): OwnerPrice => {
+        const p = pickPrice(
+          mine.filter((r) => itemKey(r.item) === itemKey(i.name)),
+          today,
+        );
+        const about = {
+          kind: i.kind,
+          category: i.category,
+          description: i.description,
+        };
+        if (!p) {
+          const noCharge = i.kind === 'Beneficiary';
+          return {
+            item: i.name,
+            priceSet: false,
+            ratePerKg: null,
+            unit: null,
+            bagSizeKg: null,
+            pricePerUnit: null,
+            effectiveDate: null,
+            ...about,
+            noCharge,
+            canOrder: noCharge,
+          };
+        }
+        return {
+          item: i.name,
+          priceSet: true,
+          ratePerKg: Number(p.ratePerKg),
+          unit: p.unit ?? 'kg',
+          bagSizeKg:
+            p.bagSizeKg === null || p.bagSizeKg === undefined
+              ? null
+              : Number(p.bagSizeKg),
+          pricePerUnit: Number(p.pricePerUnit ?? p.ratePerKg),
+          effectiveDate: p.effectiveDate,
+          ...about,
+          noCharge: false,
+          canOrder: true,
+        };
       });
-    }
-    return out;
   }
 
   /* ── Asking ─────────────────────────────────────────────────────── */
@@ -335,27 +379,33 @@ export class FertilizerOwnerService {
     const { estate } = await this.access.forEstate(actor, estateId);
     // the same check as the price list: one place, so the two can never disagree
     const factoryId = await this.askingFactory(estate);
-    const items = input.items.map((i) => ({
-      item: i.item.trim(),
-      quantityKg: round2(i.quantityKg),
-    }));
-    if (items.length === 0) {
+    if (input.items.length === 0) {
       throw new BadRequestException('Add at least one item.');
     }
-    if (new Set(items.map((i) => i.item)).size !== items.length) {
-      throw new BadRequestException(
-        'Each item can appear only once in an order.',
-      );
-    }
+    // #192 PR 2: active items of the asking factory only, under their exact names
+    const resolved = await resolveOrderLines(
+      this.requests.manager.getRepository(SupplyItemEntity),
+      factoryId,
+      input.items.map((i) => ({
+        item: i.item,
+        quantityKg: round2(i.quantityKg),
+      })),
+    );
+    if ('problem' in resolved) throw new BadRequestException(resolved.problem);
+    const items = resolved.lines.map((l) => ({
+      item: l.item,
+      quantityKg: l.quantityKg,
+    }));
     if (items.some((i) => !(i.quantityKg > 0))) {
       throw new BadRequestException('Each quantity must be more than 0 kg.');
     }
-    const priced = new Set(
+    // fertilizer needs a price today; a beneficiary item may be free ("No charge")
+    const orderable = new Set(
       (await this.currentPrices(localDate(now), factoryId))
-        .filter((p) => p.priceSet)
+        .filter((p) => p.canOrder)
         .map((p) => p.item),
     );
-    const unpriced = items.find((i) => !priced.has(i.item));
+    const unpriced = items.find((i) => !orderable.has(i.item));
     if (unpriced) {
       throw new BadRequestException(
         `"${unpriced.item}" has no price yet, so it can't be requested.`,
@@ -415,7 +465,7 @@ export class FertilizerOwnerService {
       if (isManager) {
         await this.notify(em, await this.access.ownerUserId(estate), {
           type: 'fertilizer_approval',
-          title: 'Fertilizer request to approve',
+          title: `${askLabel(resolved.lines.map((l) => l.supplyItem.kind))} to approve`,
           body: `${flow.name} asked for ${what} for ${estate.name}. Approve it to send it to the factory, or reject it with a reason.`,
           estateId: estate.id,
           dedupeKey: `fert-owner-ask:${order.orderRef}`,
@@ -840,18 +890,34 @@ export class FertilizerOwnerService {
       .filter((d) => d.outcome === null && d.cancelledAt === null)
       .sort((a, b) => b.attemptNo - a.attemptNo)[0];
     const waiting = waitingForOwner(r);
-    const rate = r.ratePerKg === null ? null : Number(r.ratePerKg);
+    const approvedFree = isNoChargeRate(r.ratePerKg);
+    const rate =
+      r.ratePerKg === null || approvedFree ? null : Number(r.ratePerKg);
+    const listed =
+      r.factoryId === null || r.factoryId === undefined
+        ? undefined
+        : (await this.currentPrices(localDate(now), r.factoryId)).find(
+            (p) => itemKey(p.item) === itemKey(r.item),
+          );
+    const kind: SupplyItemKind =
+      listed?.kind ??
+      kindOf(
+        r.factoryId === null || r.factoryId === undefined
+          ? []
+          : await this.requests.manager
+              .getRepository(SupplyItemEntity)
+              .find({ where: { factoryId: r.factoryId } }),
+        r.factoryId,
+        r.item,
+      );
+    // before approval: free when the item is a beneficiary item with no price today
+    const noCharge =
+      approvedFree || (r.ratePerKg === null && listed?.noCharge === true);
     const priceNow =
-      rate === null
-        ? r.factoryId === null || r.factoryId === undefined
-          ? null
-          : ((await this.currentPrices(localDate(now), r.factoryId)).find(
-              (p) => p.item === r.item,
-            )?.ratePerKg ?? null)
-        : null;
+      r.ratePerKg === null && !noCharge ? (listed?.ratePerKg ?? null) : null;
     const kg =
       r.approvedQtyKg === null ? Number(r.quantityKg) : Number(r.approvedQtyKg);
-    const perKg = rate ?? priceNow;
+    const perKg = noCharge ? 0 : (rate ?? priceNow);
     return {
       id: formatRequestId(r.id, r.createdAt),
       orderRef: r.orderRef,
@@ -862,6 +928,8 @@ export class FertilizerOwnerService {
       approvedQtyKg: r.approvedQtyKg === null ? null : Number(r.approvedQtyKg),
       deliveredQtyKg: Number(r.deliveredQtyKg),
       status: r.status,
+      kind,
+      noCharge,
       stage: waiting
         ? 'Waiting for the owner'
         : rejectedByOwner(r)

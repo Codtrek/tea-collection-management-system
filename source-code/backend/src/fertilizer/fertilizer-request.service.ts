@@ -45,6 +45,14 @@ import {
   round2,
 } from './fertilizer-stock-ledger.service';
 import { FertilizerViewService } from './fertilizer-view.service';
+import { pickPrice } from './item-price-rules';
+import { SupplyItemEntity } from './supply-item.entity';
+import {
+  kindOf,
+  NO_CHARGE_RATE,
+  resolveOrderLines,
+  type SupplyItemKind,
+} from './supply-item-rules';
 
 export interface CreateRequestsInput {
   /** 'EST-0001' or the numeric id */
@@ -144,12 +152,13 @@ export class FertilizerRequestService {
     if (input.items.length === 0) {
       throw new BadRequestException('Add at least one item.');
     }
-    const names = input.items.map((i) => i.item.trim());
-    if (new Set(names).size !== names.length) {
-      throw new BadRequestException(
-        'Each item can appear only once in an order.',
-      );
-    }
+    // #192 PR 2: active items of this factory only; checked again inside writeOrder
+    const resolved = await resolveOrderLines(
+      this.requests.manager.getRepository(SupplyItemEntity),
+      factoryId,
+      input.items,
+    );
+    if ('problem' in resolved) throw new BadRequestException(resolved.problem);
 
     const ids = await this.requests.manager.transaction((em) =>
       writeOrder(em, {
@@ -175,7 +184,7 @@ export class FertilizerRequestService {
       module: 'Fertilizer',
       record: ids.orderRef,
       recordHref: '/fertilizer/requests',
-      details: `${estate.name} — ${input.items.map((i) => `${i.item} ${i.quantityKg} kg`).join(', ')}`,
+      details: `${estate.name} — ${resolved.lines.map((i) => `${i.item} ${i.quantityKg} kg`).join(', ')}`,
     });
     const requests: PublicRequestDetail[] = [];
     for (const id of ids.ids) requests.push(await this.view.detail(id));
@@ -260,7 +269,12 @@ export class FertilizerRequestService {
       localDate(now),
       request.factoryId ?? actor.factoryId,
     );
-    if (!price) {
+    // #192 PR 2: a beneficiary item with no price in force is given free ("No charge": rate 0, no
+    // price version, so delivery writes no charge). Fertilizer always needs a price.
+    const noCharge =
+      !price &&
+      (await this.itemKind(request.item, request.factoryId)) === 'Beneficiary';
+    if (!price && !noCharge) {
       throw new ConflictException(
         `No price is set for ${request.item}. An Administrator must set one before it can be approved.`,
       );
@@ -283,12 +297,12 @@ export class FertilizerRequestService {
       );
       await this.ledger.allocate(em, request, qty, now);
       request.approvedQtyKg = String(qty);
-      request.ratePerKg = price.ratePerKg;
-      request.priceId = price.id;
+      request.ratePerKg = price ? price.ratePerKg : NO_CHARGE_RATE;
+      request.priceId = price ? price.id : null;
       request.decisionReason = reason;
       request.decidedBy = actor.name;
       request.decidedOn = now;
-      const committedNote = `${qty} kg committed (FEFO) at Rs. ${Number(price.ratePerKg)}/kg${reason ? ` · ${reason}` : ''}`;
+      const committedNote = `${qty} kg committed (FEFO) ${price ? `at Rs. ${Number(price.ratePerKg)}/kg` : '· No charge'}${reason ? ` · ${reason}` : ''}`;
       const audited = `${qty} of ${requested} kg${reason ? ` — ${reason}` : ''}`;
       if (qty > managerApprovalAboveKg) {
         await moveTo(em, request, 'Awaiting manager approval', actor, now, {
@@ -679,6 +693,18 @@ export class FertilizerRequestService {
     );
   }
 
+  /** The kind of the factory's item called `item` (#192); one not on the list counts as fertilizer. */
+  async itemKind(
+    item: string,
+    factoryId: number | null | undefined,
+  ): Promise<SupplyItemKind> {
+    if (factoryId === null || factoryId === undefined) return 'Fertilizer';
+    const items = await this.requests.manager
+      .getRepository(SupplyItemEntity)
+      .find({ where: { factoryId } });
+    return kindOf(items, factoryId, item);
+  }
+
   /* ── internals ──────────────────────────────────────────────────── */
 
   private async cancelOpenAttempt(
@@ -772,20 +798,8 @@ export class FertilizerRequestService {
   }
 }
 
-/** Latest price version whose effective date is on or before `date`. */
-export function pickPrice(
-  rows: readonly FertilizerItemPriceEntity[],
-  date: string,
-): FertilizerItemPriceEntity | null {
-  return (
-    rows
-      // a cancelled scheduled price never applies (Administration-Addendum §5)
-      .filter((r) => !r.cancelledAt && r.effectiveDate <= date)
-      .sort(
-        (a, b) => b.effectiveDate.localeCompare(a.effectiveDate) || b.id - a.id,
-      )[0] ?? null
-  );
-}
+// moved to item-price-rules (the request views need it too); re-exported for existing imports
+export { pickPrice } from './item-price-rules';
 
 /** What one order needs: written by the portal (FERT-07) and by the estate app (#222). */
 export interface WriteOrderInput {
@@ -807,21 +821,28 @@ export interface WriteOrderInput {
 
 /**
  * One order → one request per item, sharing an `orderRef`, each with its first timeline row.
- * Runs inside the caller's transaction.
+ * Runs inside the caller's transaction. Each line must name an active item of `o.factoryId`
+ * (#192 PR 2); the request is saved under the item's exact name.
  */
 export async function writeOrder(
   em: EntityManager,
   o: WriteOrderInput,
 ): Promise<{ orderRef: string; ids: number[] }> {
+  const resolved = await resolveOrderLines(
+    em.getRepository(SupplyItemEntity),
+    o.factoryId,
+    o.items,
+  );
+  if ('problem' in resolved) throw new BadRequestException(resolved.problem);
   const repo = em.getRepository(FertilizerRequestEntity);
   const saved: FertilizerRequestEntity[] = [];
-  for (const line of o.items) {
+  for (const line of resolved.lines) {
     const request = await repo.save(
       repo.create({
         requestedBy: o.requestedBy,
         estateId: o.estate.id,
         ownerId: o.estate.ownerId,
-        item: line.item.trim(),
+        item: line.item,
         quantityKg: String(round2(line.quantityKg)),
         justification: o.reason?.trim() || null,
         ...(o.ownerStatus ? { ownerStatus: o.ownerStatus } : {}),

@@ -44,6 +44,7 @@ import {
   type NoticePayload,
 } from './fertilizer-notification.service';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
+import { isNoChargeRate } from './supply-item-rules';
 import { FertilizerRequestService } from './fertilizer-request.service';
 import { FertilizerSettingsService } from './fertilizer-settings.service';
 import {
@@ -874,20 +875,23 @@ export class FertilizerDeliveryService implements OnModuleInit {
         round2(Number(request.deliveredQtyKg) + qty),
       );
       const chargeRepo = em.getRepository(FertilizerChargeEntity);
-      await chargeRepo.save(
-        chargeRepo.create({
-          stockMovementId: null,
-          deliveryId: attempt.id,
-          estateId: request.estateId,
-          fertilizerRequestId: request.id,
-          ratePerKg: String(rate),
-          quantityKg: String(qty),
-          totalCharge: String(total),
-          paymentMethod: request.paymentMethod,
-          settlementId: null,
-          calculatedAt: now,
-        }),
-      );
+      // #192 PR 2: a "No charge" beneficiary item (rate 0) is given free, so nothing is owed: no
+      // charge row, so settlements, payments and the owner's charges never see it
+      if (!isNoChargeRate(request.ratePerKg))
+        await chargeRepo.save(
+          chargeRepo.create({
+            stockMovementId: null,
+            deliveryId: attempt.id,
+            estateId: request.estateId,
+            fertilizerRequestId: request.id,
+            ratePerKg: String(rate),
+            quantityKg: String(qty),
+            totalCharge: String(total),
+            paymentMethod: request.paymentMethod,
+            settlementId: null,
+            calculatedAt: now,
+          }),
+        );
       await moveTo(
         em,
         request,

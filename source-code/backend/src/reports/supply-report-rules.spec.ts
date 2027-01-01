@@ -461,3 +461,70 @@ describe('buildSupplyReport', () => {
     expect(none.byItem).toEqual([]);
   });
 });
+
+describe('the item list decides the kind (#192 PR 2)', () => {
+  const list = [
+    { name: 'Urea', kind: 'Fertilizer' as const, category: null, active: true },
+    {
+      name: 'Dhal',
+      kind: 'Beneficiary' as const,
+      category: 'Food',
+      active: true,
+    },
+    {
+      name: 'Rice',
+      kind: 'Beneficiary' as const,
+      category: 'Rice',
+      active: true,
+    },
+    {
+      name: 'Sugar',
+      kind: 'Beneficiary' as const,
+      category: 'Food',
+      active: false,
+    },
+  ];
+
+  it('a beneficiary item requested before any is stocked is in the beneficiary report, not the fertilizer one', () => {
+    const requests = [
+      request({
+        id: 7,
+        item: 'Dhal',
+        status: 'Requested',
+        approvedKg: null,
+        deliveredKg: 0,
+        ratePerKg: null,
+      }),
+    ];
+    const fert = report({ requests, supplyItems: list });
+    expect(fert.items).not.toContain('Dhal');
+    expect(fert.totals.requests).toBe(0);
+    const ben = report({ kind: 'beneficiary', requests, supplyItems: list });
+    expect(ben.totals).toMatchObject({ requests: 1, requestedKg: 100 });
+    expect(ben.byItem).toEqual([
+      expect.objectContaining({ item: 'Dhal', category: 'Food', requests: 1 }),
+    ]);
+  });
+
+  it('the filter lists the active items of the kind and any with history; a free delivery adds no value', () => {
+    const ben = report({
+      kind: 'beneficiary',
+      supplyItems: list,
+      requests: [request({ id: 8, item: 'Sugar', ratePerKg: 0 })],
+      deliveries: [delivery({ id: 1, requestId: 8 })],
+    });
+    // Sugar is inactive but has history; Rice and Dhal are active; Urea is fertilizer
+    expect(ben.items).toEqual(['Dhal', 'Rice', 'Sugar']);
+    expect(ben.totals).toMatchObject({ deliveredKg: 100, valueRs: 0 });
+    // rows only for items with history
+    expect(ben.byItem.map((r) => [r.item, r.category])).toEqual([
+      ['Sugar', 'Food'],
+    ]);
+  });
+
+  it('without an item list, the old rule still holds (kind from batches)', () => {
+    const r = report({ requests: [request({ id: 9, item: 'Dhal' })] });
+    expect(r.items).toEqual(['Dhal']);
+    expect(r.byItem[0].category).toBeNull();
+  });
+});
