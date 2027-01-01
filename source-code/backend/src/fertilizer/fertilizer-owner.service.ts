@@ -43,6 +43,8 @@ import {
   itemKey,
   kindOf,
   resolveOrderLines,
+  findItemByName,
+  deactivatedAfterRequestMessage,
   type SupplyItemKind,
 } from './supply-item-rules';
 import { FertilizerPaymentEntity } from './fertilizer-payment.entity';
@@ -390,6 +392,7 @@ export class FertilizerOwnerService {
         item: i.item,
         quantityKg: round2(i.quantityKg),
       })),
+      'owner',
     );
     if ('problem' in resolved) throw new BadRequestException(resolved.problem);
     const items = resolved.lines.map((l) => ({
@@ -629,6 +632,20 @@ export class FertilizerOwnerService {
               ? 'You already rejected this request.'
               : `This request is "${row.status}" — it can't be decided now.`,
         );
+      }
+      // #192 PR 2: an item the factory deactivated after the request can't be sent to it; the
+      // owner can still reject. Read in the transaction, after the row lock.
+      if (decision === 'approve' && row.factoryId !== null) {
+        const listed = await findItemByName(
+          em.getRepository(SupplyItemEntity),
+          row.factoryId,
+          row.item,
+        );
+        if (listed && !listed.active) {
+          throw new ConflictException(
+            deactivatedAfterRequestMessage(listed.name, 'owner'),
+          );
+        }
       }
       row.ownerStatus = target;
       let chosen: string | null = null;

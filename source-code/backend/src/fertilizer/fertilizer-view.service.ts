@@ -339,6 +339,11 @@ export class FertilizerViewService {
       item: r.item,
       kind,
       noCharge,
+      itemActive:
+        ctx.items.find(
+          (i) =>
+            i.factoryId === r.factoryId && itemKey(i.name) === itemKey(r.item),
+        )?.active ?? true,
       quantityKg: Number(r.quantityKg),
       requestedDate: r.createdAt.toISOString().slice(0, 10),
       origin: r.origin,

@@ -777,8 +777,11 @@ describe('8. beneficiary items (#192 PR 2)', () => {
     expect(
       (await svc.listPrices(OWNER, 1, NOW)).map((p) => p.item),
     ).not.toContain('Rice');
+    // plain words for the estate app: the owner can't open the Items page
     await expect(svc.create(OWNER, 1, { items: RICE }, NOW)).rejects.toThrow(
-      /Rice is inactive/,
+      new BadRequestException(
+        'The factory has stopped Rice. Please contact the factory.',
+      ),
     );
     expect(h.requests.rows).toHaveLength(0);
   });
@@ -788,9 +791,7 @@ describe('8. beneficiary items (#192 PR 2)', () => {
     await expect(
       svc.create(OWNER, 1, { items: [{ item: 'Dhal', quantityKg: 5 }] }, NOW),
     ).rejects.toThrow(
-      new BadRequestException(
-        "Dhal is not on this factory's item list. Add it on the Items page first (Fertilizer → Items).",
-      ),
+      new BadRequestException("Dhal isn't on the factory's item list."),
     );
     expect(h.requests.rows).toHaveLength(0);
   });
@@ -870,5 +871,78 @@ describe('8. beneficiary items (#192 PR 2)', () => {
     expect(h.charges.rows).toHaveLength(0);
     const owed = await svc.listCharges(OWNER);
     expect(owed.outstandingRs).toBe(0);
+  });
+});
+
+describe("9. the owner approves a manager's request whose item the factory stopped (#192 PR 2)", () => {
+  const STOPPED =
+    'The factory has stopped Urea Fertilizer. Please contact the factory.';
+  const stopUrea = (h: ReturnType<typeof build>['h']) =>
+    h.supplyItemService.update(
+      h.supplyItems.rows.find(
+        (i) => i.factoryId === 1 && i.name === 'Urea Fertilizer',
+      )!.id,
+      { active: false },
+      officer,
+    );
+
+  it('approving is refused in plain words; nothing changes and the factory never sees it', async () => {
+    const { h, svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await stopUrea(h);
+    await expect(svc.approve(OWNER, id, undefined, NOW)).rejects.toThrow(
+      new ConflictException(STOPPED),
+    );
+    const view = await svc.detail(OWNER, id, NOW);
+    expect(view).toMatchObject({ ownerApproval: 'pending', canDecide: true });
+    expect(await factoryIds(h)).toEqual([]);
+  });
+
+  it('rejecting it still works', async () => {
+    const { h, svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await stopUrea(h);
+    const rejected = await svc.reject(OWNER, id, 'The factory stopped it', NOW);
+    expect(rejected).toMatchObject({ ownerApproval: 'rejected' });
+  });
+
+  it('is checked inside the transaction: stopped while the owner had the screen open', async () => {
+    const { h, svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    // the owner's row lock only happens inside the approval's transaction
+    const repo = h.requests as unknown as {
+      findOne: (opts: { lock?: unknown }) => Promise<unknown>;
+    };
+    const original = repo.findOne.bind(repo) as typeof repo.findOne;
+    let done = false;
+    repo.findOne = (opts) => {
+      if (opts.lock && !done) {
+        done = true;
+        h.supplyItems.rows.find(
+          (i) => i.factoryId === 1 && i.name === 'Urea Fertilizer',
+        )!.active = false;
+      }
+      return original(opts);
+    };
+    await expect(svc.approve(OWNER, id, undefined, NOW)).rejects.toThrow(
+      STOPPED,
+    );
+    expect((await svc.detail(OWNER, id, NOW)).ownerApproval).toBe('pending');
+  });
+
+  it('approved by the owner before the factory stopped it: the Officer then sees the factory wording', async () => {
+    const { h, svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await svc.approve(OWNER, id, undefined, NOW);
+    await stopUrea(h);
+    await expect(
+      h.requestService.decide(id, { decision: 'approve' }, officer, NOW),
+    ).rejects.toThrow(
+      'Urea Fertilizer was deactivated on the Items page after this request was made. Reactivate it to approve, or reject the request.',
+    );
   });
 });

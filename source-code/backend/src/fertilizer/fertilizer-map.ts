@@ -259,6 +259,11 @@ export interface PublicRequest {
    * approved that has no price today
    */
   noCharge: boolean;
+  /**
+   * false when the item was deactivated on the Items page: a request still waiting can then only
+   * be rejected. true for a name not on the list (older than the list).
+   */
+  itemActive: boolean;
   quantityKg: number;
   requestedDate: string;
   origin: DbRequestOrigin;

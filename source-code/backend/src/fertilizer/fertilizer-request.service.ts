@@ -51,6 +51,8 @@ import {
   kindOf,
   NO_CHARGE_RATE,
   resolveOrderLines,
+  findItemByName,
+  deactivatedAfterRequestMessage,
   type SupplyItemKind,
 } from './supply-item-rules';
 
@@ -295,6 +297,19 @@ export class FertilizerRequestService {
         ALREADY_DECIDED,
         factoryId,
       );
+      // #192 PR 2: an item deactivated after the request can't be approved (reject still works).
+      // Read here, in the transaction after the row lock, so a deactivation made while the page
+      // was open is caught. A name not on the list (older than the list) is approved as before.
+      const listed = await findItemByName(
+        em.getRepository(SupplyItemEntity),
+        factoryId,
+        request.item,
+      );
+      if (listed && !listed.active) {
+        throw new ConflictException(
+          deactivatedAfterRequestMessage(listed.name, 'factory'),
+        );
+      }
       await this.ledger.allocate(em, request, qty, now);
       request.approvedQtyKg = String(qty);
       request.ratePerKg = price ? price.ratePerKg : NO_CHARGE_RATE;
@@ -832,6 +847,8 @@ export async function writeOrder(
     em.getRepository(SupplyItemEntity),
     o.factoryId,
     o.items,
+    // the estate app's people can't open the Items page: plain words for them
+    o.origin === 'mobile' ? 'owner' : 'factory',
   );
   if ('problem' in resolved) throw new BadRequestException(resolved.problem);
   const repo = em.getRepository(FertilizerRequestEntity);

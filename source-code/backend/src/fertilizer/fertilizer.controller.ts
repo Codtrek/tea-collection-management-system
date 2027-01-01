@@ -54,7 +54,10 @@ import { type Actor, FertilizerService } from './fertilizer.service';
 import { RequirePermission, ServiceChecked } from '../auth/permissions';
 import { Scope } from '../auth/factory-scope';
 import { actorFactoryId } from '../auth/session-check';
-import { SupplyItemService } from './supply-item.service';
+import {
+  SupplyItemService,
+  type OpenItemRequests,
+} from './supply-item.service';
 import type { PublicSupplyItem } from './supply-item-rules';
 
 type AuthedRequest = Request & { user: PortalPrincipal };
@@ -361,6 +364,19 @@ export class FertilizerController {
     @Req() req: AuthedRequest,
   ): Promise<PublicSupplyItem> {
     return this.supplyItems.update(id, dto, await this.resolveActor(req));
+  }
+
+  /**
+   * #192 PR 2 — how many open requests name the item, shown before it is deactivated. Reading
+   * needs `fertilizer` here; the service then asks for `fertilizer: edit`, like deactivating.
+   */
+  @RequirePermission('fertilizer')
+  @Get('items/:id/open-requests')
+  async itemOpenRequests(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: AuthedRequest,
+  ): Promise<OpenItemRequests> {
+    return this.supplyItems.openRequests(id, await this.resolveActor(req));
   }
 
   /* ── Prices (Administrator) ─────────────────────────────────────── */

@@ -456,4 +456,65 @@ describe('beneficiary item requests, two factories (#192 PR 2)', () => {
     // factory A's charges are exactly as before
     expect(await chargesA()).toEqual(aBefore);
   });
+
+  it('an item deactivated after the request: the count shows first, approval is refused, reject works; another factory sees nothing', async () => {
+    const dhal = (
+      (await as('officerB', 'get', '/fertilizer/items').expect(200)).body as {
+        id: number;
+        name: string;
+      }[]
+    ).find((i) => i.name === DHAL)!;
+    const logged = (
+      await as('officerB', 'post', '/fertilizer/requests', {
+        estateId: String(estateB),
+        items: [{ item: DHAL, quantityKg: 5 }],
+        paymentMethod: 'deduct',
+        reason: TAG,
+      }).expect(201)
+    ).body as { requests: { id: string }[] };
+    const id = logged.requests[0].id;
+
+    // shown before confirming; factory A can't even see B's item
+    expect(
+      (
+        await as(
+          'officerB',
+          'get',
+          `/fertilizer/items/${dhal.id}/open-requests`,
+        ).expect(200)
+      ).body,
+    ).toEqual({ item: DHAL, waiting: 1, inProgress: 0 });
+    await as(
+      'officer',
+      'get',
+      `/fertilizer/items/${dhal.id}/open-requests`,
+    ).expect(404);
+
+    await as('officerB', 'patch', `/fertilizer/items/${dhal.id}`, {
+      active: false,
+    }).expect(200);
+    try {
+      const refused = await as(
+        'officerB',
+        'patch',
+        `/fertilizer/requests/${id}/decide`,
+        { decision: 'approve' },
+      ).expect(409);
+      expect((refused.body as { message: string }).message).toBe(
+        `${DHAL} was deactivated on the Items page after this request was made. Reactivate it to approve, or reject the request.`,
+      );
+      const detail = (
+        await as('officerB', 'get', `/fertilizer/requests/${id}`).expect(200)
+      ).body as { status: string; itemActive: boolean };
+      expect(detail).toMatchObject({ status: 'Requested', itemActive: false });
+      await as('officerB', 'patch', `/fertilizer/requests/${id}/decide`, {
+        decision: 'reject',
+        reason: TAG,
+      }).expect(200);
+    } finally {
+      await as('officerB', 'patch', `/fertilizer/items/${dhal.id}`, {
+        active: true,
+      }).expect(200);
+    }
+  });
 });

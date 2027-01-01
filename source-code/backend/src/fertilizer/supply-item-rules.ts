@@ -122,15 +122,55 @@ export interface ResolvedOrderLine {
 }
 
 /**
+ * Who reads a message about an item: factory staff can fix it on the Items page; an estate owner or
+ * manager can't, so they get plain words.
+ */
+export type ItemAudience = 'factory' | 'owner';
+
+/** "The factory has stopped X." — what an estate owner or manager sees for an inactive item. */
+export const ownerStoppedMessage = (name: string) =>
+  `The factory has stopped ${name}. Please contact the factory.`;
+
+/**
+ * #192 PR 2 — the approval of a request whose item was deactivated after it was made is refused;
+ * rejecting it still works. Factory staff see how to fix it, an estate owner sees plain words.
+ */
+export const deactivatedAfterRequestMessage = (
+  name: string,
+  audience: ItemAudience,
+) =>
+  audience === 'owner'
+    ? ownerStoppedMessage(name)
+    : `${name} was deactivated on the Items page after this request was made. Reactivate it to approve, or reject the request.`;
+
+/**
+ * The factory's item called `name` (case and outer spaces ignored), active or not; null when the
+ * name isn't on the list (only requests older than the list).
+ */
+export async function findItemByName(
+  repo: Repository<SupplyItemEntity>,
+  factoryId: number,
+  name: string,
+): Promise<SupplyItemEntity | null> {
+  const key = itemKey(name ?? '');
+  const items = await repo.find({ where: { factoryId } });
+  return (
+    items.find((i) => i.factoryId === factoryId && itemKey(i.name) === key) ??
+    null
+  );
+}
+
+/**
  * #192 PR 2 — every line of a new request must name an active item of the factory that receives
  * it (case and outer spaces ignored). Another factory's item counts as unknown. The same item twice
  * on one order ("Rice" and "rice ") is refused. Returns the lines under the items' exact names, or
- * the problem in words (the caller turns it into a 400).
+ * the problem in words (the caller turns it into a 400), worded for `audience`.
  */
 export async function resolveOrderLines(
   repo: Repository<SupplyItemEntity>,
   factoryId: number,
   lines: readonly { item: string; quantityKg: number }[],
+  audience: ItemAudience = 'factory',
 ): Promise<{ lines: ResolvedOrderLine[] } | { problem: string }> {
   const items = await repo.find({ where: { factoryId } });
   const byKey = new Map(
@@ -151,12 +191,18 @@ export async function resolveOrderLines(
     const item = byKey.get(key);
     if (!item) {
       return {
-        problem: `${name} is not on this factory's item list. Add it on the Items page first (Fertilizer → Items).`,
+        problem:
+          audience === 'owner'
+            ? `${name} isn't on the factory's item list.`
+            : `${name} is not on this factory's item list. Add it on the Items page first (Fertilizer → Items).`,
       };
     }
     if (!item.active) {
       return {
-        problem: `${item.name} is inactive, so it can't be requested. Reactivate it on the Items page to use it again.`,
+        problem:
+          audience === 'owner'
+            ? ownerStoppedMessage(item.name)
+            : `${item.name} is inactive, so it can't be requested. Reactivate it on the Items page to use it again.`,
       };
     }
     out.push({

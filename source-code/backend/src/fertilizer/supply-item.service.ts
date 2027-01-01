@@ -15,6 +15,7 @@ import type {
 } from './dto/supply-item.dto';
 import { FertilizerBatchEntity } from './fertilizer-batch.entity';
 import { FertilizerItemPriceEntity } from './fertilizer-item-price.entity';
+import { TRANSITIONS } from './fertilizer-flow';
 import type { FlowActor } from './fertilizer-journal';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
 import { SupplyItemEntity } from './supply-item.entity';
@@ -26,6 +27,13 @@ import {
 } from './supply-item-rules';
 
 const ITEMS_HREF = '/fertilizer/items';
+
+/** GET /fertilizer/items/:id/open-requests — see `openRequests`. */
+export interface OpenItemRequests {
+  item: string;
+  waiting: number;
+  inProgress: number;
+}
 
 /** Postgres unique violation: two people adding the same name at the same moment. */
 const isUniqueViolation = (err: unknown) =>
@@ -174,6 +182,30 @@ export class SupplyItemService {
       details: changes,
     });
     return toPublicSupplyItem(saved);
+  }
+
+  /**
+   * #192 PR 2 — the item's open requests, shown before someone deactivates it. `waiting` still
+   * needs a decision (it can't be approved while the item is inactive, only rejected);
+   * `inProgress` was approved and still goes out at its approved price. Closed requests (no next
+   * step: delivered, rejected, cancelled) don't count. Nothing is blocked here.
+   */
+  async openRequests(id: number, actor: FlowActor): Promise<OpenItemRequests> {
+    await this.assertCanEdit(actor);
+    const factoryId = actorFactoryId(actor);
+    const item = await this.items.findOne({ where: { id, factoryId } });
+    if (!item) throw new NotFoundException(`Item ${id} not found.`);
+    const key = itemKey(item.name);
+    const rows = (await this.requests.find({ where: { factoryId } })).filter(
+      (r) => itemKey(r.item) === key,
+    );
+    return {
+      item: item.name,
+      waiting: rows.filter((r) => r.status === 'Requested').length,
+      inProgress: rows.filter(
+        (r) => r.status !== 'Requested' && TRANSITIONS[r.status].length > 0,
+      ).length,
+    };
   }
 
   private async assertCanEdit(actor: FlowActor): Promise<void> {
