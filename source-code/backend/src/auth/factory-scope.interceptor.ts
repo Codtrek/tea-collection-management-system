@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   Injectable,
   Logger,
   type CallHandler,
@@ -7,9 +8,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
-import { Observable } from 'rxjs';
+import { Observable, throwError } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 import {
+  SCOPE_ENFORCED,
   SCOPE_META,
   factoryScopeStorage,
   type FactoryScopeContext,
@@ -19,18 +21,27 @@ import {
 /** At most one warning of each kind per route template in this window. */
 const REPORT_EVERY_MS = 60_000;
 
-/** `FACTORY_SCOPE_LOG=off` switches the logging off (it never enforces anything). */
+/** `FACTORY_SCOPE_LOG=off` switches the logging off (the refusals below stay). */
 export const FACTORY_SCOPE_LOG_ENV = 'FACTORY_SCOPE_LOG';
 
+/** A route with no `@Scope` (the coverage test stops one from shipping; this is the second lock). */
+export const UNDECLARED_ROUTE_MESSAGE = "This page isn't available.";
+
+/** A factory or agent route whose caller has no factory. */
+export const NO_FACTORY_MESSAGE =
+  "Your login isn't linked to a factory. Please contact your administrator.";
+
 /**
- * Multi-factory separation, step 0: **log only**. For every HTTP request it reads the route's
- * `@Scope`, records the caller's factory (set by the auth guards from the database) in a request
- * context, and logs:
- * - a route that declares no scope (once per route);
- * - a factory or agent route whose caller has no factory (at most once a minute per route);
- * - rows of another factory read while answering a factory or agent route
+ * Multi-factory separation. For every HTTP request it reads the route's `@Scope`, records the
+ * caller's factory (set by the auth guards from the database) in a request context, and:
+ * - **refuses** (403) a route that declares no scope, and logs it once per route;
+ * - **refuses** (403) a factory or agent route in a separated area (`SCOPE_ENFORCED`) whose
+ *   caller has no factory, logged at most once a minute per route. Sign-in and the per-request
+ *   session checks already refuse such logins (`assertFactoryOpen`); this is the second lock.
+ *   Owner, platform, public and self routes are never refused here;
+ * - logs rows of another factory read while answering a factory or agent route
  *   (`factory-leak.subscriber.ts` counts them; reported at most once a minute per route).
- * It never refuses a request and never changes an answer.
+ * It never changes an answer.
  *
  * A log line holds only the method, the route TEMPLATE (`/routes/:id`, never the URL), the scope,
  * entity class names and counts: no ids, names, factories or values. `FACTORY_SCOPE_LOG=off`
@@ -79,21 +90,25 @@ export class FactoryScopeInterceptor implements NestInterceptor {
       allowed: 0,
     };
 
-    if (!this.enabled) {
-      // no logging, but new records still need the caller's factory
-    } else if (!decl) {
-      if (!this.undeclaredSeen.has(route)) {
+    if (!decl) {
+      if (this.enabled && !this.undeclaredSeen.has(route)) {
         this.undeclaredSeen.add(route);
         this.logger.warn(`${route} declares no @Scope.`);
       }
-    } else if (
+      return throwError(() => new ForbiddenException(UNDECLARED_ROUTE_MESSAGE));
+    }
+    if (
       (decl.kind === 'factory' || decl.kind === 'agent') &&
-      ctx.actorFactoryId === undefined &&
-      this.due(`no-factory ${route}`)
+      ctx.actorFactoryId === undefined
     ) {
-      this.logger.warn(
-        `${route} is a ${decl.kind} route, but the caller has no factory.`,
-      );
+      if (this.enabled && this.due(`no-factory ${route}`)) {
+        this.logger.warn(
+          `${route} is a ${decl.kind} route, but the caller has no factory.`,
+        );
+      }
+      if (decl.area !== undefined && SCOPE_ENFORCED.has(decl.area)) {
+        return throwError(() => new ForbiddenException(NO_FACTORY_MESSAGE));
+      }
     }
 
     return new Observable<unknown>((subscriber) =>
