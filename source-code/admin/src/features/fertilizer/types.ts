@@ -171,6 +171,13 @@ export interface FertilizerRequest {
   routeId: number | null
   routeName: string | null
   item: string
+  /** #192: the item's kind, from the factory's item list (older servers send none = fertilizer) */
+  kind?: SupplyItemKind
+  /**
+   * #192: nothing is charged — approved as "No charge", or a beneficiary item not yet approved that
+   * has no price today (server-decided)
+   */
+  noCharge?: boolean
   quantityKg: number
   requestedDate: string
   origin: RequestOrigin

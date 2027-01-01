@@ -32,7 +32,17 @@ import { factoryToday } from '@/features/dispatch/status'
 import * as dispatchService from '@/services/dispatch'
 import * as estatesService from '@/services/estates'
 import * as fertilizerService from '@/services/fertilizer'
-import { availableForItem, fefoPrefix, nextInQueue, queueRows, readQueueFilters, shortDate } from './lib'
+import {
+  availableForItem,
+  fefoPrefix,
+  fixedPriceLabel,
+  nextInQueue,
+  priceTodayLabel,
+  queueRows,
+  readQueueFilters,
+  requestKindLabel,
+  shortDate,
+} from './lib'
 import { NOTICE_TONE, PAYMENT_METHOD_LABEL, PAYMENT_TONE, REQUEST_TONE } from './status'
 import type { DeliveryAttempt, FertilizerRequest, FertilizerRequestDetail, PaymentMethod, RequestAvailability } from './types'
 import { formatCurrency, formatDate, formatDateTime, formatWeight } from '@/lib/format'
@@ -257,7 +267,7 @@ export function RequestDetailPage() {
                   <Field label="Payment method" value={PAYMENT_METHOD_LABEL[r.payment.method]} />
                   <Field
                     label="Price today (fixed at approval)"
-                    value={currentPrice !== null ? `${formatCurrency(currentPrice)}/kg` : prices.isPending ? '…' : 'No price set'}
+                    value={priceTodayLabel(r, currentPrice, prices.isPending)}
                   />
                   <Field
                     label="Owner’s fertilizer balance"
@@ -510,7 +520,11 @@ function ActionDialog({
         </dd>
         <dt className="text-text-muted">Price (snapshot)</dt>
         <dd className="tabular text-right text-text">
-          {price !== null ? `${formatCurrency(price)}/kg · ${formatCurrency(price * (partialInvalid ? 0 : qty))}` : 'No price set'}
+          {r.noCharge
+            ? 'No charge'
+            : price !== null
+              ? `${formatCurrency(price)}/kg · ${formatCurrency(price * (partialInvalid ? 0 : qty))}`
+              : 'No price set'}
         </dd>
         <dt className="text-text-muted">Earliest delivery</dt>
         <dd className="text-right text-text">{nextDate ? formatDate(nextDate) : 'Next collection day'}</dd>
@@ -768,11 +782,12 @@ function SummaryCard({ r }: { r: FertilizerRequestDetail }) {
         <Field label="Reference" value={<span className="id">{r.id}{r.orderRef ? ` · order ${r.orderRef}` : ''}</span>} />
         <Field label="Route" value={r.routeName ?? '—'} />
         <Field label="Item" value={r.item} />
+        <Field label="Kind" value={requestKindLabel(r.kind)} />
         <Field label="Requested" value={<span className="tabular font-semibold text-text-heading">{formatWeight(r.quantityKg)}</span>} />
         <Field label="Approved" value={r.approvedQtyKg !== undefined ? formatWeight(r.approvedQtyKg) : '—'} />
         <Field label="Delivered" value={formatWeight(r.deliveredQtyKg)} />
         <Field label="Committed now" value={formatWeight(r.committedKg)} />
-        <Field label="Price (fixed at approval)" value={r.ratePerKg !== null ? `${formatCurrency(r.ratePerKg)}/kg` : '—'} />
+        <Field label="Price (fixed at approval)" value={fixedPriceLabel(r)} />
         {r.reason && (
           <div className="sm:col-span-3">
             <Field label="Request note" value={r.reason} />

@@ -5,7 +5,9 @@ import {
   isFiltered,
   itemBody,
   itemDraftProblems,
+  itemKindLabel,
   itemPickerOptions,
+  requestItemOptions,
   type ItemDraft,
 } from './items-logic'
 import type { SupplyItem } from './types'
@@ -90,5 +92,29 @@ describe('the add/edit form', () => {
       unit: 'kg',
     })
     expect(itemBody(draft({ description: ' 1 kg packs ' }))).toMatchObject({ category: 'Food', description: '1 kg packs' })
+  })
+})
+
+describe('#192 PR 2 — the request form\'s item picker', () => {
+  it('lists active items only, fertilizer first, then beneficiary items, each by name', () => {
+    const items = [
+      item({ id: 1, name: 'Urea Fertilizer' }),
+      item({ id: 2, name: 'Rice', kind: 'Beneficiary', category: 'Rice' }),
+      item({ id: 3, name: 'Dolomite' }),
+      item({ id: 4, name: 'Dhal', kind: 'Beneficiary', category: 'Food' }),
+      item({ id: 5, name: 'Sugar', kind: 'Beneficiary', category: 'Food', active: false }),
+    ]
+    expect(requestItemOptions(items)).toEqual([
+      { value: 'Dolomite', label: 'Dolomite' },
+      { value: 'Urea Fertilizer', label: 'Urea Fertilizer' },
+      { value: 'Dhal', label: 'Dhal (beneficiary item)' },
+      { value: 'Rice', label: 'Rice (beneficiary item)' },
+    ])
+    expect(requestItemOptions(undefined)).toEqual([])
+  })
+
+  it('says the kind and category under the picker', () => {
+    expect(itemKindLabel({ kind: 'Beneficiary', category: 'Rice' })).toBe('Beneficiary item · Rice')
+    expect(itemKindLabel({ kind: 'Fertilizer', category: null })).toBe('Fertilizer')
   })
 })

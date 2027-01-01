@@ -35,6 +35,25 @@ export function itemPickerOptions(items: SupplyItem[] | undefined): { value: str
     .map((i) => ({ value: i.name, label: i.kind === 'Beneficiary' ? `${i.name} (beneficiary item)` : i.name }))
 }
 
+/**
+ * #192 PR 2 — what a new request may name: the active items, fertilizer first, then beneficiary
+ * items, each group by name (the Select has no groups, so beneficiary items say so in the label).
+ */
+export function requestItemOptions(items: SupplyItem[] | undefined): { value: string; label: string }[] {
+  const active = (items ?? []).filter((i) => i.active)
+  const kindFirst = (i: SupplyItem) => (i.kind === 'Fertilizer' ? 0 : 1)
+  return itemPickerOptions(active).sort((a, b) => {
+    const ia = active.find((i) => i.name === a.value)!
+    const ib = active.find((i) => i.name === b.value)!
+    return kindFirst(ia) - kindFirst(ib) || a.value.localeCompare(b.value)
+  })
+}
+
+/** "Fertilizer", or "Beneficiary item · Rice": the hint under an item picker. */
+export function itemKindLabel(i: Pick<SupplyItem, 'kind' | 'category'>): string {
+  return i.kind === 'Beneficiary' ? `Beneficiary item${i.category ? ` · ${i.category}` : ''}` : 'Fertilizer'
+}
+
 export interface ItemDraft {
   id: number | null
   name: string
