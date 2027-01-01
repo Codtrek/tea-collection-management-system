@@ -72,8 +72,8 @@ New fields:
 New 400 messages (`message` field):
 | When | Message |
 |---|---|
-| the item is not on the factory's list | `Dhal is not on this factory's item list. Add it on the Items page first (Fertilizer → Items).` |
-| the item is inactive | `Rice is inactive, so it can't be requested. Reactivate it on the Items page to use it again.` |
+| the item is not on the factory's list | `Dhal isn't on the factory's item list.` |
+| the factory stopped the item (inactive) | `The factory has stopped Rice. Please contact the factory.` |
 | the same item twice in one order | `Each item can appear only once in an order.` |
 | a fertilizer item with no price (unchanged) | `"Dolomite" has no price yet, so it can't be requested.` |
 
@@ -86,6 +86,11 @@ New 400 messages (`message` field):
 
 - A free beneficiary item stays free once the factory approves it. It is delivered like fertilizer, and no charge is created, so it never appears in `GET /mobile/fertilizer/charges`.
 - If the factory sets a price for a beneficiary item **before** approving the request, approval fixes that price and it is charged like fertilizer. `noCharge` then turns `false`.
+- **The factory stopped the item after the request** (it deactivated it):
+  - the owner can't approve a manager's request for it any more: `POST /mobile/fertilizer/requests/:id/owner-approve` answers **409** with `The factory has stopped Rice. Please contact the factory.`;
+  - rejecting it (`owner-reject`) still works;
+  - the factory can't approve it either, only reject it;
+  - a request the factory had already approved is still delivered as normal, at its approved price (or free).
 
 ## 4. Notifications
 The in-app notices for a beneficiary item say **"Beneficiary item"** where fertilizer notices say "Fertilizer", for example:
