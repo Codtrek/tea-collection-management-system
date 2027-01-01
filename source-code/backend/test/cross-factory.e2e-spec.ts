@@ -1987,6 +1987,36 @@ describe('cross-factory sweep: factory B never sees or changes factory A', () =>
             WHERE factory_id = (SELECT id FROM factories WHERE name = $1) AND key = 'expenses'`,
         ),
       ).toEqual([{ v: 5 }]);
+      // F8b: the platform's session & security settings are not a factory's to change
+      const security = async () =>
+        (
+          await db.query<{ v: unknown }>(
+            `SELECT value AS v FROM system_settings WHERE key = 'security'`,
+          )
+        ).rows;
+      const securityBefore = await security();
+      const refused = await asB('put', '/admin/settings')
+        .send({
+          settings: {
+            expenses: { editWindowDays: 4 },
+            security: { portalIdleMinutes: 30 },
+          },
+        })
+        .expect(403);
+      expect((refused.body as { message: string }).message).toBe(
+        'This setting is managed by the platform.',
+      );
+      expect(await security()).toEqual(securityBefore);
+      expect(
+        await ofB<{ v: unknown }>(
+          `SELECT value->'editWindowDays' AS v FROM factory_settings
+            WHERE factory_id = (SELECT id FROM factories WHERE name = $1) AND key = 'expenses'`,
+        ),
+      ).toEqual([{ v: 5 }]);
+      const shown = await asB('get', '/admin/settings').expect(200);
+      expect((shown.body as { readOnlyKeys: string[] }).readOnlyKeys).toEqual([
+        'security',
+      ]);
       // A's copies are checked by the hashes in the last test
     });
 

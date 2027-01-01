@@ -18,13 +18,17 @@ import { Client } from 'pg';
 import { createInterface } from 'readline/promises';
 import { generateTemporaryPassword } from '../admin/system-users.service';
 import type { Queryable } from '../scripts/admin-recover';
+import { SECURITY_RANGES } from '../auth/security-settings';
 import {
   addFactory,
   findFactory,
   findHolder,
   PlatformRefusal,
+  previewSetting,
+  readPlatformSettings,
   releaseIdentity,
   setFactoryStatus,
+  setPlatformSetting,
   statusRefusal,
 } from './platform-jobs';
 import {
@@ -188,6 +192,42 @@ export async function runCli(deps: CliDeps): Promise<number> {
         deps.out(
           `Done. The phone number and NIC are free; this login is suspended and signed out. Audit ${r.auditId}.`,
         );
+        return 0;
+      }
+
+      case 'settings': {
+        const s = await readPlatformSettings(db);
+        deps.out('Platform settings (they apply to every factory):');
+        deps.out(
+          `  Session & security${s.stored ? '' : ' (the defaults: nothing is saved yet)'}`,
+        );
+        for (const [field, v] of Object.entries(s.security)) {
+          const [min, max] =
+            SECURITY_RANGES[field as keyof typeof SECURITY_RANGES];
+          deps.out(`    ${field.padEnd(18)} ${v}   (${min}–${max})`);
+        }
+        deps.out(
+          'To change one: set-setting security <field>=<number> --reason "<why>"',
+        );
+        return 0;
+      }
+
+      case 'set-setting': {
+        const p = await previewSetting(db, cmd);
+        deps.out('Session & security, for every factory:');
+        for (const f of p.changed) {
+          const k = f as keyof typeof p.before;
+          deps.out(`  ${f}: ${p.before[k]} → ${p.after[k]}`);
+        }
+        deps.out(
+          "  It applies from each user's next request (within about 10 seconds).",
+        );
+        await confirm(
+          `Re-type the setting name (${cmd.key}) to confirm: `,
+          cmd.key,
+        );
+        const r = await setPlatformSetting(db, cmd);
+        deps.out(`Done. ${r.changed.join(', ')} changed. Audit ${r.auditId}.`);
         return 0;
       }
     }

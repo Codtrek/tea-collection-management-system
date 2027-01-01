@@ -62,6 +62,8 @@ interface Tables {
   owners: FOwner[];
   estates: { id: number; owner_id: number }[];
   audit: FAudit[];
+  /** `system_settings` (F8b: the platform's keys) */
+  settings: { key: string; value: unknown; updated_by: string | null }[];
 }
 
 const clone = (t: Tables): Tables => ({
@@ -72,6 +74,10 @@ const clone = (t: Tables): Tables => ({
   owners: t.owners.map((r) => ({ ...r })),
   estates: t.estates.map((r) => ({ ...r })),
   audit: t.audit.map((r) => ({ ...r })),
+  settings: t.settings.map((r) => ({
+    ...r,
+    value: JSON.parse(JSON.stringify(r.value)) as unknown,
+  })),
 });
 
 const up = (s: unknown) =>
@@ -98,6 +104,7 @@ export class FakePlatformDb implements Queryable {
       owners: [],
       estates: [],
       audit: [],
+      settings: [],
       ...seed,
     });
   }
@@ -335,6 +342,22 @@ export class FakePlatformDb implements Queryable {
     if (set) {
       t.provisioned.push({ table: set[1], params: [...params] });
       return out([{ n: '1' }]);
+    }
+    if (s.startsWith('SELECT value FROM system_settings WHERE key = $1')) {
+      const row = t.settings.find((r) => r.key === params[0]);
+      return out(row ? [{ value: row.value }] : []);
+    }
+    if (s.startsWith('INSERT INTO system_settings')) {
+      const value = JSON.parse(String(params[1])) as unknown;
+      const row = t.settings.find((r) => r.key === params[0]);
+      if (row) Object.assign(row, { value, updated_by: params[2] as string });
+      else
+        t.settings.push({
+          key: params[0] as string,
+          value,
+          updated_by: params[2] as string,
+        });
+      return out([]);
     }
     if (s.startsWith('SELECT pg_advisory_xact_lock')) return out([]);
     if (s.startsWith('SELECT coalesce(max(substring(id from')) {

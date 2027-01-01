@@ -17,6 +17,20 @@ export function isPlatformSettingKey(key: string): boolean {
   return (PLATFORM_SETTING_KEYS as readonly string[]).includes(key);
 }
 
+/**
+ * F8b: the platform keys still in use. They apply to every factory, so a factory's Administrator
+ * sees them read-only and only the platform team changes them (`npm run platform -- set-setting`).
+ * The other platform keys are retired (migration M3 removed their rows).
+ */
+export const PLATFORM_MANAGED_KEYS = ['security'] as const;
+
+export function isManagedByPlatform(key: string): boolean {
+  return (PLATFORM_MANAGED_KEYS as readonly string[]).includes(key);
+}
+
+export const PLATFORM_SETTING_MESSAGE =
+  'This setting is managed by the platform.';
+
 type SettingsRepo = Repository<FactorySettingEntity>;
 
 const asRepo = (repo: SettingsRepo | EntityManager): SettingsRepo =>

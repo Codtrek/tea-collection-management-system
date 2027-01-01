@@ -6,9 +6,9 @@ import {
 } from './factory-settings';
 
 /**
- * F8a: each factory's settings live in `factory_settings`. The old factory keys stay in
- * `system_settings` until M3 drops them, but no code may read them: only the platform keys
- * (`security` and the retired ones) are read from `system_settings`.
+ * F8a: each factory's settings live in `factory_settings`. M3 (F8b) deleted the old factory keys
+ * from `system_settings`; only the platform keys (`security` and the retired ones) are read
+ * there, and only the platform script writes `security`.
  */
 const SRC = join(__dirname, '..');
 
@@ -21,6 +21,8 @@ const ALLOWED = new Set([
   'dispatch/agent-provisioning.service.ts',
   // writes only the platform keys there (isPlatformSettingKey); factory keys go to factory_settings
   'seed.ts',
+  // F8b: the platform team's `settings` / `set-setting security` (by hand on the server only)
+  'platform/platform-jobs.ts',
 ]);
 
 function sourceFiles(dir: string): string[] {

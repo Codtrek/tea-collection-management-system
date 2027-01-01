@@ -5,7 +5,12 @@
  * (`scripts/admin-recover.ts`): each job is ONE transaction that includes its audit row, so if
  * any step — the audit row included — fails, nothing changes.
  */
+import { applySettingPatch, changedFields } from '../admin/settings-schema';
 import { formatAuditId } from '../audit/audit-map';
+import {
+  type SecuritySettings,
+  securitySettingsFrom,
+} from '../auth/security-settings';
 import type { Queryable } from '../scripts/admin-recover';
 import type { FactoryStatus } from '../users/factory.entity';
 import {
@@ -30,6 +35,7 @@ export type SetStatus = Extract<
   { kind: 'set-factory-status' }
 >;
 export type Release = Extract<PlatformCommand, { kind: 'release-identity' }>;
+export type SetSetting = Extract<PlatformCommand, { kind: 'set-setting' }>;
 
 /** Runs `work` in one transaction; ROLLBACK on any error. */
 async function inTransaction<T>(
@@ -411,5 +417,82 @@ export async function releaseIdentity(
       reason: cmd.reason,
     });
     return { summary, auditId };
+  });
+}
+
+// ── platform settings (F8b) ─────────────────────────────────────────
+
+/** The session & security settings in use: the stored values, defaults where none are stored. */
+export async function readPlatformSettings(
+  db: Queryable,
+): Promise<{ security: SecuritySettings; stored: boolean }> {
+  const { rows } = await db.query<{ value: unknown }>(
+    'SELECT value FROM system_settings WHERE key = $1',
+    ['security'],
+  );
+  return {
+    security: securitySettingsFrom(rows[0]?.value),
+    stored: rows.length > 0,
+  };
+}
+
+export interface SettingPreview {
+  /** what is saved: the stored value with the change merged in */
+  value: unknown;
+  before: SecuritySettings;
+  after: SecuritySettings;
+  changed: string[];
+}
+
+/**
+ * Checks a change with the rules System Settings used (`settings-schema.ts`), without saving.
+ * Refuses a value out of range, an unknown field, or no change at all.
+ */
+export async function previewSetting(
+  db: Queryable,
+  cmd: SetSetting,
+  lock = false,
+): Promise<SettingPreview> {
+  const { rows } = await db.query<{ value: unknown }>(
+    `SELECT value FROM system_settings WHERE key = $1${lock ? ' FOR UPDATE' : ''}`,
+    [cmd.key],
+  );
+  const res = applySettingPatch(cmd.key, cmd.patch, rows[0]?.value);
+  if (!res.ok) throw new PlatformRefusal(res.error);
+  const before = securitySettingsFrom(rows[0]?.value);
+  const after = securitySettingsFrom(res.value);
+  const changed = changedFields(before, after);
+  if (changed.length === 0) {
+    throw new PlatformRefusal(
+      'Nothing to change: those are the values in use. Nothing was changed.',
+    );
+  }
+  return { value: res.value, before, after, changed };
+}
+
+/** Saves a platform setting for every factory; one transaction with its audit row. */
+export async function setPlatformSetting(
+  db: Queryable,
+  cmd: SetSetting,
+): Promise<{ changed: string[]; auditId: string }> {
+  return inTransaction(db, async () => {
+    const p = await previewSetting(db, cmd, true);
+    await db.query(
+      `INSERT INTO system_settings (key, value, updated_by, updated_at)
+       VALUES ($1, $2::jsonb, $3, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value,
+         updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+      [cmd.key, JSON.stringify(p.value), PLATFORM_ACTOR],
+    );
+    const auditId = await insertPlatformAudit(db, {
+      action: 'Changed a platform setting',
+      record: 'Platform settings · Session & security',
+      recordHref: null,
+      details: `Changed: ${p.changed.join(', ')} (every factory)`,
+      before: { [cmd.key]: p.before },
+      after: { [cmd.key]: p.after },
+      reason: cmd.reason,
+    });
+    return { changed: p.changed, auditId };
   });
 }
