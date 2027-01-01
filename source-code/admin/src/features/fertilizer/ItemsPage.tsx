@@ -6,6 +6,7 @@ import { DataTable, type Column } from '@/components/data/DataTable'
 import { EmptyState } from '@/components/data/EmptyState'
 import { ErrorState } from '@/components/data/ErrorState'
 import { Button } from '@/components/ui/Button'
+import { LightConfirmModal } from '@/components/patterns/LightConfirmModal'
 import { Drawer } from '@/components/ui/Drawer'
 import { Input } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
@@ -16,6 +17,7 @@ import { useAuth } from '@/context/AuthContext'
 import { ApiError } from '@/lib/api'
 import * as fertilizerService from '@/services/fertilizer'
 import {
+  deactivateSummary,
   DEFAULT_ITEM_FILTERS,
   filterItems,
   isFiltered,
@@ -70,9 +72,18 @@ export function ItemsPage() {
     },
     onError: (err) => setFormError(err instanceof ApiError ? err.message : 'Couldn’t save the item. Try again.'),
   })
+  // #192 PR 2: deactivating asks first, with the item's open requests counted
+  const [confirming, setConfirming] = useState<SupplyItem | null>(null)
+  const openRequests = useQuery({
+    queryKey: ['fertilizer', 'items', confirming?.id, 'open-requests'],
+    queryFn: () => fertilizerService.itemOpenRequests(confirming!.id),
+    enabled: confirming !== null,
+    staleTime: 0,
+  })
   const toggle = useMutation({
     mutationFn: (i: SupplyItem) => fertilizerService.updateItem(i.id, { active: !i.active }),
     onSuccess: (item) => {
+      setConfirming(null)
       void refresh()
       toast(
         item.active
@@ -237,12 +248,35 @@ export function ItemsPage() {
                   <Button size="sm" variant="secondary" onClick={() => open(draftOf(i))}>
                     Edit
                   </Button>
-                  <Button size="sm" variant="ghost" loading={toggle.isPending && toggle.variables?.id === i.id} onClick={() => toggle.mutate(i)}>
+                  <Button size="sm" variant="ghost" loading={toggle.isPending && toggle.variables?.id === i.id} onClick={() => (i.active ? setConfirming(i) : toggle.mutate(i))}>
                     {i.active ? 'Deactivate' : 'Reactivate'}
                   </Button>
                 </div>
               )
             : undefined
+        }
+      />
+
+      <LightConfirmModal
+        open={confirming !== null}
+        onClose={() => setConfirming(null)}
+        onConfirm={() => confirming && toggle.mutate(confirming)}
+        title={`Deactivate ${confirming?.name ?? 'item'}?`}
+        confirmLabel="Deactivate"
+        tone="danger"
+        loading={toggle.isPending}
+        confirmDisabled={openRequests.isPending}
+        message={
+          <div className="flex flex-col gap-2" data-testid="deactivate-summary">
+            <p>It can’t be picked for new batches, prices or requests. Old records keep it.</p>
+            {openRequests.isPending ? (
+              <p className="text-text-muted">Checking open requests…</p>
+            ) : openRequests.isError || !openRequests.data ? (
+              <p className="text-warning-fg">Couldn’t check its open requests.</p>
+            ) : (
+              deactivateSummary(openRequests.data).map((line) => <p key={line}>{line}</p>)
+            )}
+          </div>
         }
       />
 

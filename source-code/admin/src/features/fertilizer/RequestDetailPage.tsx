@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -217,6 +217,7 @@ export function RequestDetailPage() {
       {status === 'Requested' && canDecide && (
         // the decision sits at the top of the page, where people look for it (Fertilizer-Delivery-Addendum §10)
         <DecisionBar
+          inactiveItem={r.itemActive === false ? r.item : null}
           requestedKg={r.quantityKg}
           available={available}
           partialMax={partialMax}
@@ -351,18 +352,41 @@ export function RequestDetailPage() {
 /* ── The Officer's decision: Approve / Partial approve / Reject, each confirmed in a modal ── */
 
 function DecisionBar({
+  inactiveItem,
   requestedKg,
   available,
   partialMax,
   onAction,
   onKeepPending,
 }: {
+  /** #192 PR 2: the item's name when it was deactivated after the request — only Reject is left */
+  inactiveItem: string | null
   requestedKg: number
   available: number
   partialMax: number
   onAction: (a: Action) => void
   onKeepPending: () => void
 }) {
+  // the item was deactivated after the request: the server refuses approval, so offer only Reject
+  if (inactiveItem) {
+    return (
+      <div
+        className="mb-6 flex flex-wrap items-center gap-3 rounded-[var(--radius-md)] border border-border bg-surface px-4 py-3"
+        data-testid="inactive-item-notice"
+      >
+        <p className="flex-1 text-sm text-text-muted">
+          {inactiveItem} is inactive. Reactivate it on the{' '}
+          <Link to="/fertilizer/items" className="font-medium text-primary hover:underline">
+            Items page
+          </Link>{' '}
+          to approve, or reject the request.
+        </p>
+        <Button variant="danger" onClick={() => onAction('reject')}>
+          <X className="size-4" /> Reject
+        </Button>
+      </div>
+    )
+  }
   // nothing free at all: approving is impossible, so offer only Reject or waiting for stock
   if (available <= 0) {
     return (

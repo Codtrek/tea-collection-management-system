@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  deactivateSummary,
   DEFAULT_ITEM_FILTERS,
   filterItems,
   isFiltered,
@@ -118,3 +119,21 @@ describe('#192 PR 2 — the request form\'s item picker', () => {
     expect(itemKindLabel({ kind: 'Fertilizer', category: null })).toBe('Fertilizer')
   })
 })
+
+describe('deactivateSummary (#192 PR 2)', () => {
+  const c = (waiting: number, inProgress: number) => ({ item: 'Rice', waiting, inProgress })
+  it('says so when nothing is open', () => {
+    expect(deactivateSummary(c(0, 0))).toEqual(['No open requests.'])
+  })
+  it('waiting requests can only be rejected; approved ones still go out (singular and plural)', () => {
+    expect(deactivateSummary(c(1, 0))).toEqual([
+      '1 request is waiting for a decision: it can’t be approved while Rice is inactive (it can still be rejected).',
+    ])
+    expect(deactivateSummary(c(0, 3))).toEqual(['3 approved requests will still be delivered at their approved price.'])
+    expect(deactivateSummary(c(2, 1))).toEqual([
+      '2 requests are waiting for a decision: they can’t be approved while Rice is inactive (they can still be rejected).',
+      '1 approved request will still be delivered at its approved price.',
+    ])
+  })
+})
+

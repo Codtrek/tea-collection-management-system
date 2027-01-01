@@ -1,4 +1,4 @@
-import type { SupplyItem, SupplyItemKind } from './types'
+import type { ItemOpenRequests, SupplyItem, SupplyItemKind } from './types'
 
 /* #192 — the pure parts of Fertilizer → Items and of the item pickers, tested on their own. */
 
@@ -81,3 +81,25 @@ export function itemBody(d: ItemDraft) {
     unit: d.unit,
   }
 }
+
+const requests = (n: number) => (n === 1 ? '1 request' : `${n} requests`)
+
+/**
+ * #192 PR 2 — what deactivating an item means for its open requests, shown before confirming.
+ * Waiting requests can then only be rejected; approved ones still go out at their approved price.
+ */
+export function deactivateSummary(c: ItemOpenRequests): string[] {
+  const lines: string[] = []
+  if (c.waiting > 0) {
+    lines.push(
+      `${requests(c.waiting)} ${c.waiting === 1 ? 'is' : 'are'} waiting for a decision: ${c.waiting === 1 ? 'it' : 'they'} can’t be approved while ${c.item} is inactive (${c.waiting === 1 ? 'it' : 'they'} can still be rejected).`,
+    )
+  }
+  if (c.inProgress > 0) {
+    lines.push(
+      `${c.inProgress === 1 ? '1 approved request' : `${c.inProgress} approved requests`} will still be delivered at ${c.inProgress === 1 ? 'its' : 'their'} approved price.`,
+    )
+  }
+  return lines.length ? lines : ['No open requests.']
+}
+
