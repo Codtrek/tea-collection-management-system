@@ -76,10 +76,10 @@ export class FertilizerBatchEntity {
   createdAt: Date;
 
   /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
-  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @Column({ name: 'factory_id', type: 'int' })
   @ForeignKey(() => Factory, {
     name: 'fertilizer_batches_factory_id_fkey',
     onDelete: 'RESTRICT',
   })
-  factoryId?: number | null;
+  factoryId?: number;
 }

@@ -81,10 +81,10 @@ export class CollectionRequestEntity {
   estate!: EstateEntity;
 
   // The factory that collects (Multi-Factory-Addendum §4): one of the estate's approved links
-  @Column({ name: 'factory_id', type: 'integer', nullable: true })
-  factoryId!: number | null;
+  @Column({ name: 'factory_id', type: 'integer' })
+  factoryId!: number;
 
-  @ManyToOne(() => Factory, { nullable: true, onDelete: 'RESTRICT' })
+  @ManyToOne(() => Factory, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({
     name: 'factory_id',
     referencedColumnName: 'id',

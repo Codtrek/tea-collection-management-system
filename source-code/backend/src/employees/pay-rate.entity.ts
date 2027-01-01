@@ -88,10 +88,10 @@ export class PayRateEntity {
   createdAt: Date;
 
   /** The employee's factory, or the factory whose role rate this is (M2). NOT NULL from M3. */
-  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @Column({ name: 'factory_id', type: 'int' })
   @ForeignKey(() => Factory, {
     name: 'pay_rates_factory_id_fkey',
     onDelete: 'RESTRICT',
   })
-  factoryId?: number | null;
+  factoryId?: number;
 }

@@ -2571,20 +2571,9 @@ const GRADE_RATE_SEEDS = [
   },
 ];
 
+// the retired keys (notifications, defaultChannel, sessionTimeout, passwordPolicy) are no longer
+// seeded: migration M3 (F8b) removed them
 const SETTING_SEEDS: { key: string; value: unknown }[] = [
-  {
-    key: 'notifications',
-    value: {
-      'route-assigned': true,
-      'advance-approved': true,
-      'fertilizer-expiry': true,
-      'payment-processed': true,
-      'weight-mismatch': true,
-    },
-  },
-  { key: 'defaultChannel', value: 'in-app' },
-  { key: 'sessionTimeout', value: '30' },
-  { key: 'passwordPolicy', value: 'standard' },
   // Agent Dispatch: minutes a cover request waits for an answer; 'HH:MM' factory-local
   // cutoff after which an agent with no shift start raises a missed check-in alert.
   {
@@ -2815,9 +2804,9 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
       const id = `DSP-${date.replace(/-/g, '')}-${e.id}`;
       await client.query(
         `INSERT INTO tea_collection_records
-           (id, estate_id, estate_name, route_id, route_name, weight_kg, status,
+           (factory_id, id, estate_id, estate_name, route_id, route_name, weight_kg, status,
             collection_date, agent_id, agent_name, photos, timeline)
-         VALUES ($1, $2, $3, $4, $5, $6, 'collected', $7, $8, $9, '[]', $10)
+         VALUES (${ctx.factoryId}, $1, $2, $3, $4, $5, $6, 'collected', $7, $8, $9, '[]', $10)
          ON CONFLICT (id) DO UPDATE SET
            weight_kg = EXCLUDED.weight_kg, agent_id = EXCLUDED.agent_id,
            agent_name = EXCLUDED.agent_name, collection_date = EXCLUDED.collection_date`,
@@ -2857,9 +2846,9 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
     const started = e.route_name === 'Route 3';
     await client.query(
       `INSERT INTO tea_collection_records
-         (id, estate_id, estate_name, route_id, route_name, weight_kg, status,
+         (factory_id, id, estate_id, estate_name, route_id, route_name, weight_kg, status,
           collection_date, agent_id, agent_name, photos, timeline)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '[]', $11)
+       VALUES (${ctx.factoryId}, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '[]', $11)
        ON CONFLICT (id) DO UPDATE SET
          status = EXCLUDED.status, agent_id = EXCLUDED.agent_id,
          agent_name = EXCLUDED.agent_name, collection_date = EXCLUDED.collection_date`,
@@ -2909,8 +2898,8 @@ async function seedDispatch(client: Client, ctx: DispatchSeedContext) {
     const agentId = agentIds[name];
     const shiftStart = new Date(now.getTime() - 95 * 60_000);
     await client.query(
-      `INSERT INTO agent_day_status (agent_id, day, status, shift_started_at)
-       VALUES ($1, $2, 'AVAILABLE', $3)
+      `INSERT INTO agent_day_status (factory_id, agent_id, day, status, shift_started_at)
+       VALUES (${ctx.factoryId}, $1, $2, 'AVAILABLE', $3)
        ON CONFLICT (agent_id, day) DO UPDATE SET
          status = 'AVAILABLE', shift_started_at = EXCLUDED.shift_started_at, shift_ended_at = NULL`,
       [agentId, today, shiftStart],
@@ -3191,8 +3180,8 @@ async function seed() {
     for (const a of ADVANCE_SEEDS) {
       await client.query(
         `INSERT INTO estate_advances
-           (id, estate_id, estate_name, amount, reason, date_issued, issued_by, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           (factory_id, id, estate_id, estate_name, amount, reason, date_issued, issued_by, status)
+         VALUES (${factoryId}, $1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (id) DO UPDATE SET
            estate_id = EXCLUDED.estate_id, estate_name = EXCLUDED.estate_name,
            amount = EXCLUDED.amount, reason = EXCLUDED.reason,
@@ -3215,10 +3204,10 @@ async function seed() {
     for (const s of SETTLEMENT_SEEDS) {
       await client.query(
         `INSERT INTO settlements
-           (id, estate_id, estate_name, period, super_kg, normal_kg, super_rate, normal_rate,
+           (factory_id, id, estate_id, estate_name, period, super_kg, normal_kg, super_rate, normal_rate,
             transport_cost, fertilizer_deduction, advance_deduction, status, self_delivery,
             missing_bank, processed_by, processed_on, legacy_reason, route_id, route_name)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+         VALUES (${factoryId}, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
                  (SELECT route_id FROM estates WHERE id = $2),
                  (SELECT route_name FROM estates WHERE id = $2))
          ON CONFLICT (id) DO UPDATE SET
@@ -3286,7 +3275,7 @@ async function seed() {
         client,
         `SELECT id FROM employees WHERE nic = $1`,
         [e.nic],
-        `INSERT INTO employees (nic, name, role) VALUES ($1, $2, $3) RETURNING id`,
+        `INSERT INTO employees (factory_id, nic, name, role) VALUES (${factoryId}, $1, $2, $3) RETURNING id`,
         [e.nic, e.name, e.role],
       );
       employeeIds[e.name] = employeeId;
@@ -3333,8 +3322,8 @@ async function seed() {
     for (const a of ATTENDANCE_SEEDS) {
       await client.query(
         `INSERT INTO employee_attendance
-           (employee_id, date, status, day_hours, day_ot_hours, night_hours, night_ot_hours, marked_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           (factory_id, employee_id, date, status, day_hours, day_ot_hours, night_hours, night_ot_hours, marked_by)
+         VALUES (${factoryId}, $1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (employee_id, date) DO UPDATE SET
            status = EXCLUDED.status, day_hours = EXCLUDED.day_hours,
            day_ot_hours = EXCLUDED.day_ot_hours, night_hours = EXCLUDED.night_hours,
@@ -3356,8 +3345,8 @@ async function seed() {
     for (const a of SALARY_ADVANCE_SEEDS) {
       await client.query(
         `INSERT INTO salary_advances
-           (id, employee_id, employee_name, amount, reason, date_requested, status, deducted, decided_by, decided_on)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           (factory_id, id, employee_id, employee_name, amount, reason, date_requested, status, deducted, decided_by, decided_on)
+         VALUES (${factoryId}, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (id) DO UPDATE SET
            employee_id = EXCLUDED.employee_id, employee_name = EXCLUDED.employee_name,
            amount = EXCLUDED.amount, reason = EXCLUDED.reason,
@@ -3418,10 +3407,10 @@ async function seed() {
 
       await client.query(
         `INSERT INTO payroll_runs
-           (id, employee_id, employee_name, period, day_hours, day_ot_hours, night_hours, night_ot_hours,
+           (factory_id, id, employee_id, employee_name, period, day_hours, day_ot_hours, night_hours, night_ot_hours,
             day_rate, day_ot_rate, night_rate, night_ot_rate, gross, deductions_advances,
             deductions_other, status, missing_bank)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0, 'Pending', $15)
+         VALUES (${factoryId}, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0, 'Pending', $15)
          ON CONFLICT (employee_id, period) DO UPDATE SET
            day_hours = EXCLUDED.day_hours, day_ot_hours = EXCLUDED.day_ot_hours,
            night_hours = EXCLUDED.night_hours, night_ot_hours = EXCLUDED.night_ot_hours,
@@ -3468,9 +3457,9 @@ async function seed() {
     for (const h of HISTORICAL_PAYROLL_SEEDS) {
       await client.query(
         `INSERT INTO payroll_runs
-           (id, employee_id, employee_name, period, gross, status, missing_bank,
+           (factory_id, id, employee_id, employee_name, period, gross, status, missing_bank,
             processed_by, processed_on)
-         VALUES ($1, $2, $3, $4, $5, 'Processed', false, 'A. Bandara', $6)
+         VALUES (${factoryId}, $1, $2, $3, $4, $5, 'Processed', false, 'A. Bandara', $6)
          ON CONFLICT (employee_id, period) DO UPDATE SET
            gross = EXCLUDED.gross, status = EXCLUDED.status`,
         [
@@ -3519,8 +3508,8 @@ async function seed() {
       // the source of truth for "who is an agent / are they active", and dispatch links to it.
       const hrEmployee = await client.query<{ id: number }>(
         `INSERT INTO employees
-           (user_id, name, nic, contact, role, department, hire_date, employment_type, status, has_login)
-         VALUES ($1, $2, $3, $4, $5, 'Logistics', '2026-01-01', 'Permanent', 'Active', TRUE)
+           (factory_id, user_id, name, nic, contact, role, department, hire_date, employment_type, status, has_login)
+         VALUES (${factoryId}, $1, $2, $3, $4, $5, 'Logistics', '2026-01-01', 'Permanent', 'Active', TRUE)
          ON CONFLICT (nic) DO UPDATE SET
            user_id = EXCLUDED.user_id, role = EXCLUDED.role, status = 'Active', has_login = TRUE
          RETURNING id`,
@@ -3548,9 +3537,9 @@ async function seed() {
 
       await client.query(
         `INSERT INTO tea_collection_records
-           (id, estate_id, estate_name, route_id, route_name, weight_kg, status,
+           (factory_id, id, estate_id, estate_name, route_id, route_name, weight_kg, status,
             collection_date, agent_id, agent_name, photos, timeline, provisional, mismatch)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         VALUES (${factoryId}, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (id) DO UPDATE SET
            estate_id = EXCLUDED.estate_id,
            estate_name = EXCLUDED.estate_name,
@@ -3621,9 +3610,9 @@ async function seed() {
         `SELECT id FROM fertilizer_batches WHERE lot_number = $1`,
         [b.lotNumber],
         `INSERT INTO fertilizer_batches
-           (item, category, quantity_kg, unit, received_date, expiry_date, location,
+           (factory_id, item, category, quantity_kg, unit, received_date, expiry_date, location,
             supplier, lot_number, quality_notes, discarded, last_updated_by, last_updated_on)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         VALUES (${factoryId}, $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          RETURNING id`,
         [
           b.item,
@@ -3686,10 +3675,10 @@ async function seed() {
         `SELECT id FROM fertilizer_requests WHERE estate_id = $1 AND item = $2 AND quantity_kg = $3`,
         [estateId, r.item, r.quantityKg],
         `INSERT INTO fertilizer_requests
-           (estate_id, owner_id, item, quantity_kg, justification, origin, status,
+           (factory_id, estate_id, owner_id, item, quantity_kg, justification, origin, status,
             approved_qty_kg, dispatched_qty_kg, decided_by, decided_on,
             route_id, payment_method, delivered_qty_kg)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
+         VALUES (${factoryId}, $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
                  (SELECT route_id FROM estates WHERE id = $1), $12, $13)
          RETURNING id`,
         [
@@ -3753,8 +3742,8 @@ async function seed() {
         day: '2-digit',
       }).format(new Date());
       await client.query(
-        `INSERT INTO fertilizer_deliveries (request_id, attempt_no, estate_id, route_id, scheduled_date)
-         SELECT r.id, 1, r.estate_id, e.route_id,
+        `INSERT INTO fertilizer_deliveries (factory_id, request_id, attempt_no, estate_id, route_id, scheduled_date)
+         SELECT ${factoryId}, r.id, 1, r.estate_id, e.route_id,
                 COALESCE(
                   (SELECT d::date FROM generate_series($2::date, $2::date + 6, INTERVAL '1 day') AS d
                     WHERE EXTRACT(DOW FROM d)::int IN
@@ -3818,9 +3807,9 @@ async function seed() {
       if (!movementId) {
         const inserted = await client.query<{ id: number }>(
           `INSERT INTO stock_movements
-             (batch_id, type, quantity_kg, movement_date, destination, estate_id,
+             (factory_id, batch_id, type, quantity_kg, movement_date, destination, estate_id,
               linked_request_id, supplier, notes, recorded_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+           VALUES (${factoryId}, $1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
            RETURNING id`,
           [
             batchId,
@@ -3846,9 +3835,9 @@ async function seed() {
         if (!existingCharge.rows[0]) {
           await client.query(
             `INSERT INTO fertilizer_charges
-               (stock_movement_id, estate_id, fertilizer_request_id, rate_per_kg,
+               (factory_id, stock_movement_id, estate_id, fertilizer_request_id, rate_per_kg,
                 quantity_kg, total_charge, settlement_id, calculated_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+             VALUES (${factoryId}, $1,$2,$3,$4,$5,$6,$7,$8)`,
             [
               movementId,
               estateId,
@@ -3882,8 +3871,8 @@ async function seed() {
     );
     for (const e of EXPENSE_ENTRY_SEEDS) {
       await client.query(
-        `INSERT INTO expense_entries (id, category_id, description, amount, entry_date, entered_by)
-         VALUES ($1, (SELECT id FROM expense_categories WHERE name = $2 AND factory_id = $7), $3, $4, $5, $6)
+        `INSERT INTO expense_entries (factory_id, id, category_id, description, amount, entry_date, entered_by)
+         VALUES (${factoryId}, $1, (SELECT id FROM expense_categories WHERE name = $2 AND factory_id = $7), $3, $4, $5, $6)
          ON CONFLICT (id) DO UPDATE SET
            category_id = EXCLUDED.category_id, description = EXCLUDED.description,
            amount = EXCLUDED.amount, entry_date = EXCLUDED.entry_date,
@@ -4000,8 +3989,8 @@ async function seed() {
       [factoryId],
     );
     await client.query(
-      `INSERT INTO pay_rates (scope, employee_id, effective_date, day_rate, day_ot_rate, night_rate, night_ot_rate, reason, set_by, source)
-       SELECT 'employee', e.id, DATE '2019-01-01', e.day_rate, e.day_ot_rate, e.night_rate, e.night_ot_rate,
+      `INSERT INTO pay_rates (factory_id, scope, employee_id, effective_date, day_rate, day_ot_rate, night_rate, night_ot_rate, reason, set_by, source)
+       SELECT ${factoryId}, 'employee', e.id, DATE '2019-01-01', e.day_rate, e.day_ot_rate, e.night_rate, e.night_ot_rate,
               'Rates on record when pay history started (different from the role rate)', 'seed', 'migration'
          FROM employees e
          JOIN pay_rates r ON r.scope = 'role' AND r.role = e.role AND r.effective_date = DATE '2019-01-01'

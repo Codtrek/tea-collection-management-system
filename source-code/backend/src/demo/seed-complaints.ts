@@ -1,4 +1,5 @@
 import type { Client } from 'pg';
+import { withSeededFactory } from './stamp-factory';
 import { toAppRole } from '../auth/role-map';
 import {
   COMPLAINT_ACTIONS,
@@ -36,6 +37,7 @@ export type InsertRow = (
 const plainInsert =
   (db: Client): InsertRow =>
   async (table, row) => {
+    row = await withSeededFactory(db, table, row);
     const cols = Object.keys(row);
     const res = await db.query(
       `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`,

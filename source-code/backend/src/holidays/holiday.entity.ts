@@ -27,6 +27,11 @@ export type HolidaySource = 'manual' | 'google' | 'file';
   'holidays_type_check',
   `((type)::text = ANY ((ARRAY['poya'::character varying, 'public'::character varying, 'closure'::character varying])::text[]))`,
 )
+// F8b (M3): a closure belongs to one factory; Poya / public holidays (and imported ones) are shared
+@Check(
+  'holidays_factory_check',
+  `((factory_id IS NOT NULL) OR ((type)::text = ANY ((ARRAY['public'::character varying, 'poya'::character varying])::text[])) OR ((source)::text = 'google'::text))`,
+)
 @Index('idx_holidays_date', ['date'])
 @Index('idx_holidays_external_uid', ['externalUid'])
 @Index('idx_holidays_factory', ['factoryId', 'date'])
