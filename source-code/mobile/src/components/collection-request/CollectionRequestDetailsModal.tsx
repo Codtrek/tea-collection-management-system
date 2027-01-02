@@ -13,6 +13,7 @@ interface Props {
 export function CollectionRequestDetailsModal({ request, onClose, onUpdated }: Props) {
   const [editing, setEditing] = useState(false);
   const [weight, setWeight] = useState(request.teaWeightKg ?? "");
+  const [notes, setNotes] = useState(request.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
@@ -37,7 +38,14 @@ export function CollectionRequestDetailsModal({ request, onClose, onUpdated }: P
     }
   }
 
-  async function saveWeight() {
+  function startEditing() {
+    setWeight(request.teaWeightKg ?? "");
+    setNotes(request.notes ?? "");
+    setError("");
+    setEditing(true);
+  }
+
+  async function saveRequest() {
     const input = weight.trim();
     const value = Number(input);
     if (!/^\d+(?:\.\d{1,2})?$/.test(input) || value <= 0 || value > 99999999.99) {
@@ -47,11 +55,19 @@ export function CollectionRequestDetailsModal({ request, onClose, onUpdated }: P
     setError("");
     setSaving(true);
     try {
-      await patchCollectionRequest(request.id, { teaWeightKg: value });
-      onUpdated({ ...request, teaWeightKg: value.toFixed(2) });
+      const updatedNotes = notes.trim() || null;
+      await patchCollectionRequest(request.id, {
+        teaWeightKg: value,
+        notes: updatedNotes,
+      });
+      onUpdated({
+        ...request,
+        teaWeightKg: value.toFixed(2),
+        notes: updatedNotes,
+      });
       setEditing(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save the tea weight.");
+      setError(cause instanceof Error ? cause.message : "Could not save the request.");
     } finally {
       setSaving(false);
     }
@@ -80,8 +96,18 @@ export function CollectionRequestDetailsModal({ request, onClose, onUpdated }: P
               <TextInput accessibilityLabel="Tea weight in kilograms" keyboardType="decimal-pad"
                 style={styles.input} value={weight} onChangeText={setWeight} editable={!saving} autoFocus />
             ) : <AppText>{request.teaWeightKg == null ? "Not recorded" : `${request.teaWeightKg} kg`}</AppText>}
-            <AppText variant="label">Notes</AppText>
-            <AppText>{request.notes?.trim() || "No notes provided."}</AppText>
+            <AppText variant="label">{editing ? "Note (optional)" : "Notes"}</AppText>
+            {editing ? (
+              <TextInput
+                accessibilityLabel="Request note"
+                multiline
+                style={[styles.input, styles.noteInput]}
+                value={notes}
+                onChangeText={setNotes}
+                editable={!saving}
+                textAlignVertical="top"
+              />
+            ) : <AppText>{request.notes?.trim() || "No notes provided."}</AppText>}
           </ScrollView>
           {request.status === "open" && (
             <>
@@ -103,9 +129,9 @@ export function CollectionRequestDetailsModal({ request, onClose, onUpdated }: P
               )}
               {error && <AppText accessibilityRole="alert">{error}</AppText>}
               {!cancelling && <AppButton
-                title={editing ? "Save weight" : "Edit weight"}
+                title={editing ? "Save request" : "Edit request"}
                 loading={saving}
-                onPress={editing ? saveWeight : () => { setEditing(true); setError(""); }}
+                onPress={editing ? saveRequest : startEditing}
               />}
               {!editing && !cancelling && <AppButton
                 title="Cancel request"
@@ -128,6 +154,7 @@ export function CollectionRequestDetailsModal({ request, onClose, onUpdated }: P
 const styles = StyleSheet.create({
   input: { borderWidth: 1, borderColor: colors.border.light, borderRadius: 8, padding: spacing.sm },
   reasonInput: { minHeight: 88 },
+  noteInput: { minHeight: 88 },
   overlay: {
     flex: 1,
     alignItems: "center",

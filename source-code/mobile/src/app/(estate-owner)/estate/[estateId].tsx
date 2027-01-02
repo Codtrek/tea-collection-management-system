@@ -16,6 +16,7 @@ import { useEstateStore } from "@/store/estateStore";
 import { useOwnerOverview } from "@/hooks/useOwnerOverview";
 import type { OwnerCollectionRequest } from "@/app/services/api/collection-request.api";
 import { MEMBERSHIP_PILLS, approvedFactories, latestLinks, membershipLines } from "@/utils/membershipStatus";
+import { visibleCollectionRequests } from "@/utils/collectionRequestList";
 
 const formatTime = (time: number) => new Date(time).toLocaleTimeString("en-LK", { hour: "numeric", minute: "2-digit" });
 
@@ -36,7 +37,7 @@ export default function EstateDetails() {
   const estateLoadError = overview.error || (overview.data && !ownedEstate ? "This estate is unavailable." : "");
   const links = overview.data ? latestLinks(overview.data.memberships, Number(estateId)) : [];
   const collectors = overview.data ? approvedFactories(overview.data.memberships, Number(estateId)) : [];
-  const requests = (overview.data?.requests ?? []).filter((request) => String(request.estateId) === estateId).slice(0, 3);
+  const allRequests = (overview.data?.requests ?? []).filter((request) => String(request.estateId) === estateId);
   // Use database-backed name/location; the local store supplies extra fields not returned by this API yet.
   const estate = ownedEstate ? {
     ...(localEstate ?? {
@@ -53,10 +54,13 @@ export default function EstateDetails() {
   useLoadEstateWorkers(estateId);
   const [form, setForm] = useState<"edit" | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<OwnerCollectionRequest | null>(null);
+  const [expandedRequestsEstateId, setExpandedRequestsEstateId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
+  const requestsExpanded = expandedRequestsEstateId === estateId;
+  const requests = visibleCollectionRequests(allRequests, requestsExpanded);
 
   const offlineBanner = overview.offline && (
     <OfflineBanner savedAt={overview.data ? overview.savedAt : undefined} retrying={overview.loading} onRetry={overview.refresh} />
@@ -275,6 +279,22 @@ export default function EstateDetails() {
               <StatusPill label={REQUEST_PILLS[request.status].label} tone={REQUEST_PILLS[request.status].tone} />
             </Pressable>
           ))}
+          {allRequests.length > 3 && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View All Collection Requests"
+              accessibilityState={{ expanded: requestsExpanded }}
+              onPress={() => setExpandedRequestsEstateId(requestsExpanded ? null : estateId)}
+              style={({ pressed }) => [[ui.row, styles.viewAllRequests], pressed && styles.pressed]}
+            >
+              <AppText variant="bodySmall" style={styles.recordsLink}>View All Collection Requests</AppText>
+              <Ionicons
+                name={requestsExpanded ? "chevron-up" : "chevron-down"}
+                size={17}
+                color={colors.brandDark}
+              />
+            </Pressable>
+          )}
         </View>
       )}
 
@@ -350,6 +370,7 @@ const styles = StyleSheet.create({
   awaiting: { backgroundColor: colors.brandSurface, borderRadius: 9, padding: 13 },
   pressed: { opacity: 0.75 },
   recordsLink: { color: colors.brandDark, fontWeight: "700", marginTop: 6 },
+  viewAllRequests: { alignSelf: "flex-start" },
   activity: { paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border.light },
   activityIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.brandSurface, alignItems: "center", justifyContent: "center" },
   modal: { flex: 1, backgroundColor: colors.overlay },
