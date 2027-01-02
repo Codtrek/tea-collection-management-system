@@ -14,6 +14,9 @@ import { formatDate } from '@/lib/format'
 import * as collectionsService from '@/services/collections'
 import * as dispatchService from '@/services/dispatch'
 import * as estatesService from '@/services/estates'
+import { factoryToday } from '@/features/dispatch/status'
+import { useInputLimits } from '@/lib/input-limits'
+import { exceptionSchema } from './exception-schema'
 import { EstatePicker } from './EstatePicker'
 
 /*
@@ -25,16 +28,7 @@ import { EstatePicker } from './EstatePicker'
   (the route from the estate; the agent from the route resolver, so an active cover is
   honoured and flagged) and shown read-only — nothing here is chosen by hand.
 */
-const exceptionSchema = z.object({
-  estateId: z.string().min(1, 'Pick an estate'),
-  reportedWeight: z
-    .number({ message: 'Reported weight is required' })
-    .positive('Weight must be a positive number'),
-  date: z.string().min(1, 'Date is required'),
-  reason: z.string().min(1, 'Explain why this is logged outside the normal flow'),
-})
-
-type ExceptionForm = z.infer<typeof exceptionSchema>
+type ExceptionForm = z.infer<ReturnType<typeof exceptionSchema>>
 
 /** 'EST-0002' → 2 (the numeric estates.id the API takes). */
 const toEstateDbId = (formatted: string) => Number(formatted.replace(/^EST-/, ''))
@@ -43,6 +37,8 @@ export function CollectionExceptionEntryPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const limits = useInputLimits()
+  const today = factoryToday()
 
   const {
     register,
@@ -50,9 +46,9 @@ export function CollectionExceptionEntryPage() {
     control,
     formState: { errors },
   } = useForm<ExceptionForm>({
-    resolver: zodResolver(exceptionSchema),
+    resolver: zodResolver(exceptionSchema(today, limits)),
     mode: 'onBlur',
-    defaultValues: { estateId: '', date: new Date().toISOString().slice(0, 10) },
+    defaultValues: { estateId: '', date: today },
   })
   const values = useWatch({ control })
 
@@ -181,11 +177,19 @@ export function CollectionExceptionEntryPage() {
               hint="Not the actual weight; the agent confirms that on mobile."
               type="number"
               min="0"
-              step="any"
+              max={limits?.weightKg}
+              step="0.01"
               error={errors.reportedWeight?.message}
               {...register('reportedWeight', { valueAsNumber: true })}
             />
-            <Input label="Date" type="date" error={errors.date?.message} {...register('date')} />
+            <Input
+              label="Date"
+              type="date"
+              min={limits?.earliestDate}
+              max={today}
+              error={errors.date?.message}
+              {...register('date')}
+            />
           </div>
 
           <Input

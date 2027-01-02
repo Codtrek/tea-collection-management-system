@@ -30,11 +30,11 @@ export function list(): Promise<CollectionRecord[]> {
 }
 
 export function getById(id: string): Promise<CollectionRecord> {
-  return apiFetch<CollectionRecord>(`/collections/${id}`)
+  return apiFetch<CollectionRecord>(`/collections/${encodeURIComponent(id)}`)
 }
 
 export function update(id: string, input: UpdateCollectionInput): Promise<CollectionRecord> {
-  return apiFetch<CollectionRecord>(`/collections/${id}`, {
+  return apiFetch<CollectionRecord>(`/collections/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify(input),
   })
@@ -52,7 +52,7 @@ export function createException(input: CreateExceptionInput): Promise<Collection
  * edits it (a reason is then required). Only users with the `grading` permission can call it.
  */
 export function setGradeLines(id: string, lines: GradeLine[], reason?: string): Promise<CollectionRecord> {
-  return apiFetch<CollectionRecord>(`/collections/${id}/grade-lines`, {
+  return apiFetch<CollectionRecord>(`/collections/${encodeURIComponent(id)}/grade-lines`, {
     method: 'PUT',
     body: JSON.stringify({ lines, ...(reason ? { reason } : {}) }),
   })
@@ -60,24 +60,24 @@ export function setGradeLines(id: string, lines: GradeLine[], reason?: string): 
 
 /** End the OPEN window now (also releases the held notification to the estate owner). */
 export function finalize(id: string): Promise<CollectionRecord> {
-  return apiFetch<CollectionRecord>(`/collections/${id}/finalize`, { method: 'POST' })
+  return apiFetch<CollectionRecord>(`/collections/${encodeURIComponent(id)}/finalize`, { method: 'POST' })
 }
 
 export function getGradingContext(id: string): Promise<GradingContext> {
-  return apiFetch<GradingContext>(`/collections/${id}/grading-context`)
+  return apiFetch<GradingContext>(`/collections/${encodeURIComponent(id)}/grading-context`)
 }
 
 export function listRevisions(id: string): Promise<GradeRevision[]> {
-  return apiFetch<GradeRevision[]>(`/collections/${id}/revisions`)
+  return apiFetch<GradeRevision[]>(`/collections/${encodeURIComponent(id)}/revisions`)
 }
 
 export function listCorrections(id: string): Promise<CorrectionRequest[]> {
-  return apiFetch<CorrectionRequest[]>(`/collections/${id}/corrections`)
+  return apiFetch<CorrectionRequest[]>(`/collections/${encodeURIComponent(id)}/corrections`)
 }
 
 /** LOCKED / SETTLED deliveries: new values + a required reason; a Manager approves. */
 export function requestCorrection(id: string, lines: GradeLine[], reason: string): Promise<CorrectionRequest> {
-  return apiFetch<CorrectionRequest>(`/collections/${id}/corrections`, {
+  return apiFetch<CorrectionRequest>(`/collections/${encodeURIComponent(id)}/corrections`, {
     method: 'POST',
     body: JSON.stringify({ lines, reason }),
   })
@@ -99,5 +99,5 @@ export function rejectCorrection(requestId: number, note: string): Promise<Colle
 
 /** Resend a failed owner notification. */
 export function resendNotification(id: string): Promise<CollectionRecord> {
-  return apiFetch<CollectionRecord>(`/collections/${id}/notification/resend`, { method: 'POST' })
+  return apiFetch<CollectionRecord>(`/collections/${encodeURIComponent(id)}/notification/resend`, { method: 'POST' })
 }

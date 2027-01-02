@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditService } from '../audit/audit.service';
 import type { CollectionRecordEntity } from '../collections/collection-record.entity';
@@ -35,6 +36,11 @@ class Fake<T extends object> {
     return Promise.resolve(row);
   }
   now = new Date('2026-11-15T04:00:00Z');
+  /** `manager.transaction(fn)`: fn's `getRepository` is this fake (row locks are ignored). */
+  readonly manager = {
+    transaction: <R>(fn: (m: { getRepository: () => Fake<T> }) => Promise<R>) =>
+      fn({ getRepository: () => this }),
+  };
 }
 
 const admin: Actor = {
@@ -160,6 +166,35 @@ describe('TransportRatesService — monthly charge per estate (Administration-Ad
     expect(view.versions.find((v) => v.firstMonth === '2026-12')).toMatchObject(
       { status: 'scheduled', backdated: false },
     );
+  });
+
+  it('a version for the same month saved at the same moment by someone else: 409, not a server error', async () => {
+    const { service, rates, audit } = build();
+    // The other request saved between our check and our save: the unique index stops ours.
+    jest.spyOn(rates, 'save').mockRejectedValueOnce(
+      Object.assign(new Error('duplicate key'), {
+        driverError: {
+          code: '23505',
+          constraint: 'transport_rates_live_effective_key',
+        },
+      }),
+    );
+    const err = await service
+      .create(charge(5000, '2026-12'), admin, NOV)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConflictException);
+    expect((err as Error).message).toMatch(/already starts on 2026-12-01/);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('any other save error is not turned into a clash', async () => {
+    const { service, rates } = build();
+    jest
+      .spyOn(rates, 'save')
+      .mockRejectedValueOnce(new Error('connection lost'));
+    await expect(
+      service.create(charge(5000, '2026-12'), admin, NOV),
+    ).rejects.toThrow('connection lost');
   });
 
   it('Legacy (seed) rows never count; the month after the last processed one is still to settle', async () => {

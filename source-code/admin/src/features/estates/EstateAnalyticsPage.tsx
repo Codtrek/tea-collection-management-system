@@ -9,7 +9,7 @@ import { ErrorState } from '@/components/data/ErrorState'
 import { Combobox } from '@/components/ui/Combobox'
 import { Button } from '@/components/ui/Button'
 import * as estatesService from '@/services/estates'
-import { formatCurrency, formatPercent, formatWeight } from '@/lib/format'
+import { formatCompact, formatCurrency, formatPercent, formatWeight } from '@/lib/format'
 import { downloadCsv } from '@/lib/csv'
 import { factoryToday } from '@/features/dispatch/status'
 import { analyticsCsv, analyticsFilename } from './analytics-csv'
@@ -45,18 +45,31 @@ export function EstateAnalyticsBody({ estateId }: { estateId: string }) {
 
   return (
     <>
-      <div className="mb-5 grid gap-4 sm:grid-cols-3">
+      {/* two across on a tablet (the comparison card takes the full row), three from 1024 px: no wrapped figures */}
+      <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard label="Revenue (latest period)" value={latestRevenue} format={formatCurrency} icon={<TrendingUp className="size-4" />} />
-        <StatCard label="Avg monthly deliveries" value={analytics.avgMonthlyKg} format={formatWeight} icon={<Scale className="size-4" />} />
         <div className="rounded-[var(--radius-lg)] bg-surface p-5 shadow-[var(--shadow-1)]">
-          <p className="text-[13px] font-medium text-text-muted">vs factory average</p>
+          <p className="flex items-center gap-2 text-[13px] font-medium text-text-muted">
+            <Scale className="size-4" aria-hidden /> Lifetime average
+          </p>
+          <p className="tabular mt-3 text-[34px] font-semibold leading-none tracking-tight text-text-heading">
+            {formatWeight(analytics.avgMonthlyKg)}
+          </p>
+          <p className="mt-2 text-xs text-text-muted">Per month with deliveries, since the first one</p>
+        </div>
+        <div className="rounded-[var(--radius-lg)] bg-surface p-5 shadow-[var(--shadow-1)] sm:col-span-2 lg:col-span-1">
+          <p className="text-[13px] font-medium text-text-muted">Last 6 months vs factory average</p>
           <p className="tabular mt-3 text-[34px] font-semibold leading-none tracking-tight text-text-heading">
             {analytics.deliveredVsAvgPct === null ? '—' : formatPercent(analytics.deliveredVsAvgPct, true)}
           </p>
-          <p className="mt-2 text-xs text-text-muted">
-            Factory average {formatWeight(analytics.factoryAvgMonthlyKg)}/month · Super share {analytics.factoryAvgSuperPct}%
-            factory-wide
-          </p>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-text-muted" data-testid="vs-factory">
+            <dt>This estate</dt>
+            <dd className="tabular whitespace-nowrap text-right">{formatWeight(analytics.last6MonthlyKg)}/month</dd>
+            <dt>Factory average</dt>
+            <dd className="tabular whitespace-nowrap text-right">{formatWeight(analytics.factoryAvgMonthlyKg)}/month</dd>
+            <dt>Super share, factory</dt>
+            <dd className="tabular whitespace-nowrap text-right">{analytics.factoryAvgSuperPct}%</dd>
+          </dl>
         </div>
       </div>
 
@@ -67,6 +80,8 @@ export function EstateAnalyticsBody({ estateId }: { estateId: string }) {
           xKey="month"
           yKey="revenue"
           valueFmt={formatCurrency}
+          // compact ticks ("30.0K"): the axis widens to fit them, so no label is cut off (#288, #11)
+          yTickFormat={formatCompact}
         />
         <DonutChartCard
           title="Grade distribution"

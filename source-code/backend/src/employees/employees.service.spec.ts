@@ -1107,6 +1107,49 @@ describe('EmployeesService', () => {
   });
 
   describe('installments — plan, approval changes, no self-approval (§10)', () => {
+    // the start months below are fixed dates, and a repayment may not start in a month that has
+    // passed (#288 PR B): pin "today" to 20 Nov 2026 (only Date; timers stay real)
+    beforeEach(() => {
+      jest.useFakeTimers({
+        now: new Date('2026-11-20T04:00:00Z'),
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'clearImmediate',
+          'setInterval',
+          'clearInterval',
+          'setTimeout',
+          'clearTimeout',
+          'queueMicrotask',
+          'hrtime',
+          'performance',
+        ],
+      });
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('refuses a repayment that starts in a month that has passed; this month is fine (#288 #8)', async () => {
+      employeeRepo.seed(makeEmployee());
+      const req = (startMonth: string) =>
+        service.requestAdvance(
+          {
+            employeeId: 'EMP-0001',
+            amount: 6000,
+            reason: 'x',
+            repayment: 'installments',
+            installmentAmount: 3000,
+            startMonth,
+          },
+          officer,
+        );
+      await expect(req('2026-10')).rejects.toThrow(
+        'The repayment can’t start in a month that has already passed.',
+      );
+      expect(await advanceRepo.find()).toEqual([]);
+      const ok = await req('2026-11');
+      expect(ok.plan.startPeriod).toBe('November 2026');
+    });
+
     const asUser = (
       a: Actor,
       sub: number,
@@ -1311,6 +1354,55 @@ describe('EmployeesService', () => {
     });
   });
 
+  describe('references: two made in the same millisecond never get the same one', () => {
+    // the old references came from the clock's last 4 digits + 1 random digit: frozen here,
+    // two rows used to get the same one and the second overwrote the first
+    let spies: jest.SpyInstance[] = [];
+    beforeEach(() => {
+      spies = [
+        jest.spyOn(Date, 'now').mockReturnValue(1_767_312_000_123),
+        jest.spyOn(Math, 'random').mockReturnValue(0.5),
+      ];
+    });
+    afterEach(() => spies.forEach((s) => s.mockRestore()));
+
+    it('two salary advances: different EMP-ADV references, both saved', async () => {
+      employeeRepo.seed(makeEmployee());
+      employeeRepo.seed(
+        makeEmployee({ id: 2, name: 'T. Rajapaksa', nic: '199612345678' }),
+      );
+      const ask = (employeeId: string) =>
+        service.requestAdvance(
+          { employeeId, amount: 5000, reason: 'School fees' },
+          officer,
+        );
+      const a = await ask('EMP-0001');
+      const b = await ask('EMP-0002');
+      expect(a.id).not.toBe(b.id);
+      const ids = (await advanceRepo.find()).map((r) => r.id);
+      expect(ids).toHaveLength(2);
+      for (const id of ids) expect(id).toMatch(/^EMP-ADV-\d{5}$/);
+    });
+
+    it('a payroll run for three staff: three PR rows, three different references', async () => {
+      employeeRepo.seed(makeEmployee());
+      employeeRepo.seed(
+        makeEmployee({ id: 2, name: 'T. Rajapaksa', nic: '199612345678' }),
+      );
+      employeeRepo.seed(
+        makeEmployee({ id: 3, name: 'K. Perera', nic: '199712345678' }),
+      );
+      const rows = await service.generatePayroll(
+        { period: 'July 2026' },
+        officer,
+      );
+      expect(new Set(rows.map((r) => r.id)).size).toBe(3);
+      const saved = await payrollRepo.find();
+      expect(saved).toHaveLength(3);
+      for (const r of saved) expect(r.id).toMatch(/^PR-\d{5}$/);
+    });
+  });
+
   describe('not found', () => {
     it('rejects an unknown employee id', async () => {
       await expect(service.findById('EMP-9999', 1)).rejects.toThrow();
@@ -1383,6 +1475,7 @@ describe('EmployeesService', () => {
         expect.objectContaining({
           details: expect.stringContaining('limit Rs. 30,000') as string,
         }),
+        expect.anything(), // inside the request's transaction
       );
     });
 

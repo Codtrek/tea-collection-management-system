@@ -10,6 +10,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { IsRealDate } from '../../common/input-rules';
 
 export class AttendanceRecordDto {
   /** Formatted employee id, e.g. 'EMP-0001'. */
@@ -39,7 +40,8 @@ export class AttendanceRecordDto {
 
 /** EMP-05/08 — bulk roll-call for one date across many employees (rules: attendance-rules.ts). */
 export class MarkAttendanceDto {
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  /** real and from 2000; a future day is refused by the attendance rules */
+  @IsRealDate('Date')
   date: string;
 
   /** required for a day older than the edit window (Factory Manager) */

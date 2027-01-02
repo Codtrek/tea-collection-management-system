@@ -147,7 +147,7 @@ export function SupplyReportPage({ kind }: { kind: SupplyKind }) {
         filtersClassName="flex flex-1 flex-col gap-3"
         summaryClassName="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
         actions={{
-          onExportExcel: () => downloadCsv(supplyCsvName(report, view), supplyCsv(report, view)),
+          onExportCsv: () => downloadCsv(supplyCsvName(report, view), supplyCsv(report, view)),
           onPrint: print,
         }}
         filters={

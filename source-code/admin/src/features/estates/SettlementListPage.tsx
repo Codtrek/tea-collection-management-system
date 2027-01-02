@@ -28,6 +28,7 @@ import {
 } from './settlement-filters'
 import type { SettlementRow, SettlementSummary } from './types'
 import { formatCurrency } from '@/lib/format'
+import { loadErrorMessage } from '@/lib/api'
 
 /*
   EST-07 — Payment Settlements by period (Settlement-Period-View-Addendum, Settlement-Addendum).
@@ -53,7 +54,7 @@ export function SettlementListPage() {
   const setFilters = (patch: Partial<SettlementFilters>) =>
     setSearchParams(settlementParams({ ...filters, page: 0, ...patch }, thisMonth), { replace: true })
 
-  const { data, isPending, isError, refetch, isFetching } = useQuery({
+  const { data, isPending, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['estates', 'settlements', settlementQuery(filters)],
     queryFn: () => estatesService.listSettlements(settlementQuery(filters)),
     placeholderData: keepPreviousData,
@@ -77,7 +78,11 @@ export function SettlementListPage() {
   }
 
   if (isError) {
-    return <ErrorState title="Couldn't load settlements" description="Something went wrong fetching payment settlements." onRetry={() => void refetch()} />
+    return <ErrorState
+        title="Couldn't load settlements"
+        description={loadErrorMessage(error, 'Something went wrong fetching payment settlements.')}
+        onRetry={() => void refetch()}
+      />
   }
 
   const { summary } = data

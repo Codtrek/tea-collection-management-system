@@ -26,7 +26,7 @@ describe('COL-01 filters in the URL (Dashboard links)', () => {
     expect(filterCollections(rows, read('grade=Ungraded&status=Collected&date=2026-11-17'), '2026-11-17').map((r) => r.id)).toEqual(['A'])
   })
 
-  it('ungraded for more than 7 days = dated on or before today − 7', () => {
+  it('ungraded for 7 or more days = dated on or before today − 7', () => {
     expect(filterCollections(rows, read('grade=Ungraded&status=Collected&olderThan=7'), '2026-11-17').map((r) => r.id)).toEqual(['C'])
   })
 
@@ -40,5 +40,17 @@ describe('COL-01 filters in the URL (Dashboard links)', () => {
       'Delivered 7 or more days ago',
       'Correction request waiting',
     ])
+  })
+})
+
+describe('references made before the letters-and-digits rule', () => {
+  const mixed = [rec('AE(-2026-12345', '2026-11-17', 'Collected'), rec('හව-2026-04821', '2026-11-17', 'Collected'), rec('AE-2027-00042', '2026-11-17', 'Collected')]
+  it.each([
+    ['AE(', ['AE(-2026-12345']],
+    ['ae(-2026', ['AE(-2026-12345']],
+    ['හව', ['හව-2026-04821']],
+    ['AE', ['AE(-2026-12345', 'AE-2027-00042']],
+  ])('searching “%s” finds %j', (q, ids) => {
+    expect(filterCollections(mixed, read(`q=${encodeURIComponent(q)}`), '2026-11-17').map((r) => r.id)).toEqual(ids)
   })
 })

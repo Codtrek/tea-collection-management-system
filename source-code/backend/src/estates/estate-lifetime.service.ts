@@ -540,10 +540,8 @@ export class EstateLifetimeService {
     );
     const superPct = totalKg > 0 ? Math.round((superKg / totalKg) * 100) : 0;
 
-    const { deliveredVsAvgPct } = await this.compareToFactoryAverage(
-      estate.id,
-      factoryId,
-    );
+    const { deliveredVsAvgPct, ownLast6MonthlyKg } =
+      await this.compareToFactoryAverage(estate.id, factoryId);
     const monthCount = Math.max(1, byMonth.size);
     const avgMonthlyKg = round1(totalKg / monthCount);
     const factoryAvg = await this.factoryAverages(factoryId);
@@ -554,6 +552,7 @@ export class EstateLifetimeService {
       revenueTrend,
       gradeSplit: { superPct },
       avgMonthlyKg,
+      last6MonthlyKg: ownLast6MonthlyKg,
       factoryAvgMonthlyKg: factoryAvg.avgMonthlyKg,
       factoryAvgSuperPct: factoryAvg.avgSuperPct,
       deliveredVsAvgPct,
@@ -859,6 +858,8 @@ export class EstateLifetimeService {
   ): Promise<{
     deliveredVsAvgPct: number | null;
     qualityVsAvgPct: number | null;
+    /** the estate's own figure that is compared: last 6 months ÷ 6 */
+    ownLast6MonthlyKg: number;
   }> {
     const cutoff = new Date();
     cutoff.setMonth(cutoff.getMonth() - 6);
@@ -896,7 +897,11 @@ export class EstateLifetimeService {
           )
         : null;
 
-    return { deliveredVsAvgPct, qualityVsAvgPct };
+    return {
+      deliveredVsAvgPct,
+      qualityVsAvgPct,
+      ownLast6MonthlyKg: ownMonthlyKg,
+    };
   }
 
   private async findEstate(formattedId: string): Promise<EstateEntity> {

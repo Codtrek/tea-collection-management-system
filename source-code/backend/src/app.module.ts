@@ -4,6 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { dbPoolSize } from './db-pool';
 import { SearchModule } from './search/search.module';
+import { InputLimitsModule } from './common/input-limits.module';
 import { AdminModule } from './admin/admin.module';
 import { AuditModule } from './audit/audit.module';
 import { ThrottlerModule } from '@nestjs/throttler';
@@ -91,6 +92,7 @@ import { AdminAuthModule } from './admin-auth/admin-auth.module';
     AuditModule,
     AdminModule,
     SearchModule,
+    InputLimitsModule,
   ],
 
   providers: [

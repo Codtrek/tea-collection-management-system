@@ -120,3 +120,14 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const text = await res.text()
   return (text ? JSON.parse(text) : undefined) as T
 }
+
+/**
+ * The message to show when a page couldn't load: the server's own words for a refusal the user can
+ * act on (a 400 or 409, e.g. "Set the leaf price first (Factory Setup → Grade rates)."), otherwise
+ * the page's general fallback.
+ */
+export function loadErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError && (error.status === 400 || error.status === 409) && error.message
+    ? error.message
+    : fallback
+}

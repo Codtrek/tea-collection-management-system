@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { daysFromToday } from '../testing/test-dates';
 import type { AppRole } from '../auth/role-map';
 import type { RecordMovementDto } from './dto/record-movement.dto';
 import { formatBatchId } from './fertilizer-map';
@@ -181,7 +182,7 @@ describe('FertilizerService', () => {
   describe('recordMovement — Outgoing (ad-hoc only)', () => {
     it('refuses a request-linked dispatch — requests leave through their delivery handover', async () => {
       const h = buildFertilizerHarness();
-      const b = h.batch({ qty: 500, expiry: '2027-01-01' });
+      const b = h.batch({ qty: 500, expiry: daysFromToday(365) });
       await expect(
         h.stock.recordMovement(
           outgoing(formatBatchId(b.id), 100, { linkedRequest: 'FR-2026-0001' }),
@@ -193,7 +194,7 @@ describe('FertilizerService', () => {
     it('never dips into stock committed to approved requests', async () => {
       const h = buildFertilizerHarness();
       h.permanent(1, 1);
-      const b = h.batch({ qty: 500, expiry: '2027-01-01' });
+      const b = h.batch({ qty: 500, expiry: daysFromToday(365) });
       const id = await h.request(400);
       await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
       await expect(
@@ -228,7 +229,7 @@ describe('FertilizerService', () => {
 
     it('writes a charge for an ad-hoc dispatch billed to an estate, none without a rate', async () => {
       const h = buildFertilizerHarness();
-      const b = h.batch({ qty: 500, expiry: '2027-01-01' });
+      const b = h.batch({ qty: 500, expiry: daysFromToday(365) });
       await h.stock.recordMovement(
         outgoing(formatBatchId(b.id), 10),
         asActor(officer),

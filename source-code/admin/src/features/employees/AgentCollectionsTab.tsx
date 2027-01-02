@@ -13,6 +13,7 @@ import type { CollectionStatus } from '@/features/collections/types'
 import * as employeesService from '@/services/employees'
 import { formatDate, formatWeight } from '@/lib/format'
 import type { AgentHistoryRow } from './types'
+import { collectionPath } from '@/features/collections/collection-path'
 
 const PAGE_SIZE = 25
 
@@ -107,7 +108,7 @@ export function AgentCollectionsTab({ employeeId }: { employeeId: string }) {
         rows={data.rows}
         rowKey={(r) => r.id}
         pageSize={PAGE_SIZE}
-        onRowClick={(r) => navigate(`/collections/${r.id}`)}
+        onRowClick={(r) => navigate(collectionPath(r.id))}
         emptyState={
           <EmptyState
             icon={<Leaf className="size-6" strokeWidth={1.5} />}

@@ -41,7 +41,8 @@ import {
 } from './leaf-purchase-view'
 import type { LeafGroupBy, LeafGroupRow, LeafPurchaseReport } from './types'
 
-const DEMO_DEFAULT = import.meta.env.DEV
+/** Demo estates count by default, like the Dashboard, settlements and the Expense report; the switch hides them. */
+const DEMO_DEFAULT = true
 
 const GROUP_TABS: { id: LeafGroupBy; label: string }[] = [
   { id: 'estate', label: 'Estate' },
@@ -134,7 +135,7 @@ export function LeafPurchaseReportPage() {
         filtersClassName="flex flex-1 flex-col gap-3 print:hidden"
         summaryClassName="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
         actions={{
-          onExportExcel: () => downloadCsv(leafPurchaseCsvName(report), leafPurchaseCsv(report, view)),
+          onExportCsv: () => downloadCsv(leafPurchaseCsvName(report), leafPurchaseCsv(report, view)),
           onPrint: print,
         }}
         filters={

@@ -121,7 +121,7 @@ export function EstateAdvanceDetailPage() {
   const fact = (label: string, value: ReactNode) => (
     <div className="flex justify-between gap-4 border-t border-border py-2 text-sm first:border-t-0">
       <span className="text-text-muted">{label}</span>
-      <span className="text-right text-text">{value}</span>
+      <span className="min-w-0 text-right text-text">{value}</span>
     </div>
   )
 
@@ -171,8 +171,9 @@ export function EstateAdvanceDetailPage() {
         </span>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
-        <div className="flex flex-col gap-4">
+      {/* minmax(0,1fr) + min-w-0: the schedule table scrolls in its own box instead of widening the page (#288 #13) */}
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex min-w-0 flex-col gap-4">
           <Card className="p-0">
             <CardHeader className="px-5 pt-4">
               <CardTitle>Deduction schedule</CardTitle>
@@ -249,10 +250,10 @@ export function EstateAdvanceDetailPage() {
               </span>
             </span>,
           )}
-          {fact('Amount', <span className="tabular">{formatCurrency(a.amount)}</span>)}
-          {fact('Recovered', <span className="tabular">{formatCurrency(a.recovered)}</span>)}
-          {a.carriedForward > 0 && fact('Carried forward so far', <span className="tabular text-warning-fg">{formatCurrency(a.carriedForward)}</span>)}
-          {fact('Remaining', <span className="tabular font-semibold text-text-heading">{formatCurrency(a.remaining)}</span>)}
+          {fact('Amount', <span className="tabular whitespace-nowrap">{formatCurrency(a.amount)}</span>)}
+          {fact('Recovered', <span className="tabular whitespace-nowrap">{formatCurrency(a.recovered)}</span>)}
+          {a.carriedForward > 0 && fact('Carried forward so far', <span className="tabular whitespace-nowrap text-warning-fg">{formatCurrency(a.carriedForward)}</span>)}
+          {fact('Remaining', <span className="tabular whitespace-nowrap font-semibold text-text-heading">{formatCurrency(a.remaining)}</span>)}
           {a.nextPeriod && fact('Next deduction', a.nextPeriod)}
         </Card>
       </div>

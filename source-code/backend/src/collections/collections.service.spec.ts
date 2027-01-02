@@ -10,7 +10,8 @@ import type { RouteResolverService } from '../dispatch/route-resolver.service';
 import type { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import type { EstateEntity } from '../estates/estate.entity';
 import { gradedTotalKg, weightSummary } from './collection-map';
-import type { CollectionRecordEntity } from './collection-record.entity';
+import { attachSerialTx } from '../testing/tx-fakes';
+import { CollectionRecordEntity } from './collection-record.entity';
 import { type Actor, CollectionsService } from './collections.service';
 import type { DeliveryGradeLineEntity } from './delivery-grade-line.entity';
 import { CreateExceptionDto } from './dto/create-exception.dto';
@@ -158,6 +159,7 @@ describe('CollectionsService', () => {
 
   beforeEach(() => {
     repo = new FakeRepository<CollectionRecordEntity>();
+    attachSerialTx([[CollectionRecordEntity, repo]]);
     estates = new FakeRepository<EstateEntity>();
     links = new FakeRepository<EstateMembershipEntity>();
     links.seed(link());
@@ -250,6 +252,46 @@ describe('CollectionsService', () => {
         reason: dto.reason,
       });
       expect(notifier.notifyAgent).toHaveBeenCalledWith(1, expect.anything());
+    });
+
+    it('two entries for one estate in the same millisecond get different references; both are saved', async () => {
+      // the old reference came from the clock's last 4 digits + 1 random digit: frozen here, the
+      // second entry used to get the first one's reference and overwrite it
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_767_312_000_123);
+      const rnd = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+      try {
+        estates.seed(makeEstate());
+        resolver.getAgentForRoute.mockResolvedValue(null);
+        const a = await service.createException(dto, officer);
+        const b = await service.createException(dto, officer);
+        expect(a.id).not.toBe(b.id);
+        const ids = (await repo.find()).map((r) => r.id);
+        expect(ids.sort()).toEqual([a.id, b.id].sort());
+        for (const id of ids) expect(id).toMatch(/^[A-Z]{1,3}-2026-\d{5}$/);
+      } finally {
+        now.mockRestore();
+        rnd.mockRestore();
+      }
+    });
+
+    it.each([
+      // bracketed parts are left out; only letters and digits count (the portal's avatar rule)
+      ['Ambewela Estate (demo)', /^AE-2026-\d{5}$/],
+      ['St. John’s - Hill Estate', /^SJH-2026-\d{5}$/],
+      ['Great Western Tea Estate Division 2', /^GWT-2026-\d{5}$/],
+      ['no. 7 estate', /^N7E-2026-\d{5}$/],
+      // Sinhala and Tamil names keep their own letters
+      ['හපුතලේ වත්ත', /^හව-2026-\d{5}$/],
+      ['நுவரெலியா தோட்டம்', /^நத-2026-\d{5}$/],
+      // nothing usable: a fixed prefix, never an empty one or a stray symbol
+      ['(demo) !!! — ...', /^EXC-2026-\d{5}$/],
+      ['   ', /^EXC-2026-\d{5}$/],
+    ])('reference for “%s” matches %s', async (name, shape) => {
+      estates.seed(makeEstate({ name }));
+      const result = await service.createException(dto, officer);
+      expect(result.id).toMatch(shape);
+      // the column is varchar(20)
+      expect(Array.from(result.id).length).toBeLessThanOrEqual(20);
     });
 
     it('routes to the COVER agent when a cover is active', async () => {
@@ -382,6 +424,19 @@ describe('CollectionsService', () => {
       expect(state('S')).toBe('settled');
       expect(state('G')).toBe('locked');
       expect(all.find((r) => r.id === 'S')?.settlementId).toBe('SET-1');
+    });
+  });
+
+  describe('references made before the letters-and-digits rule', () => {
+    it.each([
+      'AE(-2026-12345',
+      'GV-2026-0421',
+      'EADV(-2026-0001',
+      'හ(-2026-04821',
+    ])('“%s” still opens as it is', async (id) => {
+      repo.seed(makeRecord({ id }));
+      expect((await service.findById(id, 1)).id).toBe(id);
+      expect((await service.findAll(1)).map((r) => r.id)).toContain(id);
     });
   });
 

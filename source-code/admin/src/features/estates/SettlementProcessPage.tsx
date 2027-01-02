@@ -20,6 +20,8 @@ import { SettlementCalculationView } from './SettlementCalculationView'
 import { RunConfirmSummary, RunTotalsList } from './SettlementRunSummary'
 import { ratePeriodsText } from './settlement-run'
 import type { NotEligibleDelivery, RunRow } from './settlement-run-types'
+import { loadErrorMessage } from '@/lib/api'
+import { collectionPath } from '@/features/collections/collection-path'
 
 /*
   EST-08 — Process the month's settlements (Settlement-Addendum). One row per estate, expandable
@@ -47,7 +49,7 @@ export function SettlementProcessPage() {
   const month = readMonth(searchParams.get('month'), thisMonth, shiftMonth(thisMonth, -1))
   const backHref = `/estates/settlements?month=${month}`
 
-  const { data: run, isPending, isError, refetch } = useQuery({
+  const { data: run, isPending, isError, error, refetch } = useQuery({
     queryKey: ['estates', 'settlements', 'run', month],
     queryFn: () => estatesService.getSettlementRun(month),
   })
@@ -87,7 +89,11 @@ export function SettlementProcessPage() {
   }
 
   if (isError) {
-    return <ErrorState title="Couldn't load settlements" description="Something went wrong fetching the settlement run." onRetry={() => void refetch()} />
+    return <ErrorState
+        title="Couldn't load settlements"
+        description={loadErrorMessage(error, 'Something went wrong fetching the settlement run.')}
+        onRetry={() => void refetch()}
+      />
   }
 
   const ready = run.rows.filter((r) => r.ready)
@@ -359,7 +365,7 @@ function ExcludeDeliveryModal({
         error={reason && !valid ? 'At least 5 characters' : undefined}
       />
       <p className="mt-2 text-xs text-text-muted">
-        <Link to={`/collections/${delivery?.id ?? ''}`} className="text-primary hover:underline">
+        <Link to={collectionPath(delivery?.id ?? '')} className="text-primary hover:underline">
           Open the delivery
         </Link>{' '}
         to grade it instead.

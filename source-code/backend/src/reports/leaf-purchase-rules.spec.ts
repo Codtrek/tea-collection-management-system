@@ -62,6 +62,8 @@ function report(
     settlements?: SettlementInput[];
     groupBy?: LeafGroupBy;
     grade?: 'super' | 'normal';
+    includeDemo?: boolean;
+    demoEstateIds?: number[];
   } = {},
 ) {
   const today = '2026-11-15';
@@ -73,12 +75,13 @@ function report(
       today,
     ),
     groupBy: o.groupBy ?? 'estate',
-    filters: { includeDemo: true, grade: o.grade },
+    filters: { includeDemo: o.includeDemo ?? true, grade: o.grade },
     rates: o.rates ?? RATES,
     processedSettlementIds: new Set(
       settlements.filter((s) => s.status === 'processed').map((s) => s.id),
     ),
     settlements,
+    demoEstateIds: new Set(o.demoEstateIds ?? []),
     current: current.map((d) => toFact(d)),
     previous: (o.previous ?? []).map((d) => toFact(d)),
     lastYear: (o.lastYear ?? []).map((d) => toFact(d)),
@@ -90,6 +93,7 @@ function report(
 
 const settlement = (o: Partial<SettlementInput>): SettlementInput => ({
   id: 'SET-1',
+  estateId: 1,
   month: '2026-10',
   status: 'processed',
   superKg: 100,
@@ -212,6 +216,40 @@ describe('settled vs not yet settled', () => {
       adjustmentRs: 0,
       netRs: 24500,
       linked: false,
+    });
+  });
+});
+
+describe('Payments card and demo estates (#288)', () => {
+  const settlements = [
+    settlement({ id: 'SET-1', estateId: 1 }),
+    settlement({ id: 'SET-2', estateId: 40, transportCost: 500 }), // a demo estate
+  ];
+
+  it('demo estates hidden: their settlements are left out of Payments, like their deliveries', () => {
+    const r = report([], {
+      month: '2026-10',
+      settlements,
+      includeDemo: false,
+      demoEstateIds: [40],
+    });
+    expect(r.cards.payments).toMatchObject({
+      count: 1,
+      grossRs: 28000,
+      transportRs: 1000,
+    });
+  });
+
+  it('demo estates shown (the default): every processed settlement counts, as before', () => {
+    const r = report([], {
+      month: '2026-10',
+      settlements,
+      demoEstateIds: [40],
+    });
+    expect(r.cards.payments).toMatchObject({
+      count: 2,
+      grossRs: 56000,
+      transportRs: 1500,
     });
   });
 });

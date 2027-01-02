@@ -90,10 +90,10 @@ test('Log Daily Expense refuses a future date before saving', async ({ page }) =
   await expect(page.getByText('An expense can’t be dated in the future')).toBeVisible()
 })
 
-test('Export Excel downloads the table as computed, the totals row equal to the Total card', async ({ page }) => {
+test('Export CSV downloads the table as computed, the totals row equal to the Total card', async ({ page }) => {
   await page.goto('/reports/expenses?month=2026-06')
   await ready(page)
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export Excel' }).click()])
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()])
   expect(download.suggestedFilename()).toBe('expenses-2026-06-category.csv')
   const lines = readFileSync((await download.path())!, 'utf8').replace(/^\uFEFF/, '').split('\r\n')
   expect(lines[4]).toMatch(/^Not counted: recovered from estate owners Rs 55500.00/)
@@ -110,10 +110,10 @@ test('only working actions; print hides the controls and says what it shows', as
   for (const name of ['Export PDF', 'Schedule Report', 'Share Report']) {
     await expect(page.getByRole('button', { name: new RegExp(name) })).toHaveCount(0)
   }
-  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Print' })).toBeEnabled()
   await page.emulateMedia({ media: 'print' })
-  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeHidden()
   await expect(page.getByText(`${label} · All categories · printed`, { exact: false })).toBeVisible()
   // what isn't counted is printed with the report
   await expect(page.locator('#recoveries-body')).toBeVisible()
