@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Plus, Route as RouteIcon, Trash2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -13,6 +13,7 @@ import { useToast } from '@/components/ui/Toast'
 import * as estatesService from '@/services/estates'
 import * as fertilizerService from '@/services/fertilizer'
 import { availableForItem } from './lib'
+import { itemKindLabel, requestItemOptions } from './items-logic'
 import { PAYMENT_METHOD_LABEL } from './status'
 import type { PaymentMethod } from './types'
 import { formatWeight } from '@/lib/format'
@@ -40,15 +41,17 @@ export function LogRequestPage() {
     isError: estatesError,
     refetch: refetchEstates,
   } = useQuery({ queryKey: ['estates'], queryFn: estatesService.list })
+  // #192 PR 2: a request names an active item of this factory's list (Fertilizer → Items)
   const {
-    data: batches,
-    isPending: batchesPending,
-    isError: batchesError,
-    refetch: refetchBatches,
-  } = useQuery({ queryKey: ['fertilizer', 'batches'], queryFn: fertilizerService.listBatches })
+    data: supplyItems,
+    isPending: itemsPending,
+    isError: itemsError,
+    refetch: refetchItems,
+  } = useQuery({ queryKey: ['fertilizer', 'items'], queryFn: fertilizerService.listItems })
   const { data: positions } = useQuery({ queryKey: ['fertilizer', 'positions'], queryFn: fertilizerService.listPositions })
 
-  const items = useMemo(() => [...new Set((batches ?? []).map((b) => b.item))].sort(), [batches])
+  const itemOptions = useMemo(() => requestItemOptions(supplyItems), [supplyItems])
+  const itemNamed = (name: string) => supplyItems?.find((i) => i.active && i.name === name) ?? null
 
   const [estateId, setEstateId] = useState('')
   const [lines, setLines] = useState<Line[]>([{ key: 1, item: '', quantity: '' }])
@@ -99,7 +102,7 @@ export function LogRequestPage() {
     return !next.estate && !next.method && Object.keys(next.lines!).length === 0
   }
 
-  if (estatesPending || batchesPending) {
+  if (estatesPending || itemsPending) {
     return (
       <div className="flex items-center justify-center py-24">
         <Loader2 className="size-6 animate-spin text-text-muted" aria-hidden />
@@ -107,14 +110,14 @@ export function LogRequestPage() {
     )
   }
 
-  if (estatesError || batchesError || !estates || !batches) {
+  if (estatesError || itemsError || !estates || !supplyItems) {
     return (
       <ErrorState
-        title="Couldn't load estates or stock data"
+        title="Couldn't load estates or items"
         description="Something went wrong fetching the data this form needs."
         onRetry={() => {
           void refetchEstates()
-          void refetchBatches()
+          void refetchItems()
         }}
       />
     )
@@ -163,19 +166,29 @@ export function LogRequestPage() {
 
           <fieldset className="flex flex-col gap-3">
             <legend className="mb-1 text-xs font-medium uppercase tracking-wide text-text-muted">Items</legend>
+            {itemOptions.length === 0 && (
+              <p className="text-[13px] text-text-muted">
+                This factory has no active items yet.{' '}
+                <Link to="/fertilizer/items" className="font-medium text-primary hover:underline">
+                  Add them on the Items page
+                </Link>
+                .
+              </p>
+            )}
             {lines.map((l) => {
               const available = l.item && positions ? availableForItem(l.item, positions) : null
+              const chosen = itemNamed(l.item)
               const err = errors.lines?.[l.key]
               return (
                 <div key={l.key} className="rounded-[var(--radius-md)] border border-border p-3">
                   <div className="grid gap-3 sm:grid-cols-[1fr_140px_auto]">
                     <Select
                       label="Item"
-                      placeholder="Select item"
+                      placeholder={itemOptions.length ? 'Select item' : 'No items yet'}
                       value={l.item}
                       error={err?.item}
                       onChange={(e) => setLine(l.key, { item: e.target.value })}
-                      options={items.map((i) => ({ value: i, label: i }))}
+                      options={itemOptions}
                     />
                     <Input
                       label="Quantity (kg)"
@@ -199,8 +212,14 @@ export function LogRequestPage() {
                       </Button>
                     </div>
                   </div>
+                  {chosen && (
+                    <p className="mt-2 text-[13px] text-text-muted" data-testid="item-kind-hint">
+                      {itemKindLabel(chosen)}
+                      {chosen.kind === 'Beneficiary' && ' — free unless the factory has set a price; approval shows which.'}
+                    </p>
+                  )}
                   {available !== null && (
-                    <p className="mt-2 text-[13px] text-text-muted">
+                    <p className="mt-1 text-[13px] text-text-muted">
                       Available now:{' '}
                       <span className={`tabular font-semibold ${available < 0 ? 'text-danger-fg' : 'text-text'}`}>
                         {formatWeight(available)}

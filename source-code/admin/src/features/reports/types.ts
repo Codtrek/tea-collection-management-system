@@ -344,6 +344,8 @@ export interface SupplyDeliveryRow {
 
 export interface SupplyItemRow {
   item: string
+  /** #192 PR 2: a beneficiary item's category (Food, Rice, Other); null for fertilizer or older servers */
+  category?: string | null
   suppliedKg: number
   workedOutKg: number
   unknownBatches: number

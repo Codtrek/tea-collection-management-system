@@ -1,6 +1,14 @@
 import { factoryToday } from '@/features/dispatch/status'
-import { formatDayMonth, formatWeight } from '@/lib/format'
-import type { BatchStatus, FertilizerBatch, FertilizerRequest, ItemPosition, RequestAvailability, RequestStatus } from './types'
+import { formatCurrency, formatDayMonth, formatWeight } from '@/lib/format'
+import type {
+  BatchStatus,
+  FertilizerBatch,
+  FertilizerRequest,
+  ItemPosition,
+  RequestAvailability,
+  RequestStatus,
+  SupplyItemKind,
+} from './types'
 
 /*
   Pure, presentation-only helpers over data already fetched from the backend
@@ -232,9 +240,11 @@ export interface QueueFilters {
   item?: string
   /** a `QUEUE_SCOPES` key */
   scope?: string
+  /** #192 PR 2: 'Fertilizer' or 'Beneficiary'; empty = both */
+  kind?: string
 }
 
-/** The queue's filters live in the URL (`?tab=&q=&status=&origin=&item=&scope=`), so going back keeps them. */
+/** The queue's filters live in the URL (`?tab=&q=&status=&origin=&item=&scope=&kind=`), so going back keeps them. */
 export function readQueueFilters(params: URLSearchParams): QueueFilters {
   const tab = params.get('tab') ?? ''
   const scope = params.get('scope') ?? ''
@@ -245,6 +255,7 @@ export function readQueueFilters(params: URLSearchParams): QueueFilters {
     origin: params.get('origin') ?? '',
     item: params.get('item') ?? '',
     scope: scope in QUEUE_SCOPES ? scope : '',
+    kind: ['Fertilizer', 'Beneficiary'].includes(params.get('kind') ?? '') ? params.get('kind')! : '',
   }
 }
 
@@ -256,6 +267,7 @@ export function queueParams(f: QueueFilters): URLSearchParams {
   if (f.origin) p.set('origin', f.origin)
   if (f.item) p.set('item', f.item)
   if (f.scope) p.set('scope', f.scope)
+  if (f.kind) p.set('kind', f.kind)
   return p
 }
 
@@ -277,6 +289,7 @@ export function queueRows(requests: FertilizerRequest[], f: QueueFilters): Ferti
         (!f.origin || r.origin === f.origin) &&
         (!f.item || r.item === f.item) &&
         (!f.scope || (QUEUE_SCOPES[f.scope]?.test(r) ?? true)) &&
+        (!f.kind || (r.kind ?? 'Fertilizer') === f.kind) &&
         (r.estateName.toLowerCase().includes(q) ||
           r.item.toLowerCase().includes(q) ||
           r.id.toLowerCase().includes(q) ||
@@ -295,4 +308,31 @@ export function nextInQueue(rows: FertilizerRequest[], currentId: string): Ferti
   const at = rows.findIndex((r) => r.id === currentId)
   if (at === -1) return rows[0] ?? null
   return rows[at + 1] ?? null
+}
+
+/* ── #192 PR 2: beneficiary items and "No charge" ─────────────────── */
+
+/** "Beneficiary item" or "Fertilizer" (a request from an older server has no kind = fertilizer). */
+export function requestKindLabel(kind: SupplyItemKind | undefined): string {
+  return kind === 'Beneficiary' ? 'Beneficiary item' : 'Fertilizer'
+}
+
+/**
+ * Today's price as the decision shows it: "No charge" for a beneficiary item with no price (the
+ * server says so), else the price, else "No price set" (fertilizer can't be approved then).
+ */
+export function priceTodayLabel(
+  r: Pick<FertilizerRequest, 'noCharge'>,
+  currentPrice: number | null,
+  pending: boolean,
+): string {
+  if (r.noCharge) return 'No charge'
+  if (currentPrice !== null) return `${formatCurrency(currentPrice)}/kg`
+  return pending ? '…' : 'No price set'
+}
+
+/** The price fixed at approval: "No charge" when approved free, "—" before approval. */
+export function fixedPriceLabel(r: Pick<FertilizerRequest, 'noCharge' | 'ratePerKg'>): string {
+  if (r.ratePerKg === null) return '—'
+  return r.noCharge ? 'No charge' : `${formatCurrency(r.ratePerKg)}/kg`
 }

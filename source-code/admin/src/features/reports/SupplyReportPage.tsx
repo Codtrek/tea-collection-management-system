@@ -402,7 +402,19 @@ const num = <T,>(key: string, header: string, get: (r: T) => number | null | und
 })
 
 const ITEM_COLUMNS: Column<SupplyItemRow>[] = [
-  { key: 'item', header: 'Item', minWidth: 160, sortable: true, sortValue: (r) => r.item, render: (r) => <span className="font-medium text-text">{r.item}</span> },
+  {
+    key: 'item',
+    header: 'Item',
+    minWidth: 160,
+    sortable: true,
+    sortValue: (r) => r.item,
+    render: (r) => (
+      <div>
+        <p className="font-medium text-text">{r.item}</p>
+        {r.category && <p className="text-xs text-text-muted">{r.category}</p>}
+      </div>
+    ),
+  },
   num('suppliedKg', 'Received', (r) => r.suppliedKg),
   num('deliveredKg', 'Delivered', (r) => r.deliveredKg),
   num('adHocKg', 'Issued, no request', (r) => r.adHocKg),

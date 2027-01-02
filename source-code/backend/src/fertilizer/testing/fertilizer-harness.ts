@@ -399,10 +399,16 @@ export function buildFertilizerHarness(
     notificationService,
     stock,
 
-    batch(o: { item?: string; qty: number; expiry: string; lot?: string }) {
+    batch(o: {
+      item?: string;
+      qty: number;
+      expiry: string;
+      lot?: string;
+      category?: 'Fertilizer' | 'Beneficiary';
+    }) {
       const row = {
         item: o.item ?? 'Urea Fertilizer',
-        category: 'Fertilizer',
+        category: o.category ?? 'Fertilizer',
         quantityKg: String(o.qty),
         unit: 'kg',
         receivedDate: '2026-09-01',

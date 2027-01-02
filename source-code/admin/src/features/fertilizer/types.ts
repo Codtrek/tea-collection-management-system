@@ -171,6 +171,15 @@ export interface FertilizerRequest {
   routeId: number | null
   routeName: string | null
   item: string
+  /** #192: the item's kind, from the factory's item list (older servers send none = fertilizer) */
+  kind?: SupplyItemKind
+  /**
+   * #192: nothing is charged — approved as "No charge", or a beneficiary item not yet approved that
+   * has no price today (server-decided)
+   */
+  noCharge?: boolean
+  /** #192 PR 2: false once the item was deactivated — a waiting request can then only be rejected */
+  itemActive?: boolean
   quantityKg: number
   requestedDate: string
   origin: RequestOrigin
@@ -321,4 +330,13 @@ export interface SupplyItem {
   createdBy: string
   createdAt: string | null
   updatedAt: string | null
+}
+
+/** GET /fertilizer/items/:id/open-requests — shown before an item is deactivated (#192 PR 2). */
+export interface ItemOpenRequests {
+  item: string
+  /** still waiting for a decision: can't be approved while the item is inactive, only rejected */
+  waiting: number
+  /** approved and still going out, at the approved price */
+  inProgress: number
 }

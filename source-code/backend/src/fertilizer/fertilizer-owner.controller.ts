@@ -17,7 +17,7 @@ import {
   OwnerApproveDto,
   OwnerChargesQuery,
   OwnerCreateRequestsDto,
-  OwnerEstateQuery,
+  OwnerPricesQuery,
   OwnerRejectDto,
   OwnerRequestListQuery,
 } from './dto/fertilizer-owner.dto';
@@ -46,10 +46,18 @@ export class FertilizerOwnerController {
     );
   }
 
-  /** Today's price per item, before asking. */
+  /**
+   * The asking factory's active items with today's price, before asking (#192: fertilizer and
+   * beneficiary items; `kind` narrows it to one kind).
+   */
   @Get('fertilizer/prices')
-  async prices(@Req() req: Request, @Query() q: OwnerEstateQuery) {
-    return this.owner.listPrices(await this.actor(req), estateNo(q.estateId)!);
+  async prices(@Req() req: Request, @Query() q: OwnerPricesQuery) {
+    return this.owner.listPrices(
+      await this.actor(req),
+      estateNo(q.estateId)!,
+      new Date(),
+      q.kind,
+    );
   }
 
   /** The caller's estates' requests; `waiting=true`: only those waiting for the owner. */

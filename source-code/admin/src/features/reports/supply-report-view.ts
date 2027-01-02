@@ -114,6 +114,13 @@ const ITEM_COLUMNS: CsvColumn<SupplyItemRow>[] = [
   { header: 'Available today kg', value: (r) => kg(r.today?.available) },
 ]
 
+/** The Beneficiary Item Report's item table also says each item's category (#192 PR 2). */
+const BENEFICIARY_ITEM_COLUMNS: CsvColumn<SupplyItemRow>[] = [
+  ITEM_COLUMNS[0],
+  { header: 'Category', value: (r) => r.category ?? '' },
+  ...ITEM_COLUMNS.slice(1),
+]
+
 const ESTATE_COLUMNS: CsvColumn<SupplyEstateRow>[] = [
   { header: 'Estate', value: (r) => r.estateName },
   { header: 'Route', value: (r) => r.routeName ?? '' },
@@ -168,7 +175,7 @@ export function supplyCsv(report: SupplyReport, v: SupplyView): string {
         ? toCsv(RECEIPT_COLUMNS, report.receipts)
         : v.tab === 'deliveries'
           ? toCsv(DELIVERY_COLUMNS, report.deliveries)
-          : toCsv(ITEM_COLUMNS, report.byItem)
+          : toCsv(report.kind === 'beneficiary' ? BENEFICIARY_ITEM_COLUMNS : ITEM_COLUMNS, report.byItem)
   return [...preamble, body].join('\r\n')
 }
 

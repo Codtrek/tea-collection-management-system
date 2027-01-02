@@ -41,6 +41,10 @@ import {
 } from './fertilizer-position.service';
 import { FertilizerSettingsService } from './fertilizer-settings.service';
 import { isLive, round2 } from './fertilizer-stock-ledger.service';
+import { FertilizerItemPriceEntity } from './fertilizer-item-price.entity';
+import { pickPrice } from './item-price-rules';
+import { SupplyItemEntity } from './supply-item.entity';
+import { isNoChargeRate, itemKey, kindOf } from './supply-item-rules';
 
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
 
@@ -53,6 +57,9 @@ interface Context {
   managerApprovalAboveKg: number;
   /** the stock-position snapshot — the same figures FERT-01 shows */
   stock: StockSnapshot;
+  /** #192 PR 2: the factory's items and price versions, for each request's kind and "No charge" */
+  items: SupplyItemEntity[];
+  prices: FertilizerItemPriceEntity[];
 }
 
 /**
@@ -268,15 +275,24 @@ export class FertilizerViewService {
 
   /** The lookups a request view needs, with the stock of the request's own factory. */
   private async context(factoryId: number, now: Date): Promise<Context> {
-    const [estates, routes, agentNames, settings, stock] = await Promise.all([
-      this.estates.find(),
-      this.routes.find(),
-      this.directory.names(),
-      this.settings.get(factoryId),
-      this.stock.snapshot(factoryId, now),
-    ]);
+    const [estates, routes, agentNames, settings, stock, items, prices] =
+      await Promise.all([
+        this.estates.find(),
+        this.routes.find(),
+        this.directory.names(),
+        this.settings.get(factoryId),
+        this.stock.snapshot(factoryId, now),
+        this.requests.manager
+          .getRepository(SupplyItemEntity)
+          .find({ where: { factoryId } }),
+        this.requests.manager
+          .getRepository(FertilizerItemPriceEntity)
+          .find({ where: { factoryId } }),
+      ]);
     return {
       stock,
+      items,
+      prices: prices.filter((p) => p.factoryId === factoryId),
       estates: new Map(estates.map((e) => [e.id, e])),
       routes: new Map(routes.map((r) => [r.id, r])),
       agentNames,
@@ -303,6 +319,16 @@ export class FertilizerViewService {
     )[0];
     const balance = fertilizerOutstanding(rel.charges, rel.payments);
     const lastNotice = [...rel.notices].sort((a, b) => b.id - a.id)[0];
+    const kind = kindOf(ctx.items, r.factoryId, r.item);
+    // "No charge": approved free, or (not yet priced) a beneficiary item with no price today
+    const noCharge =
+      isNoChargeRate(r.ratePerKg) ||
+      (r.ratePerKg === null &&
+        kind === 'Beneficiary' &&
+        !pickPrice(
+          ctx.prices.filter((p) => itemKey(p.item) === itemKey(r.item)),
+          ctx.stock.today,
+        ));
     return {
       id: formatRequestId(r.id, r.createdAt),
       orderRef: r.orderRef,
@@ -311,6 +337,13 @@ export class FertilizerViewService {
       routeId: r.routeId,
       routeName: route ? (route.name ?? `Route ${route.id}`) : null,
       item: r.item,
+      kind,
+      noCharge,
+      itemActive:
+        ctx.items.find(
+          (i) =>
+            i.factoryId === r.factoryId && itemKey(i.name) === itemKey(r.item),
+        )?.active ?? true,
       quantityKg: Number(r.quantityKg),
       requestedDate: r.createdAt.toISOString().slice(0, 10),
       origin: r.origin,

@@ -61,68 +61,75 @@ export class SupplyReportService {
     const period = resolvePeriod(q, today);
     const sql = <T>(text: string) =>
       this.batches.manager.query<T[]>(text, [factoryId]);
-    const [batches, movements, requests, deliveries, estates, positions] =
-      await Promise.all([
-        sql<{
-          id: number;
-          item: string;
-          category: 'Fertilizer' | 'Beneficiary';
-          unit: string;
-          quantity_kg: string;
-          received_date: string;
-          supplier: string | null;
-          lot_number: string | null;
-        }>(
-          `SELECT id, item, category, unit, quantity_kg,
+    const [
+      batches,
+      movements,
+      requests,
+      deliveries,
+      estates,
+      positions,
+      supplyItems,
+    ] = await Promise.all([
+      sql<{
+        id: number;
+        item: string;
+        category: 'Fertilizer' | 'Beneficiary';
+        unit: string;
+        quantity_kg: string;
+        received_date: string;
+        supplier: string | null;
+        lot_number: string | null;
+      }>(
+        `SELECT id, item, category, unit, quantity_kg,
                   to_char(received_date, 'YYYY-MM-DD') AS received_date, supplier, lot_number
              FROM fertilizer_batches WHERE factory_id = $1`,
-        ),
-        sql<{
-          id: number;
-          batch_id: number;
-          type: MovementInput['type'];
-          quantity_kg: string;
-          date: string;
-          linked_request_id: number | null;
-          estate_id: number | null;
-          destination: string | null;
-          supplier: string | null;
-          notes: string | null;
-          write_off_reason: string | null;
-        }>(
-          `SELECT m.id, m.batch_id, m.type, m.quantity_kg,
+      ),
+      sql<{
+        id: number;
+        batch_id: number;
+        type: MovementInput['type'];
+        quantity_kg: string;
+        date: string;
+        linked_request_id: number | null;
+        estate_id: number | null;
+        destination: string | null;
+        supplier: string | null;
+        notes: string | null;
+        write_off_reason: string | null;
+      }>(
+        `SELECT m.id, m.batch_id, m.type, m.quantity_kg,
                   to_char(m.movement_date, 'YYYY-MM-DD') AS date, m.linked_request_id,
                   m.estate_id, m.destination, m.supplier, m.notes, m.write_off_reason
              FROM stock_movements m
              JOIN fertilizer_batches b ON b.id = m.batch_id
             WHERE b.factory_id = $1`,
-        ),
-        sql<{
-          id: number;
-          item: string;
-          estate_id: number;
-          status: string;
-          created_at: Date;
-          quantity_kg: string;
-          approved_qty_kg: string | null;
-          delivered_qty_kg: string | null;
-          rate_per_kg: string | null;
-        }>(
-          `SELECT r.id, r.item, r.estate_id, r.status, r.created_at, r.quantity_kg,
+      ),
+      sql<{
+        id: number;
+        item: string;
+        estate_id: number;
+        status: string;
+        created_at: Date;
+        quantity_kg: string;
+        approved_qty_kg: string | null;
+        delivered_qty_kg: string | null;
+        rate_per_kg: string | null;
+      }>(
+        `SELECT r.id, r.item, r.estate_id, r.status, r.created_at, r.quantity_kg,
                   r.approved_qty_kg, r.delivered_qty_kg, r.rate_per_kg
              FROM fertilizer_requests r
             WHERE r.factory_id = $1 AND ${factorySeesSql('r')}`,
-        ),
-        sql<{
-          id: number;
-          request_id: number;
-          attempt_no: number;
-          date: string;
-          outcome: DeliveryInput['outcome'];
-          delivered_qty_kg: string | null;
-          agent_name: string | null;
-        }>(
-          `SELECT d.id, d.request_id, d.attempt_no,
+      ),
+      sql<{
+        id: number;
+        request_id: number;
+        attempt_no: number;
+        date: string;
+        outcome: DeliveryInput['outcome'];
+        delivered_qty_kg: string | null;
+        agent_name: string | null;
+      }>(
+        `SELECT d.id, d.request_id, d.attempt_no,
                   to_char(d.scheduled_date, 'YYYY-MM-DD') AS date, d.outcome,
                   d.delivered_qty_kg, fe.name AS agent_name
              FROM fertilizer_deliveries d
@@ -130,23 +137,31 @@ export class SupplyReportService {
              LEFT JOIN collection_agents ca ON ca.id = d.pickup_agent_id
              LEFT JOIN factory_employees fe ON fe.id = ca.employee_id
             WHERE r.factory_id = $1 AND ${factorySeesSql('r')}`,
-        ),
-        // the estates this factory works with, on this factory's route (latest link first)
-        sql<{
-          id: number;
-          name: string;
-          route_id: number | null;
-          route_name: string | null;
-        }>(
-          `SELECT DISTINCT ON (e.id) e.id, e.name, m.route_id, ro.name AS route_name
+      ),
+      // the estates this factory works with, on this factory's route (latest link first)
+      sql<{
+        id: number;
+        name: string;
+        route_id: number | null;
+        route_name: string | null;
+      }>(
+        `SELECT DISTINCT ON (e.id) e.id, e.name, m.route_id, ro.name AS route_name
              FROM estate_factory_memberships m
              JOIN estates e ON e.id = m.estate_id
              LEFT JOIN routes ro ON ro.id = m.route_id
             WHERE m.factory_id = $1
             ORDER BY e.id, (m.status = 'approved') DESC, m.id DESC`,
-        ),
-        this.fertilizer.listPositions(factoryId, now),
-      ]);
+      ),
+      this.fertilizer.listPositions(factoryId, now),
+      sql<{
+        name: string;
+        kind: 'Fertilizer' | 'Beneficiary';
+        category: string | null;
+        active: boolean;
+      }>(
+        `SELECT name, kind, category, active FROM supply_items WHERE factory_id = $1`,
+      ),
+    ]);
 
     const estateRows: EstateInput[] = estates.map((e) => ({
       id: e.id,
@@ -215,6 +230,7 @@ export class SupplyReportService {
       ),
       estates: estateRows,
       positions,
+      supplyItems,
     });
 
     const routes = [

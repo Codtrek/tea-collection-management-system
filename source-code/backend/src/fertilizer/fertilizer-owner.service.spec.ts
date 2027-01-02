@@ -105,7 +105,6 @@ function build() {
     cast(h.routes),
     cast(h.memberships),
     cast(h.prices),
-    cast(h.batches),
     cast(h.charges),
     cast(h.payments),
     cast(h.deliveries),
@@ -366,7 +365,10 @@ describe('4. a repeated tap', () => {
 describe('5. prices', () => {
   it("shows today's price, and an item without one can't be asked for", async () => {
     const { svc } = build();
+    // #192 PR 2: every active item of the factory's list, by name
     expect(await svc.listPrices(MANAGER, 1, NOW)).toEqual([
+      expect.objectContaining({ item: 'Dolomite', priceSet: false }),
+      expect.objectContaining({ item: 'Rice', noCharge: true }),
       expect.objectContaining({
         item: 'Urea Fertilizer',
         ratePerKg: 90,
@@ -422,17 +424,27 @@ describe('5b. each factory its own prices (F8a)', () => {
       priceAt(2, 'Urea Fertilizer', '500.00', '2026-06-01'),
       priceAt(2, 'Dolomite', '30.00'),
     );
-    expect(await svc.listPrices(OWNER, 1, NOW)).toEqual([
-      {
-        item: 'Urea Fertilizer',
-        priceSet: true,
-        ratePerKg: 90,
-        unit: 'kg',
-        bagSizeKg: null,
-        pricePerUnit: 90,
-        effectiveDate: '2026-01-01',
-      },
-    ]);
+    const list = await svc.listPrices(OWNER, 1, NOW);
+    expect(list.find((p) => p.item === 'Urea Fertilizer')).toEqual({
+      item: 'Urea Fertilizer',
+      priceSet: true,
+      ratePerKg: 90,
+      unit: 'kg',
+      bagSizeKg: null,
+      pricePerUnit: 90,
+      effectiveDate: '2026-01-01',
+      kind: 'Fertilizer',
+      category: null,
+      description: null,
+      noCharge: false,
+      canOrder: true,
+    });
+    // factory 2's Dolomite price never shows here
+    expect(list.find((p) => p.item === 'Dolomite')).toMatchObject({
+      priceSet: false,
+      ratePerKg: null,
+      canOrder: false,
+    });
     // Dolomite is priced only at factory 2: factory 1's estate can't ask for it
     await expect(
       svc.create(
@@ -444,7 +456,7 @@ describe('5b. each factory its own prices (F8a)', () => {
     ).rejects.toThrow(/"Dolomite" has no price yet/);
   });
 
-  it("an item this factory stocks but has no price for is listed as not set, and can't be asked for", async () => {
+  it("a fertilizer item this factory has but no price for is listed as not set, and can't be asked for", async () => {
     const { h, svc } = build();
     h.prices.seed(priceAt(2, 'Dolomite', '30.00'));
     h.batches.seed({ item: 'Dolomite', factoryId: 1 } as FertilizerBatchEntity);
@@ -457,7 +469,13 @@ describe('5b. each factory its own prices (F8a)', () => {
         bagSizeKg: null,
         pricePerUnit: null,
         effectiveDate: null,
+        kind: 'Fertilizer',
+        category: null,
+        description: null,
+        noCharge: false,
+        canOrder: false,
       },
+      expect.objectContaining({ item: 'Rice', canOrder: true }),
       expect.objectContaining({ item: 'Urea Fertilizer', priceSet: true }),
     ]);
     await expect(
@@ -715,6 +733,216 @@ describe('7. who chooses the payment method (decision 4)', () => {
     await h.delivery.handover(id, 200, officer, at(attempt.scheduledDate));
     expect((await svc.detail(OWNER, id, NOW)).paymentMethodLock).toBe(
       "The payment method can't be changed after pickup.",
+    );
+  });
+});
+
+describe('8. beneficiary items (#192 PR 2)', () => {
+  const RICE = [{ item: 'Rice', quantityKg: 25 }];
+
+  it('the list has every active item with its kind; a beneficiary item with no price is "No charge" and can be ordered', async () => {
+    const { svc } = build();
+    expect(await svc.listPrices(OWNER, 1, NOW, 'Beneficiary')).toEqual([
+      {
+        item: 'Rice',
+        priceSet: false,
+        ratePerKg: null,
+        unit: null,
+        bagSizeKg: null,
+        pricePerUnit: null,
+        effectiveDate: null,
+        kind: 'Beneficiary',
+        category: 'Rice',
+        description: null,
+        noCharge: true,
+        canOrder: true,
+      },
+    ]);
+    expect(
+      (await svc.listPrices(OWNER, 1, NOW, 'Fertilizer')).map((p) => [
+        p.item,
+        p.canOrder,
+      ]),
+    ).toEqual([
+      ['Dolomite', false],
+      ['Urea Fertilizer', true],
+    ]);
+  });
+
+  it('an inactive item is left out and refused', async () => {
+    const { h, svc } = build();
+    h.supplyItems.rows.find(
+      (i) => i.factoryId === 1 && i.name === 'Rice',
+    )!.active = false;
+    expect(
+      (await svc.listPrices(OWNER, 1, NOW)).map((p) => p.item),
+    ).not.toContain('Rice');
+    // plain words for the estate app: the owner can't open the Items page
+    await expect(svc.create(OWNER, 1, { items: RICE }, NOW)).rejects.toThrow(
+      new BadRequestException(
+        'The factory has stopped Rice. Please contact the factory.',
+      ),
+    );
+    expect(h.requests.rows).toHaveLength(0);
+  });
+
+  it("an item not on the factory's list is refused with a clear 400", async () => {
+    const { h, svc } = build();
+    await expect(
+      svc.create(OWNER, 1, { items: [{ item: 'Dhal', quantityKg: 5 }] }, NOW),
+    ).rejects.toThrow(
+      new BadRequestException("Dhal isn't on the factory's item list."),
+    );
+    expect(h.requests.rows).toHaveLength(0);
+  });
+
+  it('the owner orders a free item: kind Beneficiary, "No charge", nothing estimated', async () => {
+    const { svc } = build();
+    const [r] = (
+      await svc.create(
+        OWNER,
+        1,
+        { items: [{ item: 'rice', quantityKg: 25 }] },
+        NOW,
+      )
+    ).requests;
+    expect(r).toMatchObject({
+      item: 'Rice',
+      kind: 'Beneficiary',
+      noCharge: true,
+      ratePerKg: null,
+      priceNowPerKg: null,
+      estimatedRs: 0,
+    });
+    const [u] = (await svc.create(OWNER, 1, { items: UREA }, NOW)).requests;
+    expect(u).toMatchObject({
+      kind: 'Fertilizer',
+      noCharge: false,
+      priceNowPerKg: 90,
+    });
+  });
+
+  it('the notice to the owner names the kind of request', async () => {
+    const { h, svc } = build();
+    await svc.create(MANAGER, 1, { items: RICE }, NOW);
+    await svc.create(
+      MANAGER,
+      1,
+      { items: [...UREA, { item: 'Rice', quantityKg: 5 }] },
+      NOW,
+    );
+    expect(h.inbox.rows.map((n) => n.title)).toEqual([
+      'Beneficiary item request to approve',
+      'Fertilizer and beneficiary item request to approve',
+    ]);
+  });
+
+  it('manager asks → owner approves → factory approves → delivered: nothing is owed', async () => {
+    const { h, svc } = build();
+    h.batch({
+      item: 'Rice',
+      category: 'Beneficiary',
+      qty: 500,
+      expiry: '2027-06-30',
+    });
+    const id = (await svc.create(MANAGER, 1, { items: RICE }, NOW)).requests[0]
+      .id;
+    await svc.approve(OWNER, id, undefined, NOW);
+    await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
+    await h.delivery.markReady(id, officer, NOW);
+    const attempt = await h.openAttempt(id);
+    const day = at(attempt.scheduledDate);
+    await h.delivery.handover(id, 25, officer, day);
+    await h.delivery.agentPickup(
+      h.uid(1),
+      attempt.id,
+      { qtyKg: 25, recordedAt: day.toISOString(), syncKey: 'pickup-rice' },
+      day,
+    );
+    await h.delivered(1, attempt.id, 25, day);
+
+    expect(await svc.detail(OWNER, id, NOW)).toMatchObject({
+      status: 'Delivered',
+      kind: 'Beneficiary',
+      noCharge: true,
+      ratePerKg: null,
+      estimatedRs: 0,
+    });
+    expect(h.charges.rows).toHaveLength(0);
+    const owed = await svc.listCharges(OWNER);
+    expect(owed.outstandingRs).toBe(0);
+  });
+});
+
+describe("9. the owner approves a manager's request whose item the factory stopped (#192 PR 2)", () => {
+  const STOPPED =
+    'The factory has stopped Urea Fertilizer. Please contact the factory.';
+  const stopUrea = (h: ReturnType<typeof build>['h']) =>
+    h.supplyItemService.update(
+      h.supplyItems.rows.find(
+        (i) => i.factoryId === 1 && i.name === 'Urea Fertilizer',
+      )!.id,
+      { active: false },
+      officer,
+    );
+
+  it('approving is refused in plain words; nothing changes and the factory never sees it', async () => {
+    const { h, svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await stopUrea(h);
+    await expect(svc.approve(OWNER, id, undefined, NOW)).rejects.toThrow(
+      new ConflictException(STOPPED),
+    );
+    const view = await svc.detail(OWNER, id, NOW);
+    expect(view).toMatchObject({ ownerApproval: 'pending', canDecide: true });
+    expect(await factoryIds(h)).toEqual([]);
+  });
+
+  it('rejecting it still works', async () => {
+    const { h, svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await stopUrea(h);
+    const rejected = await svc.reject(OWNER, id, 'The factory stopped it', NOW);
+    expect(rejected).toMatchObject({ ownerApproval: 'rejected' });
+  });
+
+  it('is checked inside the transaction: stopped while the owner had the screen open', async () => {
+    const { h, svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    // the owner's row lock only happens inside the approval's transaction
+    const repo = h.requests as unknown as {
+      findOne: (opts: { lock?: unknown }) => Promise<unknown>;
+    };
+    const original = repo.findOne.bind(repo) as typeof repo.findOne;
+    let done = false;
+    repo.findOne = (opts) => {
+      if (opts.lock && !done) {
+        done = true;
+        h.supplyItems.rows.find(
+          (i) => i.factoryId === 1 && i.name === 'Urea Fertilizer',
+        )!.active = false;
+      }
+      return original(opts);
+    };
+    await expect(svc.approve(OWNER, id, undefined, NOW)).rejects.toThrow(
+      STOPPED,
+    );
+    expect((await svc.detail(OWNER, id, NOW)).ownerApproval).toBe('pending');
+  });
+
+  it('approved by the owner before the factory stopped it: the Officer then sees the factory wording', async () => {
+    const { h, svc } = build();
+    const id = (await svc.create(MANAGER, 1, { items: UREA }, NOW)).requests[0]
+      .id;
+    await svc.approve(OWNER, id, undefined, NOW);
+    await stopUrea(h);
+    await expect(
+      h.requestService.decide(id, { decision: 'approve' }, officer, NOW),
+    ).rejects.toThrow(
+      'Urea Fertilizer was deactivated on the Items page after this request was made. Reactivate it to approve, or reject the request.',
     );
   });
 });

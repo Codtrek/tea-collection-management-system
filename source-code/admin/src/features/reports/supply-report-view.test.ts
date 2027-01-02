@@ -86,3 +86,31 @@ describe('RPT-05 export', () => {
     )
   })
 })
+
+describe('#192 PR 2 — the item table\'s category', () => {
+  const row = (item: string, category: string | null) => ({
+    item,
+    category,
+    suppliedKg: 0,
+    workedOutKg: 0,
+    unknownBatches: 0,
+    deliveredKg: 0,
+    adHocKg: 0,
+    writtenOffKg: 0,
+    returnedKg: 0,
+    requests: 1,
+    requestedKg: 10,
+    approvedKg: 0,
+    today: null,
+  })
+  it('the Beneficiary Item Report CSV has a Category column; the fertilizer one does not', () => {
+    const ben = supplyCsv(
+      report({ kind: 'beneficiary', byItem: [row('Dhal', 'Food')] }),
+      readSupplyView(new URLSearchParams()),
+    )
+    expect(ben).toContain('Item,Category,Received kg')
+    expect(ben).toContain('Dhal,Food,')
+    const fert = supplyCsv(report({ byItem: [row('Urea', null)] }), readSupplyView(new URLSearchParams()))
+    expect(fert).not.toContain('Category')
+  })
+})

@@ -11,6 +11,7 @@ import type {
   MovementType,
   PaymentMethod,
   StockMovement,
+  ItemOpenRequests,
   SupplyItem,
   WriteOffReason,
 } from '@/features/fertilizer/types'
@@ -198,6 +199,11 @@ export function createItem(input: SupplyItemInput): Promise<SupplyItem> {
 }
 
 /** `fertilizer: edit`. Only the fields sent change; `active: false` deactivates. */
+/** `fertilizer: edit` — the item's open requests, shown before it is deactivated (#192 PR 2). */
+export function itemOpenRequests(id: number): Promise<ItemOpenRequests> {
+  return apiFetch<ItemOpenRequests>(`/fertilizer/items/${id}/open-requests`)
+}
+
 export function updateItem(id: number, patch: Partial<SupplyItemInput> & { active?: boolean }): Promise<SupplyItem> {
   return apiFetch<SupplyItem>(`/fertilizer/items/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
 }

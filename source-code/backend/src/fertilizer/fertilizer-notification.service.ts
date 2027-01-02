@@ -7,6 +7,12 @@ import { EstateOwnerEntity } from '../estates/estate-owner.entity';
 import type { NoticeStatus, NotificationKind } from './fertilizer-map';
 import { FertilizerNotificationEntity } from './fertilizer-notification.entity';
 import { FertilizerRequestEntity } from './fertilizer-request.entity';
+import { SupplyItemEntity } from './supply-item.entity';
+import {
+  isNoChargeRate,
+  kindOf,
+  type SupplyItemKind,
+} from './supply-item-rules';
 
 /** A 'sending' row older than this was claimed by a process that died — it goes back in the queue. */
 export const STALE_SENDING_MS = 5 * 60_000;
@@ -73,45 +79,48 @@ export function renderNotice(
 ): { title: string; body: string } {
   const item = str(p.item);
   const ref = str(p.requestRef);
+  // #192 PR 2: beneficiary items are worded as such; anything else (and old payloads) is fertilizer
+  const what = p.itemKind === 'Beneficiary' ? 'Beneficiary item' : 'Fertilizer';
+  const payment = p.noCharge === true ? 'No charge' : str(p.method);
   switch (kind) {
     case 'approved':
       return {
-        title: `Fertilizer approved: ${item}`,
-        body: `Your request ${ref} for ${kg(p.approvedKg)} of ${item} is approved. Payment: ${str(p.method)}. We'll tell you the delivery date.`,
+        title: `${what} approved: ${item}`,
+        body: `Your request ${ref} for ${kg(p.approvedKg)} of ${item} is approved. Payment: ${payment}. We'll tell you the delivery date.`,
       };
     case 'partially_approved':
       return {
-        title: `Fertilizer partly approved: ${item}`,
-        body: `Your request ${ref}: ${kg(p.approvedKg)} of the ${kg(p.requestedKg)} of ${item} you asked for is approved. Reason: ${str(p.reason)}. Payment: ${str(p.method)}.`,
+        title: `${what} partly approved: ${item}`,
+        body: `Your request ${ref}: ${kg(p.approvedKg)} of the ${kg(p.requestedKg)} of ${item} you asked for is approved. Reason: ${str(p.reason)}. Payment: ${payment}.`,
       };
     case 'rejected':
       return {
-        title: `Fertilizer request not approved: ${item}`,
+        title: `${what} request not approved: ${item}`,
         body: `Your request ${ref} for ${kg(p.requestedKg)} of ${item} was not approved. Reason: ${str(p.reason)}.`,
       };
     case 'dispatched':
       return {
-        title: `Fertilizer delivery on ${str(p.date)}`,
+        title: `${what} delivery on ${str(p.date)}`,
         body: `${kg(p.qtyKg)} of ${item} (request ${ref}) will come with the collection agent on ${str(p.date)} (${str(p.routeName)}).`,
       };
     case 'delivered':
       return {
-        title: `Fertilizer delivered: ${item}`,
-        body: `${kg(p.qtyKg)} of ${item} was delivered on ${str(p.date)} (request ${ref}). Amount owed: ${rs(p.amountRs)} — ${str(p.method)}.`,
+        title: `${what} delivered: ${item}`,
+        body: `${kg(p.qtyKg)} of ${item} was delivered on ${str(p.date)} (request ${ref}). ${p.noCharge === true ? 'No charge.' : `Amount owed: ${rs(p.amountRs)} — ${str(p.method)}.`}`,
       };
     case 'failed':
       return p.newDate
         ? {
-            title: `Fertilizer delivery rescheduled to ${str(p.newDate)}`,
+            title: `${what} delivery rescheduled to ${str(p.newDate)}`,
             body: `We couldn't deliver ${item} (request ${ref}) on ${str(p.date)}: ${str(p.reason)}. The new delivery date is ${str(p.newDate)}.`,
           }
         : {
-            title: `Fertilizer delivery not completed: ${item}`,
+            title: `${what} delivery not completed: ${item}`,
             body: `We couldn't deliver ${item} (request ${ref}) on ${str(p.date)}: ${str(p.reason)}. The factory will contact you about the next step.`,
           };
     case 'cancelled':
       return {
-        title: `Fertilizer request cancelled: ${item}`,
+        title: `${what} request cancelled: ${item}`,
         body: `Your request ${ref} for ${item} was cancelled. Reason: ${str(p.reason)}.`,
       };
   }
@@ -135,6 +144,25 @@ export class FertilizerNotificationService {
     private readonly tokens: Repository<DevicePushTokenEntity>,
     private readonly notifier: DispatchNotifier,
   ) {}
+
+  /**
+   * #192 PR 2: what the wording needs beyond the queued payload, read when the notice is sent: the
+   * item's kind (from the factory's item list) and whether the request was approved as "No charge".
+   */
+  private async wording(
+    request: FertilizerRequestEntity,
+  ): Promise<{ itemKind: SupplyItemKind; noCharge: boolean }> {
+    const items =
+      request.factoryId === null || request.factoryId === undefined
+        ? []
+        : await this.requests.manager
+            .getRepository(SupplyItemEntity)
+            .find({ where: { factoryId: request.factoryId } });
+    return {
+      itemKind: kindOf(items, request.factoryId, request.item),
+      noCharge: isNoChargeRate(request.ratePerKg),
+    };
+  }
 
   /** Returns how many were sent. */
   async sweep(now: Date = new Date()): Promise<number> {
@@ -187,7 +215,10 @@ export class FertilizerNotificationService {
         );
         return false;
       }
-      const message = renderNotice(row.kind, row.payload);
+      const message = renderNotice(row.kind, {
+        ...row.payload,
+        ...(await this.wording(request!)),
+      });
       await this.notifier.deliverToUser(owner.userId, {
         type:
           row.kind === 'approved' ||

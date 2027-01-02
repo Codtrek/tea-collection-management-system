@@ -252,6 +252,18 @@ export interface PublicRequest {
   routeId: number | null;
   routeName: string | null;
   item: string;
+  /** #192 PR 2: the item's kind, from the factory's item list */
+  kind: 'Fertilizer' | 'Beneficiary';
+  /**
+   * true when nothing is charged: approved as "No charge" (rate 0), or a beneficiary item not yet
+   * approved that has no price today
+   */
+  noCharge: boolean;
+  /**
+   * false when the item was deactivated on the Items page: a request still waiting can then only
+   * be rejected. true for a name not on the list (older than the list).
+   */
+  itemActive: boolean;
   quantityKg: number;
   requestedDate: string;
   origin: DbRequestOrigin;

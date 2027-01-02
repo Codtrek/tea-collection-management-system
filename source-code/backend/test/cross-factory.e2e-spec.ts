@@ -354,6 +354,7 @@ const STRICT_404: Partial<
       as: 'officer',
       body: { description: 'sweep' },
     },
+    'GET /fertilizer/items/:id/open-requests': { as: 'officer' },
     'POST /fertilizer/batches/:id/write-off': {
       as: 'officer',
       body: { reason: 'damaged', quantityKg: 1 },

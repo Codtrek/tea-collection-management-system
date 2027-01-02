@@ -24,6 +24,7 @@ import {
   queueParams,
   queueRows,
   readQueueFilters,
+  requestKindLabel,
   type QueueFilters,
 } from './lib'
 import { PAYMENT_METHOD_LABEL, PAYMENT_TONE, REQUEST_TONE } from './status'
@@ -83,8 +84,9 @@ export function RequestQueuePage() {
         origin: filters.origin,
         item: filters.item,
         scope: filters.scope,
+        kind: filters.kind,
       }),
-    [requests, filters.tab, filters.search, filters.status, filters.origin, filters.item, filters.scope],
+    [requests, filters.tab, filters.search, filters.status, filters.origin, filters.item, filters.scope, filters.kind],
   )
   // FERT-06 is opened with the queue's filters, for its "Back to queue" and "Next request"
   const openRequest = (id: string) => {
@@ -124,7 +126,22 @@ export function RequestQueuePage() {
         </div>
       ),
     },
-    { key: 'item', header: 'Item' },
+    {
+      key: 'item',
+      header: 'Item',
+      render: (r) => (
+        <div>
+          <p>{r.item}</p>
+          {(r.kind === 'Beneficiary' || r.noCharge) && (
+            // #192 PR 2: fertilizer stays unmarked, as before
+            <p className="text-xs text-text-muted">
+              {requestKindLabel(r.kind)}
+              {r.noCharge && ' · No charge'}
+            </p>
+          )}
+        </div>
+      ),
+    },
     {
       key: 'quantityKg',
       header: 'Quantity',
@@ -211,7 +228,7 @@ export function RequestQueuePage() {
 
       <Tabs tabs={QUEUE_TABS} active={filters.tab} onChange={(t) => setFilters({ tab: t, status: '' })} className="mb-4" />
 
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_220px_180px]">
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_200px_170px_190px]">
         <Input
           placeholder="Search estate, item, request or order ID…"
           value={filters.search}
@@ -230,6 +247,16 @@ export function RequestQueuePage() {
           options={[
             { value: 'mobile', label: 'Mobile' },
             { value: 'web', label: 'Web (phoned-in)' },
+          ]}
+        />
+        <Select
+          aria-label="Kind"
+          placeholder="All kinds"
+          value={filters.kind ?? ''}
+          onChange={(e) => setFilters({ kind: e.target.value })}
+          options={[
+            { value: 'Fertilizer', label: 'Fertilizer' },
+            { value: 'Beneficiary', label: 'Beneficiary items' },
           ]}
         />
       </div>

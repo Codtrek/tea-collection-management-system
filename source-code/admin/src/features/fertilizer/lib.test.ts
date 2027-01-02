@@ -19,6 +19,9 @@ import {
   CANT_MEET,
   stockParams,
   stockRows,
+  fixedPriceLabel,
+  priceTodayLabel,
+  requestKindLabel,
 } from './lib'
 import type { FertilizerRequest, ItemPosition } from './types'
 
@@ -27,9 +30,10 @@ const req = (id: string, status: FertilizerRequest['status'], requestedDate: str
 
 describe('FERT-05 filters live in the URL', () => {
   it('round-trips, with "To decide" as the default tab and unknown tabs ignored', () => {
-    const f = { tab: 'closed', search: 'urea', status: 'Rejected', origin: 'web', item: 'Urea', scope: 'holding' }
+    const f = { tab: 'closed', search: 'urea', status: 'Rejected', origin: 'web', item: 'Urea', scope: 'holding', kind: 'Beneficiary' }
     expect(readQueueFilters(queueParams(f))).toEqual(f)
-    expect(readQueueFilters(new URLSearchParams())).toEqual({ tab: 'decide', search: '', status: '', origin: '', item: '', scope: '' })
+    expect(readQueueFilters(new URLSearchParams())).toEqual({ tab: 'decide', search: '', status: '', origin: '', item: '', scope: '', kind: '' })
+    expect(readQueueFilters(new URLSearchParams('kind=Seeds')).kind).toBe('')
     expect(readQueueFilters(new URLSearchParams('scope=nope')).scope).toBe('')
     expect(readQueueFilters(new URLSearchParams('tab=nope')).tab).toBe('decide')
     expect(queueParams({ tab: 'decide', search: '', status: '', origin: '' }).toString()).toBe('')
@@ -196,5 +200,31 @@ describe('FERT-01 cards — each count equals the list it opens', () => {
     expect(count).toBe(5)
     expect(opened(queueHref({ tab: 'all', scope: 'holding' }))).toHaveLength(count)
     expect(committedSummary(positions, requests).kg).toBe(1850)
+  })
+})
+
+describe('#192 PR 2 — beneficiary requests in the queue and on the request page', () => {
+  it('the Kind filter keeps one kind; a request without a kind (older server) counts as fertilizer', () => {
+    const all = [
+      req('FR-1', 'Requested', '2026-10-01', { item: 'Urea' }),
+      req('FR-2', 'Requested', '2026-10-02', { item: 'Rice', kind: 'Beneficiary', noCharge: true }),
+      req('FR-3', 'Requested', '2026-10-03', { item: 'TSP', kind: 'Fertilizer' }),
+    ]
+    const f = { tab: 'decide', search: '', status: '', origin: '' }
+    expect(queueRows(all, { ...f, kind: 'Beneficiary' }).map((r) => r.id)).toEqual(['FR-2'])
+    expect(queueRows(all, { ...f, kind: 'Fertilizer' }).map((r) => r.id)).toEqual(['FR-1', 'FR-3'])
+    expect(queueRows(all, f)).toHaveLength(3)
+  })
+
+  it('labels: kind, today\'s price and the fixed price say "No charge" for a free beneficiary item', () => {
+    expect(requestKindLabel('Beneficiary')).toBe('Beneficiary item')
+    expect(requestKindLabel(undefined)).toBe('Fertilizer')
+    expect(priceTodayLabel({ noCharge: true }, null, false)).toBe('No charge')
+    expect(priceTodayLabel({ noCharge: false }, null, false)).toBe('No price set')
+    expect(priceTodayLabel({}, null, true)).toBe('…')
+    expect(priceTodayLabel({ noCharge: false }, 90, false)).toMatch(/90/)
+    expect(fixedPriceLabel({ noCharge: true, ratePerKg: 0 })).toBe('No charge')
+    expect(fixedPriceLabel({ noCharge: true, ratePerKg: null })).toBe('—')
+    expect(fixedPriceLabel({ noCharge: false, ratePerKg: 90 })).toMatch(/90.*\/kg/)
   })
 })

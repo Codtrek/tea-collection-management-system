@@ -84,6 +84,15 @@ export interface PositionInput {
   status: string;
 }
 
+/** #192: one item of the factory's item list (active or not) */
+export interface SupplyItemInput {
+  name: string;
+  kind: 'Fertilizer' | 'Beneficiary';
+  /** a beneficiary item's category (Food, Rice, Other); null for fertilizer */
+  category: string | null;
+  active: boolean;
+}
+
 export interface SupplyFilters {
   item?: string;
   routeId?: number;
@@ -123,6 +132,8 @@ export interface DeliveryRow {
 
 export interface ItemRow {
   item: string;
+  /** #192 PR 2: the item's category from the item list (beneficiary items); null if none */
+  category: string | null;
   suppliedKg: number;
   /** of which worked out (batches registered before their receipt was recorded) */
   workedOutKg: number;
@@ -171,7 +182,7 @@ export interface SupplyReport {
   /** months with any receipt, request, delivery or movement of this kind, newest first */
   monthsWithData: string[];
   filters: SupplyFilters;
-  /** the items of this kind, for the filter */
+  /** the items of this kind, for the filter: the active items of the list and any with history */
   items: string[];
   totals: {
     suppliedKg: number;
@@ -261,16 +272,25 @@ export function buildSupplyReport(input: {
   deliveries: readonly DeliveryInput[];
   estates: readonly EstateInput[];
   positions: readonly PositionInput[];
+  /** #192 PR 2: the factory's item list; an item's kind comes from here first */
+  supplyItems?: readonly SupplyItemInput[];
 }): SupplyReport {
   const { kind, period, filters } = input;
   const category = KIND_CATEGORY[kind];
 
-  // An item's kind comes from its batches; an item never stocked counts as fertilizer.
+  // An item's kind comes from the factory's item list (#192), else from its batches; an item on
+  // neither counts as fertilizer. So a beneficiary item requested before any is stocked is still
+  // a beneficiary item.
+  const key = (name: string) => name.trim().toLowerCase();
+  const listed = new Map(
+    (input.supplyItems ?? []).map((i) => [key(i.name), i]),
+  );
   const categoryOf = new Map<string, 'Fertilizer' | 'Beneficiary'>();
   for (const b of input.batches) categoryOf.set(b.item, b.category);
-  const isKind = (item: string) =>
-    (categoryOf.get(item) ?? 'Fertilizer') === category;
-  const items = [
+  const kindOfItem = (item: string) =>
+    listed.get(key(item))?.kind ?? categoryOf.get(item) ?? 'Fertilizer';
+  const isKind = (item: string) => kindOfItem(item) === category;
+  const withData = [
     ...new Set([
       ...input.batches.map((b) => b.item),
       ...input.requests.map((r) => r.item),
@@ -278,6 +298,14 @@ export function buildSupplyReport(input: {
   ]
     .filter(isKind)
     .sort((a, b) => a.localeCompare(b));
+  const items = [
+    ...new Set([
+      ...withData,
+      ...(input.supplyItems ?? [])
+        .filter((i) => i.active && i.kind === category)
+        .map((i) => i.name),
+    ]),
+  ].sort((a, b) => a.localeCompare(b));
   const wantItem = (item: string) =>
     isKind(item) && (!filters.item || item === filters.item);
 
@@ -423,7 +451,9 @@ export function buildSupplyReport(input: {
 
   // ── by item ──
   const positionOf = new Map(input.positions.map((p) => [p.item, p]));
-  const shownItems = items.filter((i) => !filters.item || i === filters.item);
+  const shownItems = withData.filter(
+    (i) => !filters.item || i === filters.item,
+  );
   const itemOfMove = (m: MovementInput) => batchOf.get(m.batchId)!.item;
   const byItem: ItemRow[] = shownItems.map((item) => {
     const mine = <T>(rows: readonly T[], itemOf: (x: T) => string) =>
@@ -433,6 +463,7 @@ export function buildSupplyReport(input: {
     const p = positionOf.get(item);
     return {
       item,
+      category: listed.get(key(item))?.category ?? null,
       suppliedKg: sumKg(rec, (r) => r.kg),
       workedOutKg: sumKg(
         rec.filter((r) => r.source === 'worked_out'),
