@@ -42,3 +42,15 @@ describe('COL-01 filters in the URL (Dashboard links)', () => {
     ])
   })
 })
+
+describe('references made before the letters-and-digits rule', () => {
+  const mixed = [rec('AE(-2026-12345', '2026-11-17', 'Collected'), rec('හව-2026-04821', '2026-11-17', 'Collected'), rec('AE-2027-00042', '2026-11-17', 'Collected')]
+  it.each([
+    ['AE(', ['AE(-2026-12345']],
+    ['ae(-2026', ['AE(-2026-12345']],
+    ['හව', ['හව-2026-04821']],
+    ['AE', ['AE(-2026-12345', 'AE-2027-00042']],
+  ])('searching “%s” finds %j', (q, ids) => {
+    expect(filterCollections(mixed, read(`q=${encodeURIComponent(q)}`), '2026-11-17').map((r) => r.id)).toEqual(ids)
+  })
+})

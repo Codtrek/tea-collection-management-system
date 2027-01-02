@@ -24,6 +24,7 @@ import { GradingStateBadge, OwnerNotice, PendingCorrection, RevisionHistory } fr
 import type { CollectionStatus, CorrectionRequest, GradeLine } from './types'
 import { formatCurrency, formatDate, formatDateTime, formatWeight } from '@/lib/format'
 import { cn } from '@/lib/cn'
+import { collectionPath } from '@/features/collections/collection-path'
 
 const CHAIN: CollectionStatus[] = ['Submitted', 'Approved', 'Agent Assigned', 'Collected', 'Confirmed']
 
@@ -198,7 +199,7 @@ export function CollectionDetailPage() {
               </Button>
             )}
             {!locked && canEdit && (
-              <Button variant="secondary" onClick={() => navigate(`/collections/${record.id}/edit`)}>
+              <Button variant="secondary" onClick={() => navigate(collectionPath(record.id, '/edit'))}>
                 <Pencil className="size-4" /> Edit
               </Button>
             )}

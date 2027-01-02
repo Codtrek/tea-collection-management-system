@@ -21,6 +21,7 @@ import { RunConfirmSummary, RunTotalsList } from './SettlementRunSummary'
 import { ratePeriodsText } from './settlement-run'
 import type { NotEligibleDelivery, RunRow } from './settlement-run-types'
 import { loadErrorMessage } from '@/lib/api'
+import { collectionPath } from '@/features/collections/collection-path'
 
 /*
   EST-08 — Process the month's settlements (Settlement-Addendum). One row per estate, expandable
@@ -364,7 +365,7 @@ function ExcludeDeliveryModal({
         error={reason && !valid ? 'At least 5 characters' : undefined}
       />
       <p className="mt-2 text-xs text-text-muted">
-        <Link to={`/collections/${delivery?.id ?? ''}`} className="text-primary hover:underline">
+        <Link to={collectionPath(delivery?.id ?? '')} className="text-primary hover:underline">
           Open the delivery
         </Link>{' '}
         to grade it instead.

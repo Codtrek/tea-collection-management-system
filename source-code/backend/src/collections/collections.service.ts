@@ -294,17 +294,25 @@ export class CollectionsService {
     };
   }
 
-  /** e.g. 'GV-2026' for 'GV-2026-04821': the estate's initials and the collection year. */
+  /**
+   * e.g. 'GV-2026' for 'GV-2026-04821': the estate's initials and the collection year.
+   * The same rule as the portal's avatar initials (admin lib/format.ts): bracketed parts
+   * such as "(demo)" are left out and only letters and digits count, in any script
+   * (Sinhala and Tamil too). A name with none of them gets 'EXC'. Existing ids are
+   * never rewritten: records are looked up by the exact stored id.
+   */
   private idPrefix(estateName: string, date: string): string {
-    const initials =
-      estateName
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((w) => w[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 3) || 'EXC';
+    const initials = estateName
+      .replace(/\([^)]*\)/g, ' ')
+      .split(/\s+/)
+      .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ''))
+      .filter(Boolean)
+      // first code point, so a character outside the BMP is never cut in half
+      .map((w) => Array.from(w)[0])
+      .join('')
+      .toUpperCase();
+    const prefix = Array.from(initials).slice(0, 3).join('') || 'EXC';
     const year = date.slice(0, 4) || String(new Date().getFullYear());
-    return `${initials}-${year}`;
+    return `${prefix}-${year}`;
   }
 }

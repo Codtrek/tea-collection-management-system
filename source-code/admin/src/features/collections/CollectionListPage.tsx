@@ -19,6 +19,7 @@ import { collectionParams, filterCollections, linkFilterLabels, readCollectionFi
 import { factoryToday } from '@/features/dispatch/status'
 import type { CollectionRecord, CollectionStatus, TeaGrade } from './types'
 import { formatDate, formatWeight } from '@/lib/format'
+import { collectionPath } from '@/features/collections/collection-path'
 
 /* COL-01 — factory-wide oversight log of collection/delivery records. */
 export function CollectionListPage() {
@@ -156,7 +157,7 @@ export function CollectionListPage() {
           columns={columns}
           rows={rows}
           rowKey={(c) => c.id}
-          onRowClick={(c) => navigate(`/collections/${c.id}`)}
+          onRowClick={(c) => navigate(collectionPath(c.id))}
           emptyState={
             <EmptyState
               icon={<Leaf className="size-6" strokeWidth={1.5} />}
@@ -166,9 +167,9 @@ export function CollectionListPage() {
           }
           actions={(c) => (
             <>
-              <RowAction icon={<Eye className="size-4" />} label="View" onClick={() => navigate(`/collections/${c.id}`)} />
+              <RowAction icon={<Eye className="size-4" />} label="View" onClick={() => navigate(collectionPath(c.id))} />
               {canLog && !isLocked(c) && (
-                <RowAction icon={<Pencil className="size-4" />} label="Edit" onClick={() => navigate(`/collections/${c.id}/edit`)} />
+                <RowAction icon={<Pencil className="size-4" />} label="Edit" onClick={() => navigate(collectionPath(c.id, '/edit'))} />
               )}
             </>
           )}
