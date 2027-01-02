@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { readFactorySetting } from '../admin/factory-settings';
+import { INPUT_LIMITS } from '../common/input-limits';
 
 export interface PayrollSettings {
   /**
@@ -70,7 +71,7 @@ export function readPayrollSettings(value: unknown): PayrollSettings {
     ),
     advanceMaxAmount: num(
       v.advanceMaxAmount,
-      (n) => n > 0 && n <= 10_000_000,
+      (n) => n > 0 && n <= INPUT_LIMITS.advanceRs,
       d.advanceMaxAmount,
     ),
     advanceMaxPctOfGross: num(

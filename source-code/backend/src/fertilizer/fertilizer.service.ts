@@ -15,6 +15,7 @@ import { parseEstateId } from '../estates/estate-map';
 import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { RecordMovementDto } from './dto/record-movement.dto';
+import { batchDatesError, movementInputError } from './stock-input-rules';
 import { WriteOffDto } from './dto/write-off.dto';
 import { FertilizerAllocationEntity } from './fertilizer-allocation.entity';
 import { FertilizerBatchEntity } from './fertilizer-batch.entity';
@@ -87,6 +88,8 @@ export class FertilizerService {
   /** FERT-01/03 — direct registration; also reached implicitly via an Incoming movement with no `batchId`. */
   async createBatch(dto: CreateBatchDto, actor: Actor): Promise<PublicBatch> {
     await this.assertCanWrite(actor);
+    const dates = batchDatesError(dto.receivedDate, dto.expiryDate);
+    if (dates) throw new BadRequestException(dates);
     const factoryId = actorFactoryId(actor);
     // The batch and its receipt are one record of stock coming in: the Incoming movement keeps
     // the starting kg, which the batch itself (current kg only) can't. No unit cost: this form
@@ -317,6 +320,8 @@ export class FertilizerService {
     actor: Actor,
   ): Promise<PublicMovement> {
     await this.assertCanWrite(actor);
+    const wrong = movementInputError(dto);
+    if (wrong) throw new BadRequestException(wrong);
 
     // One transaction per movement, and the batch row is locked before its kg is read: two
     // movements on one batch at the same moment wait for each other, so the second sees what

@@ -6,18 +6,16 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  Matches,
   Max,
   MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
-
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+import { IsRealDate } from '../../common/input-rules';
 
 /** A Poya / public holiday for a year (Attendance-Leave-Addendum §Holidays). */
 export class HolidayDto {
-  @Matches(DAY)
+  @IsRealDate('Date')
   date: string;
 
   @IsString()
@@ -64,7 +62,7 @@ export class WeeklyRuleDto {
   @Max(6)
   halfDayWeekday?: number | null;
 
-  @Matches(DAY)
+  @IsRealDate('Start date')
   effectiveFrom: string;
 }
 
@@ -76,16 +74,16 @@ export class RestDayDto {
   @Max(6)
   weekday?: number | null;
 
-  @Matches(DAY)
+  @IsRealDate('Start date')
   effectiveFrom: string;
 }
 
 /** "Declare holiday" — a closure or category holiday over one date or a range. */
 export class DeclareHolidayDto {
-  @Matches(DAY)
+  @IsRealDate('From')
   from: string;
 
-  @Matches(DAY)
+  @IsRealDate('To')
   to: string;
 
   @IsString()
