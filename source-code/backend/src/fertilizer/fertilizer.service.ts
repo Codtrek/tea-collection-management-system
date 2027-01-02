@@ -15,6 +15,7 @@ import { parseEstateId } from '../estates/estate-map';
 import { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { RecordMovementDto } from './dto/record-movement.dto';
+import { batchDatesError, movementInputError } from './stock-input-rules';
 import { WriteOffDto } from './dto/write-off.dto';
 import { FertilizerAllocationEntity } from './fertilizer-allocation.entity';
 import { FertilizerBatchEntity } from './fertilizer-batch.entity';
@@ -91,6 +92,8 @@ export class FertilizerService {
   /** FERT-01/03 — direct registration; also reached implicitly via an Incoming movement with no `batchId`. */
   async createBatch(dto: CreateBatchDto, actor: Actor): Promise<PublicBatch> {
     await this.assertCanWrite(actor);
+    const dates = batchDatesError(dto.receivedDate, dto.expiryDate);
+    if (dates) throw new BadRequestException(dates);
     const factoryId = actorFactoryId(actor);
     // The batch and its receipt are one record of stock coming in: the Incoming movement keeps
     // the starting kg, which the batch itself (current kg only) can't. No unit cost: this form
@@ -321,11 +324,18 @@ export class FertilizerService {
     actor: Actor,
   ): Promise<PublicMovement> {
     await this.assertCanWrite(actor);
+    const wrong = movementInputError(dto);
+    if (wrong) throw new BadRequestException(wrong);
 
-    const movement =
+    // One transaction per movement, and the batch row is locked before its kg is read: two
+    // movements on one batch at the same moment wait for each other, so the second sees what
+    // the first took (or added) — a stock-out can't take kg that is already gone, and two
+    // top-ups can't overwrite each other.
+    const movement = await this.batchRepo.manager.transaction((em) =>
       dto.type === 'Incoming'
-        ? await this.recordIncoming(dto, actor)
-        : await this.recordOutgoing(dto, actor);
+        ? this.recordIncoming(dto, actor, em)
+        : this.recordOutgoing(dto, actor, em),
+    );
     await this.audit.record(actor, {
       action: `Logged ${dto.type.toLowerCase()} stock movement`,
       module: 'Fertilizer',
@@ -339,6 +349,7 @@ export class FertilizerService {
   private async recordIncoming(
     dto: RecordMovementDto,
     actor: Actor,
+    em: EntityManager,
   ): Promise<PublicMovement> {
     let batch: FertilizerBatchEntity;
     // What the factory paid — the Expense report's fertilizer stock purchases. Required from
@@ -351,7 +362,7 @@ export class FertilizerService {
 
     const factoryId = actorFactoryId(actor);
     if (dto.batchId) {
-      batch = await this.findBatch(dto.batchId, factoryId);
+      batch = await this.findBatch(dto.batchId, factoryId, em);
       if (batch.discarded) {
         throw new ConflictException(
           `Batch "${dto.batchId}" is discarded and cannot be restocked.`,
@@ -360,7 +371,7 @@ export class FertilizerService {
       batch.quantityKg = String(Number(batch.quantityKg) + dto.quantityKg);
       batch.lastUpdatedBy = actor.name;
       batch.lastUpdatedOn = new Date();
-      batch = await this.batchRepo.save(batch);
+      batch = await em.getRepository(FertilizerBatchEntity).save(batch);
     } else {
       if (!dto.item || !dto.expiryDate) {
         throw new ConflictException(
@@ -380,10 +391,12 @@ export class FertilizerService {
         },
         actor,
         factoryId,
+        em,
       );
     }
 
-    const movement = this.movementRepo.create({
+    const movements = em.getRepository(StockMovementEntity);
+    const movement = movements.create({
       batchId: batch.id,
       type: 'Incoming',
       quantityKg: String(dto.quantityKg),
@@ -395,12 +408,13 @@ export class FertilizerService {
       notes: dto.notes ?? null,
       recordedBy: actor.name,
     });
-    return this.toPublicMovement(await this.movementRepo.save(movement));
+    return this.toPublicMovement(await movements.save(movement));
   }
 
   private async recordOutgoing(
     dto: RecordMovementDto,
     actor: Actor,
+    em: EntityManager,
   ): Promise<PublicMovement> {
     if (!dto.batchId) {
       throw new ConflictException(
@@ -414,7 +428,7 @@ export class FertilizerService {
     }
 
     const factoryId = actorFactoryId(actor);
-    const batch = await this.findBatch(dto.batchId, factoryId);
+    const batch = await this.findBatch(dto.batchId, factoryId, em);
     // Expired or discarded stock never leaves the factory — it is written off instead.
     if (!isLive(batch, localDate(new Date()))) {
       throw new ConflictException(
@@ -436,7 +450,7 @@ export class FertilizerService {
     }
     // Ad-hoc stock may not dip into what's committed to approved requests.
     const committedHere = (
-      await this.allocationRepo.find({
+      await em.getRepository(FertilizerAllocationEntity).find({
         where: { batchId: batch.id, state: 'active' },
       })
     ).reduce((sum, a) => sum + Number(a.qtyKg), 0);
@@ -454,7 +468,7 @@ export class FertilizerService {
     // anything is written).
     if (
       estateDbId !== null &&
-      !(await this.membershipRepo.findOne({
+      !(await em.getRepository(EstateMembershipEntity).findOne({
         where: {
           estateId: estateDbId,
           factoryId,
@@ -468,9 +482,10 @@ export class FertilizerService {
     batch.quantityKg = String(Number(batch.quantityKg) - dto.quantityKg);
     batch.lastUpdatedBy = actor.name;
     batch.lastUpdatedOn = new Date();
-    await this.batchRepo.save(batch);
+    await em.getRepository(FertilizerBatchEntity).save(batch);
 
-    const movement = this.movementRepo.create({
+    const movements = em.getRepository(StockMovementEntity);
+    const movement = movements.create({
       batchId: batch.id,
       type: 'Outgoing',
       quantityKg: String(dto.quantityKg),
@@ -482,12 +497,13 @@ export class FertilizerService {
       notes: dto.notes ?? null,
       recordedBy: actor.name,
     });
-    const savedMovement = await this.movementRepo.save(movement);
+    const savedMovement = await movements.save(movement);
 
     // A rate is optional — not every dispatch is billed (e.g. free
     // replacement stock). No rate → no charge row, no crash.
     if (dto.ratePerKg) {
-      const charge = this.chargeRepo.create({
+      const charges = em.getRepository(FertilizerChargeEntity);
+      const charge = charges.create({
         stockMovementId: savedMovement.id,
         estateId: estateDbId,
         fertilizerRequestId: null,
@@ -498,7 +514,7 @@ export class FertilizerService {
         totalCharge: String(dto.ratePerKg * dto.quantityKg),
         settlementId: null,
       });
-      await this.chargeRepo.save(charge);
+      await charges.save(charge);
     }
 
     return this.toPublicMovement(savedMovement);
@@ -544,11 +560,18 @@ export class FertilizerService {
   private async findBatch(
     formattedId: string,
     factoryId: number,
+    /** inside a movement's transaction: the batch row is also locked (FOR UPDATE) */
+    em?: EntityManager,
   ): Promise<FertilizerBatchEntity> {
     const id = parseBatchId(formattedId);
     const batch = Number.isNaN(id)
       ? null
-      : await this.batchRepo.findOne({ where: { id, factoryId } });
+      : em
+        ? await em.getRepository(FertilizerBatchEntity).findOne({
+            where: { id, factoryId },
+            lock: { mode: 'pessimistic_write' },
+          })
+        : await this.batchRepo.findOne({ where: { id, factoryId } });
     if (!batch) {
       throw new NotFoundException(`No fertilizer batch "${formattedId}".`);
     }

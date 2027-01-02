@@ -1,5 +1,7 @@
 import {
   cancelError,
+  clashMessage,
+  isLiveVersionClash,
   newVersionError,
   versionBefore,
   versionInForce,
@@ -96,5 +98,56 @@ describe('publishing and cancelling', () => {
     expect(cancelError(v('2026-05-01', 1, true), TODAY, 'x')).toMatch(
       /already cancelled/,
     );
+  });
+});
+
+describe('isLiveVersionClash: two versions for one date sent at the same moment', () => {
+  it('is true for a unique violation on each one-live-version index', () => {
+    for (const constraint of [
+      'grade_rates_live_effective_key',
+      'transport_rates_live_effective_key',
+      'fertilizer_item_prices_live_key',
+    ]) {
+      // TypeORM's QueryFailedError carries the driver error.
+      expect(
+        isLiveVersionClash({ driverError: { code: '23505', constraint } }),
+      ).toBe(true);
+      // The bare pg error.
+      expect(isLiveVersionClash({ code: '23505', constraint })).toBe(true);
+    }
+  });
+
+  it('is false for other errors, so they still surface', () => {
+    expect(
+      isLiveVersionClash({
+        driverError: { code: '23505', constraint: 'users_phone_key' },
+      }),
+    ).toBe(false);
+    expect(
+      isLiveVersionClash({
+        driverError: {
+          code: '23503',
+          constraint: 'grade_rates_live_effective_key',
+        },
+      }),
+    ).toBe(false);
+    expect(isLiveVersionClash(new Error('boom'))).toBe(false);
+    expect(isLiveVersionClash(undefined)).toBe(false);
+  });
+
+  it('answers with the same clash message newVersionError gives', () => {
+    const existing = [v('2027-03-01', 100)];
+    const fromCheck = newVersionError(
+      existing,
+      '2027-03-01',
+      TODAY,
+      () => false,
+      'grade rate',
+      'new price',
+    );
+    expect(fromCheck).toEqual({
+      kind: 'clash',
+      message: clashMessage('grade rate', '2027-03-01'),
+    });
   });
 });

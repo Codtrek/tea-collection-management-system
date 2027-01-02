@@ -3,9 +3,11 @@ import {
   IsNumber,
   IsPositive,
   IsString,
-  Matches,
+  MaxLength,
   MinLength,
 } from 'class-validator';
+import { INPUT_LIMITS } from '../../common/input-limits';
+import { IsPastDate, MaxAmount, NotBlank } from '../../common/input-rules';
 
 /**
  * COL-02 exception entry, estate-first. The client sends only the estate it picked;
@@ -17,14 +19,18 @@ export class CreateExceptionDto {
   @IsInt()
   estateId: number;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
+  @MaxAmount('Weight', INPUT_LIMITS.weightKg, 'kg')
   reportedWeight: number;
 
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date must be YYYY-MM-DD' })
+  /** a collection that happened: not in the future, not before 2000 */
+  @IsPastDate('Date')
   date: string;
 
   @IsString()
   @MinLength(1)
+  @NotBlank('Reason')
+  @MaxLength(500, { message: 'Reason can be at most 500 characters.' })
   reason: string;
 }

@@ -21,6 +21,7 @@ import { cn } from '@/lib/cn'
 import { formatCurrency, formatDate } from '@/lib/format'
 import { periodOf } from '@/lib/month'
 import * as employeesService from '@/services/employees'
+import { useInputLimits } from '@/lib/input-limits'
 import type { PayChangeInput } from './types'
 
 /*
@@ -46,6 +47,7 @@ export function PayChangePage() {
   const [params] = useSearchParams()
   const preset = params.get('employee')
   const today = factoryToday()
+  const limits = useInputLimits()
   const [step, setStep] = useState(0)
   const [input, setInput] = useState<PayChangeInput>({
     scope: preset ? 'employees' : 'all',
@@ -85,7 +87,9 @@ export function PayChangePage() {
   const active = (employees.data ?? []).filter((e) => e.status === 'Active')
   const picked = active.filter((e) => input.employeeIds?.includes(e.id))
   const whoReady = input.scope === 'all' || (input.scope === 'role' ? !!input.role : picked.length > 0)
-  const changeReady = input.amount > 0 && input.effectiveDate >= today
+  // at most 100% in one change (the server's limit, `GET /settings/input-limits`)
+  const tooBig = input.kind === 'percent' && !!limits && input.amount > limits.payChangePct
+  const changeReady = input.amount > 0 && !tooBig && input.effectiveDate >= today
   const p = preview.data
   const blocked = (p?.blockers ?? []).filter((b) => !b.startsWith('Reducing'))
   const canSubmit = !!p && blocked.length === 0 && reason.trim().length >= 3 && (!p.isDecrease || agreed)
@@ -199,8 +203,10 @@ export function PayChangePage() {
                   label={input.kind === 'percent' ? 'Percentage (%)' : 'Amount (Rs per hour)'}
                   type="number"
                   min="0"
+                  max={input.kind === 'percent' ? limits?.payChangePct : undefined}
                   step="0.01"
                   value={amountText}
+                  error={tooBig && limits ? `A pay change can be at most ${limits.payChangePct}% in one change.` : undefined}
                   onChange={(e) => {
                     setAmountText(e.target.value)
                     set({ amount: Number(e.target.value) || 0 })

@@ -432,6 +432,10 @@ describe('DashboardService.summary', () => {
     expect(reason('ungradedOld')).toBe(
       "Oldest delivered 01 Nov 2026; ungraded leaf can't be settled",
     );
+    // the label says what the link counts: dated 7 or more days ago, not "more than 7" (#288 #21)
+    expect(s.actions.find((a) => a.key === 'ungradedOld')?.label).toBe(
+      '1 delivery ungraded for 7 or more days',
+    );
     expect(reason('fertilizerToDecide')).toBe('Oldest requested 03 Nov 2026');
     expect(reason('salaryAdvances')).toBe('Oldest requested 02 Nov 2026');
     expect(reason('expiredStock')).toBe(

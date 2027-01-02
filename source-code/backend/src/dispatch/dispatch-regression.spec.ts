@@ -632,7 +632,7 @@ describe('Dispatch pin: what is refused, word for word', () => {
     const { h } = scenario();
     h.pattern(1, [1]); // Mondays; today is a Friday
     const notToday = conflict(
-      "Route 1 isn't scheduled today (next collection day: 2026-10-12), so it needs no cover or reassignment today.",
+      "Route 1 isn't scheduled today (next collection day: 12 Oct 2026), so it needs no cover or reassignment today.",
     );
     await expect(
       h.dispatch.reassign(1, { agentId: 5, scope: 'today' }, officer, NOW),

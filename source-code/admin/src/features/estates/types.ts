@@ -349,7 +349,11 @@ export interface EstateAnalytics {
   estateName: string
   revenueTrend: Array<{ month: string; revenue: number }>
   gradeSplit: { superPct: number }
+  /** lifetime: all confirmed kg ÷ months with deliveries */
   avgMonthlyKg: number
+  /** last 6 months ÷ 6 — the figure compared with the factory average */
+  last6MonthlyKg: number
+  /** the factory's last 6 months, per estate per month */
   factoryAvgMonthlyKg: number
   factoryAvgSuperPct: number
   deliveredVsAvgPct: number | null

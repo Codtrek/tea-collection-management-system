@@ -32,6 +32,20 @@ import {
 } from './attendance-rules';
 import type { MarkAttendanceDto } from './dto/mark-attendance.dto';
 import { EmployeeAttendanceEntity } from './employee-attendance.entity';
+
+/** A unique violation on one employee's day (two saves at the same moment). */
+export function isAttendanceClash(err: unknown): boolean {
+  const e = err as {
+    code?: string;
+    constraint?: string;
+    driverError?: { code?: string; constraint?: string };
+  };
+  return (
+    (e?.driverError?.code ?? e?.code) === '23505' &&
+    (e?.driverError?.constraint ?? e?.constraint) ===
+      'employee_attendance_employee_id_date_key'
+  );
+}
 import {
   type DbAttendanceStatus,
   formatEmployeeId,
@@ -409,7 +423,15 @@ export class AttendanceService {
         editReason: older ? dto.reason!.trim() : null,
         source: 'portal' as const,
       });
-      await this.attendance.save(row);
+      await this.attendance.save(row).catch((err: unknown) => {
+        // the same employee and day saved by another request at the same moment
+        if (isAttendanceClash(err)) {
+          throw new ConflictException(
+            `Attendance for ${e.name} on ${dto.date} was just saved by someone else. Reload the day and try again.`,
+          );
+        }
+        throw err;
+      });
       // One record, two views: an agent's Absent / Leave shows on the dispatch board
       await this.dispatch.syncFromAttendance(
         e.id,

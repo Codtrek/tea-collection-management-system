@@ -19,6 +19,8 @@ import { cn } from '@/lib/cn'
 import { formatCurrency, formatDate } from '@/lib/format'
 import * as reportsService from '@/services/reports'
 import type { ExpenseCategory, ExpenseEntry, PaidVia } from './types'
+import { useInputLimits } from '@/lib/input-limits'
+import { schema } from './expense-entry-schema'
 
 /*
   RPT-04 — log, view and correct a daily operating expense (Finance-Reports-Addendum §6–7).
@@ -26,21 +28,6 @@ import type { ExpenseCategory, ExpenseEntry, PaidVia } from './types'
   edit window, then only by the Factory Manager with a reason (the server decides and says why).
   Leaf purchases, wages and fertilizer stock are never entered here: the Expense report derives them.
 */
-
-const schema = (today: string, needsReason: boolean) =>
-  z
-    .object({
-      date: z.string().min(1, 'Date is required').refine((v) => v <= today, 'An expense can’t be dated in the future'),
-      categoryId: z.string().min(1, 'Category is required'),
-      amount: z.number({ message: 'Amount is required' }).positive('Amount must be more than Rs. 0'),
-      paidVia: z.enum(['cash', 'bank'], { message: 'Choose how it was paid' }),
-      description: z.string().trim().min(1, 'Description is required').max(200, 'At most 200 characters'),
-      reason: z.string().optional(),
-    })
-    .superRefine((v, ctx) => {
-      if (needsReason && !v.reason?.trim())
-        ctx.addIssue({ code: 'custom', path: ['reason'], message: 'Give a reason for the change' })
-    })
 
 type Form = z.infer<ReturnType<typeof schema>>
 
@@ -97,6 +84,7 @@ function EntryForm({ entry, categories }: { entry?: ExpenseEntry; categories: Ex
   const today = factoryToday()
   const editable = !entry || entry.access.canEdit
   const needsReason = !!entry?.access.needsReason
+  const limits = useInputLimits()
 
   const {
     register,
@@ -105,7 +93,7 @@ function EntryForm({ entry, categories }: { entry?: ExpenseEntry; categories: Ex
     setValue,
     formState: { errors, isDirty },
   } = useForm<Form>({
-    resolver: zodResolver(schema(today, needsReason)),
+    resolver: zodResolver(schema(today, needsReason, limits, entry?.date)),
     mode: 'onBlur',
     defaultValues: entry
       ? {
@@ -185,7 +173,7 @@ function EntryForm({ entry, categories }: { entry?: ExpenseEntry; categories: Ex
         <form onSubmit={handleSubmit((d) => save.mutate(d))} className="flex flex-col gap-5">
           <fieldset disabled={!editable || save.isPending} className="flex flex-col gap-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Input label="Date" type="date" max={today} error={errors.date?.message} {...register('date')} />
+              <Input label="Date" type="date" min={entry ? undefined : limits?.earliestDate} max={today} error={errors.date?.message} {...register('date')} />
               <Select
                 label="Category"
                 placeholder="Select category"
@@ -197,7 +185,8 @@ function EntryForm({ entry, categories }: { entry?: ExpenseEntry; categories: Ex
             <Input
               label="Amount (Rs.)"
               type="number"
-              min="0"
+              min={limits?.minMoneyRs ?? 0}
+              max={limits?.expenseRs}
               step="0.01"
               inputMode="decimal"
               error={errors.amount?.message}

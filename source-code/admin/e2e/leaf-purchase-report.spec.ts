@@ -33,15 +33,15 @@ test('print hides the app chrome and the controls, and says what it shows', asyn
   await ready(page)
   await page.emulateMedia({ media: 'print' })
   await expect(page.locator('aside').first()).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeHidden()
   await expect(page.getByText(new RegExp(`${label} · .* · printed`))).toBeVisible()
 })
 
-test('Export Excel downloads the table as computed, rows then totals equal to the card', async ({ page }) => {
+test('Export CSV downloads the table as computed, rows then totals equal to the card', async ({ page }) => {
   const { month } = await openOnCompleteMonth(page, '/reports/leaf-purchases')
   await ready(page)
   const records = Number((await page.getByText(/^\d+ records$/).first().textContent())!.split(' ')[0])
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export Excel' }).click()])
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()])
   expect(download.suggestedFilename()).toBe(`leaf-purchases-${month}-estate.csv`)
   const lines = readFileSync((await download.path())!, 'utf8').replace(/^\uFEFF/, '').split('\r\n')
   const table = lines.slice(5)
@@ -55,13 +55,13 @@ test('Export Excel downloads the table as computed, rows then totals equal to th
   expect(Number(total[6])).toBe(Number(card!.replace(/^Rs\.\s*/, '').replace(/,/g, '')))
 })
 
-test('only working actions: Export Excel and Print, no placeholders', async ({ page }) => {
+test('only working actions: Export CSV and Print, no placeholders', async ({ page }) => {
   await page.goto('/reports/leaf-purchases')
   await ready(page)
   // only actions that work: no disabled "coming soon" placeholders
   for (const name of ['Export PDF', 'Schedule Report', 'Share Report']) {
     await expect(page.getByRole('button', { name: new RegExp(name) })).toHaveCount(0)
   }
-  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Print' })).toBeEnabled()
 })

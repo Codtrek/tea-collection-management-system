@@ -1,12 +1,19 @@
 import {
-  IsDateString,
   IsIn,
   IsNumber,
   IsOptional,
   IsPositive,
   IsString,
+  MaxLength,
   MinLength,
 } from 'class-validator';
+import { INPUT_LIMITS } from '../../common/input-limits';
+import {
+  IsPastDate,
+  IsRealDate,
+  MaxAmount,
+  NotBlank,
+} from '../../common/input-rules';
 
 /**
  * FERT-02/03. Shape-only validation here; the cross-field rules the
@@ -28,21 +35,28 @@ export class RecordMovementDto {
   @IsString()
   batchId?: string;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
+  @MaxAmount('Quantity', INPUT_LIMITS.stockKg, 'kg')
   quantityKg: number;
 
-  @IsDateString()
+  /** a movement that happened: not in the future, not before 2000 */
+  @IsPastDate('Date')
   date: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(INPUT_LIMITS.notesChars, {
+    message: `Notes can be at most ${INPUT_LIMITS.notesChars} characters.`,
+  })
   notes?: string;
 
   // Incoming — new batch creation (required together when `batchId` is omitted)
   @IsOptional()
   @IsString()
   @MinLength(1)
+  @NotBlank('Item')
+  @MaxLength(100, { message: 'Item can be at most 100 characters.' })
   item?: string;
 
   @IsOptional()
@@ -55,25 +69,30 @@ export class RecordMovementDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(100, { message: 'Supplier can be at most 100 characters.' })
   supplier?: string;
 
   /** Incoming: Rs per kg paid — required for every new stock-in (Finance-Reports-Addendum §5). */
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
+  @MaxAmount('Unit cost', INPUT_LIMITS.ratePerKg, 'Rs')
   unitCost?: number;
 
   @IsOptional()
   @IsString()
+  @MaxLength(50, { message: 'Lot number can be at most 50 characters.' })
   lotNumber?: string;
 
+  /** must also be after the date received (checked in the service) */
   @IsOptional()
-  @IsDateString()
+  @IsRealDate('Expiry date')
   expiryDate?: string;
 
   // Outgoing
   @IsOptional()
   @IsString()
+  @MaxLength(100, { message: 'Destination can be at most 100 characters.' })
   destination?: string;
 
   /** Formatted request id, e.g. 'FR-2026-0140'. */
@@ -97,7 +116,8 @@ export class RecordMovementDto {
    * that aren't billed (e.g. free replacement stock).
    */
   @IsOptional()
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
+  @MaxAmount('Rate', INPUT_LIMITS.ratePerKg, 'Rs')
   ratePerKg?: number;
 }

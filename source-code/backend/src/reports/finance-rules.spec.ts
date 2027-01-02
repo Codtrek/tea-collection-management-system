@@ -54,6 +54,7 @@ function delivery(
 
 const settlement = (o: Partial<SettlementInput>): SettlementInput => ({
   id: 'SET-1',
+  estateId: 1,
   month: '2026-10',
   status: 'processed',
   superKg: 100,
@@ -355,6 +356,7 @@ describe('shared with the Leaf Purchase report', () => {
         rates: RATES,
         processedSettlementIds: new Set(),
         settlements: [],
+        demoEstateIds: new Set(),
         current: facts.filter(
           (d) => d.date >= period.from && d.date <= period.to,
         ),

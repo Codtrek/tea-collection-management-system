@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { daysFromToday } from '../testing/test-dates';
 import type { AppRole } from '../auth/role-map';
 import { formatBatchId } from './fertilizer-map';
 import {
@@ -106,7 +107,7 @@ describe('Fertilizer — factory separation (F5)', () => {
 
   it('ad-hoc stock can’t be billed to an estate that doesn’t supply the factory', async () => {
     const h = buildFertilizerHarness();
-    const b = h.batch({ qty: 100, expiry: '2027-01-01' });
+    const b = h.batch({ qty: 100, expiry: daysFromToday(365) });
     h.memberships.rows.find((m) => m.estateId === 2)!.factoryId = 2;
     await expect(
       h.stock.recordMovement(

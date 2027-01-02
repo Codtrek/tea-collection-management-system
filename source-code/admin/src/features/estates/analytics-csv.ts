@@ -12,9 +12,10 @@ export function analyticsCsv(a: EstateAnalytics): string {
       { header: `${a.estateName} (${a.estateId})`, value: (r) => r[1] },
     ],
     [
-      ['Average monthly deliveries (kg)', a.avgMonthlyKg],
+      ['Lifetime average per month with deliveries (kg)', a.avgMonthlyKg],
       ['Super grade share (%)', a.gradeSplit.superPct],
-      ['Factory average monthly deliveries (kg)', a.factoryAvgMonthlyKg],
+      ['Last 6 months per month (kg)', a.last6MonthlyKg],
+      ['Factory average last 6 months per month (kg)', a.factoryAvgMonthlyKg],
       ['Factory Super grade share (%)', a.factoryAvgSuperPct],
       ['Deliveries vs factory average (%)', a.deliveredVsAvgPct ?? ''],
     ],
