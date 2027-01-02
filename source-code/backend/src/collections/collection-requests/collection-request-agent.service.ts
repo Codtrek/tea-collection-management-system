@@ -149,7 +149,7 @@ export class CollectionRequestAgentService {
           phone: owner?.contact ?? null,
           location: request.estate.location,
           address: request.estate.address,
-          factoryId: request.factoryId!,
+          factoryId: request.factoryId,
           factoryName: request.factory?.name ?? null,
           estimatedWeight: request.teaWeightKg
             ? Number(request.teaWeightKg)
@@ -226,7 +226,7 @@ export class CollectionRequestAgentService {
         phone: owner?.contact ?? null,
         location: request.estate.location,
         address: request.estate.address,
-        factoryId: request.factoryId!,
+        factoryId: request.factoryId,
         factoryName: request.factory?.name ?? null,
         estimatedWeight: request.teaWeightKg ? Number(request.teaWeightKg) : 0,
         estimatedWeightKg: request.teaWeightKg,
@@ -270,7 +270,7 @@ export class CollectionRequestAgentService {
         phone: owner?.contact ?? null,
         location: request.estate.location,
         address: request.estate.address,
-        factoryId: request.factoryId!,
+        factoryId: request.factoryId,
         factoryName: request.factory?.name ?? null,
         estimatedWeight: request.teaWeightKg ? Number(request.teaWeightKg) : 0,
         estimatedWeightKg: request.teaWeightKg,
