@@ -12,7 +12,7 @@ import { FakeRepository } from '../../dispatch/testing/fake-repository';
 import { NotificationEntity } from '../../dispatch/notification.entity';
 import { EstateOwnerEntity } from '../../estates/estate-owner.entity';
 import type { EstateEntity } from '../../estates/estate.entity';
-import type { EstateMembershipEntity } from '../../estates/estate-membership.entity';
+import { EstateMembershipEntity } from '../../estates/estate-membership.entity';
 import { FertilizerAllocationEntity } from '../fertilizer-allocation.entity';
 import { FertilizerBatchEntity } from '../fertilizer-batch.entity';
 import { FertilizerChargeEntity } from '../fertilizer-charge.entity';
@@ -182,6 +182,8 @@ export function buildFertilizerHarness(
       routeId: 2,
     } as EstateMembershipEntity,
   );
+  // read inside a stock movement's transaction (an ad-hoc stock-out billed to an estate)
+  manager_.register(EstateMembershipEntity, memberships);
   // each factory has its own matrix (M2); factory 2's is the same, so only its data differs
   for (const factoryId of [1, 2])
     MATRIX.forEach(([role, module, level]) =>

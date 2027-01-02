@@ -460,11 +460,6 @@ export class EmployeesService {
     const factoryId = actorFactoryId(actor);
     // another factory's employee is 404, the same as a missing one
     const employee = await this.findEntity(dto.employeeId, factoryId);
-    // Active only, one open advance, the cap — refused with the numbers, nothing written
-    const limit = await this.salaryLimitVerdict(employee.id, {
-      amountRs: dto.amount,
-    });
-    if (!limit.ok) throw advanceLimitError(limit);
     const plan = await this.resolvePlan(
       factoryId,
       dto.amount,
@@ -474,30 +469,49 @@ export class EmployeesService {
       dto.startMonth,
     );
 
-    const advance = this.advanceRepo.create({
-      id: this.businessId('EMP-ADV'),
-      factoryId,
-      employeeId: employee.id,
-      employeeName: employee.name,
-      amount: String(dto.amount),
-      reason: dto.reason,
-      dateRequested: new Date().toISOString().slice(0, 10),
-      status: 'Pending',
-      deducted: false,
-      installmentAmount: String(plan.installment),
-      installmentMonths: plan.months,
-      startPeriod: plan.startPeriod,
-      requestedByUserId: actor.sub ?? null,
-      requestedByName: actor.name,
-    });
-
-    const saved = await this.advanceRepo.save(advance);
-    await this.audit.record(actor, {
-      action: `Requested advance Rs. ${dto.amount}`,
-      module: 'Employee',
-      record: saved.id,
-      recordHref: `/employees/advances/${saved.id}`,
-      details: `${employee.name} — ${dto.reason} — ${planText(plan)} — limit ${rs(limit.limitRs ?? 0)}`,
+    // One transaction, the employee's lock first (common/money-locks.ts), as for an estate
+    // advance: two requests at the same moment wait for each other, so the second sees the
+    // first's Pending advance when it checks "one open advance at a time" and gets 409.
+    const saved = await this.advanceRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { employeeIds: [employee.id] });
+      // Active only, one open advance, the cap — refused with the numbers, nothing written
+      const verdict = await this.salaryLimitVerdict(
+        employee.id,
+        { amountRs: dto.amount },
+        m,
+      );
+      if (!verdict.ok) throw advanceLimitError(verdict);
+      const repo = m.getRepository(SalaryAdvanceEntity);
+      const row = await repo.save(
+        repo.create({
+          id: this.businessId('EMP-ADV'),
+          factoryId,
+          employeeId: employee.id,
+          employeeName: employee.name,
+          amount: String(dto.amount),
+          reason: dto.reason,
+          dateRequested: new Date().toISOString().slice(0, 10),
+          status: 'Pending',
+          deducted: false,
+          installmentAmount: String(plan.installment),
+          installmentMonths: plan.months,
+          startPeriod: plan.startPeriod,
+          requestedByUserId: actor.sub ?? null,
+          requestedByName: actor.name,
+        }),
+      );
+      await this.audit.record(
+        actor,
+        {
+          action: `Requested advance Rs. ${dto.amount}`,
+          module: 'Employee',
+          record: row.id,
+          recordHref: `/employees/advances/${row.id}`,
+          details: `${employee.name} — ${dto.reason} — ${planText(plan)} — limit ${rs(verdict.limitRs ?? 0)}`,
+        },
+        m,
+      );
+      return row;
     });
     return this.toPublicAdvance(saved, []);
   }
