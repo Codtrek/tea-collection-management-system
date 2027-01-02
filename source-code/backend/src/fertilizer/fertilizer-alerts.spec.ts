@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { daysFromToday } from '../testing/test-dates';
 import type { AppRole } from '../auth/role-map';
 import { formatBatchId } from './fertilizer-map';
 import { batchCover } from './fertilizer-position.service';
@@ -129,7 +130,7 @@ describe('writeOffBatch', () => {
 
   it('is blocked while the expired batch is still allocated, and names the requests', async () => {
     const h = buildFertilizerHarness();
-    const b = h.batch({ qty: 500, expiry: '2027-01-01' });
+    const b = h.batch({ qty: 500, expiry: daysFromToday(365) });
     const id = await h.request(200);
     await h.requestService.decide(id, { decision: 'approve' }, officer, NOW);
     b.expiryDate = '2026-10-01'; // expires after approval
@@ -151,7 +152,7 @@ describe('writeOffBatch', () => {
     });
 
     // move it to live stock, then the write-off goes through
-    h.batch({ qty: 400, expiry: '2027-02-01' });
+    h.batch({ qty: 400, expiry: daysFromToday(396) });
     const moved = await h.delivery.moveToLive(id, officer, NOW);
     expect(moved).toMatchObject({ committedKg: 200, staleCommittedKg: 0 });
     await h.stock.writeOffBatch(

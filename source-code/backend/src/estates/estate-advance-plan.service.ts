@@ -78,48 +78,59 @@ export class EstateAdvancePlanService {
     dto: RescheduleAdvanceDto,
     actor: Actor,
   ): Promise<PublicEstateReschedule> {
-    const { advance, recoveries } = await this.open(id, actorFactoryId(actor));
-    const pending = (
-      await this.rescheduleRepo.find({ where: { advanceId: id } })
-    ).find((r) => r.advanceId === id && r.status === 'Pending');
-    if (pending) {
-      throw new ConflictException(
-        'A reschedule is already waiting for approval.',
+    const factoryId = actorFactoryId(actor);
+    const estateId = await this.estateOf(id, factoryId);
+    // One transaction, locks in the fixed order (common/money-locks): the estate, then the
+    // advance. "One reschedule waiting at a time" is checked under the advance's lock, so two
+    // requests at the same moment can't both be saved: the second gets 409.
+    return this.rescheduleRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { estateIds: [estateId] });
+      const { advance, recoveries } = await this.open(id, factoryId, m);
+      const repo = m.getRepository(EstateAdvanceRescheduleEntity);
+      const pending = (await repo.find({ where: { advanceId: id } })).find(
+        (r) => r.advanceId === id && r.status === 'Pending',
       );
-    }
-    const { maxInstallmentMonths } = await this.settings.get(
-      actorFactoryId(actor),
-    );
-    const error = rescheduleError(
-      remainingOf(advance, recoveries),
-      dto.installmentAmount,
-      maxInstallmentMonths,
-      dto.startMonth,
-      lastProcessedKey(advance, recoveries),
-    );
-    if (error) throw new BadRequestException(error);
-    const saved = await this.rescheduleRepo.save(
-      this.rescheduleRepo.create({
-        advanceId: id,
-        installmentAmount: String(dto.installmentAmount),
-        startPeriod: keyToLabel(dto.startMonth),
-        note: dto.note.trim(),
-        status: 'Pending',
-        requestedByUserId: actor.sub ?? null,
-        requestedByName: actor.name,
-        decidedBy: null,
-        decidedOn: null,
-        decisionReason: null,
-      }),
-    );
-    await this.audit.record(actor, {
-      action: 'Requested estate advance reschedule',
-      module: 'Estate Owner',
-      record: id,
-      recordHref: `/estates/advances/${id}`,
-      details: `${advance.estateName} — Rs. ${dto.installmentAmount} a period from ${saved.startPeriod}: ${saved.note}`,
+      if (pending) {
+        throw new ConflictException(
+          'A reschedule is already waiting for approval.',
+        );
+      }
+      const { maxInstallmentMonths } = await this.settings.get(factoryId);
+      const error = rescheduleError(
+        remainingOf(advance, recoveries),
+        dto.installmentAmount,
+        maxInstallmentMonths,
+        dto.startMonth,
+        lastProcessedKey(advance, recoveries),
+      );
+      if (error) throw new BadRequestException(error);
+      const saved = await repo.save(
+        repo.create({
+          advanceId: id,
+          installmentAmount: String(dto.installmentAmount),
+          startPeriod: keyToLabel(dto.startMonth),
+          note: dto.note.trim(),
+          status: 'Pending',
+          requestedByUserId: actor.sub ?? null,
+          requestedByName: actor.name,
+          decidedBy: null,
+          decidedOn: null,
+          decisionReason: null,
+        }),
+      );
+      await this.audit.record(
+        actor,
+        {
+          action: 'Requested estate advance reschedule',
+          module: 'Estate Owner',
+          record: id,
+          recordHref: `/estates/advances/${id}`,
+          details: `${advance.estateName} — Rs. ${dto.installmentAmount} a period from ${saved.startPeriod}: ${saved.note}`,
+        },
+        m,
+      );
+      return toPublicReschedule(saved);
     });
-    return toPublicReschedule(saved);
   }
 
   /** Approve / reject — never by the person who asked for it (server-side). */

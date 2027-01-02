@@ -1426,6 +1426,7 @@ describe('EmployeesService', () => {
         expect.objectContaining({
           details: expect.stringContaining('limit Rs. 30,000') as string,
         }),
+        expect.anything(), // inside the request's transaction
       );
     });
 

@@ -80,50 +80,63 @@ export class AdvancePlanService {
     actor: Actor,
   ): Promise<PublicReschedule> {
     const factoryId = actorFactoryId(actor);
-    const { advance, recoveries } = await this.approved(id, factoryId);
-    const remaining = remainingOf(advance, recoveries);
-    if (remaining <= 0) {
-      throw new ConflictException(`Advance "${id}" is already recovered.`);
-    }
-    const pending = (
-      await this.rescheduleRepo.find({ where: { advanceId: id } })
-    ).find((r) => r.advanceId === id && r.status === 'Pending');
-    if (pending) {
-      throw new ConflictException(
-        'A reschedule is already waiting for approval.',
+    const employeeId = await this.employeeOf(id, factoryId);
+    // One transaction, locks in the fixed order (common/money-locks): the employee, then the
+    // advance. "One reschedule waiting at a time" is checked under the advance's lock, so two
+    // requests at the same moment can't both be saved: the second gets 409.
+    return this.rescheduleRepo.manager.transaction(async (m) => {
+      await lockPeople(m, { employeeIds: [employeeId] });
+      const { advance, recoveries } = await this.approved(id, factoryId, m);
+      const remaining = remainingOf(advance, recoveries);
+      if (remaining <= 0) {
+        throw new ConflictException(`Advance "${id}" is already recovered.`);
+      }
+      const repo = m.getRepository(AdvanceRescheduleEntity);
+      const pending = (await repo.find({ where: { advanceId: id } })).find(
+        (r) => r.advanceId === id && r.status === 'Pending',
       );
-    }
-    const { maxInstallmentMonths } = await this.payrollSettings.get(factoryId);
-    const error = rescheduleError(
-      remaining,
-      dto.installmentAmount,
-      maxInstallmentMonths,
-      dto.startMonth,
-      lastProcessedKey(advance, recoveries),
-    );
-    if (error) throw new BadRequestException(error);
-    const saved = await this.rescheduleRepo.save(
-      this.rescheduleRepo.create({
-        advanceId: id,
-        installmentAmount: String(dto.installmentAmount),
-        startPeriod: keyToLabel(dto.startMonth),
-        note: dto.note.trim(),
-        status: 'Pending',
-        requestedByUserId: actor.sub ?? null,
-        requestedByName: actor.name,
-        decidedBy: null,
-        decidedOn: null,
-        decisionReason: null,
-      }),
-    );
-    await this.audit.record(actor, {
-      action: 'Requested advance reschedule',
-      module: 'Employee',
-      record: id,
-      recordHref: `/employees/advances/${id}`,
-      details: `${advance.employeeName} — Rs. ${dto.installmentAmount} a month from ${saved.startPeriod}: ${saved.note}`,
+      if (pending) {
+        throw new ConflictException(
+          'A reschedule is already waiting for approval.',
+        );
+      }
+      const { maxInstallmentMonths } =
+        await this.payrollSettings.get(factoryId);
+      const error = rescheduleError(
+        remaining,
+        dto.installmentAmount,
+        maxInstallmentMonths,
+        dto.startMonth,
+        lastProcessedKey(advance, recoveries),
+      );
+      if (error) throw new BadRequestException(error);
+      const saved = await repo.save(
+        repo.create({
+          advanceId: id,
+          installmentAmount: String(dto.installmentAmount),
+          startPeriod: keyToLabel(dto.startMonth),
+          note: dto.note.trim(),
+          status: 'Pending',
+          requestedByUserId: actor.sub ?? null,
+          requestedByName: actor.name,
+          decidedBy: null,
+          decidedOn: null,
+          decisionReason: null,
+        }),
+      );
+      await this.audit.record(
+        actor,
+        {
+          action: 'Requested advance reschedule',
+          module: 'Employee',
+          record: id,
+          recordHref: `/employees/advances/${id}`,
+          details: `${advance.employeeName} — Rs. ${dto.installmentAmount} a month from ${saved.startPeriod}: ${saved.note}`,
+        },
+        m,
+      );
+      return toPublicReschedule(saved);
     });
-    return toPublicReschedule(saved);
   }
 
   /** Approve / reject a reschedule — never by the person who asked for it, nor the employee. */

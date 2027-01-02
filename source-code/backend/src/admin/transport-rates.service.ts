@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -25,6 +26,8 @@ import {
 } from './transport-rules';
 import {
   cancelError,
+  clashMessage,
+  isLiveVersionClash,
   liveVersions,
   newVersionError,
   versionBefore,
@@ -188,22 +191,32 @@ export class TransportRatesService {
       liveVersions(rows).filter((r) => r.basis === 'fixed_month'),
       effectiveDate,
     );
-    await this.rates.save(
-      this.rates.create({
-        effectiveDate,
-        basis: 'fixed_month',
-        rate: String(dto.amount),
-        minimumCharge: '0',
-        basisConfirmed: true,
-        neverApplied: false,
-        reason: dto.reason.trim(),
-        setBy: actor.name,
-        cancelledAt: null,
-        cancelledBy: null,
-        cancelReason: null,
-        factoryId,
-      }),
-    );
+    await this.rates
+      .save(
+        this.rates.create({
+          effectiveDate,
+          basis: 'fixed_month',
+          rate: String(dto.amount),
+          minimumCharge: '0',
+          basisConfirmed: true,
+          neverApplied: false,
+          reason: dto.reason.trim(),
+          setBy: actor.name,
+          cancelledAt: null,
+          cancelledBy: null,
+          cancelReason: null,
+          factoryId,
+        }),
+      )
+      .catch((err: unknown) => {
+        // two versions for one month at the same moment: the database stops the second
+        if (isLiveVersionClash(err)) {
+          throw new ConflictException(
+            clashMessage('transport charge', effectiveDate),
+          );
+        }
+        throw err;
+      });
     await this.audit.record(
       { name: actor.name, role: actor.role, sub: actor.sub },
       {
@@ -225,16 +238,24 @@ export class TransportRatesService {
   ): Promise<TransportRatesView> {
     const factoryId = actorFactoryId(actor);
     // another factory's version is 404, the same as a missing one
-    const row = await this.rates.findOne({ where: { id, factoryId } });
-    if (!row) {
-      throw new NotFoundException(`Transport version ${id} not found.`);
-    }
-    const why = cancelError(row, localDate(now), reason);
-    if (why) throw new BadRequestException(why);
-    row.cancelledAt = now;
-    row.cancelledBy = actor.name;
-    row.cancelReason = reason.trim();
-    await this.rates.save(row);
+    // In one transaction with the row locked: two cancels at the same moment wait for each
+    // other, and the second sees the first's cancellation ("already cancelled", 400).
+    const row = await this.rates.manager.transaction(async (m) => {
+      const repo = m.getRepository(TransportRateEntity);
+      const r = await repo.findOne({
+        where: { id, factoryId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!r) {
+        throw new NotFoundException(`Transport version ${id} not found.`);
+      }
+      const why = cancelError(r, localDate(now), reason);
+      if (why) throw new BadRequestException(why);
+      r.cancelledAt = now;
+      r.cancelledBy = actor.name;
+      r.cancelReason = reason.trim();
+      return repo.save(r);
+    });
     await this.audit.record(
       { name: actor.name, role: actor.role, sub: actor.sub },
       {
