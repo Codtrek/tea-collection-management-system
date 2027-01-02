@@ -108,12 +108,12 @@ export class PayAdjustmentEntity {
   lines: PayAdjustmentLineEntity[];
 
   /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
-  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @Column({ name: 'factory_id', type: 'int' })
   @ForeignKey(() => Factory, {
     name: 'pay_adjustments_factory_id_fkey',
     onDelete: 'RESTRICT',
   })
-  factoryId?: number | null;
+  factoryId?: number;
 }
 
 /** One employee in an adjustment: what they were on, old → new rates, the monthly cost change. */

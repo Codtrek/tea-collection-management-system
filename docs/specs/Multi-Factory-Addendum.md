@@ -34,6 +34,7 @@ The owner-level verification drafted in #121 verified the wrong unit (the owner,
   - `add-factory`: the factory starts **inactive** and not accepting new suppliers, with its first Administrator login (temporary password printed once, changed at first sign-in).
   - `set-factory-status <id> active|inactive`: an inactive factory's staff and agents can't sign in. **Until per-factory data isolation is built (§6 steps 5–7), only one factory can be active**; the script refuses a second.
   - `release-identity (--phone | --nic) --reason … [--apply]`: estate-owner logins only (staff identities are their factory's job). Without `--apply` it only shows the holder. With it, the login keeps a placeholder phone (`RELEASED-000123`) and no NIC, is suspended and signed out, and the owner profile loses its contact and NIC, so the real person can register.
+  - `settings` and `set-setting security <field>=<number> … --reason …` (F8b-1): show and change the session & security settings, which apply to every factory (a factory's Administrator sees them read-only). It shows the old and new values, checks them with the System Settings rules, asks for the key to be re-typed, and audits the change.
 
 ## 3. The factory directory
 

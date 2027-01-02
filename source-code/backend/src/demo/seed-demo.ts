@@ -57,7 +57,11 @@ import {
   staffId,
   type ComplaintSeed,
 } from './seed-complaints';
-import { seededFactoryId, stampSeededRows } from './stamp-factory';
+import {
+  seededFactoryId,
+  stampSeededRows,
+  withSeededFactory,
+} from './stamp-factory';
 import { AGENT_JOB_ROLE } from '../employees/employee-roles';
 import { defaultRouteCode } from '../route-management/route-code';
 
@@ -217,6 +221,7 @@ async function insert(
   row: Record<string, unknown>,
   key: string[] = ['id'],
 ): Promise<Record<string, unknown>> {
+  row = await withSeededFactory(db, table, row);
   const cols = Object.keys(row);
   const res = await db.query(
     `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING ${key.join(', ')}`,

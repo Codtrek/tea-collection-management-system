@@ -312,3 +312,45 @@ describe('add-factory --rates (F8a): real figures or nothing, never 0', () => {
     expect(() => withRates(json)).toThrow(message);
   });
 });
+
+describe('parseCommand — platform settings (F8b)', () => {
+  const r = ['--reason', 'Agreed'];
+
+  it('settings takes nothing; set-setting names a platform key, field=number pairs and a reason', () => {
+    expect(parseCommand(['settings'])).toEqual({ kind: 'settings' });
+    expect(
+      parseCommand([
+        'set-setting',
+        'security',
+        'portalIdleMinutes=30',
+        'tempPasswordHours=48',
+        ...r,
+      ]),
+    ).toEqual({
+      kind: 'set-setting',
+      key: 'security',
+      patch: { portalIdleMinutes: 30, tempPasswordHours: 48 },
+      reason: 'Agreed',
+    });
+  });
+
+  it.each([
+    [['settings', 'x'], /no arguments/],
+    [['set-setting', 'payroll', 'x=1', ...r], /platform's: security/],
+    [['set-setting', 'passwordPolicy', 'x=1', ...r], /platform's: security/],
+    [['set-setting', 'security', ...r], /at least one field=number/],
+    [
+      ['set-setting', 'security', 'portalIdleMinutes=thirty', ...r],
+      /field=number/,
+    ],
+    [['set-setting', 'security', 'portalIdleMinutes=-5', ...r], /field=number/],
+    [['set-setting', 'security', 'a=1', 'a=2', ...r], /given twice/],
+    [['set-setting', 'security', 'portalIdleMinutes=30'], /reason is required/],
+    [
+      ['set-setting', 'security', 'portalIdleMinutes=30', '--apply', ...r],
+      /no --apply/,
+    ],
+  ])('refuses %j', (argv, msg) => {
+    expect(() => parseCommand(argv)).toThrow(msg);
+  });
+});

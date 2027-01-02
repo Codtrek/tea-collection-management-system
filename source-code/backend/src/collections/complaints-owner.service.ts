@@ -202,7 +202,12 @@ export class ComplaintsOwnerService {
               b.id - a.id,
           );
         const latest = mine[0] ?? null;
-        const settled = monthSettled(settlements, estateId, r.collectionDate);
+        // only the settlements of the factory that took this delivery (an estate can supply two)
+        const settled = monthSettled(
+          settlements.filter((s) => s.factoryId === r.factoryId),
+          estateId,
+          r.collectionDate,
+        );
         return {
           ...weightsOf(r),
           id: r.id,
@@ -253,9 +258,9 @@ export class ComplaintsOwnerService {
       if (existing) return { created: false, complaint: existing };
       if (!isGraded(record) || gradedTotalKg(record) <= 0)
         throw refusal('NOT_GRADED', REFUSAL_TEXT.NOT_GRADED);
-      const settlements = await m
-        .getRepository(SettlementEntity)
-        .find({ where: { estateId: record.estateId } });
+      const settlements = await m.getRepository(SettlementEntity).find({
+        where: { estateId: record.estateId, factoryId: record.factoryId },
+      });
       if (monthSettled(settlements, record.estateId, record.collectionDate))
         throw refusal('SETTLED', REFUSAL_TEXT.SETTLED);
       const repo = m.getRepository(ComplaintEntity);
@@ -264,7 +269,7 @@ export class ComplaintsOwnerService {
           type: 'weight_mismatch',
           raisedByUserId: actor.userId,
           collectionRecordId: record.id,
-          factoryId: record.factoryId ?? null,
+          factoryId: record.factoryId,
           description: text,
           status: 'open',
         }),
@@ -350,7 +355,7 @@ export class ComplaintsOwnerService {
           type: 'fertilizer_quality',
           raisedByUserId: actor.userId,
           fertilizerRequestId: request.id,
-          factoryId: request.factoryId ?? null,
+          factoryId: request.factoryId,
           description: text,
           status: 'open',
         }),

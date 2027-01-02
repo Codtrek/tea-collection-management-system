@@ -23,6 +23,34 @@ export async function stampSeededRows(
   }
 }
 
+const seededFactory = new WeakMap<Client, number>();
+
+/**
+ * Since migration M3 (F8b) `factory_id` is required, so a seed row gets its factory before it is
+ * inserted, by the same rule as `stampSeededRows`: the factory `npm run seed` made. A row that
+ * names its factory, an audit row and a shared (non-closure) holiday are left as they are.
+ */
+export async function withSeededFactory(
+  db: Client,
+  table: string,
+  row: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  if (
+    !Object.hasOwn(FACTORY_STAMP_RULES, table) ||
+    table === 'audit_logs' ||
+    'factory_id' in row ||
+    (table === 'holidays' && row.type !== 'closure')
+  ) {
+    return row;
+  }
+  let factoryId = seededFactory.get(db);
+  if (factoryId === undefined) {
+    factoryId = await seededFactoryId(db);
+    seededFactory.set(db, factoryId);
+  }
+  return { ...row, factory_id: factoryId };
+}
+
 /** The factory `npm run seed` made: the oldest one. */
 export async function seededFactoryId(db: Client): Promise<number> {
   const { rows } = await db.query<{ id: number }>(

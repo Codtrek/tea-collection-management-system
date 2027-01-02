@@ -1,3 +1,7 @@
+import {
+  isManagedByPlatform,
+  PLATFORM_MANAGED_KEYS,
+} from '../admin/factory-settings';
 import type { FactoryStatus } from '../users/factory.entity';
 import { NIC_PATTERN, normNic, PHONE_PATTERN } from './identity-rules';
 import { type StartingRates, startingRatesProblem } from './factory-defaults';
@@ -38,7 +42,16 @@ Each write asks you to re-type what it acts on, and is audited as "Platform scri
 
   release-identity (--phone <number> | --nic <NIC>) --reason "<why>" [--apply]
     Frees a phone number / NIC held by an estate-owner login, so the real person can register.
-    Without --apply it only shows what would change.`;
+    Without --apply it only shows what would change.
+
+  settings
+    Shows the platform settings in use (they apply to every factory; a factory's Administrator
+    sees them read-only).
+
+  set-setting security <field>=<number> [<field>=<number> …] --reason "<why>"
+    Changes the session & security settings for every factory: portalIdleMinutes (5–240),
+    agentSessionDays (7–90), tempPasswordHours (1–168). Shows the old and new values and asks
+    you to re-type the setting name.`;
 
 export class PlatformUsageError extends Error {}
 
@@ -93,6 +106,14 @@ export type PlatformCommand =
       value: string;
       reason: string;
       apply: boolean;
+    }
+  | { kind: 'settings' }
+  | {
+      kind: 'set-setting';
+      key: (typeof PLATFORM_MANAGED_KEYS)[number];
+      /** field → whole number; checked against the stored value by the job */
+      patch: Record<string, number>;
+      reason: string;
     };
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -252,6 +273,51 @@ export function parseCommand(argv: string[]): PlatformCommand {
         value: phone ?? normNic(nic!),
         reason,
         apply: flags.has('apply'),
+      };
+    }
+
+    case 'settings': {
+      only(opts, []);
+      if (positional.length || flags.has('apply')) {
+        throw new PlatformUsageError('settings takes no arguments.');
+      }
+      return { kind: 'settings' };
+    }
+
+    case 'set-setting': {
+      only(opts, ['reason']);
+      if (flags.has('apply')) {
+        throw new PlatformUsageError('set-setting has no --apply.');
+      }
+      const [key, ...pairs] = positional;
+      if (!key || !isManagedByPlatform(key)) {
+        throw new PlatformUsageError(
+          `Only these settings are the platform's: ${PLATFORM_MANAGED_KEYS.join(', ')}.`,
+        );
+      }
+      if (pairs.length === 0) {
+        throw new PlatformUsageError(
+          'Give at least one field=number, e.g. portalIdleMinutes=30.',
+        );
+      }
+      const patch: Record<string, number> = {};
+      for (const pair of pairs) {
+        const m = /^([A-Za-z]+)=(\d{1,6})$/.exec(pair);
+        if (!m) {
+          throw new PlatformUsageError(
+            `"${pair}" must look like field=number, e.g. portalIdleMinutes=30.`,
+          );
+        }
+        if (Object.hasOwn(patch, m[1])) {
+          throw new PlatformUsageError(`${m[1]} is given twice.`);
+        }
+        patch[m[1]] = Number(m[2]);
+      }
+      return {
+        kind: 'set-setting',
+        key: key as (typeof PLATFORM_MANAGED_KEYS)[number],
+        patch,
+        reason: text(opts, 'reason', 500, 'A reason'),
       };
     }
 

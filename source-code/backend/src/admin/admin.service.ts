@@ -54,13 +54,14 @@ import { FactorySettingEntity } from './factory-setting.entity';
 import {
   isPlatformSettingKey,
   readFactorySetting,
+  isManagedByPlatform,
+  PLATFORM_SETTING_MESSAGE,
   writeFactorySetting,
 } from './factory-settings';
 import { readPayrollSettings } from '../employees/payroll-settings.service';
 import { readEstateAdvanceSettings } from '../estates/estate-advance-settings.service';
 import {
   SECURITY_SETTINGS_KEY,
-  SecuritySettingsService,
   securitySettingsFrom,
 } from '../auth/security-settings';
 import {
@@ -600,6 +601,8 @@ export class AdminService {
       ...asObject(out.estateAdvances),
       maxAmount: readEstateAdvanceSettings(out.estateAdvances).maxAmount,
     };
+    // F8b: shown, but changed only by the platform team
+    out.readOnlyKeys = [SECURITY_SETTINGS_KEY];
     return out;
   }
 
@@ -618,6 +621,12 @@ export class AdminService {
         'Factory details are changed in Factory Setup → General Info.',
       );
     }
+    // F8b: the platform's keys (session and password rules) apply to every factory, so no
+    // factory's Administrator changes them; the platform team does (`npm run platform -- set-setting`).
+    // A request that names one is refused whole: nothing is written or audited.
+    if (Object.keys(dto.settings).some(isManagedByPlatform)) {
+      throw new ForbiddenException(PLATFORM_SETTING_MESSAGE);
+    }
     const factoryId = actorFactoryId(actor);
     const stored = new Map(
       (await this.storedSettings(factoryId)).map((r) => [r.key, r.value]),
@@ -635,29 +644,12 @@ export class AdminService {
       }
     }
 
-    const now = new Date();
     await this.settingRepo.manager.transaction(async (m) => {
       for (const c of changes) {
-        if (isPlatformSettingKey(c.key)) {
-          await m.save(
-            SystemSettingEntity,
-            this.settingRepo.create({
-              key: c.key,
-              value: c.after,
-              updatedBy: actor.name,
-              updatedAt: now,
-            }),
-          );
-        } else {
-          // F8a: a factory's own setting, never another factory's
-          await writeFactorySetting(m, factoryId, c.key, c.after, actor.name);
-        }
+        // F8a: a factory's own setting, never another factory's
+        await writeFactorySetting(m, factoryId, c.key, c.after, actor.name);
       }
     });
-    if (changes.some((c) => c.key === SECURITY_SETTINGS_KEY)) {
-      // a shorter idle limit or session length applies on the very next request
-      SecuritySettingsService.invalidate();
-    }
 
     for (const c of changes) {
       const fields = changedFields(c.before, c.after);

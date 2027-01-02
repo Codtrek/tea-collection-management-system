@@ -28,10 +28,16 @@ import type { DbSettlementStatus } from './estate-map';
   'settlements_payout_method_check',
   `((payout_method)::text = ANY ((ARRAY['bank'::character varying, 'cash'::character varying])::text[]))`,
 )
-@Index('settlements_estate_period_live_key', ['estateId', 'period'], {
-  unique: true,
-  where: `((status)::text <> 'legacy'::text)`,
-})
+// F8b (M3): one live settlement per estate, factory and month: an estate that supplies two
+// factories is settled by each
+@Index(
+  'settlements_estate_period_live_key',
+  ['estateId', 'factoryId', 'period'],
+  {
+    unique: true,
+    where: `((status)::text <> 'legacy'::text)`,
+  },
+)
 @Index('idx_settlements_estate', ['estateId'])
 @Index('idx_settlements_status', ['status'])
 @Check(
@@ -232,10 +238,10 @@ export class SettlementEntity {
   createdAt: Date;
 
   /** The factory this row belongs to, set when it is created (`common/factory-stamp.subscriber.ts`). */
-  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @Column({ name: 'factory_id', type: 'int' })
   @ForeignKey(() => Factory, {
     name: 'settlements_factory_id_fkey',
     onDelete: 'RESTRICT',
   })
-  factoryId?: number | null;
+  factoryId?: number;
 }

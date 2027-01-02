@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Cloud, Loader2, MessageSquareText } from 'lucide-react'
+import { Cloud, Loader2, Lock, MessageSquareText } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { AdminGuard } from './AdminGuard'
@@ -26,7 +26,9 @@ import { advanceLimitHint } from './advance-limit-hints'
   server keeps the old rows but no longer reads or accepts them (settings-schema.ts).
 */
 
-/* Session & security (System Settings Part 2). The ranges match the server's (settings-schema.ts). */
+/* Session & security (System Settings Part 2). Since F8b these are the platform's: they apply to
+   every factory, so the page shows them read-only and only the platform team changes them (the
+   server refuses a save that includes them). The ranges match the server's (settings-schema.ts). */
 const SECURITY_FIELDS = [
   {
     key: 'portalIdleMinutes',
@@ -54,12 +56,7 @@ const SECURITY_FIELDS = [
   },
 ] as const
 type SecurityKey = (typeof SECURITY_FIELDS)[number]['key']
-const securityDefaults = () =>
-  Object.fromEntries(SECURITY_FIELDS.map((f) => [f.key, String(f.fallback)])) as Record<SecurityKey, string>
-const securityValid = (key: SecurityKey, v: string) => {
-  const f = SECURITY_FIELDS.find((x) => x.key === key)!
-  return /^\d+$/.test(v) && Number(v) >= f.min && Number(v) <= f.max
-}
+export const PLATFORM_MANAGED_NOTE = 'These settings are managed by the platform team. They apply to every factory.'
 
 function SystemSettingsContent() {
   const { toast } = useToast()
@@ -70,7 +67,6 @@ function SystemSettingsContent() {
     queryFn: adminService.getSettings,
   })
 
-  const [security, setSecurity] = useState<Record<SecurityKey, string>>(securityDefaults())
   // Finance-Reports-Addendum §7: how long the person who logged a daily expense may change it
   const [expenseWindow, setExpenseWindow] = useState('7')
   // Administration-Addendum §7: payroll rules for pay changes (blank minimum = not entered yet)
@@ -89,12 +85,6 @@ function SystemSettingsContent() {
   // changes; no effect (which the set-state-in-effect lint forbids).
   if (settings && settings !== seededFrom) {
     setSeededFrom(settings)
-    const sec = settings.security as Partial<Record<SecurityKey, unknown>> | undefined
-    setSecurity(
-      Object.fromEntries(
-        SECURITY_FIELDS.map((f) => [f.key, typeof sec?.[f.key] === 'number' ? String(sec[f.key]) : String(f.fallback)]),
-      ) as Record<SecurityKey, string>,
-    )
     const exp = settings.expenses as { editWindowDays?: unknown } | undefined
     if (typeof exp?.editWindowDays === 'number') setExpenseWindow(String(exp.editWindowDays))
     const pay = settings.payroll as { standardHoursPerDay?: unknown; minimumDailyPay?: { factory?: unknown; office?: unknown } } | undefined
@@ -112,7 +102,9 @@ function SystemSettingsContent() {
   const hoursValid = Number(standardHours) > 0 && Number(standardHours) <= 24
   const minValid = (v: string) => v.trim() === '' || Number(v) > 0
   const payrollValid = hoursValid && minValid(minFactory) && minValid(minOffice)
-  const allSecurityValid = SECURITY_FIELDS.every((f) => securityValid(f.key, security[f.key]))
+  const sec = settings?.security as Partial<Record<SecurityKey, unknown>> | undefined
+  const securityValue = (f: (typeof SECURITY_FIELDS)[number]) =>
+    typeof sec?.[f.key] === 'number' ? String(sec[f.key]) : String(f.fallback)
   const amountValid = (v: string) => v.trim() !== '' && Number(v) >= 1 && Number(v) <= 10_000_000
   const advPctValid = /^\d+$/.test(advPct) && Number(advPct) >= 1 && Number(advPct) <= 100
   const limitsValid = amountValid(advMax) && advPctValid && amountValid(estMax)
@@ -120,7 +112,6 @@ function SystemSettingsContent() {
   const saveMutation = useMutation({
     mutationFn: () =>
       adminService.updateSettings({
-        security: Object.fromEntries(SECURITY_FIELDS.map((f) => [f.key, Number(security[f.key])])),
         expenses: { editWindowDays: Number(expenseWindow) },
         // merged into what's stored, so the advance caps already set are kept
         payroll: {
@@ -153,7 +144,7 @@ function SystemSettingsContent() {
         title="System Settings"
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Administration' }, { label: 'System Settings' }]}
         actions={
-          <Button onClick={() => saveMutation.mutate()} loading={saveMutation.isPending} disabled={isPending || isError || !windowValid || !payrollValid || !allSecurityValid || !limitsValid}>
+          <Button onClick={() => saveMutation.mutate()} loading={saveMutation.isPending} disabled={isPending || isError || !windowValid || !payrollValid || !limitsValid}>
             Save Settings
           </Button>
         }
@@ -230,22 +221,19 @@ function SystemSettingsContent() {
               <CardHeader>
                 <CardTitle>Session & security</CardTitle>
               </CardHeader>
-              <div className="grid gap-4">
+              <p className="mb-4 flex items-start gap-2 rounded-[var(--radius-md)] bg-surface-sunken p-3 text-sm text-text-muted">
+                <Lock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>{PLATFORM_MANAGED_NOTE}</span>
+              </p>
+              <dl className="grid gap-4">
                 {SECURITY_FIELDS.map((f) => (
-                  <Input
-                    key={f.key}
-                    label={f.label}
-                    type="number"
-                    min={f.min}
-                    max={f.max}
-                    step="1"
-                    value={security[f.key]}
-                    onChange={(e) => setSecurity((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                    error={securityValid(f.key, security[f.key]) ? undefined : `Enter a whole number from ${f.min} to ${f.max}`}
-                    hint={f.hint}
-                  />
+                  <div key={f.key}>
+                    <dt className="text-sm font-medium text-text">{f.label}</dt>
+                    <dd className="mt-1 text-base font-semibold tabular-nums text-text">{securityValue(f)}</dd>
+                    <dd className="mt-1 text-xs text-text-muted">{f.hint}</dd>
+                  </div>
                 ))}
-              </div>
+              </dl>
             </Card>
 
             <Card>

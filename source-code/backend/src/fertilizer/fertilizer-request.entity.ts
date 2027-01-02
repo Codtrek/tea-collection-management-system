@@ -96,9 +96,9 @@ export class FertilizerRequestEntity {
   })
   ownerStatus: string | null;
 
-  @Column({ name: 'factory_id', type: 'int', nullable: true })
+  @Column({ name: 'factory_id', type: 'int' })
   @ForeignKey(() => Factory, { name: 'fertilizer_requests_factory_id_fkey' })
-  factoryId: number | null;
+  factoryId: number;
 
   @Column({
     name: 'factory_status',

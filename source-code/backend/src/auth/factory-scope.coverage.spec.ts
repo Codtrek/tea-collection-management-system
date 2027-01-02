@@ -4,7 +4,8 @@ import {
   paramsOf,
   ruleFor,
 } from '../../test/cross-factory.fixtures';
-import { loadRoutes, type RouteInfo } from '../../test/route-walk';
+import { Controller, Get } from '@nestjs/common';
+import { loadRoutes, routesOf, type RouteInfo } from '../../test/route-walk';
 import { AdminJwtGuard } from '../admin-auth/admin-jwt.guard';
 import { AgentJwtGuard } from './agent-jwt.guard';
 import { SCOPE_ENFORCED, type ScopeArea } from './factory-scope';
@@ -87,6 +88,49 @@ describe('@Scope coverage (multi-factory)', () => {
         }),
       );
     expect(bad).toEqual([]);
+  });
+
+  // F8b-1: the interceptor refuses a factory or agent route in a switched-on area whose caller has
+  // no factory. Proof that no route in use is blocked: each such route sits behind a guard that
+  // reads the caller's factory from the database on every request and refuses a login without
+  // one at sign-in and on each request (401, `assertFactoryOpen`), so a caller who gets past it
+  // always has a factory. Owner, platform, public and self routes are never refused.
+  it('every route that can refuse a caller with no factory is behind JwtAuthGuard or AgentJwtGuard', () => {
+    const refusable = routes.filter(
+      (r) => scoped(r) && SCOPE_ENFORCED.has(r.decl!.area!),
+    );
+    expect(refusable.length).toBeGreaterThan(200);
+    const bad = refusable.filter(
+      (r) =>
+        !r.guards.includes(JwtAuthGuard) && !r.guards.includes(AgentJwtGuard),
+    );
+    expect(bad.map((r) => `${r.route} (${r.where})`)).toEqual([]);
+  });
+
+  it('estate-app and platform routes are never refusable (they are owner / platform / public / self)', () => {
+    const appOrPlatform = routes.filter(
+      (r) =>
+        !r.guards.includes(JwtAuthGuard) && !r.guards.includes(AgentJwtGuard),
+    );
+    const refusable = appOrPlatform.filter(
+      (r) => scoped(r) && SCOPE_ENFORCED.has(r.decl!.area!),
+    );
+    expect(refusable.map((r) => r.route)).toEqual([]);
+  });
+
+  it('the check above fails for a route without @Scope (a new endpoint cannot ship undeclared)', () => {
+    @Controller('f8b-guard-test')
+    class UndeclaredController {
+      @Get()
+      list() {
+        return [];
+      }
+    }
+    const fake = routesOf(UndeclaredController, 'fake.controller.ts');
+    expect(fake).toHaveLength(1);
+    expect(fake.filter((r) => !r.decl).map((r) => r.route)).toEqual([
+      'GET /f8b-guard-test',
+    ]);
   });
 
   it('every switched-on area has routes', () => {

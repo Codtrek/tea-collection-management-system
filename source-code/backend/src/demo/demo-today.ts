@@ -46,7 +46,11 @@ import {
   type ScenarioRoute,
   trail,
 } from './demo-today-plan';
-import { seededFactoryId, stampSeededRows } from './stamp-factory';
+import {
+  seededFactoryId,
+  stampSeededRows,
+  withSeededFactory,
+} from './stamp-factory';
 
 const BATCH = 'today';
 /** Too early: the scenario needs ~2.5 hours of today behind it. */
@@ -66,6 +70,7 @@ async function insert(
   row: Record<string, unknown>,
   key: string[] = ['id'],
 ): Promise<Record<string, unknown>> {
+  row = await withSeededFactory(db, table, row);
   const cols = Object.keys(row);
   const res = await db.query(
     `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING ${key.join(', ')}`,

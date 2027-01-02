@@ -979,7 +979,7 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
       {
         settings: {
           expenses: { editWindowDays: 7 },
-          security: { portalIdleMinutes: 30 },
+          payroll: { standardHoursPerDay: 9 },
         },
       },
       admin,
@@ -992,22 +992,54 @@ describe('AdminService — system settings (ADM-03, validated per key)', () => {
     expect(entry).toMatchObject({
       action: 'Updated system setting',
       module: 'Administration',
-      record: 'System settings · Session & security',
-      details: 'Changed: portalIdleMinutes',
-      before: { security: null },
-      after: { security: { portalIdleMinutes: 30 } },
+      record: 'System settings · Payroll rules',
+      details: 'Changed: standardHoursPerDay',
+      before: { payroll: null },
+      after: { payroll: { standardHoursPerDay: 9 } },
     });
   });
 
-  it('refuses out-of-range security values, unknown and retired keys — and writes nothing', async () => {
-    const { service, settingRepo, factorySettingRepo } = build();
-    const bad = [
+  it("F8b: refuses the platform's session & security settings (403) — whole request, nothing written or audited", async () => {
+    const { service, settingRepo, factorySettingRepo, audit } = build();
+    const platformBodies = [
+      { security: { portalIdleMinutes: 30 } },
+      // the value stored today, sent back unchanged: still refused
+      { security: { portalIdleMinutes: 60, agentSessionDays: 30 } },
       { security: { portalIdleMinutes: 4 } },
-      { security: { portalIdleMinutes: 241 } },
-      { security: { agentSessionDays: 91 } },
-      { security: { tempPasswordHours: 0 } },
-      { security: { tempPasswordHours: 1.5 } },
-      { security: { idle: 10 } },
+      { security: {} },
+    ];
+    for (const settings of platformBodies) {
+      await expect(
+        service.updateSettings(
+          // a valid factory key alongside: refused with it
+          { settings: { expenses: { editWindowDays: 3 }, ...settings } },
+          admin,
+        ),
+      ).rejects.toMatchObject({
+        status: 403,
+        message: 'This setting is managed by the platform.',
+      });
+    }
+    expect(settingRepo.store.size).toBe(0);
+    expect(factorySettingRepo.store.size).toBe(0);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('F8b: shows the security settings as read-only (readOnlyKeys), still with their values', async () => {
+    const { service } = build();
+    const got = await service.getSettings(1);
+    expect(got.readOnlyKeys).toEqual(['security']);
+    expect(got.security).toEqual({
+      portalIdleMinutes: 60,
+      agentSessionDays: 30,
+      tempPasswordHours: 72,
+    });
+  });
+
+  it('refuses out-of-range values, unknown and retired keys — and writes nothing', async () => {
+    const { service, settingRepo, factorySettingRepo } = build();
+    // (the security settings are refused with 403 before any check: see the F8b test)
+    const bad = [
       { sessionTimeout: '30' },
       { passwordPolicy: 'strict' },
       { dispatch: { shiftStartTime: '05:00' } },

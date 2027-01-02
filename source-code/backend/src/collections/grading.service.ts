@@ -291,7 +291,7 @@ export class GradingService {
       return requests.save(
         requests.create({
           deliveryId: id,
-          factoryId: record.factoryId ?? null,
+          factoryId: record.factoryId,
           lines,
           reason: dto.reason,
           status: 'pending',
@@ -785,7 +785,7 @@ export class GradingService {
               type: 'weight_mismatch',
               raisedByUserId: actor.sub,
               collectionRecordId: record.id,
-              factoryId: record.factoryId ?? null,
+              factoryId: record.factoryId,
               description: note,
               status: 'open',
             }),

@@ -10,6 +10,7 @@ import { delay, map } from 'rxjs/operators';
 import type { LoadEvent } from 'typeorm';
 import { DataSource } from 'typeorm';
 import {
+  SCOPE_ENFORCED,
   SCOPE_META,
   allowCrossFactory,
   currentFactoryScope,
@@ -17,7 +18,11 @@ import {
   type FactoryScopeContext,
   type ScopeDeclaration,
 } from './factory-scope';
-import { FactoryScopeInterceptor } from './factory-scope.interceptor';
+import {
+  FactoryScopeInterceptor,
+  NO_FACTORY_MESSAGE,
+  UNDECLARED_ROUTE_MESSAGE,
+} from './factory-scope.interceptor';
 import { FactoryLeakSubscriber, rowFactoryId } from './factory-leak.subscriber';
 
 function ctxFor(
@@ -57,7 +62,7 @@ function baseCtx(
   };
 }
 
-describe('FactoryScopeInterceptor (log only)', () => {
+describe('FactoryScopeInterceptor', () => {
   let warn: jest.SpyInstance<void, [message: unknown, ...rest: unknown[]]>;
   beforeEach(() => {
     warn = jest
@@ -79,7 +84,7 @@ describe('FactoryScopeInterceptor (log only)', () => {
     let seen: FactoryScopeContext | undefined;
     const out = await lastValueFrom(
       interceptor(' OFF ').intercept(
-        ctxFor({ kind: 'factory', area: 'routes' }, {}),
+        ctxFor({ kind: 'factory', area: 'routes' }, { factoryId: 1 }),
         {
           handle: () => {
             seen = currentFactoryScope();
@@ -128,11 +133,16 @@ describe('FactoryScopeInterceptor (log only)', () => {
         }),
       }),
     } as unknown as ExecutionContext;
-    await lastValueFrom(i.intercept(unmatched, { handle: () => of(1) }));
-    await lastValueFrom(
-      i.intercept(ctxFor({ kind: 'agent', area: 'dispatch' }, {}), {
-        handle: () => of(1),
-      }),
+    const refused = (p: Promise<unknown>) => p.catch(() => 'refused');
+    await refused(
+      lastValueFrom(i.intercept(unmatched, { handle: () => of(1) })),
+    );
+    await refused(
+      lastValueFrom(
+        i.intercept(ctxFor({ kind: 'agent', area: 'dispatch' }, {}), {
+          handle: () => of(1),
+        }),
+      ),
     );
     await lastValueFrom(
       i.intercept(
@@ -182,25 +192,102 @@ describe('FactoryScopeInterceptor (log only)', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('logs a route without @Scope once, and still answers', async () => {
+  it('refuses a route without @Scope (403, the handler never runs) and logs it once', async () => {
     const i = interceptor();
-    const next: CallHandler = { handle: () => of('x') };
-    await lastValueFrom(i.intercept(ctxFor(undefined, undefined, '/a'), next));
-    await lastValueFrom(i.intercept(ctxFor(undefined, undefined, '/a'), next));
+    const handle = jest.fn(() => of('x'));
+    for (let n = 0; n < 2; n++) {
+      await expect(
+        lastValueFrom(
+          i.intercept(ctxFor(undefined, undefined, '/a'), { handle }),
+        ),
+      ).rejects.toMatchObject({
+        status: 403,
+        message: UNDECLARED_ROUTE_MESSAGE,
+      });
+    }
+    expect(handle).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toContain(
       'GET /a declares no @Scope',
     );
   });
 
-  it('logs a factory route whose caller has no factory, and never refuses', async () => {
+  it('refuses a route without @Scope even with FACTORY_SCOPE_LOG=off (nothing logged)', async () => {
+    await expect(
+      lastValueFrom(
+        interceptor('off').intercept(ctxFor(undefined, { factoryId: 1 }), {
+          handle: () => of('x'),
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each(['factory', 'agent'] as const)(
+    'refuses a %s route in a separated area whose caller has no factory, with a clear message',
+    async (kind) => {
+      const handle = jest.fn(() => of('answer'));
+      await expect(
+        lastValueFrom(
+          interceptor().intercept(
+            ctxFor({ kind, area: kind === 'agent' ? 'dispatch' : 'money' }, {}),
+            { handle },
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 403, message: NO_FACTORY_MESSAGE });
+      expect(handle).not.toHaveBeenCalled();
+      expect(String(warn.mock.calls[0][0])).toContain('caller has no factory');
+    },
+  );
+
+  it('refuses a caller with no user at all on a factory route (no factory), and one whose factory id is not a whole number', async () => {
+    for (const user of [undefined, { factoryId: '2' }, { factoryId: 1.5 }]) {
+      await expect(
+        lastValueFrom(
+          interceptor().intercept(
+            ctxFor({ kind: 'factory', area: 'people' }, user),
+            { handle: () => of(1) },
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    }
+  });
+
+  it('still answers a factory route in an area not yet separated (files, F2b), and logs it', async () => {
     const out = await lastValueFrom(
-      interceptor().intercept(ctxFor({ kind: 'factory', area: 'money' }, {}), {
-        handle: () => of('answer'),
-      }),
+      interceptor().intercept(
+        ctxFor({ kind: 'factory', area: 'files' }, {}, '/uploads'),
+        { handle: () => of('answer') },
+      ),
     );
     expect(out).toBe('answer');
     expect(String(warn.mock.calls[0][0])).toContain('caller has no factory');
+  });
+
+  it.each(['owner', 'platform', 'public', 'self'] as const)(
+    'never refuses a %s route for a caller without a factory (estate app, platform admins, sign-in)',
+    async (kind) => {
+      const out = await lastValueFrom(
+        interceptor().intercept(ctxFor({ kind }, { userId: 9 } as never), {
+          handle: () => of('answer'),
+        }),
+      );
+      expect(out).toBe('answer');
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it('answers a factory route whose caller has a factory', async () => {
+    for (const area of SCOPE_ENFORCED) {
+      await expect(
+        lastValueFrom(
+          interceptor().intercept(
+            ctxFor({ kind: 'factory', area }, { factoryId: 2 }),
+            { handle: () => of('answer') },
+          ),
+        ),
+      ).resolves.toBe('answer');
+    }
   });
 
   it('ignores a factory id that is not a whole number (never trusted from the request)', async () => {
