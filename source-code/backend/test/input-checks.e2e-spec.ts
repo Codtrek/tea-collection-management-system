@@ -569,6 +569,52 @@ describe('wrong input is a clear 400 and writes nothing (bug hunt PR B)', () => 
   });
 
   describe('old records', () => {
+    it.each(['AE(-2026-12345', 'හ(-2026-04821'])(
+      'a reference made before the letters-and-digits rule (%s) still opens and lists',
+      async (oldId) => {
+        const cols = (
+          await db.query<{ column_name: string }>(
+            `SELECT column_name FROM information_schema.columns
+              WHERE table_name = 'tea_collection_records' AND column_name <> 'id'
+                AND is_generated = 'NEVER'
+              ORDER BY ordinal_position`,
+          )
+        ).rows
+          .map((c) => `"${c.column_name}"`)
+          .join(', ');
+        const src = await one<{ id: string }>(
+          `SELECT id FROM tea_collection_records WHERE factory_id = 1 ORDER BY id LIMIT 1`,
+        );
+        await db.query(
+          `INSERT INTO tea_collection_records (id, ${cols})
+           SELECT $1, ${cols} FROM tea_collection_records WHERE id = $2`,
+          [oldId, src.id],
+        );
+        try {
+          const opened = await send(
+            'officer',
+            'get',
+            `/collections/${encodeURIComponent(oldId)}`,
+          );
+          expect({ status: opened.status, id: opened.body.id }).toEqual({
+            status: 200,
+            id: oldId,
+          });
+          const list = await request(app.getHttpServer())
+            .get('/collections')
+            .set('Authorization', `Bearer ${tokens.officer}`);
+          expect(list.status).toBe(200);
+          expect((list.body as { id: string }[]).map((r) => r.id)).toContain(
+            oldId,
+          );
+        } finally {
+          await db.query(`DELETE FROM tea_collection_records WHERE id = $1`, [
+            oldId,
+          ]);
+        }
+      },
+    );
+
     it('a delivery edited without changing its date still saves; a changed impossible date is refused', async () => {
       const rec = await one<{
         id: string;

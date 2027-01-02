@@ -25,6 +25,7 @@ import type { AppRole } from '../auth/role-map';
 import { actorFactoryId } from '../auth/session-check';
 import { AgentProvisioningService } from '../dispatch/agent-provisioning.service';
 import { loadOwnedForUpdate } from '../common/factory-scope.helpers';
+import { freeBusinessId } from '../common/business-id';
 import { lockPeople } from '../common/money-locks';
 import { toHolders, toRequester, inboxActor } from '../inbox/portal-inbox';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
@@ -484,7 +485,7 @@ export class EmployeesService {
       const repo = m.getRepository(SalaryAdvanceEntity);
       const row = await repo.save(
         repo.create({
-          id: this.businessId('EMP-ADV'),
+          id: await freeBusinessId(m, SalaryAdvanceEntity, 'EMP-ADV'),
           factoryId,
           employeeId: employee.id,
           employeeName: employee.name,
@@ -790,6 +791,8 @@ export class EmployeesService {
       }
 
       const results: PayrollRunEntity[] = [];
+      // PR- references picked in this run, so two new rows never get the same one
+      const takenIds = new Set<string>();
       const periodKey = labelToKey(dto.period);
       for (const employee of employees.filter(inScope)) {
         const isFinal = leftThisMonth(employee);
@@ -882,7 +885,9 @@ export class EmployeesService {
           results.push(saved);
         } else {
           const created = payrollTx.create({
-            id: this.businessId('PR'),
+            id: await freeBusinessId(m, PayrollRunEntity, 'PR', {
+              taken: takenIds,
+            }),
             factoryId,
             employeeId: employee.id,
             employeeName: employee.name,
@@ -1362,13 +1367,6 @@ export class EmployeesService {
         nightOt: Number(entity.nightOtRate),
       },
     };
-  }
-
-  /** Business key with a fixture-style prefix, e.g. 'EMP-ADV-4821' / 'PR-4821' — not a DB serial. */
-  private businessId(prefix: string): string {
-    const suffix =
-      `${Date.now()}`.slice(-4) + String(Math.floor(Math.random() * 10));
-    return `${prefix}-${suffix}`;
   }
 }
 

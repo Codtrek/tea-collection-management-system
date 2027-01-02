@@ -701,6 +701,25 @@ describe('EstatesService', () => {
       expect(saved.map((a) => a.factoryId).sort()).toEqual([1, 2]);
     });
 
+    it('two advances issued in the same millisecond get different references; both are saved', async () => {
+      // the old reference came from the clock's last 4 digits + 1 random digit: frozen here, the
+      // two advances used to get the same one and the second overwrote the first
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_767_312_000_123);
+      const rnd = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+      afterThis(() => (now.mockRestore(), rnd.mockRestore()));
+      estateRepo.seed(makeEstate());
+      linkedTo[2] = [1, 9];
+      afterThis(() => (linkedTo[2] = [9]));
+      const theirs = await issue(officerB, 90000);
+      const ours = await issue(officer, 25000);
+      expect(theirs.id).not.toBe(ours.id);
+      const saved = await advanceRepo.find();
+      expect(saved.map((a) => a.id).sort()).toEqual(
+        [ours.id, theirs.id].sort(),
+      );
+      for (const a of saved) expect(a.id).toMatch(/^EADV-\d{4}-\d{5}$/);
+    });
+
     it('two issues at the same moment: the second waits for the first and is refused (one open advance)', async () => {
       estateRepo.seed(makeEstate());
       const [a, b] = await Promise.allSettled([issue(), issue()]);

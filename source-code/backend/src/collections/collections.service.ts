@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { freeBusinessId } from '../common/business-id';
 import { pastDateError } from '../common/input-rules';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
@@ -190,7 +191,6 @@ export class CollectionsService {
 
     const now = new Date();
     const record = this.repo.create({
-      id: this.generateId(estate.name, dto.date),
       estateId: estate.id,
       estateRef: formatEstateId(estate.id),
       estateName: estate.name,
@@ -218,7 +218,15 @@ export class CollectionsService {
       lastUpdatedOn: now,
     });
 
-    const saved = await this.repo.save(record);
+    // the reference is picked and the row saved under one lock (common/business-id.ts)
+    const saved = await this.repo.manager.transaction(async (m) => {
+      record.id = await freeBusinessId(
+        m,
+        CollectionRecordEntity,
+        this.idPrefix(estate.name, dto.date),
+      );
+      return m.getRepository(CollectionRecordEntity).save(record);
+    });
     await this.audit.record(actor, {
       action: 'Logged provisional collection entry',
       module: 'Collection',
@@ -286,19 +294,25 @@ export class CollectionsService {
     };
   }
 
-  /** e.g. 'GV-2026-4821' — business key in the fixture's style, not a DB serial. */
-  private generateId(estateName: string, date: string): string {
-    const initials =
-      estateName
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((w) => w[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 3) || 'EXC';
+  /**
+   * e.g. 'GV-2026' for 'GV-2026-04821': the estate's initials and the collection year.
+   * The same rule as the portal's avatar initials (admin lib/format.ts): bracketed parts
+   * such as "(demo)" are left out and only letters and digits count, in any script
+   * (Sinhala and Tamil too). A name with none of them gets 'EXC'. Existing ids are
+   * never rewritten: records are looked up by the exact stored id.
+   */
+  private idPrefix(estateName: string, date: string): string {
+    const initials = estateName
+      .replace(/\([^)]*\)/g, ' ')
+      .split(/\s+/)
+      .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ''))
+      .filter(Boolean)
+      // first code point, so a character outside the BMP is never cut in half
+      .map((w) => Array.from(w)[0])
+      .join('')
+      .toUpperCase();
+    const prefix = Array.from(initials).slice(0, 3).join('') || 'EXC';
     const year = date.slice(0, 4) || String(new Date().getFullYear());
-    const suffix =
-      `${Date.now()}`.slice(-4) + String(Math.floor(Math.random() * 10));
-    return `${initials}-${year}-${suffix}`;
+    return `${prefix}-${year}`;
   }
 }

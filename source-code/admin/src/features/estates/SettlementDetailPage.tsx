@@ -11,6 +11,7 @@ import type { SettlementDetail } from './types'
 import { transportLineText } from './transport-line'
 import { OwnerStatement } from './OwnerStatement'
 import { formatCurrency, formatDate, formatWeight } from '@/lib/format'
+import { collectionPath } from '@/features/collections/collection-path'
 
 /*
   EST-07 detail (Settlement-Period-View-Addendum, Settlement-Addendum): one settlement. A generated
@@ -219,7 +220,7 @@ function DeliveriesCard({ s, deliveries }: { s: SettlementDetail['settlement']; 
             {deliveries.map((d) => (
               <tr key={d.id} className="border-t border-border">
                 <td className="px-5 py-2">
-                  <Link to={`/collections/${d.id}`} className="id text-primary hover:underline">
+                  <Link to={collectionPath(d.id)} className="id text-primary hover:underline">
                     {d.id}
                   </Link>
                 </td>

@@ -12,6 +12,7 @@ import * as collectionsService from '@/services/collections'
 import { isLocked } from './status'
 import type { CollectionRecord } from './types'
 import { formatDate } from '@/lib/format'
+import { collectionPath } from '@/features/collections/collection-path'
 
 /* COL-04 — editable only before Confirmed. Stale links to locked records get
    a banner pointing at a Request correction (audit pattern §12), not the form. */
@@ -45,7 +46,7 @@ export function CollectionEditPage() {
   const breadcrumb = [
     { label: 'Home', to: '/dashboard' },
     { label: 'Tea Leaf Collection', to: '/collections' },
-    { label: record.id, to: `/collections/${record.id}` },
+    { label: record.id, to: collectionPath(record.id) },
     { label: 'Edit' },
   ]
 
@@ -67,7 +68,7 @@ export function CollectionEditPage() {
                 detail page to request a change — corrections are audit-tracked, never silent edits.
               </p>
               <div className="mt-4 flex gap-2">
-                <Button size="sm" onClick={() => navigate(`/collections/${record.id}`)}>
+                <Button size="sm" onClick={() => navigate(collectionPath(record.id))}>
                   Back to Record
                 </Button>
               </div>
@@ -103,7 +104,7 @@ function EditForm({ record }: { record: CollectionRecord }) {
       toast('Collection record updated')
       void queryClient.invalidateQueries({ queryKey: ['collection', record.id] })
       void queryClient.invalidateQueries({ queryKey: ['collections'] })
-      navigate(`/collections/${record.id}`)
+      navigate(collectionPath(record.id))
     },
     onError: (err) => toast(err instanceof Error ? err.message : 'Could not update this record', 'danger'),
   })
@@ -127,7 +128,7 @@ function EditForm({ record }: { record: CollectionRecord }) {
         </div>
 
         <div className="flex justify-end gap-2 border-t border-border pt-4">
-          <Button variant="secondary" onClick={() => navigate(`/collections/${record.id}`)} disabled={updateMutation.isPending}>
+          <Button variant="secondary" onClick={() => navigate(collectionPath(record.id))} disabled={updateMutation.isPending}>
             Cancel
           </Button>
           <Button onClick={() => updateMutation.mutate()} loading={updateMutation.isPending}>

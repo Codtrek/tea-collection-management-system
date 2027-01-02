@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { type EntityManager, Repository } from 'typeorm';
+import { freeBusinessId } from '../common/business-id';
 import { lockPeople } from '../common/money-locks';
 import {
   advanceLimitError,
@@ -391,7 +392,11 @@ export class EstatesService {
       const advanceRepo = m.getRepository(EstateAdvanceEntity);
       const row = await advanceRepo.save(
         advanceRepo.create({
-          id: this.generateAdvanceId(),
+          id: await freeBusinessId(
+            m,
+            EstateAdvanceEntity,
+            `EADV-${new Date().getFullYear()}`,
+          ),
           factoryId,
           estateId: estate.id,
           estateName: estate.name,
@@ -671,13 +676,5 @@ export class EstatesService {
       issuedBy: entity.issuedBy,
       status: toAppAdvanceStatus(entity.status),
     };
-  }
-
-  /** e.g. 'EADV-2026-4821' — business key in the fixture's style, not a DB serial. */
-  private generateAdvanceId(): string {
-    const year = new Date().getFullYear();
-    const suffix =
-      `${Date.now()}`.slice(-4) + String(Math.floor(Math.random() * 10));
-    return `EADV-${year}-${suffix}`;
   }
 }

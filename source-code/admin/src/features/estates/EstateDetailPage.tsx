@@ -22,6 +22,7 @@ import type { EstateAdvance, EstateFertilizerRecord, Settlement } from './types'
 import type { CollectionRecord } from '@/features/collections/types'
 import { GradeChips } from '@/features/collections/GradeChips'
 import { formatCurrency, formatDate, formatWeight, initials, maskAccount } from '@/lib/format'
+import { collectionPath } from '@/features/collections/collection-path'
 
 /* EST-03 — DetailPageWithTabs: Overview | Timeline | Analytics | Deliveries | Payments | Fertilizer | Advances | Documents. */
 export function EstateDetailPage() {
@@ -366,7 +367,7 @@ export function EstateDetailPage() {
                   columns={deliveryColumns}
                   rows={deliveriesQuery.data?.rows ?? []}
                   rowKey={(c) => c.id}
-                  onRowClick={(c) => navigate(`/collections/${c.id}`)}
+                  onRowClick={(c) => navigate(collectionPath(c.id))}
                   emptyState={<EmptyState title="No deliveries yet" description="Collection records from the field flow appear here." />}
                 />
               </PaginatedTabBody>
