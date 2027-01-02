@@ -16,7 +16,7 @@ import { factoryToday } from '@/features/dispatch/status'
 import { useInputLimits } from '@/lib/input-limits'
 import { buildMovementSchema } from './movement-schema'
 import { batchStatus } from './lib'
-import { itemPickerOptions } from './items-logic'
+import { itemPickerOptions, unitCostHint } from './items-logic'
 import type { FertilizerBatch } from './types'
 import { formatWeight } from '@/lib/format'
 import { cn } from '@/lib/cn'
@@ -270,7 +270,7 @@ function MovementForm({ batches }: { batches: FertilizerBatch[] }) {
                 min="0"
                 step="0.01"
                 inputMode="decimal"
-                hint="What the factory paid. Counted as a fertilizer stock purchase on the Expense report."
+                hint={unitCostHint(values.batchId === 'new' ? chosenItem?.kind : selectedBatch?.category)}
                 error={errors.unitCost?.message}
                 {...register('unitCost', { valueAsNumber: true })}
               />

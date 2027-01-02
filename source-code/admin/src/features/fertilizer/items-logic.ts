@@ -54,6 +54,18 @@ export function itemKindLabel(i: Pick<SupplyItem, 'kind' | 'category'>): string 
   return i.kind === 'Beneficiary' ? `Beneficiary item${i.category ? ` · ${i.category}` : ''}` : 'Fertilizer'
 }
 
+/**
+ * The unit-cost hint on Incoming stock: how the Expense report counts what was paid.
+ * The report (backend reports/finance-rules.ts) puts every costed stock-in, fertilizer and
+ * beneficiary items alike, in one group named after fertilizer stock; a beneficiary item's
+ * line there is "Rice: N kg × Rs X", so the hint says that rather than calling it fertilizer.
+ */
+export function unitCostHint(kind: SupplyItemKind | null | undefined): string {
+  return kind === 'Beneficiary'
+    ? 'What the factory paid. The Expense report counts it with the stock bought, in the same group as fertilizer stock.'
+    : 'What the factory paid. Counted as a fertilizer stock purchase on the Expense report.'
+}
+
 export interface ItemDraft {
   id: number | null
   name: string

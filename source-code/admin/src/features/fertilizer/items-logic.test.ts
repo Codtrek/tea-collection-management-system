@@ -6,6 +6,7 @@ import {
   isFiltered,
   itemBody,
   itemDraftProblems,
+  unitCostHint,
   itemKindLabel,
   itemPickerOptions,
   requestItemOptions,
@@ -137,3 +138,17 @@ describe('deactivateSummary (#192 PR 2)', () => {
   })
 })
 
+
+describe('unit cost hint on Incoming stock', () => {
+  it('a beneficiary item is not called a fertilizer stock purchase; it says how the Expense report groups it', () => {
+    const hint = unitCostHint('Beneficiary')
+    expect(hint).not.toMatch(/fertilizer stock purchase/i)
+    expect(hint).toBe('What the factory paid. The Expense report counts it with the stock bought, in the same group as fertilizer stock.')
+  })
+
+  it('fertilizer, and a batch of unknown kind, keep the fertilizer wording', () => {
+    for (const k of ['Fertilizer', undefined, null] as const) {
+      expect(unitCostHint(k)).toBe('What the factory paid. Counted as a fertilizer stock purchase on the Expense report.')
+    }
+  })
+})
