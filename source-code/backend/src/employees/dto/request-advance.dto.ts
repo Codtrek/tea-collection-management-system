@@ -6,9 +6,12 @@ import {
   IsPositive,
   IsString,
   Matches,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
+import { INPUT_LIMITS } from '../../common/input-limits';
+import { IsMoney, NotBlank } from '../../common/input-rules';
 
 /**
  * EMP-09/10 (request side) — no money moves yet, just a Pending request. The repayment plan
@@ -23,10 +26,13 @@ export class RequestAdvanceDto {
 
   @IsNumber()
   @IsPositive()
+  @IsMoney('Amount', INPUT_LIMITS.advanceRs)
   amount: number;
 
   @IsString()
   @MinLength(1)
+  @NotBlank('Reason')
+  @MaxLength(500, { message: 'Reason can be at most 500 characters.' })
   reason: string;
 
   @IsOptional()
@@ -36,6 +42,7 @@ export class RequestAdvanceDto {
   @IsOptional()
   @IsNumber()
   @IsPositive()
+  @IsMoney('Installment', INPUT_LIMITS.advanceRs)
   installmentAmount?: number;
 
   @IsOptional()

@@ -1098,4 +1098,45 @@ describe('EstateLifetimeService — one factory’s figures only (F6)', () => {
     // (100 + 300) kg over 2 suppliers over 6 months; factory 2's 900 kg not counted
     expect(a.factoryAvgMonthlyKg).toBeCloseTo(400 / 2 / 6, 1);
   });
+
+  it('analytics: the % compares the two figures shown — last 6 months, both sides; lifetime apart (#288, #10)', async () => {
+    const { service, membershipRepo, estateRepo, collectionRepo } =
+      twoFactories();
+    estateRepo.seed(makeEstate({ id: 2, name: 'Second Estate' }));
+    collectionRepo.seed(
+      makeCollection({
+        id: 'OWN-2',
+        estateId: 2,
+        weightKg: '300.00',
+        collectionDate: localToday(),
+      }),
+    );
+    // a big delivery years ago: in the lifetime average, not in the last 6 months
+    collectionRepo.seed(
+      makeCollection({
+        id: 'OLD-1',
+        estateId: 1,
+        weightKg: '5000.00',
+        collectionDate: '2020-03-10',
+      }),
+    );
+    for (const id of [1, 2]) {
+      membershipRepo.seed({
+        id,
+        estateId: id,
+        status: 'approved',
+      } as EstateMembershipEntity);
+    }
+    const a = await service.analytics('EST-0001', 1);
+    expect(a.last6MonthlyKg).toBeCloseTo(100 / 6, 1);
+    expect(a.factoryAvgMonthlyKg).toBeCloseTo(400 / 2 / 6, 1);
+    // the % is exactly these two shown figures, so the card can't contradict itself
+    expect(a.deliveredVsAvgPct).toBeCloseTo(
+      ((a.last6MonthlyKg - a.factoryAvgMonthlyKg) / a.factoryAvgMonthlyKg) *
+        100,
+      0,
+    );
+    // lifetime: (5000 + 100) kg over the 2 months with deliveries — shown on its own
+    expect(a.avgMonthlyKg).toBeCloseTo(5100 / 2, 1);
+  });
 });

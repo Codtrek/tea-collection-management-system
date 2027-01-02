@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { pastDateError } from '../common/input-rules';
 import { Repository } from 'typeorm';
 import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { readFactorySetting } from '../admin/factory-settings';
@@ -269,6 +270,11 @@ export class ReportsService {
     const ctx = await this.editContext(entry, actor, now);
     const why = editError(ctx, dto.date, dto.reason);
     if (why) throw this.refusal(ctx, why);
+    // a changed date must be one that could have happened; an unchanged old one still saves
+    if (dto.date !== undefined && dto.date !== entry.entryDate) {
+      const wrongDate = pastDateError(dto.date, 'Date', now);
+      if (wrongDate) throw new BadRequestException(wrongDate);
+    }
     if (dto.categoryId !== undefined && dto.categoryId !== entry.categoryId) {
       await this.activeCategory(dto.categoryId, actorFactoryId(actor));
     }

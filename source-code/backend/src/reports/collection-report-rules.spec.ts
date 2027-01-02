@@ -472,3 +472,21 @@ describe('the default is the last complete month, in the factory time zone', () 
     });
   });
 });
+
+describe('a date that does not exist (bug hunt #288, #20)', () => {
+  it('is a clear 400, never a database error', () => {
+    expect(() =>
+      resolvePeriod({ from: '2026-02-31', to: '2026-03-05' }, '2026-11-08'),
+    ).toThrow('from must be a real date (YYYY-MM-DD).');
+    expect(() =>
+      resolvePeriod({ from: '2026-03-01', to: '2026-04-31' }, '2026-11-08'),
+    ).toThrow('to must be a real date (YYYY-MM-DD).');
+  });
+
+  it('a real range still works, and leaving the dates out still means last month', () => {
+    expect(
+      resolvePeriod({ from: '2026-02-01', to: '2026-02-28' }, '2026-11-08'),
+    ).toMatchObject({ kind: 'custom' });
+    expect(resolvePeriod({}, '2026-11-08')).toMatchObject({ kind: 'month' });
+  });
+});

@@ -93,8 +93,8 @@ export function SettlementDetailPage() {
           </div>
         </div>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
-        <div className="flex flex-col gap-4">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex min-w-0 flex-col gap-4">
           <DeliveriesCard s={s} deliveries={deliveries} />
 
           <Card className="p-0">
@@ -204,6 +204,8 @@ function DeliveriesCard({ s, deliveries }: { s: SettlementDetail['settlement']; 
       {deliveries.length === 0 ? (
         <p className="px-5 pb-4 text-sm text-text-muted">No confirmed deliveries are on record for this month.</p>
       ) : (
+        // its own scroll box, so a narrow screen scrolls the table, not the page (#288 #16)
+        <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-surface-sunken text-[11px] uppercase tracking-wide text-text-muted">
             <tr>
@@ -228,6 +230,7 @@ function DeliveriesCard({ s, deliveries }: { s: SettlementDetail['settlement']; 
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </Card>
   )

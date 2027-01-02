@@ -11,6 +11,7 @@ import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
 import { ApiError } from '@/lib/api'
 import * as adminService from '@/services/admin'
+import { advanceLimitHint } from './advance-limit-hints'
 
 /*
   ADM-03 — system-level configuration, now backed by the `system_settings`
@@ -171,7 +172,7 @@ function SystemSettingsContent() {
                   value={advMax}
                   onChange={(e) => setAdvMax(e.target.value)}
                   error={amountValid(advMax) ? undefined : 'Enter an amount from Rs. 1 to Rs. 10,000,000'}
-                  hint="Placeholder — confirm with the factory."
+                  hint={advanceLimitHint(settings, 'salaryAmount')}
                 />
                 <Input
                   label="Maximum % of last processed gross"
@@ -182,7 +183,7 @@ function SystemSettingsContent() {
                   value={advPct}
                   onChange={(e) => setAdvPct(e.target.value)}
                   error={advPctValid ? undefined : 'Enter a whole number from 1 to 100'}
-                  hint="Placeholder — confirm with the factory."
+                  hint={advanceLimitHint(settings, 'salaryPct')}
                 />
                 <p className="text-xs text-text-muted">
                   A request may be at most the lower of the two (just the amount when the employee has no processed payroll yet).
@@ -205,7 +206,7 @@ function SystemSettingsContent() {
                   value={estMax}
                   onChange={(e) => setEstMax(e.target.value)}
                   error={amountValid(estMax) ? undefined : 'Enter an amount from Rs. 1 to Rs. 10,000,000'}
-                  hint="Placeholder — confirm with the factory."
+                  hint={advanceLimitHint(settings, 'estateAmount')}
                 />
                 <p className="text-xs text-text-muted">
                   One open advance per estate. An installment that is high for the estate’s average settlement net is a warning

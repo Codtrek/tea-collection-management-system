@@ -21,6 +21,7 @@ import { RouteLoadService } from './route-load.service';
 import { RouteResolverService } from './route-resolver.service';
 import { RouteScheduleService } from './route-schedule.service';
 import { UNASSIGNED_ACTION } from '../route-management/assignment-ends';
+import { formatDay } from '../dashboard/dashboard-rules';
 
 export interface AssignmentActor {
   name: string;
@@ -462,7 +463,7 @@ export class RouteAssignmentService {
     if (await this.schedule.isScheduled(route.id, today)) return;
     const next = await this.schedule.nextCollectionDay(route.id, today);
     throw new ConflictException(
-      `${label(route)} isn't scheduled today${next ? ` (next collection day: ${next})` : ''}, so it needs no cover or reassignment today.`,
+      `${label(route)} isn't scheduled today${next ? ` (next collection day: ${formatDay(next)})` : ''}, so it needs no cover or reassignment today.`,
     );
   }
 

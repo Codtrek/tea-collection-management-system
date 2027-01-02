@@ -4,6 +4,7 @@ import {
   inSecurityRange,
   type SecuritySettings,
 } from '../auth/security-settings';
+import { INPUT_LIMITS } from '../common/input-limits';
 
 /**
  * What `PUT /admin/settings` may write (System Settings Part 2). Before this, any key took any
@@ -107,7 +108,7 @@ const FIELD_CHECKS: Record<WritableSettingKey, Record<string, Check>> = {
     maxInstallmentMonths: intIn(1, 24, 'The longest repayment plan (months)'),
     // advance limits (Part 2 PR 2) — placeholder figures until the factory confirms them
     advanceMaxAmount: amountUpTo(
-      10_000_000,
+      INPUT_LIMITS.advanceRs,
       'The salary advance maximum amount',
     ),
     advanceMaxPctOfGross: intIn(
@@ -119,7 +120,10 @@ const FIELD_CHECKS: Record<WritableSettingKey, Record<string, Check>> = {
   // only the issuing limit is edited here; the deduction cap, order and warning keep their
   // stored values (a patch may repeat them unchanged)
   estateAdvances: {
-    maxAmount: amountUpTo(10_000_000, 'The estate advance maximum amount'),
+    maxAmount: amountUpTo(
+      INPUT_LIMITS.advanceRs,
+      'The estate advance maximum amount',
+    ),
   },
   expenses: {
     editWindowDays: intIn(0, 31, 'The expense edit window (days)'),

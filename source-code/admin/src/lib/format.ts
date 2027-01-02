@@ -133,9 +133,17 @@ export function maskAccount(value: string): string {
   return `•••• •••• ${value.slice(-4)}`
 }
 
-/** Initials for avatar fallback: "K. Perera" -> "KP". */
+/**
+ * Initials for avatar fallback: "K. Perera" -> "KP". Only letters and digits count, so a bracket
+ * or a dash never becomes an initial: "Ambewela Estate (demo)" -> "AE" (the bracketed part is left out).
+ */
 export function initials(name: string): string {
-  const parts = name.replace(/[.]/g, '').trim().split(/\s+/)
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+  const words = name
+    .replace(/\([^)]*\)/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean)
+  if (words.length === 0) return '?'
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
+  return (words[0][0] + words[words.length - 1][0]).toUpperCase()
 }

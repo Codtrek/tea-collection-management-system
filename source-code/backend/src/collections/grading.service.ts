@@ -274,29 +274,36 @@ export class GradingService {
         'The requested grades are the same as the current ones.',
       );
     }
-    const pending = await this.requests.findOne({
-      where: { deliveryId: id, status: 'pending' },
-    });
-    if (pending) {
-      throw new ConflictException(
-        'A correction request is already waiting for a Manager on this delivery.',
+    // The delivery's row is locked first (the same order as a decision: delivery, then
+    // request), so two requests at the same moment can't both be saved: the second sees the
+    // first's pending request and gets 409.
+    const saved = await this.tx(async (m) => {
+      await this.lockDelivery(m, id, actorFactoryId(actor));
+      const requests = m.getRepository(GradeCorrectionRequestEntity);
+      const pending = await requests.findOne({
+        where: { deliveryId: id, status: 'pending' },
+      });
+      if (pending) {
+        throw new ConflictException(
+          'A correction request is already waiting for a Manager on this delivery.',
+        );
+      }
+      return requests.save(
+        requests.create({
+          deliveryId: id,
+          factoryId: record.factoryId,
+          lines,
+          reason: dto.reason,
+          status: 'pending',
+          requestedBy: actor.name,
+          requestedByUserId: actor.sub ?? null,
+          requestedAt: now,
+          decidedBy: null,
+          decidedAt: null,
+          decisionNote: null,
+        }),
       );
-    }
-    const saved = await this.requests.save(
-      this.requests.create({
-        deliveryId: id,
-        factoryId: record.factoryId,
-        lines,
-        reason: dto.reason,
-        status: 'pending',
-        requestedBy: actor.name,
-        requestedByUserId: actor.sub ?? null,
-        requestedAt: now,
-        decidedBy: null,
-        decidedAt: null,
-        decisionNote: null,
-      }),
-    );
+    });
     await this.audit.record(actor, {
       action: 'Requested grading correction',
       module: 'Collection',
@@ -368,6 +375,8 @@ export class GradingService {
     }
 
     await this.tx(async (m) => {
+      // decided once: the second of two decisions at the same moment waits here and gets 409
+      await this.lockPendingRequest(m, request, factoryId);
       this.applyLines(record, newLines, request.requestedBy, now);
       record.lastUpdatedBy = actor.name;
       record.lastUpdatedOn = now;
@@ -472,19 +481,22 @@ export class GradingService {
         'Say why the correction is being rejected.',
       );
     }
-    const request = await this.findRequest(requestId, actorFactoryId(actor));
+    const factoryId = actorFactoryId(actor);
+    const request = await this.findRequest(requestId, factoryId);
     if (request.status !== 'pending') {
       throw new ConflictException(
         `This request was already ${request.status}.`,
       );
     }
     const now = new Date();
-    request.status = 'rejected';
-    request.decidedBy = actor.name;
-    request.decidedAt = now;
-    request.decisionNote = dto.note;
     // the decision and the requester's inbox item commit together (or neither does)
     await this.tx(async (m) => {
+      // decided once: the second of two decisions at the same moment waits here and gets 409
+      await this.lockPendingRequest(m, request, factoryId);
+      request.status = 'rejected';
+      request.decidedBy = actor.name;
+      request.decidedAt = now;
+      request.decisionNote = dto.note ?? null;
       await m.getRepository(GradeCorrectionRequestEntity).save(request);
       await toRequester(m, inboxActor(actor), request.requestedByUserId, {
         type: 'grade_correction_decided',
@@ -822,6 +834,44 @@ export class GradingService {
 
   private tx<T>(fn: (m: EntityManager) => Promise<T>): Promise<T> {
     return this.repo.manager.transaction(fn);
+  }
+
+  /**
+   * Inside a transaction: the delivery's row lock, this factory only. Raw SQL (as in
+   * complaints.service): the entity loads its grade lines through an outer join, and Postgres
+   * can't lock with FOR UPDATE across one. The callers have already read the delivery through
+   * the factory check, so this only waits for the lock.
+   */
+  private async lockDelivery(
+    m: EntityManager,
+    deliveryId: string,
+    factoryId: number,
+  ): Promise<void> {
+    await m.query(
+      `SELECT id FROM tea_collection_records WHERE id = $1 AND factory_id = $2 FOR UPDATE`,
+      [deliveryId, factoryId],
+    );
+  }
+
+  /**
+   * Inside a decision's transaction: lock the delivery, then the request (the fixed order), and
+   * read its status again under the lock. Another decision that committed first → 409.
+   */
+  private async lockPendingRequest(
+    m: EntityManager,
+    request: GradeCorrectionRequestEntity,
+    factoryId: number,
+  ): Promise<void> {
+    await this.lockDelivery(m, request.deliveryId, factoryId);
+    const now = await m.getRepository(GradeCorrectionRequestEntity).findOne({
+      where: { id: request.id, factoryId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!now)
+      throw new NotFoundException(`No correction request #${request.id}.`);
+    if (now.status !== 'pending') {
+      throw new ConflictException(`This request was already ${now.status}.`);
+    }
   }
 
   /** The record in this factory, or 404: another factory's record answers like a missing one. */

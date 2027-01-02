@@ -245,6 +245,8 @@ export function leafTrend(
 
 export interface SettlementInput {
   id: string;
+  /** the estate settled — to leave out demo estates when the report hides them */
+  estateId: number;
   /** 'YYYY-MM' of the settlement's period */
   month: string;
   status: string;
@@ -310,6 +312,8 @@ export interface LeafReportInput {
   rates: RateVersion[];
   processedSettlementIds: ReadonlySet<string>;
   settlements: SettlementInput[];
+  /** demo estates: their settlements leave the Payments card when the report hides demo estates */
+  demoEstateIds: ReadonlySet<number>;
   /** unfiltered deliveries of the period, the previous period, the same period last year and the trend range */
   current: DeliveryFact[];
   previous: DeliveryFact[];
@@ -384,7 +388,14 @@ export function buildLeafPurchaseReport(i: LeafReportInput) {
         unsettledRs: t.unsettledRs,
         valueRs: t.valueRs,
       },
-      payments: settledPayments(i.settlements, i.period, linked),
+      // the same demo filter as the deliveries: hidden demo estates aren't paid here either (#288)
+      payments: settledPayments(
+        i.filters.includeDemo === false
+          ? i.settlements.filter((s) => !i.demoEstateIds.has(s.estateId))
+          : i.settlements,
+        i.period,
+        linked,
+      ),
       noRate: { deliveries: t.noRateDeliveries, kg: t.noRateKg },
     },
     trend: leafTrend(value(i.trend), trendRange, i.today),

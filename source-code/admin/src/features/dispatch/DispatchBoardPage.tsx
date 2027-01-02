@@ -46,6 +46,7 @@ import { RouteScheduleModal } from './RouteScheduleModal'
 import { factoryToday } from './status'
 import { AgentDetailsPanel } from './AgentDetailsPanel'
 import type { BoardAgent } from './types'
+import { formatDate } from '@/lib/format'
 
 // Leaflet is the heaviest dependency on this page — load it only when the board opens.
 const DispatchMap = lazy(() => import('./DispatchMap').then((m) => ({ default: m.DispatchMap })))
@@ -326,7 +327,7 @@ export function DispatchBoardPage() {
               Not scheduled {isToday ? 'today' : 'that day'}:{' '}
               {data.routes
                 .filter((r) => !r.scheduled)
-                .map((r) => `${r.name}${r.nextCollectionDay ? ` (next ${r.nextCollectionDay})` : ''}`)
+                .map((r) => `${r.name}${r.nextCollectionDay ? ` (next ${formatDate(r.nextCollectionDay)})` : ''}`)
                 .join(' · ')}
             </p>
           )}

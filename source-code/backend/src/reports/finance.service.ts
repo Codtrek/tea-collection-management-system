@@ -104,6 +104,7 @@ export class FinanceService {
   async settlementRows(factoryId: number): Promise<SettlementInput[]> {
     return (await this.settlements.find({ where: { factoryId } })).map((s) => ({
       id: s.id,
+      estateId: s.estateId,
       month: labelToKey(s.period),
       status: s.status,
       superKg: Number(s.superKg),

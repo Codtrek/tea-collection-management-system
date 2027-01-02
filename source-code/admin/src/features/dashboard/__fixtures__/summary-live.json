@@ -29,7 +29,7 @@
       {
         "key": "ungradedOld",
         "count": 4,
-        "label": "4 deliveries ungraded for more than 7 days",
+        "label": "4 deliveries ungraded for 7 or more days",
         "reason": "Oldest delivered 09 Nov 2026; ungraded leaf can't be settled",
         "href": "/collections?grade=Ungraded&status=Collected&olderThan=7",
         "group": "urgent",

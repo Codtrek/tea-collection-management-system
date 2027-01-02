@@ -86,6 +86,7 @@ export class LeafPurchaseService {
         settlements.filter((s) => s.status === 'processed').map((s) => s.id),
       ),
       settlements,
+      demoEstateIds: demo.estates,
       current: facts(current),
       previous: facts(previous),
       lastYear: facts(lastYear),
