@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { freeBusinessId } from '../common/business-id';
 import { pastDateError } from '../common/input-rules';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
@@ -190,7 +191,6 @@ export class CollectionsService {
 
     const now = new Date();
     const record = this.repo.create({
-      id: this.generateId(estate.name, dto.date),
       estateId: estate.id,
       estateRef: formatEstateId(estate.id),
       estateName: estate.name,
@@ -218,7 +218,15 @@ export class CollectionsService {
       lastUpdatedOn: now,
     });
 
-    const saved = await this.repo.save(record);
+    // the reference is picked and the row saved under one lock (common/business-id.ts)
+    const saved = await this.repo.manager.transaction(async (m) => {
+      record.id = await freeBusinessId(
+        m,
+        CollectionRecordEntity,
+        this.idPrefix(estate.name, dto.date),
+      );
+      return m.getRepository(CollectionRecordEntity).save(record);
+    });
     await this.audit.record(actor, {
       action: 'Logged provisional collection entry',
       module: 'Collection',
@@ -286,8 +294,8 @@ export class CollectionsService {
     };
   }
 
-  /** e.g. 'GV-2026-4821' — business key in the fixture's style, not a DB serial. */
-  private generateId(estateName: string, date: string): string {
+  /** e.g. 'GV-2026' for 'GV-2026-04821': the estate's initials and the collection year. */
+  private idPrefix(estateName: string, date: string): string {
     const initials =
       estateName
         .split(/\s+/)
@@ -297,8 +305,6 @@ export class CollectionsService {
         .toUpperCase()
         .slice(0, 3) || 'EXC';
     const year = date.slice(0, 4) || String(new Date().getFullYear());
-    const suffix =
-      `${Date.now()}`.slice(-4) + String(Math.floor(Math.random() * 10));
-    return `${initials}-${year}-${suffix}`;
+    return `${initials}-${year}`;
   }
 }

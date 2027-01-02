@@ -10,7 +10,8 @@ import type { RouteResolverService } from '../dispatch/route-resolver.service';
 import type { EstateMembershipEntity } from '../estates/estate-membership.entity';
 import type { EstateEntity } from '../estates/estate.entity';
 import { gradedTotalKg, weightSummary } from './collection-map';
-import type { CollectionRecordEntity } from './collection-record.entity';
+import { attachSerialTx } from '../testing/tx-fakes';
+import { CollectionRecordEntity } from './collection-record.entity';
 import { type Actor, CollectionsService } from './collections.service';
 import type { DeliveryGradeLineEntity } from './delivery-grade-line.entity';
 import { CreateExceptionDto } from './dto/create-exception.dto';
@@ -158,6 +159,7 @@ describe('CollectionsService', () => {
 
   beforeEach(() => {
     repo = new FakeRepository<CollectionRecordEntity>();
+    attachSerialTx([[CollectionRecordEntity, repo]]);
     estates = new FakeRepository<EstateEntity>();
     links = new FakeRepository<EstateMembershipEntity>();
     links.seed(link());
@@ -250,6 +252,26 @@ describe('CollectionsService', () => {
         reason: dto.reason,
       });
       expect(notifier.notifyAgent).toHaveBeenCalledWith(1, expect.anything());
+    });
+
+    it('two entries for one estate in the same millisecond get different references; both are saved', async () => {
+      // the old reference came from the clock's last 4 digits + 1 random digit: frozen here, the
+      // second entry used to get the first one's reference and overwrite it
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_767_312_000_123);
+      const rnd = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+      try {
+        estates.seed(makeEstate());
+        resolver.getAgentForRoute.mockResolvedValue(null);
+        const a = await service.createException(dto, officer);
+        const b = await service.createException(dto, officer);
+        expect(a.id).not.toBe(b.id);
+        const ids = (await repo.find()).map((r) => r.id);
+        expect(ids.sort()).toEqual([a.id, b.id].sort());
+        for (const id of ids) expect(id).toMatch(/^[A-Z]{1,3}-2026-\d{5}$/);
+      } finally {
+        now.mockRestore();
+        rnd.mockRestore();
+      }
     });
 
     it('routes to the COVER agent when a cover is active', async () => {
