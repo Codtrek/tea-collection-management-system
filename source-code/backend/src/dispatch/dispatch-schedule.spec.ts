@@ -94,14 +94,17 @@ describe('covers and reassignment on scheduled dates', () => {
     const h = scenario();
     await h.dispatch.markAbsent(1, 'Fever', officer, NOW);
     await expect(h.dispatch.candidates(1, 1, NOW)).rejects.toThrow(
-      /Route 1 isn't scheduled today \(next collection day: 2026-10-12\)/,
+      /Route 1 isn't scheduled today \(next collection day: 12 Oct 2026\)/,
     );
     await expect(
       h.dispatch.createCoverRequest({ routeId: 1, agentId: 5 }, officer, NOW),
     ).rejects.toThrow(ConflictException);
     await expect(
       h.dispatch.reassign(1, { agentId: 5, scope: 'today' }, officer, NOW),
-    ).rejects.toThrow(/isn't scheduled today/);
+    ).rejects.toThrow(
+      // the date as everywhere else in the portal, not 2026-10-12 (#288 #23)
+      /isn't scheduled today \(next collection day: 12 Oct 2026\)/,
+    );
   });
 
   it('allows a cover for the absent agent’s route that does run today, ranking the free agent first', async () => {

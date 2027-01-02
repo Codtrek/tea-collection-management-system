@@ -37,7 +37,8 @@ export function ScheduleTable<R extends ScheduleTableRow>({ rows, periodHeader, 
             {extra && <th className="px-5 py-2 text-left">{extra.header}</th>}
           </tr>
         </thead>
-        <tbody>
+        {/* one line per cell: the table scrolls in its box rather than splitting "Rs. / 40,000" (#288 #13) */}
+        <tbody className="whitespace-nowrap">
           {rows.map((m) => (
             <tr key={m.period} className="border-t border-border">
               <td className="px-5 py-2">{m.period}</td>

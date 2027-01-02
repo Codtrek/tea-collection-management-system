@@ -7,6 +7,7 @@ import { useToast } from '@/components/ui/Toast'
 import * as dispatchService from '@/services/dispatch'
 import { cn } from '@/lib/cn'
 import type { DispatchBoard } from './types'
+import { formatDate } from '@/lib/format'
 
 interface ReassignRouteModalProps {
   open: boolean
@@ -98,7 +99,7 @@ export function ReassignRouteModal({ open, board, routeId, agentId, canChangeRou
         )}
         {notRunningToday && (
           <p className="text-sm text-text-muted">
-            {picked?.name} doesn’t run today{picked?.nextCollectionDay ? ` (next on ${picked.nextCollectionDay})` : ''}, so
+            {picked?.name} doesn’t run today{picked?.nextCollectionDay ? ` (next on ${formatDate(picked.nextCollectionDay)})` : ''}, so
             there is nothing to hand over for today. A permanent change still works — one agent can hold routes that run on
             different days.
           </p>

@@ -49,7 +49,8 @@ export function SummaryCard({
   return (
     <div
       className={cn(
-        'relative rounded-[var(--radius-lg)] bg-surface p-5 text-left shadow-[var(--shadow-1)] transition-shadow',
+        // min-w-0: in a grid the one-line label would otherwise set the card's width (#288 #15)
+        'relative min-w-0 rounded-[var(--radius-lg)] bg-surface p-5 text-left shadow-[var(--shadow-1)] transition-shadow',
         onOpen && 'hover:shadow-[var(--shadow-2)] focus-within:shadow-[var(--shadow-2)]',
       )}
       onMouseEnter={() => preview && setPreviewOpen(true)}

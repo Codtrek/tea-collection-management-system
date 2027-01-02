@@ -586,6 +586,13 @@ export class AdminService {
     out[SECURITY_SETTINGS_KEY] = securitySettingsFrom(
       out[SECURITY_SETTINGS_KEY],
     );
+    // which advance limits a System Settings save has confirmed: only that save stores them
+    // (no seed, migration or factory default does), so a missing field is still the built-in
+    // placeholder (bug hunt #288, #22)
+    out.advanceLimitsConfirmed = advanceLimitsConfirmed(
+      out.payroll,
+      out.estateAdvances,
+    );
     // the advance limits as they are applied (the placeholder defaults where nothing is
     // stored), so the page shows the figure the server uses; other fields stay as stored
     out.payroll = withEffectiveAdvanceLimits(out.payroll);
@@ -747,6 +754,21 @@ const asObject = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : {};
+
+/** True for each advance limit a System Settings save has stored (a valid number). */
+export function advanceLimitsConfirmed(
+  storedPayroll: unknown,
+  storedEstateAdvances: unknown,
+): { salaryAmount: boolean; salaryPct: boolean; estateAmount: boolean } {
+  const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  const p = asObject(storedPayroll);
+  const e = asObject(storedEstateAdvances);
+  return {
+    salaryAmount: isNum(p.advanceMaxAmount),
+    salaryPct: isNum(p.advanceMaxPctOfGross),
+    estateAmount: isNum(e.maxAmount),
+  };
+}
 
 /** The stored payroll rules with the two advance-limit figures as the server applies them. */
 function withEffectiveAdvanceLimits(stored: unknown): Record<string, unknown> {
