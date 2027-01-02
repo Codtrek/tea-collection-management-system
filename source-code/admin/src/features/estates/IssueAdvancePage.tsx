@@ -17,6 +17,7 @@ import { limitLine } from '@/features/advances/advance-limit'
 import { useDebounced } from '@/hooks/useDebounced'
 import { estateOptionMeta, estateSearchText, INACTIVE_REASON } from './estate-picker'
 import { formatCurrency } from '@/lib/format'
+import { moneyMessage, useInputLimits } from '@/lib/input-limits'
 
 /*
   EST-06 — Issue Advance Payment. Real money leaves the factory immediately
@@ -28,6 +29,7 @@ export function IssueAdvancePage() {
   const { toast } = useToast()
   const { user } = useAuth()
   const queryClient = useQueryClient()
+  const limits = useInputLimits()
   const [params] = useSearchParams()
   const location = useLocation()
   // Back to wherever the form was opened from (/estates, EST-03, the advances list); a direct
@@ -85,6 +87,10 @@ export function IssueAdvancePage() {
     const next: typeof errors = {}
     if (!estate) next.estate = inactive ? INACTIVE_REASON : 'Select an estate owner'
     if (!amount || Number.isNaN(parsedAmount) || parsedAmount <= 0) next.amount = 'Enter a positive amount'
+    else {
+      const money = moneyMessage(parsedAmount, 'Amount', limits?.effective.estateAdvanceRs, limits)
+      if (money) next.amount = money
+    }
     if (!reason.trim()) next.reason = 'Reason is required'
     if (planProblem) next.amount = next.amount ?? planProblem
     setErrors(next)

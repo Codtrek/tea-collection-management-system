@@ -29,7 +29,8 @@ export const estateOwnerSchema = z.object({
   if (v.paymentMethod === 'cash') return
   if (!v.bank) ctx.addIssue({ code: 'custom', path: ['bank'], message: 'Bank is required' })
   if (!v.branch) ctx.addIssue({ code: 'custom', path: ['branch'], message: 'Branch is required' })
-  if (!/^\d+$/.test(v.account)) ctx.addIssue({ code: 'custom', path: ['account'], message: 'Account number must be numeric' })
+  if (!v.account.trim()) ctx.addIssue({ code: 'custom', path: ['account'], message: 'Account number is required' })
+  else if (!/^\d+$/.test(v.account)) ctx.addIssue({ code: 'custom', path: ['account'], message: 'Account number must be numeric' })
 })
 
 export type EstateOwnerForm = z.infer<typeof estateOwnerSchema>

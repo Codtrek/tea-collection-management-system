@@ -16,6 +16,7 @@ import { defaultStartMonth, planInstallment, planValueError, type PlanValue } fr
 import { RepaymentPlanFields } from '@/features/advances/RepaymentPlanFields'
 import { limitLine } from '@/features/advances/advance-limit'
 import { useDebounced } from '@/hooks/useDebounced'
+import { moneyMessage, useInputLimits } from '@/lib/input-limits'
 
 /*
   New salary advance request, entered by staff on an employee's behalf
@@ -27,6 +28,7 @@ export function AdvanceRequestPage() {
   const navigate = useNavigate()
   const { toast } = useToast()
   const queryClient = useQueryClient()
+  const limits = useInputLimits()
 
   const { data: employees, isPending, isError, refetch } = useQuery({ queryKey: ['employees'], queryFn: employeesService.list })
 
@@ -83,6 +85,10 @@ export function AdvanceRequestPage() {
     const next: typeof errors = {}
     if (!employeeId) next.employee = 'Select an employee'
     if (!amount || Number.isNaN(parsedAmount) || parsedAmount <= 0) next.amount = 'Enter a positive amount'
+    else {
+      const money = moneyMessage(parsedAmount, 'Amount', limits?.effective.salaryAdvanceRs, limits)
+      if (money) next.amount = money
+    }
     if (!reason.trim()) next.reason = 'Reason is required'
     const planProblem = parsedAmount > 0 ? planValueError(parsedAmount, plan, maxMonths) : null
     if (planProblem) next.plan = planProblem

@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { FactorySettingEntity } from '../admin/factory-setting.entity';
 import { readFactorySetting } from '../admin/factory-settings';
+import { INPUT_LIMITS } from '../common/input-limits';
 
 /** What a settlement deducts, in this order, until its money runs out (§4). */
 export type SettlementDeductionStep = 'transport' | 'fertilizer' | 'advances';
@@ -85,7 +86,11 @@ export function readEstateAdvanceSettings(
       (n) => Number.isInteger(n) && n >= 1 && n <= 60,
       d.maxInstallmentMonths,
     ),
-    maxAmount: num(v.maxAmount, (n) => n > 0 && n <= 10_000_000, d.maxAmount),
+    maxAmount: num(
+      v.maxAmount,
+      (n) => n > 0 && n <= INPUT_LIMITS.advanceRs,
+      d.maxAmount,
+    ),
     netWarnPct: num(v.netWarnPct, (n) => n > 0 && n <= 100, d.netWarnPct),
     deductionOrder: validOrder
       ? (order as SettlementDeductionStep[])

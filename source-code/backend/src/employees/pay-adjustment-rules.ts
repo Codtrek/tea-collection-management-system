@@ -13,6 +13,10 @@
  */
 import type { PayResolution } from './pay-resolution';
 import type { HourRates, HourTotals } from './payroll-gross';
+import { INPUT_LIMITS } from '../common/input-limits';
+
+/** the largest pay change in one go, also per rate for a Rs change (bug hunt #288) */
+const MAX_CHANGE_PCT = INPUT_LIMITS.payChangePct;
 
 export interface ChangeSpec {
   direction: 'increase' | 'decrease';
@@ -133,6 +137,11 @@ export function preview(i: PreviewInput): Preview {
   const errors: string[] = [];
   if (i.employees.length === 0) errors.push('Pick who the change is for.');
   if (!(i.change.amount > 0)) errors.push('Enter the size of the change.');
+  if (i.change.kind === 'percent' && i.change.amount > MAX_CHANGE_PCT) {
+    errors.push(
+      `A pay change can be at most ${MAX_CHANGE_PCT}% in one change.`,
+    );
+  }
   if (i.effectiveDate < i.today) {
     errors.push('A pay change starts today or later, never in the past.');
   }
@@ -167,6 +176,14 @@ export function preview(i: PreviewInput): Preview {
     if (!e.current) blocked = 'No pay rate in force to change.';
     else if (KEYS.some((k) => next[k] < 0))
       blocked = 'A rate would fall below Rs. 0.';
+    // a Rs change: at most 100% of every rate it changes (the size asked for, before rounding)
+    else if (
+      i.change.kind === 'amount' &&
+      KEYS.some(
+        (k) => old[k] > 0 && i.change.amount > (old[k] * MAX_CHANGE_PCT) / 100,
+      )
+    )
+      blocked = `A rate would change by more than ${MAX_CHANGE_PCT}% in one change.`;
     else if (minimum !== null && next.dayRate > 0 && dayPayNew < minimum) {
       blocked = `Below the ${e.category} minimum: Rs. ${dayPayNew} a day against Rs. ${minimum}.`;
     }

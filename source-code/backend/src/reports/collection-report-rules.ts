@@ -4,6 +4,9 @@
   one place and can be tested without a database. `CollectionReportService` only loads the rows.
 */
 
+import { BadRequestException } from '@nestjs/common';
+import { isRealDate } from '../common/input-rules';
+
 /* ── Deliveries: which ones count, and with which weight ── */
 
 /** Leaf actually reached the factory. Earlier states are plans or requests, not deliveries. */
@@ -263,10 +266,7 @@ function rangeLabel(r: DateRange): string {
 
 const isMonthKey = (s: string | undefined): s is string =>
   !!s && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
-const isDate = (s: string | undefined): s is string =>
-  !!s &&
-  /^\d{4}-\d{2}-\d{2}$/.test(s) &&
-  !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
+const isDate = (s: string | undefined): s is string => isRealDate(s);
 
 /**
  * The period a report covers. Default: the last COMPLETE month. The current month is allowed but
@@ -277,6 +277,17 @@ export function resolvePeriod(
   input: PeriodInput,
   today: string,
 ): ResolvedPeriod {
+  // a date that doesn't exist (2026-02-31) is a clear 400, never a database error
+  for (const [name, value] of [
+    ['from', input.from],
+    ['to', input.to],
+  ] as const) {
+    if (value !== undefined && value !== '' && !isRealDate(value)) {
+      throw new BadRequestException(
+        `${name} must be a real date (YYYY-MM-DD).`,
+      );
+    }
+  }
   const thisMonth = monthOf(today);
   let kind: ResolvedPeriod['kind'];
   let month: string | null = null;

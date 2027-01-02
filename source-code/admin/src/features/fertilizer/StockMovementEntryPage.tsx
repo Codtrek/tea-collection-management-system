@@ -13,6 +13,8 @@ import { ErrorState } from '@/components/data/ErrorState'
 import { useToast } from '@/components/ui/Toast'
 import * as fertilizerService from '@/services/fertilizer'
 import { factoryToday } from '@/features/dispatch/status'
+import { useInputLimits } from '@/lib/input-limits'
+import { buildMovementSchema } from './movement-schema'
 import { batchStatus } from './lib'
 import type { FertilizerBatch } from './types'
 import { formatWeight } from '@/lib/format'
@@ -22,60 +24,6 @@ import { cn } from '@/lib/cn'
    Takes the live batch list as an argument — the uniqueness checks read whatever was last
    fetched from the backend, never a module-level fixture. Outgoing is ad-hoc only
    (Fertilizer-Delivery-Addendum §5): a request's fertilizer leaves through its handover. */
-function buildMovementSchema(batches: FertilizerBatch[]) {
-  return z
-    .object({
-      type: z.enum(['Incoming', 'Outgoing']),
-      batchId: z.string().min(1, 'Select a batch'),
-      quantity: z.number({ message: 'Quantity is required' }).positive('Quantity must be a positive number'),
-      unit: z.enum(['kg', 'bags']),
-      date: z.string().min(1, 'Date is required'),
-      // Incoming
-      item: z.string().optional(),
-      supplier: z.string().optional(),
-      // what the factory paid — the Expense report's fertilizer stock purchases (Finance-Reports-Addendum §5)
-      unitCost: z.union([z.number(), z.nan()]).optional(),
-      lotNumber: z.string().optional(),
-      expiryDate: z.string().optional(),
-      // Outgoing
-      destination: z.string().optional(),
-      adHocReason: z.string().optional(),
-      notes: z.string().optional(),
-    })
-    .superRefine((v, ctx) => {
-      if (v.type === 'Incoming') {
-        if (!(typeof v.unitCost === 'number' && v.unitCost > 0))
-          ctx.addIssue({ code: 'custom', path: ['unitCost'], message: 'Enter the unit cost paid' })
-        if (v.batchId === 'new') {
-          if (!v.item) ctx.addIssue({ code: 'custom', path: ['item'], message: 'Item is required' })
-          if (!v.supplier) ctx.addIssue({ code: 'custom', path: ['supplier'], message: 'Supplier is required' })
-          if (!v.lotNumber) ctx.addIssue({ code: 'custom', path: ['lotNumber'], message: 'Batch/lot number is required' })
-          else if (batches.some((b) => b.lotNumber.toLowerCase() === v.lotNumber!.toLowerCase()))
-            ctx.addIssue({ code: 'custom', path: ['lotNumber'], message: 'Lot number already exists — must be unique' })
-        }
-        if (!v.expiryDate) ctx.addIssue({ code: 'custom', path: ['expiryDate'], message: 'Expiry date is required' })
-        else if (v.expiryDate <= v.date)
-          ctx.addIssue({ code: 'custom', path: ['expiryDate'], message: 'Expiry must be after the received date' })
-      } else {
-        if (!v.destination) ctx.addIssue({ code: 'custom', path: ['destination'], message: 'Destination is required' })
-        if (v.batchId === 'new') {
-          ctx.addIssue({ code: 'custom', path: ['batchId'], message: 'Outgoing movements must come from an existing batch' })
-        } else {
-          const batch = batches.find((b) => b.id === v.batchId)
-          if (batch && v.quantity > batch.quantityKg)
-            ctx.addIssue({
-              code: 'custom',
-              path: ['quantity'],
-              message: `Cannot exceed available stock (${formatWeight(batch.quantityKg)})`,
-            })
-        }
-        if (!v.adHocReason?.trim()) {
-          ctx.addIssue({ code: 'custom', path: ['adHocReason'], message: 'A reason is required for an ad-hoc dispatch' })
-        }
-      }
-    })
-}
-
 type MovementForm = z.infer<ReturnType<typeof buildMovementSchema>>
 
 const DESTINATIONS = [
@@ -120,6 +68,8 @@ function MovementForm({ batches }: { batches: FertilizerBatch[] }) {
   const { toast } = useToast()
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
+  const limits = useInputLimits()
+  const today = factoryToday()
 
   const {
     register,
@@ -128,13 +78,13 @@ function MovementForm({ batches }: { batches: FertilizerBatch[] }) {
     setValue,
     formState: { errors },
   } = useForm<MovementForm>({
-    resolver: zodResolver(buildMovementSchema(batches)),
+    resolver: zodResolver(buildMovementSchema(batches, today, limits)),
     mode: 'onBlur',
     defaultValues: {
       type: 'Incoming',
       batchId: params.get('batch') ?? '',
       unit: 'kg',
-      date: factoryToday(),
+      date: today,
     },
   })
   const values = useWatch({ control })
@@ -256,14 +206,29 @@ function MovementForm({ batches }: { batches: FertilizerBatch[] }) {
           )}
 
           <div className="grid gap-4 sm:grid-cols-[1fr_140px_1fr]">
-            <Input label="Quantity" type="number" min="0" step="any" error={errors.quantity?.message} {...register('quantity', { valueAsNumber: true })} />
+            <Input
+              label="Quantity"
+              type="number"
+              min="0"
+              max={limits?.stockKg}
+              step="0.01"
+              error={errors.quantity?.message}
+              {...register('quantity', { valueAsNumber: true })}
+            />
             {type === 'Incoming' ? (
               <Select label="Unit" options={[{ value: 'kg', label: 'kg' }, { value: 'bags', label: 'bags' }]} {...register('unit')} />
             ) : (
               // §9 unit canonicalisation — outgoing inherits the item's base unit, not user-selectable
               <Input label="Unit" value="kg" readOnly disabled />
             )}
-            <Input label="Date" type="date" error={errors.date?.message} {...register('date')} />
+            <Input
+              label="Date"
+              type="date"
+              min={limits?.earliestDate}
+              max={today}
+              error={errors.date?.message}
+              {...register('date')}
+            />
           </div>
 
           {type === 'Incoming' ? (

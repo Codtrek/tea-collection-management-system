@@ -36,6 +36,8 @@ import {
 } from './dto/create-grade-rate.dto';
 import {
   cancelError,
+  clashMessage,
+  isLiveVersionClash,
   newVersionError,
   versionBefore,
   versionStatus,
@@ -152,31 +154,43 @@ export class AdminService {
       ),
     );
     const year = new Date(dto.effectiveDate).getFullYear();
-    const entity = await this.gradeRateRepo.manager.transaction(async (m) => {
-      // one GR- numbering for every factory: under the lock, the highest number in use + 1
-      await lockGradeRateIds(m);
-      const repo = m.getRepository(GradeRateEntity);
-      const ids = await allowCrossFactory(() =>
-        repo.find({ select: { id: true } }),
-      );
-      const seq =
-        Math.max(0, ...ids.map((r) => Number(/-(\d+)$/.exec(r.id)?.[1] ?? 0))) +
-        1;
-      return repo.save(
-        repo.create({
-          id: formatGradeRateId(year, seq),
-          superRate: String(dto.superRate),
-          normalRate: String(dto.normalRate),
-          effectiveDate: dto.effectiveDate,
-          setBy: actor.name,
-          reason: dto.reason.trim(),
-          cancelledAt: null,
-          cancelledBy: null,
-          cancelReason: null,
-          factoryId,
-        }),
-      );
-    });
+    const entity = await this.gradeRateRepo.manager
+      .transaction(async (m) => {
+        // one GR- numbering for every factory: under the lock, the highest number in use + 1
+        await lockGradeRateIds(m);
+        const repo = m.getRepository(GradeRateEntity);
+        const ids = await allowCrossFactory(() =>
+          repo.find({ select: { id: true } }),
+        );
+        const seq =
+          Math.max(
+            0,
+            ...ids.map((r) => Number(/-(\d+)$/.exec(r.id)?.[1] ?? 0)),
+          ) + 1;
+        return repo.save(
+          repo.create({
+            id: formatGradeRateId(year, seq),
+            superRate: String(dto.superRate),
+            normalRate: String(dto.normalRate),
+            effectiveDate: dto.effectiveDate,
+            setBy: actor.name,
+            reason: dto.reason.trim(),
+            cancelledAt: null,
+            cancelledBy: null,
+            cancelReason: null,
+            factoryId,
+          }),
+        );
+      })
+      .catch((err: unknown) => {
+        // two versions for one date at the same moment: the database stops the second
+        if (isLiveVersionClash(err)) {
+          throw new ConflictException(
+            clashMessage('grade rate', dto.effectiveDate),
+          );
+        }
+        throw err;
+      });
 
     const was = before
       ? `Super Rs. ${Number(before.superRate)} → ${dto.superRate}/kg · Normal Rs. ${Number(before.normalRate)} → ${dto.normalRate}/kg`
@@ -205,15 +219,23 @@ export class AdminService {
   ): Promise<PublicGradeRate[]> {
     const factoryId = actorFactoryId(actor);
     // another factory's version is 404, the same as a missing one
-    const row = await this.gradeRateRepo.findOne({ where: { id, factoryId } });
-    if (!row)
-      throw new NotFoundException(`Grade-rate version ${id} not found.`);
-    const why = cancelError(row, localDate(now), reason);
-    if (why) throw new BadRequestException(why);
-    row.cancelledAt = now;
-    row.cancelledBy = actor.name;
-    row.cancelReason = reason.trim();
-    await this.gradeRateRepo.save(row);
+    // In one transaction with the row locked: two cancels at the same moment wait for each
+    // other, and the second sees the first's cancellation ("already cancelled", 400).
+    const row = await this.gradeRateRepo.manager.transaction(async (m) => {
+      const repo = m.getRepository(GradeRateEntity);
+      const r = await repo.findOne({
+        where: { id, factoryId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!r)
+        throw new NotFoundException(`Grade-rate version ${id} not found.`);
+      const why = cancelError(r, localDate(now), reason);
+      if (why) throw new BadRequestException(why);
+      r.cancelledAt = now;
+      r.cancelledBy = actor.name;
+      r.cancelReason = reason.trim();
+      return repo.save(r);
+    });
     await this.audit.record(
       { name: actor.name, role: actor.role, sub: actor.sub },
       {
