@@ -16,6 +16,7 @@ import { AGENT_JOB_ROLE } from './employees/employee-roles';
 import { defaultRouteCode } from './route-management/route-code';
 import { seedComplaint, staffId } from './demo/seed-complaints';
 import { stampSeededRows } from './demo/stamp-factory';
+import { seedSupplyItemsFromNames } from './fertilizer/supply-item-seed';
 import { isPlatformSettingKey } from './admin/factory-settings';
 import { provisionFactory } from './platform/factory-defaults';
 import { DEFAULT_PERMISSIONS } from './auth/default-permissions';
@@ -4046,6 +4047,9 @@ async function seed() {
     console.log('Seeded 2 weight complaints');
     // plain SQL above doesn't pass through FactoryStampSubscriber
     await stampSeededRows(client, factoryId);
+    // #192: an item for each fertilizer and beneficiary name seeded above
+    const items = await seedSupplyItemsFromNames(client);
+    console.log(`Seeded ${items} supply items`);
   } finally {
     await client.end();
   }

@@ -132,6 +132,7 @@ describe('addFactory — every new factory starts with its own defaults (F8a)', 
       weeklyRules: 2,
       settings: 6,
       rates: 0,
+      items: 0,
     });
     expect(db.t.audit[0].details).toContain('Starting rates: none (not set)');
   });
@@ -195,7 +196,103 @@ describe('addFactory — every new factory starts with its own defaults (F8a)', 
       1500,
     ]);
     expect(db.t.audit[0].details).toContain('Starting rates: leaf price');
+    // #192: the priced item is also the factory's item, added before its price
+    const items = db.t.provisioned.filter((x) => x.table === 'supply_items');
+    expect(items.map((x) => x.params)).toEqual([
+      [r.factoryId, 'Urea', 'Fertilizer', null, 'bags', 'Platform script'],
+    ]);
+    expect(
+      db.t.provisioned.findIndex((x) => x.table === 'supply_items'),
+    ).toBeLessThan(
+      db.t.provisioned.findIndex((x) => x.table === 'fertilizer_item_prices'),
+    );
+    expect(r.provisioned.items).toBe(1);
   });
+
+  it('items (#192): no "kind" = Fertilizer; a Beneficiary item without a price gets no price row ("No charge")', async () => {
+    const db = seededDb();
+    const rates = {
+      itemPrices: [
+        { item: ' Urea ', unit: 'kg', pricePerUnit: 150 },
+        { item: 'Rice', kind: 'Beneficiary' },
+        {
+          item: 'Dhal',
+          kind: 'Beneficiary',
+          unit: 'bag',
+          bagSizeKg: 5,
+          pricePerUnit: 900,
+        },
+      ],
+    };
+    const r = await addFactory(
+      db,
+      add({ rates: JSON.stringify(rates) }),
+      'HASH',
+      new Date('2027-01-04T06:00:00Z'),
+    );
+    expect(
+      db.t.provisioned
+        .filter((x) => x.table === 'supply_items')
+        .map((x) => x.params.slice(0, 5)),
+    ).toEqual([
+      [r.factoryId, 'Urea', 'Fertilizer', null, 'kg'],
+      [r.factoryId, 'Rice', 'Beneficiary', 'Rice', 'kg'],
+      [r.factoryId, 'Dhal', 'Beneficiary', 'Other', 'bags'],
+    ]);
+    expect(
+      db.t.provisioned
+        .filter((x) => x.table === 'fertilizer_item_prices')
+        .map((x) => x.params[1]),
+    ).toEqual(['Urea', 'Dhal']);
+    expect(r.provisioned).toMatchObject({ items: 3, rates: 2 });
+    expect(db.t.audit[0].details).toContain('3 item(s) with 2 item price(s)');
+  });
+
+  it.each([
+    [
+      'the same name twice',
+      [
+        { item: 'Urea', unit: 'kg', pricePerUnit: 150 },
+        { item: 'urea ', unit: 'kg', pricePerUnit: 140 },
+      ],
+      'urea is given twice.',
+    ],
+    [
+      'one name as both kinds',
+      [
+        { item: 'Rice', kind: 'Beneficiary' },
+        { item: 'rice', unit: 'kg', pricePerUnit: 90 },
+      ],
+      'rice is given twice, as Beneficiary and as Fertilizer. An item has one kind.',
+    ],
+    [
+      'a kind that is neither',
+      [{ item: 'Toys', kind: 'Gift' }],
+      'The kind for Toys must be Fertilizer or Beneficiary.',
+    ],
+    [
+      'a Fertilizer item without a price',
+      [{ item: 'Urea', kind: 'Fertilizer', unit: 'kg' }],
+      'Urea needs a price above 0. Only a Beneficiary item may have no price ("No charge").',
+    ],
+  ])(
+    'items (#192): %s stops the job and nothing is created',
+    async (_what, itemPrices, message) => {
+      const db = seededDb();
+      // past the command-line check too: the job checks again before it writes anything
+      const command = add();
+      const bad = {
+        ...command,
+        rates: { itemPrices },
+      } as unknown as typeof command;
+      await expect(addFactory(db, bad, 'HASH')).rejects.toThrow(message);
+      expect(db.t.provisioned).toEqual([]);
+      expect(db.t.audit).toEqual([]);
+      expect(() => add({ rates: JSON.stringify({ itemPrices }) })).toThrow(
+        message,
+      );
+    },
+  );
 
   it('a failing audit row undoes the defaults and the rates too', async () => {
     const db = seededDb();

@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DEFAULT_ITEM_FILTERS,
+  filterItems,
+  isFiltered,
+  itemBody,
+  itemDraftProblems,
+  itemPickerOptions,
+  type ItemDraft,
+} from './items-logic'
+import type { SupplyItem } from './types'
+
+const item = (over: Partial<SupplyItem>): SupplyItem => ({
+  id: 1,
+  name: 'Urea Fertilizer',
+  kind: 'Fertilizer',
+  category: null,
+  description: null,
+  unit: 'kg',
+  active: true,
+  createdBy: 'seed',
+  createdAt: null,
+  updatedAt: null,
+  ...over,
+})
+
+const items: SupplyItem[] = [
+  item({}),
+  item({ id: 2, name: 'Rice', kind: 'Beneficiary', category: 'Rice', unit: 'bags', description: '25 kg bags' }),
+  item({ id: 3, name: 'Dhal', kind: 'Beneficiary', category: 'Food' }),
+  item({ id: 4, name: 'Old Mix', active: false }),
+]
+const names = (rows: SupplyItem[]) => rows.map((r) => r.name)
+
+describe('Items page filters (#192)', () => {
+  it('shows the active items by default', () => {
+    expect(names(filterItems(items, DEFAULT_ITEM_FILTERS))).toEqual(['Urea Fertilizer', 'Rice', 'Dhal'])
+    expect(isFiltered(DEFAULT_ITEM_FILTERS)).toBe(false)
+  })
+
+  it('filters by kind, category and status, and searches the name and description', () => {
+    expect(names(filterItems(items, { ...DEFAULT_ITEM_FILTERS, kind: 'Beneficiary' }))).toEqual(['Rice', 'Dhal'])
+    expect(names(filterItems(items, { ...DEFAULT_ITEM_FILTERS, category: 'Food' }))).toEqual(['Dhal'])
+    expect(names(filterItems(items, { ...DEFAULT_ITEM_FILTERS, status: 'inactive' }))).toEqual(['Old Mix'])
+    expect(names(filterItems(items, { ...DEFAULT_ITEM_FILTERS, status: 'all' }))).toHaveLength(4)
+    expect(names(filterItems(items, { ...DEFAULT_ITEM_FILTERS, search: ' 25 KG ' }))).toEqual(['Rice'])
+    expect(isFiltered({ ...DEFAULT_ITEM_FILTERS, search: 'x' })).toBe(true)
+  })
+})
+
+describe('item pickers (new batch, new price)', () => {
+  it('offer only active items, by name, and mark beneficiary items', () => {
+    expect(itemPickerOptions(items)).toEqual([
+      { value: 'Dhal', label: 'Dhal (beneficiary item)' },
+      { value: 'Rice', label: 'Rice (beneficiary item)' },
+      { value: 'Urea Fertilizer', label: 'Urea Fertilizer' },
+    ])
+  })
+
+  it('offer nothing while the list is loading or empty', () => {
+    expect(itemPickerOptions(undefined)).toEqual([])
+    expect(itemPickerOptions([])).toEqual([])
+  })
+})
+
+describe('the add/edit form', () => {
+  const draft = (over: Partial<ItemDraft>): ItemDraft => ({
+    id: null,
+    name: 'Sugar',
+    kind: 'Beneficiary',
+    category: 'Food',
+    description: '',
+    unit: 'kg',
+    ...over,
+  })
+
+  it('needs a name, and a category for a beneficiary item only', () => {
+    expect(itemDraftProblems(draft({}))).toEqual({ name: undefined, category: undefined })
+    expect(itemDraftProblems(draft({ name: '  ' })).name).toBe('Name the item')
+    expect(itemDraftProblems(draft({ category: '' })).category).toBe('Choose a category')
+    expect(itemDraftProblems(draft({ kind: 'Fertilizer', category: '' })).category).toBeUndefined()
+  })
+
+  it('sends a fertilizer item without a category, and empty text as null', () => {
+    expect(itemBody(draft({ name: ' TSP ', kind: 'Fertilizer', category: 'Food', description: '  ' }))).toEqual({
+      name: 'TSP',
+      kind: 'Fertilizer',
+      category: null,
+      description: null,
+      unit: 'kg',
+    })
+    expect(itemBody(draft({ description: ' 1 kg packs ' }))).toMatchObject({ category: 'Food', description: '1 kg packs' })
+  })
+})

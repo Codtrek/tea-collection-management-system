@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ChevronDown, Loader2 } from 'lucide-react'
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card'
@@ -15,6 +16,7 @@ import { formatCurrency, formatDate } from '@/lib/format'
 import { factoryToday } from '@/features/dispatch/status'
 import * as fertilizerService from '@/services/fertilizer'
 import type { FertilizerPrice } from '@/features/fertilizer/types'
+import { itemPickerOptions } from '@/features/fertilizer/items-logic'
 import { CancelVersionModal } from './CancelVersionModal'
 import { VERSION_BADGE, addDays, dateTaken, sameDraft, versionBefore } from './factory-setup-model'
 
@@ -56,6 +58,8 @@ export function ItemPricesTab({
   const [cancelling, setCancelling] = useState<FertilizerPrice | null>(null)
   const prices = useQuery({ queryKey: ['fertilizer', 'prices'], queryFn: fertilizerService.listPrices })
   const costs = useQuery({ queryKey: ['fertilizer', 'prices', 'costs'], queryFn: fertilizerService.listPurchaseCosts })
+  // #192: a new price is for an active item on Fertilizer → Items
+  const supplyItems = useQuery({ queryKey: ['fertilizer', 'items'], queryFn: fertilizerService.listItems })
 
   const onSaved = (rows: FertilizerPrice[], message: string) => {
     queryClient.setQueryData(['fertilizer', 'prices'], rows)
@@ -92,7 +96,8 @@ export function ItemPricesTab({
 
   const rows = prices.data
   const costOf = new Map((costs.data ?? []).map((c) => [c.item, c]))
-  const items = [...new Set([...rows.map((r) => r.item), ...(costs.data ?? []).map((c) => c.item)])].sort()
+  const pickable = itemPickerOptions(supplyItems.data).map((o) => o.value)
+  const items = [...new Set([...rows.map((r) => r.item), ...(costs.data ?? []).map((c) => c.item), ...pickable])].sort()
   const versionsOf = (item: string) => rows.filter((r) => r.item === item)
   const currentOf = (item: string) => versionsOf(item).find((r) => r.current) ?? null
   const nextOf = (item: string) =>
@@ -100,7 +105,7 @@ export function ItemPricesTab({
       .filter((r) => r.status === 'scheduled')
       .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate))[0] ?? null
 
-  const firstItem = items[0] ?? ''
+  const firstItem = pickable[0] ?? ''
   const baseFor = (item: string): PriceDraft => {
     const cur = currentOf(item) ?? versionsOf(item).find((r) => r.status !== 'cancelled') ?? null
     return {
@@ -128,7 +133,11 @@ export function ItemPricesTab({
   const identical =
     !!before && before.unit === d.unit && before.pricePerUnit === price && (d.unit === 'kg' || before.bagSizeKg === bag)
   const errors = {
-    item: d.item.trim() ? undefined : 'Name the item',
+    item: !d.item.trim()
+      ? 'Choose an item'
+      : supplyItems.data && !pickable.includes(d.item)
+        ? `${d.item} isn’t an active item. Add or reactivate it on Fertilizer → Items.`
+        : undefined,
     pricePerUnit: d.pricePerUnit === '' || !(price >= 0) ? 'Enter the selling price' : undefined,
     bagSizeKg: d.unit === 'bag' && !(bag > 0) ? 'Enter the bag size' : undefined,
     effectiveDate:
@@ -252,13 +261,22 @@ export function ItemPricesTab({
             <CardTitle>New price</CardTitle>
           </CardHeader>
           <div className="grid gap-4 sm:grid-cols-3">
-            <Select
-              label="Item"
-              value={d.item}
-              onChange={(e) => set({ item: e.target.value })}
-              options={items.map((i) => ({ value: i, label: i }))}
-              error={errors.item}
-            />
+            <div className="flex flex-col gap-1.5">
+              <Select
+                label="Item"
+                value={d.item}
+                placeholder={pickable.length ? undefined : 'No items yet'}
+                onChange={(e) => set({ item: e.target.value })}
+                options={pickable.map((i) => ({ value: i, label: i }))}
+                error={supplyItems.isError ? 'Couldn’t load the items. Try again.' : d.item ? errors.item : undefined}
+              />
+              <p className="text-xs text-text-muted">
+                Not on the list?{' '}
+                <Link to="/fertilizer/items" className="font-medium text-primary hover:underline">
+                  Add it on Fertilizer → Items
+                </Link>
+              </p>
+            </div>
             <Select
               label="Sold by"
               value={d.unit}

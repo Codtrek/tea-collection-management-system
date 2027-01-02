@@ -23,6 +23,8 @@ import { FertilizerBatchEntity } from './fertilizer-batch.entity';
 import { FertilizerItemPriceEntity } from './fertilizer-item-price.entity';
 import type { FlowActor } from './fertilizer-journal';
 import { StockMovementEntity } from './stock-movement.entity';
+import { SupplyItemEntity } from './supply-item.entity';
+import { findActiveItem } from './supply-item-rules';
 
 const SETUP_HREF = '/admin/factory-setup';
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -92,6 +94,8 @@ export class ItemPriceService {
     private readonly batches: Repository<FertilizerBatchEntity>,
     private readonly access: DispatchAccessService,
     private readonly audit: AuditService,
+    @InjectRepository(SupplyItemEntity)
+    private readonly supplyItems: Repository<SupplyItemEntity>,
   ) {}
 
   /** The factory's own prices only (M2): each factory sets its own. */
@@ -146,13 +150,16 @@ export class ItemPriceService {
     now: Date = new Date(),
   ): Promise<PublicPrice[]> {
     await this.access.require(actor, 'edit', 'set item prices', 'itemPrices');
-    const item = input.item.trim();
-    if (!item) throw new BadRequestException('Name the item.');
+    if (!input.item.trim()) throw new BadRequestException('Name the item.');
     if (input.unit === 'bag' && !(Number(input.bagSizeKg) > 0)) {
       throw new BadRequestException('Give the bag size in kg.');
     }
     const bag = input.unit === 'bag' ? r2(Number(input.bagSizeKg)) : null;
     const factoryId = actorFactoryId(actor);
+    // #192: a price is for an active item of this factory, saved under the item's exact name
+    const found = await findActiveItem(this.supplyItems, factoryId, input.item);
+    if ('problem' in found) throw new BadRequestException(found.problem);
+    const item = found.item.name;
     const rows = await this.prices.find({ where: { item, factoryId } });
     const refusal = newVersionError(
       rows,

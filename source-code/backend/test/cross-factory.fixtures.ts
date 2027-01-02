@@ -125,6 +125,9 @@ export const LOOKUPS = {
   fertilizerPrice: {
     sql: `SELECT id::text AS id FROM fertilizer_item_prices WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
+  supplyItem: {
+    sql: `SELECT id::text AS id FROM supply_items WHERE factory_id = $1 ORDER BY id LIMIT 1`,
+  },
   collectionRequest: {
     sql: `SELECT id::text AS id FROM tea_collection_requests WHERE factory_id = $1 ORDER BY id LIMIT 1`,
   },
@@ -251,6 +254,7 @@ export const PARAM_RULES: ParamRule[] = [
     param: 'id',
     lookup: 'fertilizerPrice',
   },
+  { path: /^\/fertilizer\/items\/:id/, param: 'id', lookup: 'supplyItem' },
   { path: /^\/holidays\/requests\/:id/, param: 'id', lookup: 'holidayRequest' },
   {
     path: /^\/holidays\/rest-days\/:employeeId$/,

@@ -11,12 +11,13 @@ import type {
   MovementType,
   PaymentMethod,
   StockMovement,
+  SupplyItem,
   WriteOffReason,
 } from '@/features/fertilizer/types'
 
 export interface CreateBatchInput {
+  /** an active item of the factory (Fertilizer → Items); the batch takes its kind */
   item: string
-  category: FertilizerBatch['category']
   quantityKg: number
   unit: FertilizerBatch['unit']
   receivedDate: string
@@ -51,8 +52,8 @@ export interface RecordMovementInput {
   batchId?: string
   notes?: string
   // Incoming — new batch (omit batchId)
+  /** an active item of the factory (Fertilizer → Items); the new batch takes its kind */
   item?: string
-  category?: FertilizerBatch['category']
   unit?: FertilizerBatch['unit']
   supplier?: string
   /** Incoming: Rs per unit of quantity paid — required */
@@ -174,4 +175,29 @@ export function recordMovement(input: RecordMovementInput): Promise<StockMovemen
     method: 'POST',
     body: JSON.stringify(input),
   })
+}
+
+/* ── Items (#192) ─────────────────────────────────────────────────── */
+
+export interface SupplyItemInput {
+  name: string
+  kind: SupplyItem['kind']
+  category?: string | null
+  description?: string | null
+  unit: SupplyItem['unit']
+}
+
+/** The factory's items; `fertilizer` or `itemPrices` view. */
+export function listItems(): Promise<SupplyItem[]> {
+  return apiFetch<SupplyItem[]>('/fertilizer/items')
+}
+
+/** `fertilizer: edit`. A name already on the list (capitals and spaces ignored) is a 409. */
+export function createItem(input: SupplyItemInput): Promise<SupplyItem> {
+  return apiFetch<SupplyItem>('/fertilizer/items', { method: 'POST', body: JSON.stringify(input) })
+}
+
+/** `fertilizer: edit`. Only the fields sent change; `active: false` deactivates. */
+export function updateItem(id: number, patch: Partial<SupplyItemInput> & { active?: boolean }): Promise<SupplyItem> {
+  return apiFetch<SupplyItem>(`/fertilizer/items/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
 }

@@ -302,3 +302,23 @@ export interface ItemPosition {
   shortKg: number
   expiringSoonDays: number
 }
+
+/** #192 — Fertilizer → Items: one row of the factory's list of fertilizer and beneficiary items. */
+export type SupplyItemKind = 'Fertilizer' | 'Beneficiary'
+
+/** Beneficiary item categories: a fixed list (the server checks the same one). */
+export const BENEFICIARY_CATEGORIES = ['Food', 'Rice', 'Other'] as const
+
+export interface SupplyItem {
+  id: number
+  name: string
+  kind: SupplyItemKind
+  /** beneficiary items only */
+  category: string | null
+  description: string | null
+  unit: 'kg' | 'bags'
+  active: boolean
+  createdBy: string
+  createdAt: string | null
+  updatedAt: string | null
+}

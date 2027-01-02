@@ -22,8 +22,14 @@ Each write asks you to re-type what it acts on, and is audited as "Platform scri
     today; its staff can't sign in to enter them while the factory is inactive):
       {"leafPrice":{"superRate":185,"normalRate":95},
        "transport":{"basis":"fixed_month","rate":1000},
-       "itemPrices":[{"item":"Urea Fertilizer","unit":"kg","pricePerUnit":150}],
+       "itemPrices":[{"item":"Urea Fertilizer","unit":"kg","pricePerUnit":150},
+                     {"item":"Rice","kind":"Beneficiary"}],
        "rolePay":[{"role":"Driver","dayRate":2500,"dayOtRate":300,"nightRate":0,"nightOtRate":0}]}
+    Each itemPrices entry also adds the item to the factory's list (Fertilizer → Items).
+    "kind" is Fertilizer or Beneficiary; left out, it is Fertilizer. A Beneficiary item may
+    leave out the price: it is given free ("No charge"). A Fertilizer item needs a price above
+    0. The same name twice, or as both kinds (capitals and spaces ignored), stops the job and
+    nothing is created.
     The Administrator's temporary password is printed once.
 
   set-factory-status <factoryId> active|inactive

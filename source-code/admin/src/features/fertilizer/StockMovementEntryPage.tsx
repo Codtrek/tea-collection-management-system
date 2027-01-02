@@ -1,4 +1,4 @@
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -16,6 +16,7 @@ import { factoryToday } from '@/features/dispatch/status'
 import { useInputLimits } from '@/lib/input-limits'
 import { buildMovementSchema } from './movement-schema'
 import { batchStatus } from './lib'
+import { itemPickerOptions } from './items-logic'
 import type { FertilizerBatch } from './types'
 import { formatWeight } from '@/lib/format'
 import { cn } from '@/lib/cn'
@@ -88,6 +89,10 @@ function MovementForm({ batches }: { batches: FertilizerBatch[] }) {
     },
   })
   const values = useWatch({ control })
+  // #192: a new batch names one of the factory's active items
+  const itemsQuery = useQuery({ queryKey: ['fertilizer', 'items'], queryFn: fertilizerService.listItems })
+  const activeItems = (itemsQuery.data ?? []).filter((i) => i.active)
+  const chosenItem = activeItems.find((i) => i.name === values.item) ?? null
   const type = values.type ?? 'Incoming'
   const selectedBatch = batches.find((b) => b.id === values.batchId)
 
@@ -112,11 +117,9 @@ function MovementForm({ batches }: { batches: FertilizerBatch[] }) {
         unitCost: data.unitCost,
         ...(data.batchId === 'new'
           ? {
-              // Category has no field in this quick-entry form — new batches
-              // default to Fertilizer; Beneficiary items are registered
-              // directly via `POST /fertilizer/batches` for now.
+              // #192: the item comes from Fertilizer → Items; the batch takes its kind
+              // (Fertilizer or Beneficiary), so this form never asks for a category.
               item: data.item,
-              category: 'Fertilizer' as const,
               unit: data.unit,
               lotNumber: data.lotNumber,
               expiryDate: data.expiryDate,
@@ -235,7 +238,30 @@ function MovementForm({ batches }: { batches: FertilizerBatch[] }) {
             <fieldset className="grid gap-4 rounded-[var(--radius-md)] border border-border p-4 sm:grid-cols-2">
               <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-text-muted">Incoming details</legend>
               {values.batchId === 'new' && (
-                <Input label="Item" error={errors.item?.message} {...register('item')} />
+                <div className="flex flex-col gap-1.5">
+                  <Select
+                    label="Item"
+                    placeholder={activeItems.length ? 'Choose an item' : 'No items yet'}
+                    error={errors.item?.message ?? (itemsQuery.isError ? 'Couldn’t load the items. Try again.' : undefined)}
+                    options={itemPickerOptions(itemsQuery.data)}
+                    {...register('item', {
+                      onChange: (e: { target: { value: string } }) => {
+                        const picked = activeItems.find((i) => i.name === e.target.value)
+                        if (picked) setValue('unit', picked.unit)
+                      },
+                    })}
+                  />
+                  <p className="text-xs text-text-muted">
+                    {chosenItem
+                      ? `${chosenItem.kind === 'Beneficiary' ? `Beneficiary item${chosenItem.category ? ` · ${chosenItem.category}` : ''}` : 'Fertilizer'}. `
+                      : ''}
+                    Not on the list?{' '}
+                    <Link to="/fertilizer/items" className="font-medium text-primary hover:underline">
+                      Add it on the Items page
+                    </Link>
+                    .
+                  </p>
+                </div>
               )}
               <Input label="Supplier" error={errors.supplier?.message} {...register('supplier')} />
               <Input

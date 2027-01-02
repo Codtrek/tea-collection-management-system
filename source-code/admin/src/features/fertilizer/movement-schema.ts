@@ -36,7 +36,7 @@ export function buildMovementSchema(batches: FertilizerBatch[], today: string = 
         if (!(typeof v.unitCost === 'number' && v.unitCost > 0))
           ctx.addIssue({ code: 'custom', path: ['unitCost'], message: 'Enter the unit cost paid' })
         if (v.batchId === 'new') {
-          if (!v.item) ctx.addIssue({ code: 'custom', path: ['item'], message: 'Item is required' })
+          if (!v.item) ctx.addIssue({ code: 'custom', path: ['item'], message: 'Choose an item' })
           if (!v.supplier) ctx.addIssue({ code: 'custom', path: ['supplier'], message: 'Supplier is required' })
           if (!v.lotNumber) ctx.addIssue({ code: 'custom', path: ['lotNumber'], message: 'Batch/lot number is required' })
           else if (batches.some((b) => b.lotNumber.toLowerCase() === v.lotNumber!.toLowerCase()))

@@ -42,6 +42,8 @@ import { FertilizerOwnerController } from './fertilizer-owner.controller';
 import { FertilizerOwnerService } from './fertilizer-owner.service';
 import { FertilizerService } from './fertilizer.service';
 import { ItemPriceService } from './item-price.service';
+import { SupplyItemEntity } from './supply-item.entity';
+import { SupplyItemService } from './supply-item.service';
 import { StockMovementEntity } from './stock-movement.entity';
 
 @Module({
@@ -55,6 +57,7 @@ import { StockMovementEntity } from './stock-movement.entity';
       FertilizerDeliveryEntity,
       FertilizerRequestEventEntity,
       FertilizerItemPriceEntity,
+      SupplyItemEntity,
       FertilizerPaymentEntity,
       FertilizerNotificationEntity,
       // Read-only lookups bound a second time here (same pattern as before): estate name /
@@ -100,6 +103,7 @@ import { StockMovementEntity } from './stock-movement.entity';
     ExpiryNoticeTasks,
     AgentFertilizerHistoryService,
     ItemPriceService,
+    SupplyItemService,
     FertilizerOwnerService,
     PluckingAccessService,
   ],
