@@ -73,6 +73,9 @@ describe('batch expiry notices (#175)', () => {
       .set('Authorization', `Bearer ${tokens[who]}`)
       .send(body);
 
+  /** factory B's item made for this spec (removed afterwards), or null if it was there */
+  let itemB: number | null = null;
+
   const cleanUp = async () => {
     await db.query(
       `DELETE FROM notifications WHERE dedupe_key LIKE 'batch-expiry:%'`,
@@ -162,10 +165,23 @@ describe('batch expiry notices (#175)', () => {
     tokens.manager = await signIn(MANAGER_PHONE);
     tokens.adminB = await signIn(SECOND_FACTORY_USERS.admin.phone);
     tokens.managerB = await signIn(SECOND_FACTORY_USERS.manager.phone);
+    // #192: a batch names one of its factory's items; factory B starts with none
+    const res = await as('adminB', 'post', '/fertilizer/items', {
+      name: 'Urea Fertilizer',
+      kind: 'Fertilizer',
+      unit: 'kg',
+    });
+    if (res.status === 201) itemB = (res.body as { id: number }).id;
+    else expect(res.status).toBe(409); // already there from an earlier run
   });
 
   afterAll(async () => {
     await cleanUp().catch(() => undefined);
+    if (itemB !== null) {
+      await db
+        .query(`DELETE FROM supply_items WHERE id = $1`, [itemB])
+        .catch(() => undefined);
+    }
     await app?.close();
     await db?.end();
   });

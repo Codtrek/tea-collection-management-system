@@ -41,6 +41,7 @@ import { ComplaintListPage } from './features/collections/complaints/ComplaintLi
 import { ComplaintDetailPage } from './features/collections/complaints/ComplaintDetailPage'
 import { FertilizerStockListPage } from './features/fertilizer/FertilizerStockListPage'
 import { ItemPricesPage } from './features/fertilizer/ItemPricesPage'
+import { ItemsPage } from './features/fertilizer/ItemsPage'
 import { StockMovementEntryPage } from './features/fertilizer/StockMovementEntryPage'
 import { BatchDetailPage } from './features/fertilizer/BatchDetailPage'
 import { FertilizerAlertsPage } from './features/fertilizer/FertilizerAlertsPage'
@@ -106,6 +107,7 @@ export const router = createBrowserRouter([
       { path: 'fertilizer/movement/new', element: <AccessGuard module={'fertilizer'}><StockMovementEntryPage /></AccessGuard> },
       { path: 'fertilizer/alerts', element: <AccessGuard module={'fertilizer'}><FertilizerAlertsPage /></AccessGuard> },
       { path: 'fertilizer/prices', element: <AccessGuard module={['itemPrices', 'fertilizer']}><ItemPricesPage /></AccessGuard> },
+      { path: 'fertilizer/items', element: <AccessGuard module={'fertilizer'}><ItemsPage /></AccessGuard> },
       // Request workflow — static paths must precede fertilizer/:batchId
       { path: 'fertilizer/requests', element: <AccessGuard module={'fertilizer'}><RequestQueuePage /></AccessGuard> },
       { path: 'fertilizer/requests/new', element: <AccessGuard module={'fertilizer'}><LogRequestPage /></AccessGuard> },

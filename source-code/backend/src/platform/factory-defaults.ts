@@ -70,10 +70,17 @@ export interface StartingRates {
     rate: number;
     minimumCharge?: number;
   };
+  /**
+   * The factory's first items (#192), each with its starting price. `kind` is Fertilizer when
+   * left out (older input keeps working). A Beneficiary item may have no price: it is given free
+   * ("No charge"). A Fertilizer item always needs one.
+   */
   itemPrices?: {
     item: string;
-    unit: 'kg' | 'bag';
-    pricePerUnit: number;
+    kind?: 'Fertilizer' | 'Beneficiary';
+    /** required with a price */
+    unit?: 'kg' | 'bag';
+    pricePerUnit?: number;
     bagSizeKg?: number;
   }[];
   rolePay?: {
@@ -93,7 +100,17 @@ export interface ProvisionResult {
   settings: number;
   /** money rows written from the given rates (0 when none were given) */
   rates: number;
+  /** items written from the given item prices (#192; 0 when none were given) */
+  items: number;
 }
+
+/** The kind of a starting item: Fertilizer unless the input says otherwise. */
+export const startingItemKind = (p: { kind?: string }) =>
+  p.kind ?? 'Fertilizer';
+
+/** A starting item given with no price: allowed for a Beneficiary item only ("No charge"). */
+export const hasNoPrice = (p: { pricePerUnit?: number | null }) =>
+  p.pricePerUnit === undefined || p.pricePerUnit === null;
 
 /** Rs per kg for a price per unit, rounded like Item Prices (`perKg` in item-price.service). */
 const perKg = (unit: 'kg' | 'bag', price: number, bagKg: number | null) =>
@@ -128,12 +145,37 @@ export function startingRatesProblem(r: StartingRates): string | null {
       return 'The transport minimum charge can’t be negative.';
     }
   }
-  const items = new Set<string>();
+  // #192: each entry is also the factory's item; names are compared ignoring capitals and spaces
+  const kinds = new Map<string, string>();
   for (const p of r.itemPrices ?? []) {
     const item = typeof p.item === 'string' ? p.item.trim() : '';
-    if (!item) return 'Every item price needs the item name.';
-    if (items.has(item.toLowerCase())) return `${item} is priced twice.`;
-    items.add(item.toLowerCase());
+    if (!item) return 'Every item needs its name.';
+    if (item.length > 100)
+      return `The item name ${item} is over 100 characters.`;
+    if (
+      p.kind !== undefined &&
+      p.kind !== 'Fertilizer' &&
+      p.kind !== 'Beneficiary'
+    ) {
+      return `The kind for ${item} must be Fertilizer or Beneficiary.`;
+    }
+    const kind = startingItemKind(p);
+    const earlier = kinds.get(item.toLowerCase());
+    if (earlier !== undefined) {
+      return earlier === kind
+        ? `${item} is given twice.`
+        : `${item} is given twice, as ${earlier} and as ${kind}. An item has one kind.`;
+    }
+    kinds.set(item.toLowerCase(), kind);
+    if (hasNoPrice(p)) {
+      if (kind !== 'Beneficiary') {
+        return `${item} needs a price above 0. Only a Beneficiary item may have no price ("No charge").`;
+      }
+      if (p.unit !== undefined && p.unit !== 'kg' && p.unit !== 'bag') {
+        return `The unit for ${item} must be kg or bag.`;
+      }
+      continue;
+    }
     if (p.unit !== 'kg' && p.unit !== 'bag') {
       return `The unit for ${item} must be kg or bag.`;
     }
@@ -193,6 +235,7 @@ export async function provisionFactory(
     weeklyRules: 0,
     settings: 0,
     rates: 0,
+    items: 0,
   };
 
   for (const [role, modules] of Object.entries(DEFAULT_PERMISSIONS)) {
@@ -258,8 +301,45 @@ export async function provisionFactory(
     [factoryId, opts.by],
   );
 
-  if (opts.rates) out.rates = await saveRates(db, factoryId, opts);
+  if (opts.rates) {
+    out.items = await saveItems(db, factoryId, opts);
+    out.rates = await saveRates(db, factoryId, opts);
+  }
   return out;
+}
+
+/**
+ * #192: one active item for each given item price, before its price (a price names an item).
+ * A Beneficiary item's category follows the SupplyItems migration: Rice for "Rice", else Other.
+ */
+async function saveItems(
+  db: Queryable,
+  factoryId: number,
+  opts: { by: string; rates?: StartingRates },
+): Promise<number> {
+  let n = 0;
+  for (const p of opts.rates?.itemPrices ?? []) {
+    const name = p.item.trim();
+    const kind = startingItemKind(p);
+    n += await count(
+      db,
+      `INSERT INTO supply_items (factory_id, name, kind, category, unit, active, created_by)
+       VALUES ($1, $2, $3, $4, $5, true, $6)`,
+      [
+        factoryId,
+        name,
+        kind,
+        kind === 'Beneficiary'
+          ? name.toLowerCase() === 'rice'
+            ? 'Rice'
+            : 'Other'
+          : null,
+        p.unit === 'bag' ? 'bags' : 'kg',
+        opts.by,
+      ],
+    );
+  }
+  return n;
 }
 
 /** The given starting rates, each one version dated the day the factory is added. */
@@ -309,7 +389,11 @@ async function saveRates(
     );
   }
   for (const p of r.itemPrices ?? []) {
-    const bag = p.unit === 'bag' ? p.bagSizeKg! : null;
+    // a Beneficiary item with no price is given free ("No charge"): no price row
+    if (hasNoPrice(p)) continue;
+    const unit = p.unit!;
+    const price = p.pricePerUnit!;
+    const bag = unit === 'bag' ? p.bagSizeKg! : null;
     n += await count(
       db,
       `INSERT INTO fertilizer_item_prices (factory_id, item, unit, bag_size_kg, price_per_unit, rate_per_kg, effective_date, set_by, reason)
@@ -317,10 +401,10 @@ async function saveRates(
       [
         factoryId,
         p.item.trim(),
-        p.unit,
+        unit,
         bag,
-        p.pricePerUnit,
-        perKg(p.unit, p.pricePerUnit, bag),
+        price,
+        perKg(unit, price, bag),
         opts.date,
         opts.by,
         reason,

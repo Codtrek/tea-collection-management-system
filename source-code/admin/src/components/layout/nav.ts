@@ -27,6 +27,7 @@ import {
   Tags,
   BadgeDollarSign,
   Gift,
+  Package,
 } from 'lucide-react'
 import type { ModuleKey } from '@/types'
 
@@ -59,6 +60,8 @@ export const NAV_GROUPS: NavGroup[] = [
       // Collection routes (Routes-Addendum): the factory's own routes, stops and primary agents
       { label: 'Routes', to: '/routes', icon: Waypoints, module: 'routes' },
       { label: 'Fertilizer Inventory', to: '/fertilizer', icon: Sprout, module: 'fertilizer' },
+      // #192: the factory's fertilizer and beneficiary items, picked by new batches and prices
+      { label: 'Items', to: '/fertilizer/items', icon: Package, module: 'fertilizer' },
       { label: 'Fertilizer Requests', to: '/fertilizer/requests', icon: ClipboardList, module: 'fertilizer' },
       { label: 'Item Prices', to: '/fertilizer/prices', icon: Tags, module: 'itemPrices' },
     ],

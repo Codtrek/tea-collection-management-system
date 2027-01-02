@@ -42,6 +42,8 @@ import {
 } from './fertilizer-position.service';
 import { isLive, round2 } from './fertilizer-stock-ledger.service';
 import { StockMovementEntity } from './stock-movement.entity';
+import { SupplyItemEntity } from './supply-item.entity';
+import { findActiveItem } from './supply-item-rules';
 
 export interface Actor {
   name: string;
@@ -68,6 +70,8 @@ export class FertilizerService {
     private readonly access: DispatchAccessService,
     private readonly audit: AuditService,
     private readonly stock: FertilizerPositionService,
+    @InjectRepository(SupplyItemEntity)
+    private readonly supplyItems: Repository<SupplyItemEntity>,
   ) {}
 
   // ── Batches ──────────────────────────────────────────────────────
@@ -525,10 +529,18 @@ export class FertilizerService {
     em?: EntityManager,
   ): Promise<FertilizerBatchEntity> {
     const repo = em ? em.getRepository(FertilizerBatchEntity) : this.batchRepo;
+    // #192: a new batch names an active item of this factory; the item gives the exact name and
+    // the category (Fertilizer or Beneficiary), so a typed category can't disagree with it.
+    const found = await findActiveItem(
+      em ? em.getRepository(SupplyItemEntity) : this.supplyItems,
+      factoryId,
+      dto.item,
+    );
+    if ('problem' in found) throw new BadRequestException(found.problem);
     const batch = repo.create({
       factoryId,
-      item: dto.item,
-      category: dto.category,
+      item: found.item.name,
+      category: found.item.kind,
       quantityKg: String(dto.quantityKg),
       unit: dto.unit,
       receivedDate: dto.receivedDate,

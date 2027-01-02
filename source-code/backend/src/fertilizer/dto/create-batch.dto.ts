@@ -22,14 +22,20 @@ import {
  * go through `FertilizerService.createBatch`.
  */
 export class CreateBatchDto {
+  /** the name of an active item of the factory (Fertilizer → Items) */
   @IsString()
   @MinLength(1)
   @NotBlank('Item')
   @MaxLength(100, { message: 'Item can be at most 100 characters.' })
   item: string;
 
+  /**
+   * Ignored since #192: the batch takes the category of its item (Fertilizer → Items). Still
+   * accepted so older clients that send it keep working.
+   */
+  @IsOptional()
   @IsIn(['Fertilizer', 'Beneficiary'])
-  category: 'Fertilizer' | 'Beneficiary';
+  category?: 'Fertilizer' | 'Beneficiary';
 
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
